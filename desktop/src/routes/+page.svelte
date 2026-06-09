@@ -1,8 +1,17 @@
 <script lang="ts">
   import ConnectionPage from "$lib/components/ConnectionPage.svelte";
+  import RealtimePage from "$lib/components/RealtimePage.svelte";
   import Sidebar from "$lib/components/Sidebar.svelte";
   import StatusBar from "$lib/components/StatusBar.svelte";
-  import { bluetoothDevices, mockDeviceState, mockSettings, wifiDevices } from "$lib/mock-data";
+  import {
+    bluetoothDevices,
+    machineLogs,
+    mockDeviceState,
+    mockRealtime,
+    mockSettings,
+    trendPoints,
+    wifiDevices
+  } from "$lib/mock-data";
   import type { ConnectionKind, DeviceState, PageKey, ThemeMode, WirelessDevice } from "$lib/types";
 
   let activePage = $state<PageKey>("connect");
@@ -67,6 +76,10 @@
     activePage = "export";
   }
 
+  function showLogsPage() {
+    activePage = "logs";
+  }
+
   function changeConnectionKind(kind: ConnectionKind) {
     const changedKind = kind !== device.connectionKind;
     selectedKind = kind;
@@ -108,6 +121,13 @@
           onKindChange={changeConnectionKind}
           onConnectDevice={connectDevice}
           onRefresh={refresh}
+        />
+      {:else if activePage === "realtime"}
+        <RealtimePage
+          realtime={mockRealtime}
+          points={trendPoints}
+          recentLogs={machineLogs}
+          onOpenLogs={showLogsPage}
         />
       {:else}
         <section class="placeholder surface">
