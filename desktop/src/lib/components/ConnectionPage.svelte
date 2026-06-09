@@ -67,6 +67,7 @@
       class:active={connectionKind === "wifi"}
       class="focus-ring"
       type="button"
+      aria-pressed={connectionKind === "wifi"}
       onclick={() => onKindChange("wifi")}
     >
       <IconLabel icon="wifi" label="WiFi / 同网设备" />
@@ -75,6 +76,7 @@
       class:active={connectionKind === "bluetooth"}
       class="focus-ring"
       type="button"
+      aria-pressed={connectionKind === "bluetooth"}
       onclick={() => onKindChange("bluetooth")}
     >
       <IconLabel icon="bluetooth" label="蓝牙 / 附近设备" />
@@ -87,10 +89,14 @@
         <IconLabel icon="search" label={emptyText} size={20} />
       </div>
     {:else}
-      {#each devices as device}
+      {#each devices as device (device.id)}
         <article class="device-card surface">
           <div class="device-icon">
-            <img src={`/icons/${device.kind}.svg`} alt="" aria-hidden="true" />
+            <span
+              aria-hidden="true"
+              class="device-kind-icon"
+              style={`--device-icon-url: url('/icons/${device.kind}.svg');`}
+            ></span>
           </div>
           <div class="device-main">
             <div class="device-title">
@@ -212,9 +218,20 @@
     background: var(--accent-soft);
   }
 
-  .device-icon img {
+  .device-kind-icon {
+    display: inline-block;
     width: 1.35rem;
     height: 1.35rem;
+    background: currentColor;
+    color: var(--accent-strong);
+    mask-image: var(--device-icon-url);
+    mask-position: center;
+    mask-repeat: no-repeat;
+    mask-size: contain;
+    -webkit-mask-image: var(--device-icon-url);
+    -webkit-mask-position: center;
+    -webkit-mask-repeat: no-repeat;
+    -webkit-mask-size: contain;
   }
 
   .device-main {

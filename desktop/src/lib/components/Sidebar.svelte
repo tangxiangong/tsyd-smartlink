@@ -30,7 +30,6 @@
         class="nav-item focus-ring"
         type="button"
         aria-current={active === item.key ? "page" : undefined}
-        aria-disabled={muted ? "true" : undefined}
         onclick={() => onNavigate(item.key)}
       >
         <IconLabel icon={item.icon} label={item.label} size={17} />
