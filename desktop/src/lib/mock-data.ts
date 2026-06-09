@@ -1,4 +1,4 @@
-import type { DeviceState, ExportJob, MachineLog, RealtimeState, TrendPoint, WirelessDevice } from './types';
+import type { DeviceState, ExportJob, MachineLog, RealtimeState, SettingsState, TrendPoint, WirelessDevice } from './types';
 
 export const wifiDevices: WirelessDevice[] = [
   { id: 'wifi-001', name: 'TSYD-CPR-001', serial: 'SN20260609001', kind: 'wifi', signal: 'strong', lastConnected: true, hint: '同一网络 · 最近连接' },
@@ -48,10 +48,10 @@ export const trendPoints: TrendPoint[] = [
 ];
 
 export const machineLogs: MachineLog[] = [
-  { id: 'log-001', time: '12:08:31.120', level: 'INFO', module: '按压控制', event: '周期记录', summary: '深度 38mm，频率 108bpm，运行稳定', rawPayload: '02 28 26 6E 6C 00 00 00', crc: '0x8F2A', crcOk: true },
-  { id: 'log-002', time: '12:07:42.008', level: 'WARN', module: '监测报警', event: '参数异常', summary: 'EtCO2 数据短暂无效，已恢复', rawPayload: '02 01 00 24 00 00 00 00', crc: '0x44B1', crcOk: true },
-  { id: 'log-003', time: '12:06:10.452', level: 'INFO', module: '通气控制', event: '通气联动', summary: '潮气量 500mL，风扇输出正常', rawPayload: '01 F4 01 F4 75 30 00 00', crc: '0x73C9', crcOk: true },
-  { id: 'log-004', time: '12:05:08.914', level: 'INFO', module: '电池管理', event: '周期记录', summary: '电量 82%，供电正常', rawPayload: '01 52 73 A0 00 00 00 00', crc: '0xA912', crcOk: true }
+  { id: 'log-001', time: '12:08:31.120', level: 'INFO', module: '按压控制', event: '周期记录', summary: '深度 38mm，频率 108bpm，运行稳定', rawText: '12:08:31 按压控制记录：深度 38mm，频率 108bpm，运行稳定。', integrity: '已校验' },
+  { id: 'log-002', time: '12:07:42.008', level: 'WARN', module: '监测报警', event: '参数异常', summary: 'EtCO2 数据短暂无效，已恢复', rawText: '12:07:42 监测报警记录：EtCO2 数据短暂无效，随后恢复为有效读数。', integrity: '需复核' },
+  { id: 'log-003', time: '12:06:10.452', level: 'INFO', module: '通气控制', event: '通气联动', summary: '潮气量 500mL，风扇输出正常', rawText: '12:06:10 通气控制记录：潮气量 500mL，风扇输出正常。', integrity: '已校验' },
+  { id: 'log-004', time: '12:05:08.914', level: 'INFO', module: '电池管理', event: '周期记录', summary: '电量 82%，供电正常', rawText: '12:05:08 电池管理记录：电量 82%，供电正常。', integrity: '已校验' }
 ];
 
 export const mockExportJob: ExportJob = {
@@ -64,4 +64,12 @@ export const mockExportJob: ExportJob = {
   totalBytes: '2.8 MB',
   recordCount: 1248,
   warningCount: 18
+};
+
+export const mockSettings: SettingsState = {
+  themeMode: 'system',
+  timeFormat: '24h',
+  etco2Unit: 'mmHg',
+  tidalVolumeUnit: 'mL',
+  localCacheLabel: '本机缓存已启用，仅保存导出预览'
 };
