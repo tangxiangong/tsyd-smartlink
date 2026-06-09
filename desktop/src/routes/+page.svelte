@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import ConnectionPage from "$lib/components/ConnectionPage.svelte";
   import DeviceInfoPage from "$lib/components/DeviceInfoPage.svelte";
   import ExportPage from "$lib/components/ExportPage.svelte";
@@ -23,10 +24,27 @@
   let themeMode = $state<ThemeMode>(mockSettings.themeMode ?? "light");
   let device = $state<DeviceState>({ ...mockDeviceState });
   let selectedKind = $state<ConnectionKind>(device.connectionKind ?? "wifi");
+  let systemPrefersDark = $state(false);
 
-  let effectiveTheme = $derived(themeMode === "dark" ? "dark" : "light");
+  let effectiveTheme = $derived(
+    themeMode === "system" ? (systemPrefersDark ? "dark" : "light") : themeMode
+  );
   let connected = $derived(device.connectionState === "connected");
   let visibleDevices = $derived(selectedKind === "wifi" ? wifiDevices : bluetoothDevices);
+
+  onMount(() => {
+    const query = window.matchMedia("(prefers-color-scheme: dark)");
+    const updateSystemTheme = () => {
+      systemPrefersDark = query.matches;
+    };
+
+    updateSystemTheme();
+    query.addEventListener("change", updateSystemTheme);
+
+    return () => {
+      query.removeEventListener("change", updateSystemTheme);
+    };
+  });
 
   function nowTime() {
     return new Intl.DateTimeFormat("zh-CN", {

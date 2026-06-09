@@ -30,19 +30,17 @@
     retrying: "status-warn"
   };
 
-  let selectedRange = $state("");
-  let selectedFormat = $state<ExportFormat | null>(null);
+  let selectedRangeOverride = $state<string | null>(null);
+  let selectedFormatOverride = $state<ExportFormat | null>(null);
   let previewGenerated = $state(false);
 
-  $effect(() => {
-    if (!selectedRange) selectedRange = job.rangeLabel;
-    if (!selectedFormat) selectedFormat = job.format;
-  });
-
-  let progressValue = $derived(Math.max(0, Math.min(100, job.progress)));
-  let selectedFormatValue = $derived(selectedFormat ?? job.format);
+  let selectedRange = $derived(selectedRangeOverride ?? job.rangeLabel);
+  let selectedFormatValue = $derived(selectedFormatOverride ?? job.format);
   let selectedFormatLabel = $derived(exportFormatLabel(selectedFormatValue));
-  let previewStateLabel = $derived(previewGenerated ? "预览已生成" : stateLabels[job.state]);
+  let progressValue = $derived(Math.max(0, Math.min(100, job.progress)));
+  let displayProgressValue = $derived(previewGenerated ? 100 : progressValue);
+  let displayCompletedBytes = $derived(previewGenerated ? job.totalBytes : job.completedBytes);
+  let previewStateLabel = $derived(previewGenerated ? stateLabels.complete : stateLabels[job.state]);
   let previewStateClass = $derived(previewGenerated ? "status-ok" : stateClasses[job.state]);
 
   function generatePreview() {
@@ -64,15 +62,15 @@
     <div class="status-main">
       <span class={`status-pill ${previewStateClass}`}>{previewStateLabel}</span>
       <strong>{job.fileName}</strong>
-      <span>{job.completedBytes} / {job.totalBytes}</span>
+      <span>{displayCompletedBytes} / {job.totalBytes}</span>
     </div>
     <div class="progress-block">
       <div class="progress-meta">
         <span>预览进度</span>
-        <strong>{progressValue}%</strong>
+        <strong>{displayProgressValue}%</strong>
       </div>
-      <div class="progress-track" aria-label="导出预览进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow={progressValue} role="progressbar">
-        <span style={`width: ${progressValue}%`}></span>
+      <div class="progress-track" aria-label="导出预览进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow={displayProgressValue} role="progressbar">
+        <span style={`width: ${displayProgressValue}%`}></span>
       </div>
     </div>
   </section>
@@ -95,7 +93,7 @@
             type="button"
             aria-pressed={selectedRange === range}
             onclick={() => {
-              selectedRange = range;
+              selectedRangeOverride = range;
               previewGenerated = false;
             }}
           >
@@ -120,7 +118,7 @@
             type="button"
             aria-pressed={selectedFormatValue === format}
             onclick={() => {
-              selectedFormat = format;
+              selectedFormatOverride = format;
               previewGenerated = false;
             }}
           >
@@ -165,7 +163,7 @@
         </div>
         <div>
           <dt>数据量</dt>
-          <dd>{job.completedBytes} / {job.totalBytes}</dd>
+          <dd>{displayCompletedBytes} / {job.totalBytes}</dd>
         </div>
       </dl>
 
