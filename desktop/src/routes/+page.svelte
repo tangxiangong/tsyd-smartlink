@@ -1,5 +1,6 @@
 <script lang="ts">
   import ConnectionPage from "$lib/components/ConnectionPage.svelte";
+  import LogsPage from "$lib/components/LogsPage.svelte";
   import RealtimePage from "$lib/components/RealtimePage.svelte";
   import Sidebar from "$lib/components/Sidebar.svelte";
   import StatusBar from "$lib/components/StatusBar.svelte";
@@ -125,6 +126,8 @@
           recentLogs={machineLogs}
           onOpenLogs={showLogsPage}
         />
+      {:else if activePage === "logs"}
+        <LogsPage logs={machineLogs} />
       {:else}
         <section class="placeholder surface">
           <p class="eyebrow">临时占位</p>
