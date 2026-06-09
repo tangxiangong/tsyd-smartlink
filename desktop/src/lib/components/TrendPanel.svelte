@@ -62,6 +62,7 @@
       .map((point) => `${point.minute} ${point.anomaly}`)
       .join("；")
   );
+  let hasPoints = $derived(points.length > 0);
 
   function barHeight(seriesItem: TrendSeries, point: TrendPoint) {
     const value = seriesItem.read(point);
@@ -74,6 +75,20 @@
     const value = seriesItem.read(point);
     return value === null ? "无效" : `${value}${seriesItem.unit}`;
   }
+
+  function trendLabel(seriesItem: TrendSeries, point: TrendPoint) {
+    const value = seriesItem.read(point);
+    const parts = [`${point.minute} ${seriesItem.label}`];
+    if (value === null) {
+      parts.push("数据无效");
+    } else {
+      parts.push(`${value}${seriesItem.unit}`);
+    }
+    if (point.anomaly) {
+      parts.push(`异常标记：${point.anomaly}`);
+    }
+    return parts.join("，");
+  }
 </script>
 
 <section class="trend-panel surface" aria-label="实时趋势">
@@ -82,45 +97,53 @@
       <p class="eyebrow">趋势</p>
       <h2>近 5 分钟监护趋势</h2>
     </div>
-    {#if anomalyText}
+    {#if !hasPoints}
+      <span class="status-pill status-muted">暂无趋势数据</span>
+    {:else if anomalyText}
       <span class="anomaly-marker">{anomalyText}</span>
     {:else}
       <span class="status-pill status-ok">数据连续</span>
     {/if}
   </div>
 
-  <div class="trend-grid" style={`--point-count: ${points.length};`}>
-    {#each series as seriesItem (seriesItem.key)}
-      <div class={`trend-row trend-${seriesItem.key}`}>
-        <div class="series-label">
-          <strong>{seriesItem.label}</strong>
-          <span>{seriesItem.target} {seriesItem.unit}</span>
+  {#if hasPoints}
+    <div class="trend-grid" style={`--point-count: ${points.length};`}>
+      {#each series as seriesItem (seriesItem.key)}
+        <div class={`trend-row trend-${seriesItem.key}`}>
+          <div class="series-label">
+            <strong>{seriesItem.label}</strong>
+            <span>{seriesItem.target} {seriesItem.unit}</span>
+          </div>
+          <div class="series-track" aria-label={`${seriesItem.label}趋势`}>
+            {#each points as point (point.minute)}
+              <div class="bar-cell">
+                <span
+                  aria-label={trendLabel(seriesItem, point)}
+                  class:invalid={seriesItem.read(point) === null}
+                  class:anomaly={point.anomaly}
+                  class="bar"
+                  role="img"
+                  style={`--bar-height: ${barHeight(seriesItem, point)}%;`}
+                  title={`${point.minute} ${seriesItem.label} ${valueLabel(seriesItem, point)}`}
+                ></span>
+              </div>
+            {/each}
+          </div>
         </div>
-        <div class="series-track" aria-label={`${seriesItem.label}趋势`}>
+      {/each}
+
+      <div class="time-axis" aria-label="时间刻度">
+        <span></span>
+        <div>
           {#each points as point (point.minute)}
-            <div class="bar-cell">
-              <span
-                class:invalid={seriesItem.read(point) === null}
-                class:anomaly={point.anomaly}
-                class="bar"
-                style={`--bar-height: ${barHeight(seriesItem, point)}%;`}
-                title={`${point.minute} ${seriesItem.label} ${valueLabel(seriesItem, point)}`}
-              ></span>
-            </div>
+            <span class:anomaly={point.anomaly}>{point.minute}</span>
           {/each}
         </div>
       </div>
-    {/each}
-
-    <div class="time-axis" aria-label="时间刻度">
-      <span></span>
-      <div>
-        {#each points as point (point.minute)}
-          <span class:anomaly={point.anomaly}>{point.minute}</span>
-        {/each}
-      </div>
     </div>
-  </div>
+  {:else}
+    <div class="empty-trend" role="status">暂无趋势数据</div>
+  {/if}
 </section>
 
 <style>
@@ -170,6 +193,18 @@
   .trend-grid {
     display: grid;
     gap: 0.56rem;
+  }
+
+  .empty-trend {
+    display: grid;
+    min-height: 8.5rem;
+    place-items: center;
+    border: 1px dashed var(--app-border);
+    border-radius: 0.45rem;
+    background: var(--surface-2);
+    color: var(--app-muted);
+    font-size: 0.86rem;
+    font-weight: 850;
   }
 
   .trend-row,

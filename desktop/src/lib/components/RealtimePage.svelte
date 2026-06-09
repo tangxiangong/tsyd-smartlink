@@ -52,6 +52,7 @@
   let latestAlarm = $derived(recentLogs.find((log) => log.level === "ERROR" || log.level === "WARN"));
   let alarmClass = $derived(latestAlarm?.level === "ERROR" ? "status-danger" : latestAlarm ? "status-warn" : "status-ok");
   let alarmLabel = $derived(latestAlarm ? `${latestAlarm.module} · ${latestAlarm.summary}` : "无严重报警");
+  let recentLogRows = $derived(recentLogs.slice(0, 4));
 </script>
 
 <section class="realtime-page">
@@ -114,7 +115,7 @@
       </div>
 
       <div class="log-list">
-        {#each recentLogs as log (log.id)}
+        {#each recentLogRows as log (log.id)}
           <button class="log-row focus-ring" type="button" onclick={onOpenLogs}>
             <span class="log-time">{log.time}</span>
             <span class={`log-level ${logLevelClass(log.level)}`}>{log.level}</span>

@@ -24,11 +24,7 @@
   let connected = $derived(device.connectionState === "connected");
   let visibleDevices = $derived(selectedKind === "wifi" ? wifiDevices : bluetoothDevices);
 
-  const placeholderCopy: Record<Exclude<PageKey, "connect">, { title: string; body: string }> = {
-    realtime: {
-      title: "实时监护",
-      body: "后续任务会在这里展示实时监护摘要和趋势。本占位页不包含治疗控制。"
-    },
+  const placeholderCopy: Record<Exclude<PageKey, "connect" | "realtime">, { title: string; body: string }> = {
     logs: {
       title: "机器日志",
       body: "后续任务会在这里展示机器日志筛选、阅读和导出入口。"
