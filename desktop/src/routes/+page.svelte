@@ -84,6 +84,8 @@
     device.connectionKind = kind;
     if (changedKind || device.connectionState !== "connected") {
       device.connectionState = "discovering";
+      device.name = "";
+      device.serial = "";
     }
   }
 

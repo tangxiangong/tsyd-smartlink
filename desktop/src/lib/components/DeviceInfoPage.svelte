@@ -28,6 +28,12 @@
   let connectionKindLabel = $derived(
     device.connectionKind === "wifi" ? "WiFi" : device.connectionKind === "bluetooth" ? "蓝牙" : "未选择"
   );
+  let connected = $derived(device.connectionState === "connected");
+  let deviceName = $derived(connected ? device.name : "等待选择设备");
+  let serialLabel = $derived(connected ? device.serial : "未连接");
+  let identityLine = $derived(connected ? `${device.model} · ${device.serial}` : `${device.model} · 等待连接`);
+  let wifiStatus = $derived(connected && device.connectionKind === "wifi" ? device.wifiLabel : "待连接设备同步");
+  let bluetoothStatus = $derived(connected && device.connectionKind === "bluetooth" ? device.bluetoothLabel : "待连接设备同步");
   let storageStatus = $derived(device.connectionState === "connected" ? "日志存储可读取（模拟状态）" : "等待连接状态同步");
   let co2Status = $derived(device.connectionState === "connected" ? "EtCO2 最近数据有效（模拟）" : "未同步");
 </script>
@@ -48,8 +54,8 @@
     </div>
     <div class="identity-main">
       <span class={`status-pill ${stateClasses[device.connectionState]}`}>{stateLabels[device.connectionState]}</span>
-      <h2>{device.name}</h2>
-      <p>{device.model} · {device.serial}</p>
+      <h2>{deviceName}</h2>
+      <p>{identityLine}</p>
     </div>
     <BatteryIndicator percent={device.batteryPercent} />
   </section>
@@ -66,11 +72,11 @@
       <dl class="info-grid">
         <div>
           <dt>设备名称</dt>
-          <dd>{device.name}</dd>
+          <dd>{deviceName}</dd>
         </div>
         <div>
           <dt>序列号</dt>
-          <dd>{device.serial}</dd>
+          <dd>{serialLabel}</dd>
         </div>
         <div>
           <dt>型号</dt>
@@ -107,11 +113,11 @@
         </div>
         <div>
           <dt>WiFi</dt>
-          <dd>{device.wifiLabel}</dd>
+          <dd>{wifiStatus}</dd>
         </div>
         <div>
           <dt>蓝牙</dt>
-          <dd>{device.bluetoothLabel}</dd>
+          <dd>{bluetoothStatus}</dd>
         </div>
         <div>
           <dt>CO2 状态</dt>

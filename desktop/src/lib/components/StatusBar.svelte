@@ -35,15 +35,12 @@
     return "未选择";
   }
 
-  let exportLabel = $derived(
-    activePage === "realtime"
-      ? "导出当前摘要"
-      : activePage === "logs"
-        ? "导出筛选结果"
-        : activePage === "export"
-          ? "导出中心"
-          : "打开导出中心"
+  let connected = $derived(device.connectionState === "connected");
+  let deviceTitle = $derived(connected ? device.name : "未连接设备");
+  let deviceDetail = $derived(
+    connected ? `${kindLabel(device.connectionKind)} · ${device.serial}` : `${kindLabel(device.connectionKind)} · 等待选择设备`
   );
+  let exportLabel = $derived(activePage === "export" ? "导出中心" : "导出预览");
 </script>
 
 <header class="statusbar">
@@ -60,8 +57,8 @@
       {connectionLabels[device.connectionState]}
     </span>
     <div class="device-copy">
-      <strong>{device.connectionState === "connected" ? device.name : "未连接设备"}</strong>
-      <span>{kindLabel(device.connectionKind)} · {device.serial || "等待选择设备"}</span>
+      <strong>{deviceTitle}</strong>
+      <span>{deviceDetail}</span>
     </div>
   </section>
 
@@ -86,11 +83,11 @@
 <style>
   .statusbar {
     display: grid;
-    grid-template-columns: minmax(260px, 0.85fr) minmax(330px, 1fr) auto;
+    grid-template-columns: minmax(210px, 0.75fr) minmax(230px, 1fr) minmax(0, auto);
     align-items: center;
-    gap: 1rem;
+    gap: 0.7rem;
     border-bottom: 1px solid var(--app-border);
-    padding: 0.65rem 1rem;
+    padding: 0.6rem 0.75rem;
     background: color-mix(in srgb, var(--surface) 93%, transparent);
   }
 
@@ -168,7 +165,8 @@
 
   .status-actions {
     justify-content: flex-end;
-    gap: 0.55rem;
+    gap: 0.42rem;
+    min-width: 0;
   }
 
   .sync-copy {
@@ -181,5 +179,23 @@
   .sync-copy strong {
     font-size: 0.86rem;
     font-weight: 900;
+  }
+
+  .status-actions :global(.text-button) {
+    flex: 0 0 auto;
+    min-height: 2.1rem;
+    padding-inline: 0.55rem;
+    white-space: nowrap;
+  }
+
+  @media (max-width: 1120px) {
+    .brand-subtitle,
+    .sync-copy {
+      display: none;
+    }
+
+    .brand-mark {
+      width: 2.55rem;
+    }
   }
 </style>
