@@ -23,10 +23,8 @@
 <aside class="sidebar" aria-label="主导航">
   <nav class="nav-list">
     {#each items as item}
-      {@const muted = !connected && item.key !== "connect"}
       <button
         class:active={active === item.key}
-        class:muted
         class="nav-item focus-ring"
         type="button"
         aria-current={active === item.key ? "page" : undefined}
@@ -81,10 +79,6 @@
     border-color: color-mix(in srgb, var(--accent) 36%, var(--app-border));
     background: var(--accent-soft);
     color: var(--accent-strong);
-  }
-
-  .nav-item.muted {
-    opacity: 0.48;
   }
 
   .sidebar-footer {
