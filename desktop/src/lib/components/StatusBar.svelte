@@ -36,7 +36,13 @@
   }
 
   let exportLabel = $derived(
-    activePage === "logs" ? "导出筛选结果" : activePage === "realtime" ? "导出当前摘要" : ""
+    activePage === "realtime"
+      ? "导出当前摘要"
+      : activePage === "logs"
+        ? "导出筛选结果"
+        : activePage === "export"
+          ? "导出中心"
+          : "打开导出中心"
   );
 </script>
 
@@ -71,11 +77,9 @@
     <button class="text-button focus-ring" type="button" onclick={onRefresh}>
       <IconLabel icon="refresh" label="刷新" />
     </button>
-    {#if exportLabel}
-      <button class="text-button focus-ring" type="button" onclick={onExport}>
-        <IconLabel icon="download" label={exportLabel} />
-      </button>
-    {/if}
+    <button class="text-button focus-ring" type="button" onclick={onExport}>
+      <IconLabel icon="download" label={exportLabel} />
+    </button>
   </section>
 </header>
 
