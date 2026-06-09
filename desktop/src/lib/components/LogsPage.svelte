@@ -1,7 +1,10 @@
 <script lang="ts">
   import { logLevelClass } from "$lib/format";
-  import type { LogView, MachineLog } from "$lib/types";
+  import type { LogLevel, LogView, MachineLog } from "$lib/types";
   import IconLabel from "./IconLabel.svelte";
+
+  type DateRange = "all" | "today" | "7d" | "30d";
+  type LevelFilter = LogLevel | "all";
 
   type Props = {
     logs: MachineLog[];
@@ -11,26 +14,16 @@
 
   let view = $state<LogView>("events");
   let query = $state("");
+  let dateRange = $state<DateRange>("all");
+  let levelFilter = $state<LevelFilter>("all");
+  let moduleFilter = $state("all");
+  let eventFilter = $state("all");
   let selected = $state<MachineLog | null>(null);
 
+  let moduleOptions = $derived(Array.from(new Set(logs.map((log) => log.module))));
+  let eventOptions = $derived(Array.from(new Set(logs.map((log) => log.event))));
   let normalizedQuery = $derived(query.trim().toLowerCase());
-  let filteredLogs = $derived(
-    normalizedQuery
-      ? logs.filter((log) =>
-          [log.time, log.level, log.module, log.event, log.summary, log.rawText, log.integrity]
-            .join(" ")
-            .toLowerCase()
-            .includes(normalizedQuery)
-        )
-      : logs
-  );
-
-  let rawEntries = $derived(
-    filteredLogs.map((log) => ({
-      log,
-      lines: log.rawText.split(/\r?\n/).filter(Boolean)
-    }))
-  );
+  let filteredLogs = $derived(logs.filter((log) => matchesFilters(log)));
 
   $effect(() => {
     if (!selected || !filteredLogs.some((log) => log.id === selected?.id)) {
@@ -44,6 +37,34 @@
 
   function clearFilters() {
     query = "";
+    dateRange = "all";
+    levelFilter = "all";
+    moduleFilter = "all";
+    eventFilter = "all";
+  }
+
+  function matchesFilters(log: MachineLog) {
+    return (
+      matchesDateRange(log) &&
+      matchesKeyword(log) &&
+      (levelFilter === "all" || log.level === levelFilter) &&
+      (moduleFilter === "all" || log.module === moduleFilter) &&
+      (eventFilter === "all" || log.event === eventFilter)
+    );
+  }
+
+  function matchesKeyword(log: MachineLog) {
+    if (!normalizedQuery) return true;
+
+    return [log.time, log.level, log.module, log.event, log.summary, log.rawText, log.integrity]
+      .join(" ")
+      .toLowerCase()
+      .includes(normalizedQuery);
+  }
+
+  function matchesDateRange(_log: MachineLog) {
+    // Current mock records only carry time-of-day, so every range includes the available sample records.
+    return dateRange === "all" || dateRange === "today" || dateRange === "7d" || dateRange === "30d";
   }
 </script>
 
@@ -70,41 +91,42 @@
     </label>
 
     <label>
-      <span>日期范围</span>
-      <select class="focus-ring" aria-label="日期范围筛选示例">
-        <option>今天</option>
-        <option>最近 7 天</option>
-        <option>最近 30 天</option>
+      <span>记录范围</span>
+      <select class="focus-ring" bind:value={dateRange} aria-label="记录范围筛选">
+        <option value="all">全部记录</option>
+        <option value="today">今天</option>
+        <option value="7d">最近 7 天</option>
+        <option value="30d">最近 30 天</option>
       </select>
     </label>
 
     <label>
       <span>级别</span>
-      <select class="focus-ring" aria-label="级别筛选示例">
-        <option>全部级别</option>
-        <option>INFO</option>
-        <option>WARN</option>
-        <option>ERROR</option>
-        <option>DEBUG</option>
+      <select class="focus-ring" bind:value={levelFilter} aria-label="按级别筛选机器日志">
+        <option value="all">全部级别</option>
+        <option value="INFO">INFO</option>
+        <option value="WARN">WARN</option>
+        <option value="ERROR">ERROR</option>
+        <option value="DEBUG">DEBUG</option>
       </select>
     </label>
 
     <label>
       <span>模块</span>
-      <select class="focus-ring" aria-label="模块筛选示例">
-        <option>全部模块</option>
-        {#each Array.from(new Set(logs.map((log) => log.module))) as module}
-          <option>{module}</option>
+      <select class="focus-ring" bind:value={moduleFilter} aria-label="按模块筛选机器日志">
+        <option value="all">全部模块</option>
+        {#each moduleOptions as module}
+          <option value={module}>{module}</option>
         {/each}
       </select>
     </label>
 
     <label>
       <span>事件</span>
-      <select class="focus-ring" aria-label="事件筛选示例">
-        <option>全部事件</option>
-        {#each Array.from(new Set(logs.map((log) => log.event))) as event}
-          <option>{event}</option>
+      <select class="focus-ring" bind:value={eventFilter} aria-label="按事件筛选机器日志">
+        <option value="all">全部事件</option>
+        {#each eventOptions as event}
+          <option value={event}>{event}</option>
         {/each}
       </select>
     </label>
@@ -146,57 +168,61 @@
           <p>调整关键词或清除筛选后再查看。</p>
         </div>
       {:else if view === "events"}
-        <div class="event-table" role="table" aria-label="机器日志事件视图">
-          <div class="table-head" role="row">
-            <span role="columnheader">时间</span>
-            <span role="columnheader">级别</span>
-            <span role="columnheader">模块</span>
-            <span role="columnheader">事件</span>
-            <span role="columnheader">摘要</span>
-          </div>
-          <div class="table-body">
+        <table class="event-table" aria-label="机器日志事件视图">
+          <thead>
+            <tr>
+              <th scope="col">时间</th>
+              <th scope="col">级别</th>
+              <th scope="col">模块</th>
+              <th scope="col">事件</th>
+              <th scope="col">摘要</th>
+            </tr>
+          </thead>
+          <tbody>
             {#each filteredLogs as log (log.id)}
-              <button
-                class="event-row focus-ring"
-                class:selected={selected?.id === log.id}
-                type="button"
-                role="row"
-                aria-current={selected?.id === log.id ? "true" : undefined}
-                onclick={() => selectLog(log)}
-              >
-                <span class="time-cell" role="cell">{log.time}</span>
-                <span role="cell">
+              <tr class:selected={selected?.id === log.id}>
+                <td class="time-cell">{log.time}</td>
+                <td>
                   <span class={`level-badge ${logLevelClass(log.level)}`}>{log.level}</span>
-                </span>
-                <span class="truncate-cell" role="cell">{log.module}</span>
-                <span class="truncate-cell" role="cell">{log.event}</span>
-                <span class="summary-cell" role="cell">{log.summary}</span>
-              </button>
+                </td>
+                <td class="truncate-cell">{log.module}</td>
+                <td class="truncate-cell">{log.event}</td>
+                <td class="summary-cell">
+                  <button
+                    class="summary-button focus-ring"
+                    type="button"
+                    aria-pressed={selected?.id === log.id}
+                    onclick={() => selectLog(log)}
+                  >
+                    <span>{log.summary}</span>
+                    {#if selected?.id === log.id}
+                      <strong>当前选择</strong>
+                    {/if}
+                  </button>
+                </td>
+              </tr>
             {/each}
-          </div>
-        </div>
+          </tbody>
+        </table>
       {:else}
         <div class="raw-list" aria-label="机器日志原始文本预览">
-          {#each rawEntries as entry (entry.log.id)}
-            <button
+          {#each filteredLogs as log (log.id)}
+            <article
               class="raw-entry focus-ring"
-              class:selected={selected?.id === entry.log.id}
-              type="button"
-              aria-current={selected?.id === entry.log.id ? "true" : undefined}
-              onclick={() => selectLog(entry.log)}
+              class:selected={selected?.id === log.id}
+              aria-current={selected?.id === log.id ? "true" : undefined}
             >
               <span class="raw-meta">
-                <span class="time-cell">{entry.log.time}</span>
-                <span class={`level-badge ${logLevelClass(entry.log.level)}`}>{entry.log.level}</span>
-                <span>{entry.log.module}</span>
-                <span>{entry.log.event}</span>
+                <span class="time-cell">{log.time}</span>
+                <span class={`level-badge ${logLevelClass(log.level)}`}>{log.level}</span>
+                <span>{log.module}</span>
+                <span>{log.event}</span>
+                <button class="text-button focus-ring raw-select" type="button" onclick={() => selectLog(log)}>
+                  查看详情
+                </button>
               </span>
-              <span class="raw-text">
-                {#each entry.lines as line}
-                  <span>{line}</span>
-                {/each}
-              </span>
-            </button>
+              <pre class="raw-text"><code>{log.rawText}</code></pre>
+            </article>
           {/each}
         </div>
       {/if}
@@ -236,8 +262,14 @@
           <pre>{selected.rawText}</pre>
         </section>
 
-        <button class="text-button focus-ring export-button" type="button">
-          <IconLabel icon="download" label="导出这条记录" />
+        <button
+          class="text-button export-button"
+          type="button"
+          disabled
+          title="导出单条机器记录将在后续任务接入"
+          aria-label="导出这条记录，预览状态"
+        >
+          <IconLabel icon="download" label="导出这条记录（预览）" />
         </button>
       {:else}
         <div class="empty-state detail-empty">
@@ -391,55 +423,60 @@
 
   .log-browser {
     min-height: 28rem;
-    overflow: hidden;
+    overflow: auto;
   }
 
   .event-table {
-    display: grid;
-    min-width: 0;
+    width: 100%;
+    min-width: 53rem;
+    border-collapse: collapse;
+    table-layout: fixed;
   }
 
-  .table-head,
-  .event-row {
-    display: grid;
-    grid-template-columns: 7.25rem 4.7rem minmax(6rem, 0.78fr) minmax(6rem, 0.72fr) minmax(12rem, 1.65fr);
-    align-items: center;
-    gap: 0.65rem;
+  .event-table th,
+  .event-table td {
+    border-bottom: 1px solid color-mix(in srgb, var(--app-border) 72%, transparent);
+    padding: 0.68rem 0.75rem;
+    text-align: left;
+    vertical-align: middle;
   }
 
-  .table-head {
-    min-height: 2.65rem;
-    border-bottom: 1px solid var(--app-border);
-    padding: 0 0.85rem;
+  .event-table th {
     background: var(--surface-2);
     color: var(--app-muted);
     font-size: 0.72rem;
     font-weight: 900;
   }
 
-  .table-body {
-    display: grid;
+  .event-table th:nth-child(1),
+  .event-table td:nth-child(1) {
+    width: 7.25rem;
   }
 
-  .event-row {
-    width: 100%;
-    min-height: 3.3rem;
-    border: 0;
-    border-bottom: 1px solid color-mix(in srgb, var(--app-border) 72%, transparent);
-    padding: 0 0.85rem;
+  .event-table th:nth-child(2),
+  .event-table td:nth-child(2) {
+    width: 4.7rem;
+  }
+
+  .event-table th:nth-child(3),
+  .event-table td:nth-child(3),
+  .event-table th:nth-child(4),
+  .event-table td:nth-child(4) {
+    width: 7.3rem;
+  }
+
+  .event-table tbody tr {
     background: var(--surface);
-    color: var(--app-ink);
-    text-align: left;
   }
 
-  .event-row:hover,
-  .event-row.selected,
+  .event-table tbody tr:hover,
+  .event-table tbody tr.selected,
   .raw-entry:hover,
   .raw-entry.selected {
     background: var(--accent-soft);
   }
 
-  .event-row.selected,
+  .event-table tbody tr.selected,
   .raw-entry.selected {
     box-shadow: inset 3px 0 0 var(--accent);
   }
@@ -469,6 +506,41 @@
   .summary-cell {
     font-size: 0.84rem;
     font-weight: 760;
+  }
+
+  .summary-button {
+    display: grid;
+    width: 100%;
+    min-height: 2rem;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.55rem;
+    border: 0;
+    border-radius: 0.35rem;
+    padding: 0.26rem 0.35rem;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+  }
+
+  .summary-button:hover {
+    background: color-mix(in srgb, var(--accent-soft) 64%, var(--surface));
+  }
+
+  .summary-button span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .summary-button strong {
+    border-radius: 999px;
+    padding: 0.18rem 0.42rem;
+    background: var(--accent);
+    color: white;
+    font-size: 0.68rem;
+    font-weight: 900;
+    white-space: nowrap;
   }
 
   .level-badge {
@@ -516,31 +588,39 @@
     padding: 0.8rem 0.9rem;
     background: var(--surface);
     color: var(--app-ink);
-    text-align: left;
   }
 
   .raw-meta {
     display: grid;
-    grid-template-columns: 7rem 4.4rem minmax(5.5rem, 0.7fr) minmax(5.5rem, 0.7fr);
+    grid-template-columns: 7rem 4.4rem minmax(5.5rem, 0.7fr) minmax(5.5rem, 0.7fr) auto;
     align-items: center;
     gap: 0.55rem;
     font-size: 0.82rem;
     font-weight: 850;
   }
 
+  .raw-select {
+    min-height: 1.95rem;
+    padding: 0.28rem 0.55rem;
+    white-space: nowrap;
+  }
+
   .raw-text {
-    display: grid;
-    gap: 0.2rem;
+    max-height: 8.5rem;
+    margin: 0;
+    overflow: auto;
+    border-radius: 0.42rem;
+    padding: 0.62rem;
+    background: var(--surface-2);
     color: var(--app-muted);
     font-family: "SFMono-Regular", "Consolas", "Liberation Mono", monospace;
     font-size: 0.78rem;
     line-height: 1.45;
+    white-space: pre-wrap;
   }
 
-  .raw-text span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .raw-text code {
+    font: inherit;
   }
 
   .detail-panel {
@@ -620,6 +700,11 @@
 
   .export-button {
     justify-self: start;
+  }
+
+  .export-button:disabled {
+    cursor: not-allowed;
+    opacity: 0.68;
   }
 
   .empty-state {
