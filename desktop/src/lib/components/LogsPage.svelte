@@ -3,7 +3,6 @@
   import type { LogLevel, LogView, MachineLog } from "$lib/types";
   import IconLabel from "./IconLabel.svelte";
 
-  type DateRange = "all" | "today" | "7d" | "30d";
   type LevelFilter = LogLevel | "all";
 
   type Props = {
@@ -14,7 +13,6 @@
 
   let view = $state<LogView>("events");
   let query = $state("");
-  let dateRange = $state<DateRange>("all");
   let levelFilter = $state<LevelFilter>("all");
   let moduleFilter = $state("all");
   let eventFilter = $state("all");
@@ -37,7 +35,6 @@
 
   function clearFilters() {
     query = "";
-    dateRange = "all";
     levelFilter = "all";
     moduleFilter = "all";
     eventFilter = "all";
@@ -45,7 +42,6 @@
 
   function matchesFilters(log: MachineLog) {
     return (
-      matchesDateRange(log) &&
       matchesKeyword(log) &&
       (levelFilter === "all" || log.level === levelFilter) &&
       (moduleFilter === "all" || log.module === moduleFilter) &&
@@ -60,11 +56,6 @@
       .join(" ")
       .toLowerCase()
       .includes(normalizedQuery);
-  }
-
-  function matchesDateRange(_log: MachineLog) {
-    // Current mock records only carry time-of-day, so every range includes the available sample records.
-    return dateRange === "all" || dateRange === "today" || dateRange === "7d" || dateRange === "30d";
   }
 </script>
 
@@ -90,14 +81,12 @@
       />
     </label>
 
-    <label>
+    <label class="range-field">
       <span>记录范围</span>
-      <select class="focus-ring" bind:value={dateRange} aria-label="记录范围筛选">
-        <option value="all">全部记录</option>
-        <option value="today">今天</option>
-        <option value="7d">最近 7 天</option>
-        <option value="30d">最近 30 天</option>
+      <select class="focus-ring" disabled aria-label="当前机器日志批次范围">
+        <option>今日机器日志</option>
       </select>
+      <small>按机器当前日志批次显示</small>
     </label>
 
     <label>
@@ -367,6 +356,18 @@
     padding: 0 0.62rem;
     background: var(--surface);
     color: var(--app-ink);
+  }
+
+  .filter-bar select:disabled {
+    cursor: not-allowed;
+    opacity: 0.72;
+  }
+
+  .range-field small {
+    color: var(--app-muted);
+    font-size: 0.68rem;
+    font-weight: 760;
+    line-height: 1.2;
   }
 
   .clear-button {
