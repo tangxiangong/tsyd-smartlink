@@ -45,7 +45,7 @@
 
 <header class="statusbar">
   <section class="brand" aria-label="产品">
-    <div class="brand-mark">TSYD</div>
+    <img class="brand-logo" src="/logo.png" alt="通盛易达" />
     <div>
       <p class="brand-title">TSYD CPR 用户端</p>
       <p class="brand-subtitle">心肺复苏机监护工作台</p>
@@ -103,17 +103,14 @@
     min-width: 0;
   }
 
-  .brand-mark {
-    display: grid;
-    width: 3rem;
-    height: 2.25rem;
-    place-items: center;
-    border-radius: 0.35rem;
-    background: var(--accent);
-    color: white;
-    font-size: 0.82rem;
-    font-weight: 900;
-    letter-spacing: 0.08em;
+  .brand-logo {
+    flex: 0 0 auto;
+    width: 5.25rem;
+    height: 2.1rem;
+    border-radius: 0.25rem;
+    background: color-mix(in srgb, var(--surface) 78%, white);
+    object-fit: contain;
+    padding: 0.12rem 0.22rem;
   }
 
   .brand-title,
@@ -194,8 +191,8 @@
       display: none;
     }
 
-    .brand-mark {
-      width: 2.55rem;
+    .brand-logo {
+      width: 4.5rem;
     }
   }
 </style>
