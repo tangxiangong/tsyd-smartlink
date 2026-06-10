@@ -118,7 +118,7 @@
             type="button"
             onclick={() => onConnectDevice(device)}
           >
-            <IconLabel icon="check-circle" label="连接" />
+            <IconLabel icon="link" label="连接" />
           </button>
         </article>
       {/each}

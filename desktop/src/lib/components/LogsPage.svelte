@@ -313,7 +313,7 @@
       disabled={isExporting}
       onclick={exportLogs}
     >
-      <IconLabel icon={exportProgress?.phase === "finished" ? "check-circle" : "download"} label={isExporting ? "导出中" : "导出"} />
+      <IconLabel icon="file-down" label={isExporting ? "导出中" : "导出"} />
     </button>
   </div>
 </section>
