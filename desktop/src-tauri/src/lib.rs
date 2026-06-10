@@ -145,7 +145,6 @@ fn csv_record_line(log: &ExportLogRecord) -> String {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![export_machine_logs])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
