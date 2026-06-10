@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { buttonBase, focusRing, pageHeading, pageShell, pageTitle, primaryButton, softSurface, statusBadge } from "$lib/ui";
+  import { buttonBase, eyebrow, focusRing, pageHeading, pageShell, pageTitle, primaryButton, statusBadge } from "$lib/ui";
   import { signalText } from "$lib/format";
   import IconLabel from "./IconLabel.svelte";
   import type { ConnectionKind, ConnectionState, WirelessDevice } from "$lib/types";
@@ -38,88 +38,86 @@
     failed: "danger"
   } as const;
 
+  const signalTones = { strong: "ok", medium: "warn", weak: "danger" } as const;
+
   let refreshLabel = $derived(connectionKind === "wifi" ? "刷新同网设备" : "扫描附近设备");
   let emptyText = $derived(connectionKind === "wifi" ? "未发现同网设备" : "未发现附近蓝牙设备");
-
-  function segmentClass(kind: ConnectionKind) {
-    return `${focusRing} inline-flex min-h-10 items-center justify-center rounded-[0.38rem] px-3 text-[0.86rem] font-[850] ${
-      connectionKind === kind
-        ? "bg-[var(--surface)] text-[var(--accent-strong)] shadow-[inset_0_0_0_1px_var(--app-border)]"
-        : "bg-transparent text-[var(--app-muted)]"
-    }`;
-  }
 </script>
 
 <section class={pageShell}>
   <div class={pageHeading}>
     <div>
-      <p class="m-0 text-[0.78rem] font-black text-[var(--accent-strong)]">连接入口</p>
+      <p class={eyebrow}>连接入口</p>
       <h1 class={pageTitle}>选择 TSYD CPR 设备</h1>
     </div>
     <div class="flex items-center gap-2.5">
       <span class={statusBadge(stateTones[connectionState])}>{stateLabels[connectionState]}</span>
-      <button class={`${buttonBase} ${focusRing}`} type="button" onclick={onRefresh}>
+      <button class={`${buttonBase}`} type="button" onclick={onRefresh}>
         <IconLabel icon={connectionKind === "wifi" ? "refresh" : "search"} label={refreshLabel} />
       </button>
     </div>
   </div>
 
-  <div class={`inline-grid w-[min(100%,30rem)] grid-cols-2 rounded-lg p-1 ${softSurface}`} role="group" aria-label="连接方式">
+  <div role="tablist" class="tabs tabs-box w-full max-w-md self-start p-1">
     <button
-      class={segmentClass("wifi")}
-      type="button"
-      aria-pressed={connectionKind === "wifi"}
+      role="tab"
+      class={`tab flex-1 gap-2 font-semibold ${focusRing} ${connectionKind === "wifi" ? "tab-active" : ""}`}
+      aria-selected={connectionKind === "wifi"}
       onclick={() => onKindChange("wifi")}
     >
       <IconLabel icon="wifi" label="WiFi / 同网设备" />
     </button>
     <button
-      class={segmentClass("bluetooth")}
-      type="button"
-      aria-pressed={connectionKind === "bluetooth"}
+      role="tab"
+      class={`tab flex-1 gap-2 font-semibold ${focusRing} ${connectionKind === "bluetooth" ? "tab-active" : ""}`}
+      aria-selected={connectionKind === "bluetooth"}
       onclick={() => onKindChange("bluetooth")}
     >
       <IconLabel icon="bluetooth" label="蓝牙 / 附近设备" />
     </button>
   </div>
 
-  <div class="grid grid-cols-2 gap-3" aria-live="polite">
+  <div class="grid gap-3 sm:grid-cols-2" aria-live="polite">
     {#if devices.length === 0}
-      <div class="col-span-full grid min-h-36 place-items-center rounded-[0.55rem] border border-[var(--app-border)] bg-[var(--surface)] text-[var(--app-muted)] shadow-[var(--soft-shadow)]">
-        <IconLabel icon="search" label={emptyText} size={20} />
+      <div class="col-span-full grid min-h-40 place-items-center gap-2 rounded-box border border-dashed border-base-300 bg-base-100 text-base-content/55">
+        <IconLabel icon="search" label={emptyText} size={22} />
       </div>
     {:else}
       {#each devices as device (device.id)}
-        <article class="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-[0.55rem] border border-[var(--app-border)] bg-[var(--surface)] p-3.5 shadow-[var(--soft-shadow)]">
-          <div class="grid size-[2.9rem] place-items-center rounded-[0.45rem] bg-[var(--accent-soft)]">
-            <span
-              aria-hidden="true"
-              class="inline-block size-[1.35rem] bg-current text-[var(--accent-strong)] [mask-image:var(--device-icon-url)] [mask-position:center] [mask-repeat:no-repeat] [mask-size:contain] [-webkit-mask-image:var(--device-icon-url)] [-webkit-mask-position:center] [-webkit-mask-repeat:no-repeat] [-webkit-mask-size:contain]"
-              style={`--device-icon-url: url('/icons/${device.kind}.svg');`}
-            ></span>
-          </div>
-          <div class="min-w-0">
-            <div class="flex min-w-0 items-center gap-2">
-              <h2 class="m-0 overflow-hidden text-ellipsis whitespace-nowrap text-base font-[920]">{device.name}</h2>
-              {#if device.lastConnected}
-                <span class="shrink-0 text-[0.72rem] font-[850] text-[var(--ok)]">
-                  <IconLabel icon="check-circle" label="最近连接" size={14} />
+        <article class="card border border-base-300 bg-base-100 shadow-sm transition-shadow hover:shadow-md">
+          <div class="card-body grid grid-cols-[auto_minmax(0,1fr)] gap-x-3.5 gap-y-3 p-4">
+            <div class="grid size-12 place-items-center self-start rounded-box bg-primary/12 text-primary">
+              <span
+                aria-hidden="true"
+                class="inline-block size-6 bg-current [mask-image:var(--device-icon-url)] [mask-position:center] [mask-repeat:no-repeat] [mask-size:contain] [-webkit-mask-image:var(--device-icon-url)] [-webkit-mask-position:center] [-webkit-mask-repeat:no-repeat] [-webkit-mask-size:contain]"
+                style={`--device-icon-url: url('/icons/${device.kind}.svg');`}
+              ></span>
+            </div>
+            <div class="min-w-0">
+              <div class="flex min-w-0 items-center gap-2">
+                <h2 class="card-title m-0 truncate text-base">{device.name}</h2>
+                {#if device.lastConnected}
+                  <span class="badge badge-soft badge-success badge-sm shrink-0 font-semibold">最近连接</span>
+                {/if}
+              </div>
+              <p class="m-0 mt-0.5 truncate text-sm font-medium text-base-content/60">{device.serial}</p>
+              <div class="mt-2 flex flex-wrap items-center gap-1.5">
+                <span class={`badge badge-soft badge-sm ${signalTones[device.signal] === "ok" ? "badge-success" : signalTones[device.signal] === "warn" ? "badge-warning" : "badge-error"}`}>
+                  {signalText(device.signal)}
                 </span>
-              {/if}
+                <span class="text-xs font-medium text-base-content/55">{device.hint}</span>
+              </div>
             </div>
-            <p class="mt-1 m-0 text-[0.8rem] font-[750] text-[var(--app-muted)]">{device.serial}</p>
-            <div class="mt-2 flex gap-2 text-[0.78rem] font-[750] text-[var(--app-muted)]">
-              <span>{signalText(device.signal)}</span>
-              <span>{device.hint}</span>
+            <div class="col-span-2 flex justify-end">
+              <button
+                class={`${buttonBase} ${primaryButton}`}
+                type="button"
+                onclick={() => onConnectDevice(device)}
+              >
+                <IconLabel icon="link" label="连接" />
+              </button>
             </div>
           </div>
-          <button
-            class={`${buttonBase} ${primaryButton} ${focusRing}`}
-            type="button"
-            onclick={() => onConnectDevice(device)}
-          >
-            <IconLabel icon="link" label="连接" />
-          </button>
         </article>
       {/each}
     {/if}

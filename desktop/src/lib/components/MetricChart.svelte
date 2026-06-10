@@ -244,14 +244,14 @@
   });
 </script>
 
-<div class="grid min-w-0 grid-cols-[4.8rem_minmax(0,1fr)] items-center gap-2" aria-label={`${label}历史曲线`}>
-  <div class="overflow-hidden text-ellipsis whitespace-nowrap text-[0.82rem] font-black leading-tight text-[var(--app-ink)]">{label}</div>
+<div class="grid min-w-0 grid-cols-1 gap-1.5 sm:grid-cols-[4.8rem_minmax(0,1fr)] sm:items-center sm:gap-2" aria-label={`${label}历史曲线`}>
+  <div class="truncate text-sm font-bold leading-tight text-base-content">{label}</div>
   {#if hasValues}
     <div
-      class="h-24 min-w-0 overflow-hidden rounded-[0.42rem] border border-[color-mix(in_srgb,var(--app-border)_72%,transparent)] bg-[var(--surface-2)] [&_.u-legend]:hidden [&_.u-title]:hidden [&_.uplot]:w-full [&_canvas]:block"
+      class="h-24 min-w-0 overflow-hidden rounded-field border border-base-300 bg-base-200 [&_.u-legend]:hidden [&_.u-title]:hidden [&_.uplot]:w-full [&_canvas]:block"
       bind:this={host}
     ></div>
   {:else}
-    <div class="grid h-24 min-w-0 place-items-center overflow-hidden rounded-[0.42rem] border border-[color-mix(in_srgb,var(--app-border)_72%,transparent)] bg-[var(--surface-2)] text-[0.78rem] font-[800] text-[var(--app-muted)]" role="status">暂无有效读数</div>
+    <div class="grid h-24 min-w-0 place-items-center overflow-hidden rounded-field border border-base-300 bg-base-200 text-sm font-semibold text-base-content/55" role="status">暂无有效读数</div>
   {/if}
 </div>

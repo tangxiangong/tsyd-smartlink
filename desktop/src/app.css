@@ -1,52 +1,123 @@
 @import "tailwindcss";
 @plugin "daisyui";
 
+/* ──────────────────────────────────────────────────────────────────────────
+   Clinical theme — TSYD CPR console
+   Refined teal palette. Light is the operating-room default; dark is for
+   low-light bedside / night-shift use. daisyUI semantic tokens drive all
+   components; the `--app-*` bridge variables keep the uPlot charts and a few
+   bespoke surfaces on the exact same palette without a canvas rewrite.
+   ────────────────────────────────────────────────────────────────────────── */
+
+@plugin "daisyui/theme" {
+  name: "cpr-light";
+  default: true;
+  prefersdark: false;
+  color-scheme: light;
+
+  --color-base-100: #f7fafa;
+  --color-base-200: #eaf1f2;
+  --color-base-300: #d9e4e6;
+  --color-base-content: #122426;
+
+  --color-primary: #0e827d;
+  --color-primary-content: #ffffff;
+  --color-secondary: #0a6f6a;
+  --color-secondary-content: #ffffff;
+  --color-accent: #2563eb;
+  --color-accent-content: #ffffff;
+  --color-neutral: #1b3033;
+  --color-neutral-content: #eef4f5;
+
+  --color-info: #2563eb;
+  --color-info-content: #ffffff;
+  --color-success: #15803d;
+  --color-success-content: #ffffff;
+  --color-warning: #b7791f;
+  --color-warning-content: #ffffff;
+  --color-error: #c0271a;
+  --color-error-content: #ffffff;
+
+  --radius-selector: 0.5rem;
+  --radius-field: 0.55rem;
+  --radius-box: 0.85rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.28125rem;
+  --border: 1px;
+  --depth: 1;
+  --noise: 0;
+}
+
+@plugin "daisyui/theme" {
+  name: "cpr-dark";
+  default: false;
+  prefersdark: true;
+  color-scheme: dark;
+
+  --color-base-100: #16252a;
+  --color-base-200: #111d21;
+  --color-base-300: #28393f;
+  --color-base-content: #e7f0ef;
+
+  --color-primary: #2bb6ac;
+  --color-primary-content: #04201e;
+  --color-secondary: #4fc8bf;
+  --color-secondary-content: #04201e;
+  --color-accent: #7fb2ff;
+  --color-accent-content: #07152c;
+  --color-neutral: #233539;
+  --color-neutral-content: #e7f0ef;
+
+  --color-info: #7fb2ff;
+  --color-info-content: #07152c;
+  --color-success: #56cf72;
+  --color-success-content: #06210f;
+  --color-warning: #f0b84f;
+  --color-warning-content: #2a1d05;
+  --color-error: #ff8175;
+  --color-error-content: #2c0a07;
+
+  --radius-selector: 0.5rem;
+  --radius-field: 0.55rem;
+  --radius-box: 0.85rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.28125rem;
+  --border: 1px;
+  --depth: 1;
+  --noise: 0;
+}
+
 @layer base {
-  :root {
-    color-scheme: light;
+  /* Bridge variables: consumed by MetricChart (canvas) and a few bespoke
+     gradient surfaces. Kept in hex so canvas strokeStyle is always valid. */
+  [data-theme="cpr-light"] {
     --font-ui: "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-    --app-bg: #e8eef0;
-    --app-ink: #132426;
-    --app-muted: #617074;
-    --app-border: #cbd7da;
-    --surface: #f8fbfb;
-    --surface-2: #edf4f4;
-    --surface-3: #e1ebeb;
-    --soft-shadow: 0 12px 34px rgb(35 57 60 / 0.11);
     --accent: #0e827d;
-    --accent-strong: #086a66;
-    --accent-soft: #d7eeee;
+    --accent-strong: #0a6f6a;
+    --app-ink: #122426;
+    --app-muted: #5d6f73;
+    --app-border: #cdd9db;
+    --surface: #f7fafa;
+    --surface-2: #eaf1f2;
     --ok: #15803d;
-    --ok-soft: #dcfce7;
     --warn: #b7791f;
-    --warn-soft: #fef3c7;
-    --danger: #b42318;
-    --danger-soft: #fee2e2;
+    --danger: #c0271a;
     --info: #2563eb;
-    --info-soft: #dbeafe;
   }
 
-  [data-theme-mode="dark"] {
-    color-scheme: dark;
-    --app-bg: #111d20;
+  [data-theme="cpr-dark"] {
+    --font-ui: "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --accent: #2bb6ac;
+    --accent-strong: #4fc8bf;
     --app-ink: #e7f0ef;
-    --app-muted: #9fb0b4;
-    --app-border: #304247;
-    --surface: #172528;
-    --surface-2: #1e3034;
-    --surface-3: #263b40;
-    --soft-shadow: 0 18px 42px rgb(0 0 0 / 0.28);
-    --accent: #30b8ae;
-    --accent-strong: #7ddbd2;
-    --accent-soft: #143c3b;
-    --ok: #5ad174;
-    --ok-soft: #173c24;
+    --app-muted: #9fb3b6;
+    --app-border: #2f4248;
+    --surface: #16252a;
+    --surface-2: #111d21;
+    --ok: #56cf72;
     --warn: #f0b84f;
-    --warn-soft: #473314;
-    --danger: #ff8a80;
-    --danger-soft: #4b1d1d;
-    --info: #93c5fd;
-    --info-soft: #1d3558;
+    --danger: #ff8175;
+    --info: #7fb2ff;
   }
 
   * {
@@ -55,21 +126,18 @@
 
   html,
   body {
-    min-width: 1024px;
-    min-height: 720px;
     margin: 0;
-    overflow: hidden;
-    background: var(--app-bg);
-    color: var(--app-ink);
+    min-height: 100dvh;
+    background: var(--color-base-200);
+    color: var(--color-base-content);
     font-family: var(--font-ui);
     text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
   }
 
-  button,
-  input,
-  select,
-  textarea {
-    font: inherit;
+  /* Tabular numerics everywhere readings, timers and counts appear. */
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -82,4 +150,45 @@
       animation-iteration-count: 1 !important;
     }
   }
+}
+
+/* High-priority alarm pulse — meaning-carrying motion only (IEC 60601-1-8). */
+@keyframes alarm-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-error) 38%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 0.5rem color-mix(in srgb, var(--color-error) 0%, transparent);
+  }
+}
+
+/* Gentle directional fade when switching pages (disabled under reduced-motion). */
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.page-enter {
+  animation: page-enter 0.22s ease-out;
+}
+
+/* Accessible skip link — visually hidden until focused. */
+.skip-link {
+  position: fixed;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 100;
+  transform: translateY(-150%);
+  transition: transform 0.15s ease-out;
+}
+
+.skip-link:focus {
+  transform: translateY(0);
 }

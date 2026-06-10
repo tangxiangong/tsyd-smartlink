@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { focusRing } from "$lib/ui";
   import IconLabel from "./IconLabel.svelte";
   import type { PageKey } from "$lib/types";
 
@@ -18,21 +17,29 @@
   ];
 </script>
 
-<aside class="border-r border-[var(--app-border)] bg-[var(--surface-2)] px-3 py-3.5" aria-label="主导航">
-  <nav class="grid content-start gap-1 p-0">
-    {#each items as item}
-      <button
-        class={`${focusRing} inline-flex min-h-[2.55rem] w-full items-center justify-start rounded-[0.42rem] border px-3 text-left text-[0.9rem] font-[800] leading-none active:translate-y-px ${
-          active === item.key
-            ? "border-[color-mix(in_srgb,var(--accent)_36%,var(--app-border))] bg-[var(--accent-soft)] text-[var(--accent-strong)]"
-            : "border-transparent bg-transparent text-[var(--app-muted)] hover:border-[var(--app-border)] hover:bg-[var(--surface)] hover:text-[var(--app-ink)]"
-        }`}
-        type="button"
-        aria-current={active === item.key ? "page" : undefined}
-        onclick={() => onNavigate(item.key)}
-      >
-        <IconLabel icon={item.icon} label={item.label} size={17} />
-      </button>
-    {/each}
+<!-- Persistent rail on desktop / nurse-station; mobile uses the bottom dock. -->
+<aside
+  class="hidden w-56 shrink-0 border-r border-base-300 bg-base-100 p-3 lg:block"
+  aria-label="主导航"
+>
+  <nav class="sticky top-[4.5rem]">
+    <ul class="menu w-full gap-1 p-0 [&_li>*]:rounded-field">
+      {#each items as item (item.key)}
+        <li>
+          <button
+            class={`min-h-11 font-semibold transition-colors ${
+              active === item.key
+                ? "bg-primary/12 font-bold text-primary hover:bg-primary/15"
+                : "text-base-content/75 hover:bg-base-200"
+            }`}
+            type="button"
+            aria-current={active === item.key ? "page" : undefined}
+            onclick={() => onNavigate(item.key)}
+          >
+            <IconLabel icon={item.icon} label={item.label} size={18} />
+          </button>
+        </li>
+      {/each}
+    </ul>
   </nav>
 </aside>

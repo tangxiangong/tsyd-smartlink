@@ -5,6 +5,7 @@
   import RealtimePage from "$lib/components/RealtimePage.svelte";
   import RecordsPage from "$lib/components/RecordsPage.svelte";
   import Sidebar from "$lib/components/Sidebar.svelte";
+  import BottomNav from "$lib/components/BottomNav.svelte";
   import StatusBar from "$lib/components/StatusBar.svelte";
   import {
     bluetoothDevices,
@@ -28,7 +29,9 @@
   let systemPrefersDark = $state(false);
 
   let effectiveTheme = $derived(
-    themeMode === "system" ? (systemPrefersDark ? "dark" : "light") : themeMode
+    (themeMode === "system" ? (systemPrefersDark ? "dark" : "light") : themeMode) === "dark"
+      ? "cpr-dark"
+      : "cpr-light"
   );
   let selectedConnectionState = $derived(connectionStates[selectedKind]);
   let visibleDevices = $derived(selectedKind === "wifi" ? wifiDevices : bluetoothDevices);
@@ -45,6 +48,12 @@
     return () => {
       query.removeEventListener("change", updateSystemTheme);
     };
+  });
+
+  // Keep <html data-theme> in sync so daisyUI components paint correctly even
+  // outside this subtree (dialogs, portals).
+  $effect(() => {
+    document.documentElement.setAttribute("data-theme", effectiveTheme);
   });
 
   function nowTime() {
@@ -88,39 +97,51 @@
 </script>
 
 <div
-  class="grid h-screen min-h-[720px] w-screen min-w-[1024px] grid-rows-[auto_minmax(0,1fr)] bg-[linear-gradient(180deg,rgb(255_255_255_/_0.52),transparent_260px),var(--app-bg)] data-[theme-mode=dark]:bg-[linear-gradient(180deg,rgb(255_255_255_/_0.035),transparent_260px),var(--app-bg)]"
-  data-theme-mode={effectiveTheme}
+  class="flex min-h-dvh flex-col bg-base-200 text-base-content"
+  data-theme={effectiveTheme}
 >
+  <a href="#main-content" class="skip-link btn btn-primary btn-sm">跳转到主内容</a>
+
   <StatusBar {device} />
 
-  <div class="grid min-h-0 grid-cols-[13.5rem_minmax(0,1fr)]">
+  <div class="flex min-h-0 flex-1">
     <Sidebar active={activePage} onNavigate={navigate} />
 
-    <main class="min-w-0 overflow-auto p-3" aria-live="polite">
-      {#if activePage === "connect"}
-        <ConnectionPage
-          connectionKind={selectedKind}
-          devices={visibleDevices}
-          connectionState={selectedConnectionState}
-          onKindChange={changeConnectionKind}
-          onConnectDevice={connectDevice}
-          onRefresh={refresh}
-        />
-      {:else if activePage === "realtime"}
-        <RealtimePage
-          realtime={mockRealtime}
-          points={trendPoints}
-          recentLogs={machineLogs}
-        />
-      {:else if activePage === "records"}
-        <RecordsPage logs={machineLogs} />
-      {:else if activePage === "preferences"}
-        <PreferencesPage
-          {device}
-          {themeMode}
-          onThemeChange={changeTheme}
-        />
-      {/if}
+    <main
+      id="main-content"
+      class="min-w-0 flex-1 overflow-y-auto px-3 pb-24 pt-3 sm:px-5 sm:pt-5 lg:pb-6"
+      aria-live="polite"
+    >
+      {#key activePage}
+        <div class="page-enter mx-auto w-full max-w-6xl">
+          {#if activePage === "connect"}
+            <ConnectionPage
+              connectionKind={selectedKind}
+              devices={visibleDevices}
+              connectionState={selectedConnectionState}
+              onKindChange={changeConnectionKind}
+              onConnectDevice={connectDevice}
+              onRefresh={refresh}
+            />
+          {:else if activePage === "realtime"}
+            <RealtimePage
+              realtime={mockRealtime}
+              points={trendPoints}
+              recentLogs={machineLogs}
+            />
+          {:else if activePage === "records"}
+            <RecordsPage logs={machineLogs} />
+          {:else if activePage === "preferences"}
+            <PreferencesPage
+              {device}
+              {themeMode}
+              onThemeChange={changeTheme}
+            />
+          {/if}
+        </div>
+      {/key}
     </main>
   </div>
+
+  <BottomNav active={activePage} onNavigate={navigate} />
 </div>
