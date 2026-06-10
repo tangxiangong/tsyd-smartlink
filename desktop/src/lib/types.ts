@@ -1,12 +1,9 @@
-export type PageKey = 'connect' | 'realtime' | 'logs' | 'export' | 'device' | 'settings';
+export type PageKey = 'connect' | 'realtime' | 'records' | 'preferences';
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type ConnectionKind = 'wifi' | 'bluetooth';
 export type ConnectionState = 'disconnected' | 'discovering' | 'connecting' | 'connected' | 'failed';
 export type SignalStrength = 'strong' | 'medium' | 'weak';
 export type LogLevel = 'INFO' | 'WARN' | 'ERROR' | 'DEBUG';
-export type LogView = 'events' | 'raw';
-export type ExportFormat = 'csv' | 'txt' | 'bundle';
-export type ExportState = 'idle' | 'preparing' | 'running' | 'complete' | 'failed' | 'retrying';
 export type LogIntegrity = '已校验' | '未校验' | '需复核';
 
 export interface WirelessDevice {
@@ -64,6 +61,7 @@ export interface TrendPoint {
 
 export interface MachineLog {
   id: string;
+  date: string;
   time: string;
   level: LogLevel;
   module: string;
@@ -71,19 +69,6 @@ export interface MachineLog {
   summary: string;
   rawText: string;
   integrity: LogIntegrity;
-}
-
-export interface ExportJob {
-  state: ExportState;
-  rangeLabel: string;
-  format: ExportFormat;
-  fileName: string;
-  progress: number;
-  completedBytes: string;
-  totalBytes: string;
-  recordCount: number;
-  warningCount: number;
-  errorMessage?: string;
 }
 
 export interface SettingsState {

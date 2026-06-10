@@ -1,35 +1,36 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import ConnectionPage from "$lib/components/ConnectionPage.svelte";
-  import DeviceInfoPage from "$lib/components/DeviceInfoPage.svelte";
-  import ExportPage from "$lib/components/ExportPage.svelte";
-  import LogsPage from "$lib/components/LogsPage.svelte";
+  import PreferencesPage from "$lib/components/PreferencesPage.svelte";
   import RealtimePage from "$lib/components/RealtimePage.svelte";
-  import SettingsPage from "$lib/components/SettingsPage.svelte";
+  import RecordsPage from "$lib/components/RecordsPage.svelte";
   import Sidebar from "$lib/components/Sidebar.svelte";
   import StatusBar from "$lib/components/StatusBar.svelte";
   import {
     bluetoothDevices,
     machineLogs,
     mockDeviceState,
-    mockExportJob,
     mockRealtime,
     mockSettings,
     trendPoints,
     wifiDevices
   } from "$lib/mock-data";
-  import type { ConnectionKind, DeviceState, PageKey, ThemeMode, WirelessDevice } from "$lib/types";
+  import type { ConnectionKind, ConnectionState, DeviceState, PageKey, ThemeMode, WirelessDevice } from "$lib/types";
 
   let activePage = $state<PageKey>("connect");
   let themeMode = $state<ThemeMode>(mockSettings.themeMode ?? "light");
   let device = $state<DeviceState>({ ...mockDeviceState });
-  let selectedKind = $state<ConnectionKind>(device.connectionKind ?? "wifi");
+  let selectedKind = $state<ConnectionKind>("wifi");
+  let connectionStates = $state<Record<ConnectionKind, ConnectionState>>({
+    wifi: "disconnected",
+    bluetooth: "disconnected"
+  });
   let systemPrefersDark = $state(false);
 
   let effectiveTheme = $derived(
     themeMode === "system" ? (systemPrefersDark ? "dark" : "light") : themeMode
   );
-  let connected = $derived(device.connectionState === "connected");
+  let selectedConnectionState = $derived(connectionStates[selectedKind]);
   let visibleDevices = $derived(selectedKind === "wifi" ? wifiDevices : bluetoothDevices);
 
   onMount(() => {
@@ -60,37 +61,19 @@
   }
 
   function refresh() {
-    device.lastSync = nowTime();
-    if (activePage === "connect" && device.connectionState !== "connected") {
-      device.connectionState = "discovering";
+    if (activePage === "connect" && connectionStates[selectedKind] !== "connected") {
+      connectionStates[selectedKind] = "discovering";
     }
-  }
-
-  function showConnectPage() {
-    activePage = "connect";
-  }
-
-  function showExportPage() {
-    activePage = "export";
-  }
-
-  function showLogsPage() {
-    activePage = "logs";
   }
 
   function changeConnectionKind(kind: ConnectionKind) {
-    const changedKind = kind !== device.connectionKind;
     selectedKind = kind;
-    device.connectionKind = kind;
-    if (changedKind || device.connectionState !== "connected") {
-      device.connectionState = "discovering";
-      device.name = "";
-      device.serial = "";
-    }
   }
 
   function connectDevice(target: WirelessDevice) {
     selectedKind = target.kind;
+    connectionStates[target.kind] = "connected";
+    connectionStates[target.kind === "wifi" ? "bluetooth" : "wifi"] = "disconnected";
     device.connectionState = "connected";
     device.connectionKind = target.kind;
     device.name = target.name;
@@ -104,24 +87,21 @@
   }
 </script>
 
-<div class="app-shell" data-theme-mode={effectiveTheme}>
-  <StatusBar
-    {device}
-    {activePage}
-    onConnect={showConnectPage}
-    onRefresh={refresh}
-    onExport={showExportPage}
-  />
+<div
+  class="grid h-screen min-h-[720px] w-screen min-w-[1024px] grid-rows-[auto_minmax(0,1fr)] bg-[linear-gradient(180deg,rgb(255_255_255_/_0.52),transparent_260px),var(--app-bg)] data-[theme-mode=dark]:bg-[linear-gradient(180deg,rgb(255_255_255_/_0.035),transparent_260px),var(--app-bg)]"
+  data-theme-mode={effectiveTheme}
+>
+  <StatusBar {device} />
 
-  <div class="workspace">
-    <Sidebar active={activePage} {connected} onNavigate={navigate} />
+  <div class="grid min-h-0 grid-cols-[13.5rem_minmax(0,1fr)]">
+    <Sidebar active={activePage} onNavigate={navigate} />
 
-    <main class="content" aria-live="polite">
+    <main class="min-w-0 overflow-auto p-3" aria-live="polite">
       {#if activePage === "connect"}
         <ConnectionPage
           connectionKind={selectedKind}
           devices={visibleDevices}
-          connectionState={device.connectionState}
+          connectionState={selectedConnectionState}
           onKindChange={changeConnectionKind}
           onConnectDevice={connectDevice}
           onRefresh={refresh}
@@ -131,31 +111,16 @@
           realtime={mockRealtime}
           points={trendPoints}
           recentLogs={machineLogs}
-          onOpenLogs={showLogsPage}
         />
-      {:else if activePage === "logs"}
-        <LogsPage logs={machineLogs} />
-      {:else if activePage === "export"}
-        <ExportPage job={mockExportJob} />
-      {:else if activePage === "device"}
-        <DeviceInfoPage {device} />
-      {:else if activePage === "settings"}
-        <SettingsPage settings={mockSettings} {themeMode} onThemeChange={changeTheme} />
+      {:else if activePage === "records"}
+        <RecordsPage logs={machineLogs} />
+      {:else if activePage === "preferences"}
+        <PreferencesPage
+          {device}
+          {themeMode}
+          onThemeChange={changeTheme}
+        />
       {/if}
     </main>
   </div>
 </div>
-
-<style>
-  .workspace {
-    display: grid;
-    min-height: 0;
-    grid-template-columns: 13.5rem minmax(0, 1fr);
-  }
-
-  .content {
-    min-width: 0;
-    overflow: auto;
-    padding: 1rem;
-  }
-</style>

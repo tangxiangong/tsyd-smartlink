@@ -1,65 +1,28 @@
 <script lang="ts">
   type Props = {
     percent: number;
+    compact?: boolean;
   };
 
-  let { percent }: Props = $props();
+  let { percent, compact = false }: Props = $props();
   let clamped = $derived(Math.min(100, Math.max(0, Math.round(percent))));
-  let tone = $derived(clamped <= 20 ? "danger" : clamped <= 40 ? "warn" : "ok");
+  let fillClass = $derived(
+    clamped <= 20 ? "bg-[var(--danger)]" : clamped <= 40 ? "bg-[var(--warn)]" : "bg-[var(--ok)]"
+  );
 </script>
 
-<div class="battery" role="img" aria-label={`电池电量 ${clamped}%`}>
-  <div class="battery-case" data-tone={tone}>
-    <div class="battery-fill" style={`width: ${clamped}%;`}></div>
+<div
+  class={`inline-flex items-center text-[var(--app-ink)] ${compact ? "gap-1 text-[0.78rem] font-[800]" : "gap-1.5 text-[0.8rem] font-[800]"}`}
+  role="img"
+  aria-label={`电池电量 ${clamped}%`}
+>
+  <div class={`inline-flex items-center ${compact ? "h-[1.125rem] w-[1.65rem]" : "h-5"}`} aria-hidden="true">
+    <div
+      class={`relative overflow-hidden border-current bg-[var(--surface-3)] ${compact ? "h-[0.76rem] w-[1.38rem] rounded-[0.16rem] border-[1.5px]" : "h-[1.14rem] w-[2.35rem] rounded-[0.2rem] border-2"}`}
+    >
+      <div class={`h-full ${compact ? "rounded-[0.05rem]" : "rounded-[0.08rem]"} ${fillClass}`} style={`width: ${clamped}%;`}></div>
+    </div>
+    <div class={`bg-current ${compact ? "h-[0.36rem] w-[0.12rem] rounded-r-[0.12rem]" : "h-[0.52rem] w-[0.18rem] rounded-r-[0.16rem]"}`}></div>
   </div>
-  <div class="battery-nub"></div>
-  <span class="battery-text">{clamped}%</span>
+  <span class={`text-right text-[var(--app-muted)] ${compact ? "min-w-8" : "min-w-[2.35rem]"}`}>{clamped}%</span>
 </div>
-
-<style>
-  .battery {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    color: var(--app-ink);
-    font-size: 0.8rem;
-    font-weight: 800;
-  }
-
-  .battery-case {
-    position: relative;
-    width: 2.35rem;
-    height: 1.14rem;
-    overflow: hidden;
-    border: 2px solid currentColor;
-    border-radius: 0.2rem;
-    background: var(--surface-3);
-  }
-
-  .battery-nub {
-    width: 0.18rem;
-    height: 0.52rem;
-    border-radius: 0 0.16rem 0.16rem 0;
-    background: currentColor;
-  }
-
-  .battery-fill {
-    height: 100%;
-    border-radius: 0.08rem;
-    background: var(--ok);
-  }
-
-  .battery-case[data-tone="warn"] .battery-fill {
-    background: var(--warn);
-  }
-
-  .battery-case[data-tone="danger"] .battery-fill {
-    background: var(--danger);
-  }
-
-  .battery-text {
-    min-width: 2.35rem;
-    color: var(--app-muted);
-    text-align: right;
-  }
-</style>

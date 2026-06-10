@@ -7,140 +7,35 @@
 
   let { metric }: Props = $props();
 
-  const statusLabels = {
-    ok: "正常",
-    warn: "关注",
-    invalid: "无效"
+  const toneClasses = {
+    ok: "border-l-[var(--ok)] bg-[linear-gradient(180deg,color-mix(in_srgb,var(--ok-soft)_58%,transparent),transparent_86%),var(--surface)]",
+    warn: "border-l-[var(--warn)] bg-[linear-gradient(180deg,color-mix(in_srgb,var(--warn-soft)_58%,transparent),transparent_86%),var(--surface)]",
+    invalid: "border-l-[var(--danger)] bg-[linear-gradient(180deg,color-mix(in_srgb,var(--danger-soft)_58%,transparent),transparent_86%),var(--surface)]"
   };
+
+  let targetValue = $derived(metric.target?.replace(/^(目标|设定)\s*/, "") ?? "暂无");
 </script>
 
-<article class={`metric-card surface metric-${metric.status}`}>
-  <div class="metric-header">
-    <span class="metric-label">{metric.label}</span>
-    <span class="metric-status">{statusLabels[metric.status]}</span>
-  </div>
+<article
+  class={`min-h-[5.25rem] overflow-hidden rounded-[0.48rem] border border-l-[0.24rem] border-[var(--app-border)] p-2.5 shadow-[var(--soft-shadow)] ${toneClasses[metric.status]} ${
+    metric.target ? "grid content-between gap-1.5" : "grid grid-rows-[auto_minmax(0,1fr)] gap-1.5"
+  }`}
+>
+  <span class="overflow-hidden text-ellipsis whitespace-nowrap text-[0.72rem] font-black text-[var(--app-muted)]">{metric.label}</span>
 
-  <div class="metric-reading">
-    <strong>{metric.value}</strong>
-    <span>{metric.unit}</span>
-  </div>
+  {#if metric.target}
+    <div class="flex min-w-0 items-center justify-between gap-2">
+      <span class="shrink-0 text-[0.68rem] font-[850] text-[var(--app-muted)]">目标</span>
+      <strong class="overflow-hidden text-right text-ellipsis whitespace-nowrap text-[clamp(0.82rem,1vw,1rem)] font-[920] tabular-nums text-[var(--app-ink)]">{targetValue}</strong>
+    </div>
+  {/if}
 
-  <div class="metric-copy">
+  <div class={`flex min-w-0 items-center gap-2 ${metric.target ? "justify-between" : "self-center justify-center"}`}>
     {#if metric.target}
-      <span class="metric-target">{metric.target}</span>
-    {:else}
-      <span class="metric-target muted">暂无目标</span>
+      <span class="shrink-0 text-[0.68rem] font-[850] text-[var(--app-muted)]">实际</span>
     {/if}
-    <span class="metric-helper">{metric.helper}</span>
+    <strong class={`whitespace-nowrap tabular-nums text-[var(--app-ink)] ${metric.target ? "text-[clamp(1rem,1.25vw,1.24rem)] font-black" : "text-center text-[clamp(1.9rem,2.4vw,2.35rem)] font-black leading-none"}`}>
+      {metric.value}<em class={`ml-0.5 not-italic font-[850] text-[var(--app-muted)] ${metric.target ? "text-[0.72rem]" : "text-[0.66rem]"}`}>{metric.unit}</em>
+    </strong>
   </div>
 </article>
-
-<style>
-  .metric-card {
-    display: grid;
-    min-height: 9.5rem;
-    grid-template-rows: auto minmax(3.4rem, 1fr) auto;
-    gap: 0.7rem;
-    overflow: hidden;
-    border-radius: 0.55rem;
-    padding: 0.9rem;
-    border-left: 0.32rem solid var(--metric-color);
-    background:
-      linear-gradient(180deg, color-mix(in srgb, var(--metric-soft) 58%, transparent), transparent 86%),
-      var(--surface);
-  }
-
-  .metric-ok {
-    --metric-color: var(--ok);
-    --metric-soft: var(--ok-soft);
-  }
-
-  .metric-warn {
-    --metric-color: var(--warn);
-    --metric-soft: var(--warn-soft);
-  }
-
-  .metric-invalid {
-    --metric-color: var(--danger);
-    --metric-soft: var(--danger-soft);
-  }
-
-  .metric-header,
-  .metric-copy {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.65rem;
-    min-width: 0;
-  }
-
-  .metric-label {
-    overflow: hidden;
-    color: var(--app-muted);
-    font-size: 0.78rem;
-    font-weight: 900;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .metric-status {
-    flex: 0 0 auto;
-    border-radius: 999px;
-    padding: 0.22rem 0.48rem;
-    background: var(--metric-soft);
-    color: var(--metric-color);
-    font-size: 0.72rem;
-    font-weight: 850;
-    line-height: 1;
-  }
-
-  .metric-reading {
-    display: flex;
-    min-width: 0;
-    align-items: baseline;
-    gap: 0.42rem;
-    align-self: center;
-  }
-
-  .metric-reading strong {
-    overflow: hidden;
-    color: var(--app-ink);
-    font-size: clamp(2.15rem, 3.1vw, 3.2rem);
-    font-variant-numeric: tabular-nums;
-    font-weight: 950;
-    line-height: 0.95;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .metric-reading span {
-    color: var(--app-muted);
-    font-size: 0.92rem;
-    font-weight: 850;
-    white-space: nowrap;
-  }
-
-  .metric-target,
-  .metric-helper {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .metric-target {
-    color: var(--app-ink);
-    font-size: 0.78rem;
-    font-weight: 850;
-  }
-
-  .metric-target.muted,
-  .metric-helper {
-    color: var(--app-muted);
-  }
-
-  .metric-helper {
-    text-align: right;
-    font-size: 0.76rem;
-    font-weight: 780;
-  }
-</style>

@@ -1,6 +1,7 @@
 <script lang="ts">
-  import IconLabel from "./IconLabel.svelte";
+  import { buttonBase, focusRing, pageHeading, pageShell, pageTitle, primaryButton, softSurface, statusBadge } from "$lib/ui";
   import { signalText } from "$lib/format";
+  import IconLabel from "./IconLabel.svelte";
   import type { ConnectionKind, ConnectionState, WirelessDevice } from "$lib/types";
 
   type Props = {
@@ -29,43 +30,43 @@
     failed: "连接失败"
   };
 
-  const stateClasses = {
-    disconnected: "status-muted",
-    discovering: "status-info",
-    connecting: "status-info",
-    connected: "status-ok",
-    failed: "status-danger"
-  };
-
-  let modeCopy = $derived(
-    connectionKind === "wifi"
-      ? "WiFi 模式会查找当前网络中的 TSYD 设备，选择设备后即可进入监护。"
-      : "蓝牙连接会扫描附近设备，并从发现列表中选择机器进行连接。"
-  );
+  const stateTones = {
+    disconnected: "muted",
+    discovering: "info",
+    connecting: "info",
+    connected: "ok",
+    failed: "danger"
+  } as const;
 
   let refreshLabel = $derived(connectionKind === "wifi" ? "刷新同网设备" : "扫描附近设备");
   let emptyText = $derived(connectionKind === "wifi" ? "未发现同网设备" : "未发现附近蓝牙设备");
+
+  function segmentClass(kind: ConnectionKind) {
+    return `${focusRing} inline-flex min-h-10 items-center justify-center rounded-[0.38rem] px-3 text-[0.86rem] font-[850] ${
+      connectionKind === kind
+        ? "bg-[var(--surface)] text-[var(--accent-strong)] shadow-[inset_0_0_0_1px_var(--app-border)]"
+        : "bg-transparent text-[var(--app-muted)]"
+    }`;
+  }
 </script>
 
-<section class="connection-page">
-  <div class="page-heading">
+<section class={pageShell}>
+  <div class={pageHeading}>
     <div>
-      <p class="eyebrow">连接入口</p>
-      <h1>选择 TSYD CPR 设备</h1>
-      <p>{modeCopy}</p>
+      <p class="m-0 text-[0.78rem] font-black text-[var(--accent-strong)]">连接入口</p>
+      <h1 class={pageTitle}>选择 TSYD CPR 设备</h1>
     </div>
-    <div class="mode-status">
-      <span class={`status-pill ${stateClasses[connectionState]}`}>{stateLabels[connectionState]}</span>
-      <button class="text-button focus-ring" type="button" onclick={onRefresh}>
+    <div class="flex items-center gap-2.5">
+      <span class={statusBadge(stateTones[connectionState])}>{stateLabels[connectionState]}</span>
+      <button class={`${buttonBase} ${focusRing}`} type="button" onclick={onRefresh}>
         <IconLabel icon={connectionKind === "wifi" ? "refresh" : "search"} label={refreshLabel} />
       </button>
     </div>
   </div>
 
-  <div class="segmented soft-surface" role="group" aria-label="连接方式">
+  <div class={`inline-grid w-[min(100%,30rem)] grid-cols-2 rounded-lg p-1 ${softSurface}`} role="group" aria-label="连接方式">
     <button
-      class:active={connectionKind === "wifi"}
-      class="focus-ring"
+      class={segmentClass("wifi")}
       type="button"
       aria-pressed={connectionKind === "wifi"}
       onclick={() => onKindChange("wifi")}
@@ -73,8 +74,7 @@
       <IconLabel icon="wifi" label="WiFi / 同网设备" />
     </button>
     <button
-      class:active={connectionKind === "bluetooth"}
-      class="focus-ring"
+      class={segmentClass("bluetooth")}
       type="button"
       aria-pressed={connectionKind === "bluetooth"}
       onclick={() => onKindChange("bluetooth")}
@@ -83,38 +83,38 @@
     </button>
   </div>
 
-  <div class="device-grid" aria-live="polite">
+  <div class="grid grid-cols-2 gap-3" aria-live="polite">
     {#if devices.length === 0}
-      <div class="empty surface">
+      <div class="col-span-full grid min-h-36 place-items-center rounded-[0.55rem] border border-[var(--app-border)] bg-[var(--surface)] text-[var(--app-muted)] shadow-[var(--soft-shadow)]">
         <IconLabel icon="search" label={emptyText} size={20} />
       </div>
     {:else}
       {#each devices as device (device.id)}
-        <article class="device-card surface">
-          <div class="device-icon">
+        <article class="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-[0.55rem] border border-[var(--app-border)] bg-[var(--surface)] p-3.5 shadow-[var(--soft-shadow)]">
+          <div class="grid size-[2.9rem] place-items-center rounded-[0.45rem] bg-[var(--accent-soft)]">
             <span
               aria-hidden="true"
-              class="device-kind-icon"
+              class="inline-block size-[1.35rem] bg-current text-[var(--accent-strong)] [mask-image:var(--device-icon-url)] [mask-position:center] [mask-repeat:no-repeat] [mask-size:contain] [-webkit-mask-image:var(--device-icon-url)] [-webkit-mask-position:center] [-webkit-mask-repeat:no-repeat] [-webkit-mask-size:contain]"
               style={`--device-icon-url: url('/icons/${device.kind}.svg');`}
             ></span>
           </div>
-          <div class="device-main">
-            <div class="device-title">
-              <h2>{device.name}</h2>
+          <div class="min-w-0">
+            <div class="flex min-w-0 items-center gap-2">
+              <h2 class="m-0 overflow-hidden text-ellipsis whitespace-nowrap text-base font-[920]">{device.name}</h2>
               {#if device.lastConnected}
-                <span class="last-tag">
+                <span class="shrink-0 text-[0.72rem] font-[850] text-[var(--ok)]">
                   <IconLabel icon="check-circle" label="最近连接" size={14} />
                 </span>
               {/if}
             </div>
-            <p>{device.serial}</p>
-            <div class="meta-row">
+            <p class="mt-1 m-0 text-[0.8rem] font-[750] text-[var(--app-muted)]">{device.serial}</p>
+            <div class="mt-2 flex gap-2 text-[0.78rem] font-[750] text-[var(--app-muted)]">
               <span>{signalText(device.signal)}</span>
               <span>{device.hint}</span>
             </div>
           </div>
           <button
-            class="text-button primary-button focus-ring"
+            class={`${buttonBase} ${primaryButton} ${focusRing}`}
             type="button"
             onclick={() => onConnectDevice(device)}
           >
@@ -125,166 +125,3 @@
     {/if}
   </div>
 </section>
-
-<style>
-  .connection-page {
-    display: grid;
-    gap: 1rem;
-  }
-
-  .page-heading {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: start;
-    gap: 1rem;
-  }
-
-  .eyebrow,
-  .page-heading h1,
-  .page-heading p {
-    margin: 0;
-  }
-
-  .eyebrow {
-    color: var(--accent-strong);
-    font-size: 0.78rem;
-    font-weight: 900;
-  }
-
-  .page-heading h1 {
-    margin-top: 0.18rem;
-    font-size: 1.45rem;
-    font-weight: 950;
-  }
-
-  .page-heading p {
-    max-width: 46rem;
-    margin-top: 0.35rem;
-    color: var(--app-muted);
-    font-size: 0.92rem;
-    line-height: 1.55;
-  }
-
-  .mode-status {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-  }
-
-  .segmented {
-    display: inline-grid;
-    grid-template-columns: repeat(2, minmax(11rem, 1fr));
-    width: min(100%, 30rem);
-    border-radius: 0.5rem;
-    padding: 0.25rem;
-  }
-
-  .segmented button {
-    min-height: 2.4rem;
-    border-radius: 0.38rem;
-    padding: 0 0.75rem;
-    color: var(--app-muted);
-    font-size: 0.86rem;
-    font-weight: 850;
-  }
-
-  .segmented button.active {
-    background: var(--surface);
-    color: var(--accent-strong);
-    box-shadow: inset 0 0 0 1px var(--app-border);
-  }
-
-  .device-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.8rem;
-  }
-
-  .device-card {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 0.85rem;
-    border-radius: 0.55rem;
-    padding: 0.9rem;
-  }
-
-  .device-icon {
-    display: grid;
-    width: 2.9rem;
-    height: 2.9rem;
-    place-items: center;
-    border-radius: 0.45rem;
-    background: var(--accent-soft);
-  }
-
-  .device-kind-icon {
-    display: inline-block;
-    width: 1.35rem;
-    height: 1.35rem;
-    background: currentColor;
-    color: var(--accent-strong);
-    mask-image: var(--device-icon-url);
-    mask-position: center;
-    mask-repeat: no-repeat;
-    mask-size: contain;
-    -webkit-mask-image: var(--device-icon-url);
-    -webkit-mask-position: center;
-    -webkit-mask-repeat: no-repeat;
-    -webkit-mask-size: contain;
-  }
-
-  .device-main {
-    min-width: 0;
-  }
-
-  .device-title {
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    min-width: 0;
-  }
-
-  .device-title h2 {
-    overflow: hidden;
-    margin: 0;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 1rem;
-    font-weight: 920;
-  }
-
-  .device-main p {
-    margin: 0.16rem 0 0;
-    color: var(--app-muted);
-    font-size: 0.8rem;
-    font-weight: 750;
-  }
-
-  .last-tag {
-    flex: 0 0 auto;
-    color: var(--ok);
-    font-size: 0.72rem;
-    font-weight: 850;
-  }
-
-  .meta-row {
-    display: flex;
-    gap: 0.55rem;
-    margin-top: 0.55rem;
-    color: var(--app-muted);
-    font-size: 0.78rem;
-    font-weight: 750;
-  }
-
-  .empty {
-    display: flex;
-    min-height: 9rem;
-    grid-column: 1 / -1;
-    align-items: center;
-    justify-content: center;
-    border-radius: 0.55rem;
-    color: var(--app-muted);
-    font-weight: 850;
-  }
-</style>

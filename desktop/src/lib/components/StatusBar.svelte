@@ -1,17 +1,13 @@
 <script lang="ts">
+  import { statusBadge } from "$lib/ui";
   import BatteryIndicator from "./BatteryIndicator.svelte";
-  import IconLabel from "./IconLabel.svelte";
-  import type { DeviceState, PageKey } from "$lib/types";
+  import type { DeviceState } from "$lib/types";
 
   type Props = {
     device: DeviceState;
-    activePage: PageKey;
-    onConnect: () => void;
-    onRefresh: () => void;
-    onExport: () => void;
   };
 
-  let { device, activePage, onConnect, onRefresh, onExport }: Props = $props();
+  let { device }: Props = $props();
 
   const connectionLabels = {
     disconnected: "未连接",
@@ -21,13 +17,13 @@
     failed: "连接失败"
   };
 
-  const connectionClasses = {
-    disconnected: "status-muted",
-    discovering: "status-info",
-    connecting: "status-info",
-    connected: "status-ok",
-    failed: "status-danger"
-  };
+  const connectionTones = {
+    disconnected: "muted",
+    discovering: "info",
+    connecting: "info",
+    connected: "ok",
+    failed: "danger"
+  } as const;
 
   function kindLabel(kind: DeviceState["connectionKind"]) {
     if (kind === "wifi") return "WiFi";
@@ -40,159 +36,35 @@
   let deviceDetail = $derived(
     connected ? `${kindLabel(device.connectionKind)} · ${device.serial}` : `${kindLabel(device.connectionKind)} · 等待选择设备`
   );
-  let exportLabel = $derived(activePage === "export" ? "导出中心" : "导出预览");
 </script>
 
-<header class="statusbar">
-  <section class="brand" aria-label="产品">
-    <img class="brand-logo" src="/logo.png" alt="通盛易达" />
-    <div>
-      <p class="brand-title">TSYD CPR 用户端</p>
-      <p class="brand-subtitle">心肺复苏机监护工作台</p>
+<header class="grid min-h-[2.85rem] grid-cols-[minmax(250px,0.9fr)_minmax(220px,1fr)_max-content] items-center gap-3 whitespace-nowrap border-b border-[var(--app-border)] bg-[color-mix(in_srgb,var(--surface)_93%,transparent)] px-3 py-1.5">
+  <section class="flex min-w-0 items-center gap-2.5" aria-label="产品">
+    <img
+      class="h-[1.62rem] w-[4.65rem] shrink-0 rounded bg-[color-mix(in_srgb,var(--surface)_78%,white)] object-contain px-1 py-0.5 max-[1080px]:w-[4.5rem]"
+      src="/logo.png"
+      alt="通盛易达"
+    />
+    <div class="min-w-0">
+      <p class="m-0 overflow-hidden text-ellipsis py-px text-base font-black leading-tight">
+        TSYD CPR 用户端
+      </p>
     </div>
   </section>
 
-  <section class="status-cluster" aria-label="设备连接状态">
-    <span class={`status-pill ${connectionClasses[device.connectionState]}`}>
+  <section class="flex min-w-0 items-center gap-3" aria-label="设备连接状态">
+    <span class={statusBadge(connectionTones[device.connectionState])}>
       {connectionLabels[device.connectionState]}
     </span>
-    <div class="device-copy">
-      <strong>{deviceTitle}</strong>
-      <span>{deviceDetail}</span>
+    <div class="flex min-w-0 items-center gap-2">
+      <strong class="overflow-hidden text-ellipsis whitespace-nowrap py-px text-[0.92rem] font-[850] leading-tight">{deviceTitle}</strong>
+      <span class="overflow-hidden text-ellipsis whitespace-nowrap py-px text-[0.74rem] font-bold leading-tight text-[var(--app-muted)] max-[1024px]:hidden">{deviceDetail}</span>
     </div>
   </section>
 
-  <section class="status-actions" aria-label="全局操作">
-    <div class="sync-copy">
-      <span>最近同步</span>
-      <strong>{device.lastSync || "--:--:--"}</strong>
-    </div>
-    <BatteryIndicator percent={device.batteryPercent} />
-    <button class="text-button focus-ring" type="button" onclick={onConnect}>
-      <IconLabel icon="wifi" label="连接" />
-    </button>
-    <button class="text-button focus-ring" type="button" onclick={onRefresh}>
-      <IconLabel icon="refresh" label="刷新" />
-    </button>
-    <button class="text-button focus-ring" type="button" onclick={onExport}>
-      <IconLabel icon="download" label={exportLabel} />
-    </button>
+  <section class="flex min-w-0 items-center justify-end" aria-label="设备电量">
+    {#if connected}
+      <BatteryIndicator percent={device.batteryPercent} compact />
+    {/if}
   </section>
 </header>
-
-<style>
-  .statusbar {
-    display: grid;
-    grid-template-columns: minmax(210px, 0.75fr) minmax(230px, 1fr) minmax(0, auto);
-    align-items: center;
-    gap: 0.7rem;
-    border-bottom: 1px solid var(--app-border);
-    padding: 0.6rem 0.75rem;
-    background: color-mix(in srgb, var(--surface) 93%, transparent);
-  }
-
-  .brand,
-  .status-cluster,
-  .status-actions {
-    display: flex;
-    align-items: center;
-  }
-
-  .brand {
-    gap: 0.7rem;
-    min-width: 0;
-  }
-
-  .brand-logo {
-    flex: 0 0 auto;
-    width: 5.25rem;
-    height: 2.1rem;
-    border-radius: 0.25rem;
-    background: color-mix(in srgb, var(--surface) 78%, white);
-    object-fit: contain;
-    padding: 0.12rem 0.22rem;
-  }
-
-  .brand-title,
-  .brand-subtitle {
-    margin: 0;
-  }
-
-  .brand-title {
-    font-size: 1rem;
-    font-weight: 900;
-  }
-
-  .brand-subtitle {
-    margin-top: 0.12rem;
-    color: var(--app-muted);
-    font-size: 0.76rem;
-    font-weight: 700;
-  }
-
-  .status-cluster {
-    gap: 0.75rem;
-    min-width: 0;
-  }
-
-  .device-copy {
-    display: grid;
-    min-width: 0;
-    gap: 0.12rem;
-  }
-
-  .device-copy strong,
-  .device-copy span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .device-copy strong {
-    font-size: 0.92rem;
-    font-weight: 850;
-  }
-
-  .device-copy span,
-  .sync-copy span {
-    color: var(--app-muted);
-    font-size: 0.74rem;
-    font-weight: 700;
-  }
-
-  .status-actions {
-    justify-content: flex-end;
-    gap: 0.42rem;
-    min-width: 0;
-  }
-
-  .sync-copy {
-    display: grid;
-    min-width: 4.6rem;
-    gap: 0.1rem;
-    text-align: right;
-  }
-
-  .sync-copy strong {
-    font-size: 0.86rem;
-    font-weight: 900;
-  }
-
-  .status-actions :global(.text-button) {
-    flex: 0 0 auto;
-    min-height: 2.1rem;
-    padding-inline: 0.55rem;
-    white-space: nowrap;
-  }
-
-  @media (max-width: 1120px) {
-    .brand-subtitle,
-    .sync-copy {
-      display: none;
-    }
-
-    .brand-logo {
-      width: 4.5rem;
-    }
-  }
-</style>

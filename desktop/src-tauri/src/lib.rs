@@ -1,14 +1,176 @@
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+use std::{
+    fs::File,
+    io::{BufWriter, Write},
+    path::PathBuf,
+    thread,
+    time::Duration,
+};
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter};
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportLogRecord {
+    date: String,
+    time: String,
+    level: String,
+    module: String,
+    event: String,
+    summary: String,
+    raw_text: String,
+    integrity: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportLogsRequest {
+    path: String,
+    logs: Vec<ExportLogRecord>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct ExportProgress {
+    phase: ExportPhase,
+    written: usize,
+    total: usize,
+    percent: u8,
+    path: String,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+enum ExportPhase {
+    Preparing,
+    Writing,
+    Finished,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportLogsResult {
+    path: String,
+    record_count: usize,
+}
+
 #[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+fn export_machine_logs(
+    app: AppHandle,
+    request: ExportLogsRequest,
+) -> Result<ExportLogsResult, String> {
+    let path = PathBuf::from(&request.path);
+    let total = request.logs.len();
+    emit_export_progress(&app, ExportPhase::Preparing, 0, total, &request.path)?;
+
+    let file = File::create(&path).map_err(|error| format!("无法创建导出文件：{error}"))?;
+    let mut writer = BufWriter::new(file);
+
+    writer
+        .write_all("\u{feff}日期,时间,级别,模块,事件,摘要,原始文本,完整性\n".as_bytes())
+        .map_err(|error| format!("无法写入导出表头：{error}"))?;
+
+    for (index, log) in request.logs.iter().enumerate() {
+        let line = csv_record_line(log);
+
+        writer
+            .write_all(line.as_bytes())
+            .and_then(|_| writer.write_all(b"\n"))
+            .map_err(|error| format!("无法写入日志记录：{error}"))?;
+
+        let written = index + 1;
+        emit_export_progress(&app, ExportPhase::Writing, written, total, &request.path)?;
+        thread::sleep(Duration::from_millis(80));
+    }
+
+    writer
+        .flush()
+        .map_err(|error| format!("无法完成导出文件写入：{error}"))?;
+
+    emit_export_progress(&app, ExportPhase::Finished, total, total, &request.path)?;
+
+    Ok(ExportLogsResult {
+        path: request.path,
+        record_count: total,
+    })
+}
+
+fn emit_export_progress(
+    app: &AppHandle,
+    phase: ExportPhase,
+    written: usize,
+    total: usize,
+    path: &str,
+) -> Result<(), String> {
+    let percent = if total == 0 {
+        100
+    } else {
+        ((written as f32 / total as f32) * 100.0).round() as u8
+    };
+
+    app.emit(
+        "log-export-progress",
+        ExportProgress {
+            phase,
+            written,
+            total,
+            percent,
+            path: path.to_string(),
+        },
+    )
+    .map_err(|error| format!("无法发送导出进度：{error}"))
+}
+
+fn csv_cell(value: &str) -> String {
+    let escaped = value.replace('"', "\"\"");
+    format!("\"{escaped}\"")
+}
+
+fn csv_record_line(log: &ExportLogRecord) -> String {
+    [
+        log.date.as_str(),
+        log.time.as_str(),
+        log.level.as_str(),
+        log.module.as_str(),
+        log.event.as_str(),
+        log.summary.as_str(),
+        log.raw_text.as_str(),
+        log.integrity.as_str(),
+    ]
+    .map(csv_cell)
+    .join(",")
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
+        .invoke_handler(tauri::generate_handler![export_machine_logs])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn csv_record_line_includes_date_and_escapes_quotes() {
+        let log = ExportLogRecord {
+            date: "2026-06-09".to_string(),
+            time: "12:08:31.120".to_string(),
+            level: "INFO".to_string(),
+            module: "按压控制".to_string(),
+            event: "周期记录".to_string(),
+            summary: "深度 \"38mm\"，运行稳定".to_string(),
+            raw_text: "raw".to_string(),
+            integrity: "已校验".to_string(),
+        };
+
+        assert_eq!(
+            csv_record_line(&log),
+            "\"2026-06-09\",\"12:08:31.120\",\"INFO\",\"按压控制\",\"周期记录\",\"深度 \"\"38mm\"\"，运行稳定\",\"raw\",\"已校验\""
+        );
+    }
 }

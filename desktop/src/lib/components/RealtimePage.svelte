@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { formatRuntime, logLevelClass } from "$lib/format";
+  import { untrack } from "svelte";
+  import { formatRuntime } from "$lib/format";
+  import { buttonBase, focusRing, plainBadge, primaryButton, softSurface, statusBadge, surface } from "$lib/ui";
   import type { MachineLog, RealtimeMetric, RealtimeState, TrendPoint } from "$lib/types";
-  import IconLabel from "./IconLabel.svelte";
   import MetricCard from "./MetricCard.svelte";
   import TrendPanel from "./TrendPanel.svelte";
 
@@ -9,21 +10,20 @@
     realtime: RealtimeState;
     points: TrendPoint[];
     recentLogs: MachineLog[];
-    onOpenLogs: () => void;
   };
 
-  let { realtime, points, recentLogs, onOpenLogs }: Props = $props();
+  let { realtime, points, recentLogs }: Props = $props();
+  let activeAlarmIds = $state<string[]>([]);
+  let seenAlarmIds = $state<string[]>([]);
+  let clearedAlarmIds = $state<string[]>([]);
+  let alarmHistoryOpen = $state(false);
 
-  const headlineClasses = {
-    ok: "status-ok",
-    warn: "status-warn",
-    error: "status-danger",
-    idle: "status-muted"
-  };
-
-  let runtimeLabel = $derived(
-    formatRuntime(realtime.running ? realtime.runtimeSeconds : realtime.lastRuntimeSeconds)
-  );
+  const headlineTones = {
+    ok: "ok",
+    warn: "warn",
+    error: "danger",
+    idle: "muted"
+  } as const;
 
   let metricsById = $derived(
     realtime.metrics.reduce(
@@ -41,329 +41,159 @@
       .filter((metric): metric is RealtimeMetric => Boolean(metric))
   );
 
-  let invalidCount = $derived(realtime.metrics.filter((metric) => metric.status === "invalid").length);
-  let warnCount = $derived(realtime.metrics.filter((metric) => metric.status === "warn").length);
-
-  let validityClass = $derived(invalidCount > 0 ? "status-danger" : warnCount > 0 ? "status-warn" : "status-ok");
-  let validityLabel = $derived(
-    invalidCount > 0 ? `${invalidCount} 项数据无效` : warnCount > 0 ? `${warnCount} 项需关注` : "关键数据有效"
+  let runtimeLabel = $derived(
+    formatRuntime(realtime.running ? realtime.runtimeSeconds : realtime.lastRuntimeSeconds)
   );
 
-  let latestAlarm = $derived(recentLogs.find((log) => log.level === "ERROR" || log.level === "WARN"));
-  let alarmClass = $derived(latestAlarm?.level === "ERROR" ? "status-danger" : latestAlarm ? "status-warn" : "status-ok");
-  let alarmLabel = $derived(latestAlarm ? `${latestAlarm.module} · ${latestAlarm.summary}` : "无严重报警");
-  let recentLogRows = $derived(recentLogs.slice(0, 4));
+  let alarmHistory = $derived(
+    recentLogs.filter(
+      (log) => (log.level === "ERROR" || log.level === "WARN") && !clearedAlarmIds.includes(log.id)
+    )
+  );
+  let warningAlarmCount = $derived(alarmHistory.filter((alarm) => alarm.level === "WARN").length);
+  let errorAlarmCount = $derived(alarmHistory.filter((alarm) => alarm.level === "ERROR").length);
+  let activeAlarms = $derived(
+    activeAlarmIds
+      .map((id) => alarmHistory.find((alarm) => alarm.id === id))
+      .filter((alarm): alarm is MachineLog => Boolean(alarm))
+  );
+
+  function alarmSeverityLabel(level: MachineLog["level"]) {
+    return level === "ERROR" ? "错误" : "警告";
+  }
+
+  function dismissAlarm(id: string) {
+    activeAlarmIds = activeAlarmIds.filter((alarmId) => alarmId !== id);
+  }
+
+  function clearAlarm(id: string) {
+    clearedAlarmIds = Array.from(new Set([...clearedAlarmIds, id]));
+    dismissAlarm(id);
+  }
+
+  function clearAllAlarms() {
+    clearedAlarmIds = Array.from(new Set([...clearedAlarmIds, ...alarmHistory.map((alarm) => alarm.id)]));
+    activeAlarmIds = [];
+    alarmHistoryOpen = false;
+  }
+
+  $effect(() => {
+    const currentSeenAlarmIds = untrack(() => seenAlarmIds);
+    const currentActiveAlarmIds = untrack(() => activeAlarmIds);
+    const newAlarmIds = alarmHistory
+      .filter((alarm) => !currentSeenAlarmIds.includes(alarm.id))
+      .slice(0, 3)
+      .map((alarm) => alarm.id);
+
+    if (newAlarmIds.length === 0) return;
+
+    seenAlarmIds = Array.from(new Set([...currentSeenAlarmIds, ...newAlarmIds]));
+    activeAlarmIds = Array.from(new Set([...newAlarmIds, ...currentActiveAlarmIds])).slice(0, 3);
+
+    const timers = newAlarmIds.map((id) => window.setTimeout(() => dismissAlarm(id), 3000));
+
+    return () => {
+      timers.forEach((timer) => window.clearTimeout(timer));
+    };
+  });
 </script>
 
-<section class="realtime-page">
-  <div class="page-heading">
-    <div>
-      <p class="eyebrow">实时监护</p>
-      <h1>TSYD CPR 监护视图</h1>
-      <p>只读监护页面，展示设备当前运行状态、关键指标、趋势和最近机器日志。</p>
+<section class="relative grid gap-5">
+  {#if activeAlarms.length > 0}
+    <div class="pointer-events-none fixed right-5 top-[4.25rem] z-[60] h-20 w-[min(22rem,36vw)]" aria-live="polite">
+      {#each activeAlarms as alarm, index (alarm.id)}
+        <aside
+          class={`absolute inset-x-0 top-0 flex items-center gap-2 rounded-[0.9rem] border bg-[color-mix(in_srgb,var(--surface)_86%,white)] px-3.5 py-2.5 shadow-[0_1.2rem_3rem_rgb(20_31_36_/_0.2),inset_0_1px_0_rgb(255_255_255_/_0.62)] backdrop-blur-xl transition-transform ${
+            alarm.level === "ERROR"
+              ? "border-[color-mix(in_srgb,var(--danger)_30%,var(--app-border))]"
+              : "border-[color-mix(in_srgb,var(--warn)_34%,var(--app-border))]"
+          }`}
+          style={`z-index: ${activeAlarms.length - index}; transform: translateY(${index * 0.45}rem) scale(${1 - index * 0.035}); opacity: ${1 - index * 0.08};`}
+          aria-label={alarm.summary}
+        >
+          <span class={plainBadge(alarm.level === "ERROR" ? "danger" : "warn")}>{alarmSeverityLabel(alarm.level)}</span>
+          <p class="m-0 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[0.86rem] font-[860] leading-snug text-[var(--app-ink)]">{alarm.summary}</p>
+        </aside>
+      {/each}
     </div>
-    <span class="read-only-note">只读监护</span>
-  </div>
+  {/if}
 
-  <section class="headline-band surface" aria-label="当前运行状态">
-    <div class="headline-main">
-      <span class={`status-pill ${headlineClasses[realtime.headlineStatus]}`}>{realtime.headline}</span>
-      <strong>{realtime.summary}</strong>
+  {#if alarmHistory.length > 0}
+    <div class="fixed bottom-5 right-5 z-30 grid justify-items-end gap-2.5">
+      {#if alarmHistoryOpen}
+        <section class={`grid max-h-[min(22rem,52vh)] w-[min(25rem,36vw)] gap-2.5 overflow-hidden rounded-xl p-3 shadow-[0_1.4rem_3.2rem_rgb(21_38_44_/_0.22)] max-[1280px]:w-[min(23rem,44vw)] ${surface}`} aria-label="历史报警信息">
+          <div class="flex min-w-0 items-center justify-between gap-3">
+            <strong class="text-[0.9rem] font-black">历史报警</strong>
+            <button class={`${buttonBase} ${focusRing} min-h-7 rounded-[0.42rem] px-2 text-[0.74rem] text-[var(--app-muted)] hover:border-[color-mix(in_srgb,var(--danger)_30%,var(--app-border))] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]`} type="button" onclick={clearAllAlarms}>清除全部</button>
+          </div>
+          <div class="grid gap-1.5 overflow-auto">
+            {#each alarmHistory as alarm (alarm.id)}
+              <article class={`grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-2 rounded-lg border bg-[var(--surface-2)] px-2.5 py-2 ${
+                alarm.level === "ERROR"
+                  ? "border-[color-mix(in_srgb,var(--danger)_28%,var(--app-border))]"
+                  : "border-[color-mix(in_srgb,var(--warn)_22%,var(--app-border))]"
+              }`}>
+                <span class={`${plainBadge(alarm.level === "ERROR" ? "danger" : "warn")} min-w-[3.8rem] justify-center text-[0.68rem]`}>{alarmSeverityLabel(alarm.level)}</span>
+                <div class="grid min-w-0 gap-px">
+                  <strong class="overflow-hidden text-ellipsis whitespace-nowrap text-[0.8rem] font-black">{alarm.event}</strong>
+                  <span class="overflow-hidden text-ellipsis whitespace-nowrap text-[0.72rem] font-[780] text-[var(--app-muted)]">{alarm.summary}</span>
+                </div>
+                <time class="overflow-hidden text-ellipsis whitespace-nowrap text-[0.72rem] font-[780] tabular-nums text-[var(--app-muted)]">{alarm.time}</time>
+                <button
+                  class={`${buttonBase} ${focusRing} min-h-7 rounded-[0.42rem] px-2 text-[0.72rem] text-[var(--app-muted)] hover:border-[color-mix(in_srgb,var(--danger)_30%,var(--app-border))] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]`}
+                  type="button"
+                  aria-label={`清除报警：${alarm.summary}`}
+                  onclick={() => clearAlarm(alarm.id)}
+                >
+                  清除
+                </button>
+              </article>
+            {/each}
+          </div>
+        </section>
+      {/if}
+
+      <button
+        class={`${focusRing} inline-flex min-h-[2.35rem] items-center gap-1.5 rounded-full border border-[color-mix(in_srgb,var(--warn)_34%,var(--app-border))] bg-[color-mix(in_srgb,var(--surface)_88%,white)] px-2.5 text-[0.82rem] font-black text-[var(--app-ink)] shadow-[0_0.8rem_2rem_rgb(21_38_44_/_0.16)] backdrop-blur`}
+        type="button"
+        aria-expanded={alarmHistoryOpen}
+        aria-label={`显示历史报警信息，警告 ${warningAlarmCount} 条，错误 ${errorAlarmCount} 条`}
+        onclick={() => {
+          alarmHistoryOpen = !alarmHistoryOpen;
+        }}
+      >
+        <span class={plainBadge("warn")}>
+          警告
+          <strong class="ml-1 text-[0.72rem] font-black tabular-nums">{warningAlarmCount}</strong>
+        </span>
+        <span class={plainBadge("danger")}>
+          错误
+          <strong class="ml-1 text-[0.72rem] font-black tabular-nums">{errorAlarmCount}</strong>
+        </span>
+      </button>
     </div>
-    <dl class="runtime-grid">
-      <div>
-        <dt>运行模式</dt>
-        <dd>{realtime.mode}</dd>
-      </div>
-      <div>
-        <dt>{realtime.running ? "本次运行" : "上次运行"}</dt>
-        <dd>{runtimeLabel}</dd>
-      </div>
-    </dl>
+  {/if}
+
+  <section class={`flex items-center justify-between gap-4 rounded-lg px-3 py-2.5 ${surface}`} aria-label="当前运行状态">
+    <div class="flex min-w-0 items-center gap-2.5">
+      <span class={statusBadge(headlineTones[realtime.headlineStatus])}>{realtime.headline}</span>
+      <span class="inline-flex min-w-0 items-baseline gap-1.5 rounded-full bg-[var(--surface-2)] px-2.5 py-1 text-[0.76rem] font-[850] leading-tight text-[var(--app-muted)]">
+        <span class="overflow-hidden text-ellipsis whitespace-nowrap">{realtime.running ? "运行时间" : "上次运行"}</span>
+        <strong class="overflow-hidden text-ellipsis whitespace-nowrap text-[0.86rem] font-black tabular-nums text-[var(--app-ink)]">{runtimeLabel}</strong>
+      </span>
+    </div>
+    <span class={statusBadge("info")}>{realtime.running ? "CPR 开启" : "CPR 停止"}</span>
   </section>
 
-  <div class="metric-grid" aria-label="关键监护指标">
+  <div class="grid grid-cols-[10rem_repeat(3,11rem)_10rem] justify-start gap-2" aria-label="关键监护指标">
+    <article class={`grid min-h-[5.25rem] grid-rows-[auto_minmax(0,1fr)] gap-1.5 overflow-hidden rounded-[0.48rem] border border-l-[0.24rem] border-[var(--app-border)] border-l-[var(--accent)] bg-[linear-gradient(180deg,color-mix(in_srgb,var(--accent-soft)_62%,transparent),transparent_86%),var(--surface)] p-2.5 shadow-[var(--soft-shadow)]`} aria-label="按压模式">
+      <span class="overflow-hidden text-ellipsis whitespace-nowrap text-[0.72rem] font-black text-[var(--app-muted)]">按压模式</span>
+      <strong class="self-center justify-self-center overflow-hidden text-ellipsis whitespace-nowrap text-center text-[clamp(1.5rem,2vw,2rem)] font-black leading-none tabular-nums text-[var(--app-ink)]">{realtime.mode}</strong>
+    </article>
     {#each orderedMetrics as metric (metric.id)}
       <MetricCard {metric} />
     {/each}
   </div>
 
-  <section class="validity-panel soft-surface" aria-label="报警和数据有效性">
-    <div>
-      <span>报警状态</span>
-      <strong>{alarmLabel}</strong>
-    </div>
-    <div class="chip-row">
-      <span class={`status-pill ${alarmClass}`}>{latestAlarm ? latestAlarm.event : "状态平稳"}</span>
-      <span class={`status-pill ${validityClass}`}>{validityLabel}</span>
-      <span class="status-pill status-info">{realtime.running ? "正在运行" : "设备空闲"}</span>
-    </div>
-  </section>
-
-  <div class="monitor-layout">
-    <TrendPanel {points} />
-
-    <section class="log-panel surface" aria-label="最近机器日志">
-      <div class="panel-heading">
-        <div>
-          <p class="eyebrow">机器日志</p>
-          <h2>最近记录</h2>
-        </div>
-        <button class="text-button focus-ring" type="button" onclick={onOpenLogs}>
-          <IconLabel icon="file-text" label="打开日志" />
-        </button>
-      </div>
-
-      <div class="log-list">
-        {#each recentLogRows as log (log.id)}
-          <button class="log-row focus-ring" type="button" onclick={onOpenLogs}>
-            <span class="log-time">{log.time}</span>
-            <span class={`log-level ${logLevelClass(log.level)}`}>{log.level}</span>
-            <span class="log-summary">{log.summary}</span>
-          </button>
-        {/each}
-      </div>
-    </section>
-  </div>
+  <TrendPanel {points} />
 </section>
-
-<style>
-  .realtime-page {
-    display: grid;
-    gap: 0.9rem;
-  }
-
-  .page-heading,
-  .headline-band,
-  .validity-panel,
-  .panel-heading {
-    display: flex;
-    align-items: start;
-    justify-content: space-between;
-    gap: 1rem;
-  }
-
-  .eyebrow,
-  .page-heading h1,
-  .page-heading p,
-  .panel-heading h2 {
-    margin: 0;
-  }
-
-  .eyebrow {
-    color: var(--accent-strong);
-    font-size: 0.78rem;
-    font-weight: 900;
-  }
-
-  .page-heading h1 {
-    margin-top: 0.18rem;
-    font-size: 1.45rem;
-    font-weight: 950;
-  }
-
-  .page-heading p {
-    max-width: 50rem;
-    margin-top: 0.32rem;
-    color: var(--app-muted);
-    font-size: 0.92rem;
-    line-height: 1.5;
-  }
-
-  .read-only-note {
-    flex: 0 0 auto;
-    border: 1px solid var(--app-border);
-    border-radius: 999px;
-    padding: 0.35rem 0.62rem;
-    background: var(--surface);
-    color: var(--app-muted);
-    font-size: 0.78rem;
-    font-weight: 850;
-  }
-
-  .headline-band {
-    align-items: center;
-    border-radius: 0.55rem;
-    padding: 1rem;
-  }
-
-  .headline-main {
-    display: grid;
-    min-width: 0;
-    gap: 0.45rem;
-  }
-
-  .headline-main strong {
-    overflow: hidden;
-    font-size: 1.05rem;
-    font-weight: 900;
-    line-height: 1.35;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .runtime-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(8.5rem, 1fr));
-    gap: 0.65rem;
-    margin: 0;
-  }
-
-  .runtime-grid div {
-    min-width: 0;
-    border-radius: 0.45rem;
-    padding: 0.72rem 0.78rem;
-    background: var(--surface-2);
-  }
-
-  .runtime-grid dt {
-    color: var(--app-muted);
-    font-size: 0.72rem;
-    font-weight: 850;
-  }
-
-  .runtime-grid dd {
-    overflow: hidden;
-    margin: 0.18rem 0 0;
-    font-size: 1.12rem;
-    font-variant-numeric: tabular-nums;
-    font-weight: 950;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .metric-grid {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 0.8rem;
-  }
-
-  .validity-panel {
-    align-items: center;
-    border-radius: 0.55rem;
-    padding: 0.85rem 1rem;
-  }
-
-  .validity-panel div:first-child {
-    display: grid;
-    min-width: 0;
-    gap: 0.14rem;
-  }
-
-  .validity-panel span:not(.status-pill) {
-    color: var(--app-muted);
-    font-size: 0.74rem;
-    font-weight: 800;
-  }
-
-  .validity-panel strong {
-    overflow: hidden;
-    font-size: 0.92rem;
-    font-weight: 900;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .chip-row {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 0.5rem;
-  }
-
-  .monitor-layout {
-    display: grid;
-    grid-template-columns: minmax(0, 1.35fr) minmax(23rem, 0.85fr);
-    gap: 0.9rem;
-    align-items: start;
-  }
-
-  .log-panel {
-    display: grid;
-    gap: 0.8rem;
-    border-radius: 0.55rem;
-    padding: 1rem;
-  }
-
-  .panel-heading {
-    align-items: center;
-  }
-
-  .panel-heading h2 {
-    margin-top: 0.12rem;
-    font-size: 1rem;
-    font-weight: 920;
-  }
-
-  .log-list {
-    display: grid;
-    gap: 0.45rem;
-  }
-
-  .log-row {
-    display: grid;
-    min-height: 3rem;
-    grid-template-columns: 5.9rem 4rem minmax(0, 1fr);
-    align-items: center;
-    gap: 0.55rem;
-    border: 1px solid color-mix(in srgb, var(--app-border) 72%, transparent);
-    border-radius: 0.42rem;
-    padding: 0.55rem 0.62rem;
-    background: var(--surface-2);
-    color: var(--app-ink);
-    text-align: left;
-  }
-
-  .log-row:hover {
-    border-color: color-mix(in srgb, var(--accent) 34%, var(--app-border));
-    background: var(--accent-soft);
-  }
-
-  .log-time,
-  .log-level,
-  .log-summary {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .log-time {
-    color: var(--app-muted);
-    font-size: 0.74rem;
-    font-variant-numeric: tabular-nums;
-    font-weight: 820;
-  }
-
-  .log-level {
-    border-radius: 999px;
-    padding: 0.22rem 0.42rem;
-    font-size: 0.68rem;
-    font-weight: 900;
-    text-align: center;
-  }
-
-  .log-summary {
-    font-size: 0.82rem;
-    font-weight: 820;
-  }
-
-  .log-level.badge-success {
-    background: var(--ok-soft);
-    color: var(--ok);
-  }
-
-  .log-level.badge-warning {
-    background: var(--warn-soft);
-    color: var(--warn);
-  }
-
-  .log-level.badge-error {
-    background: var(--danger-soft);
-    color: var(--danger);
-  }
-
-  .log-level.badge-info {
-    background: var(--info-soft);
-    color: var(--info);
-  }
-</style>
