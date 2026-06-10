@@ -32,16 +32,13 @@
   }
 
   let connected = $derived(device.connectionState === "connected");
-  let deviceTitle = $derived(connected ? device.name : "未连接设备");
   let deviceDetail = $derived(
-    connected
-      ? `${kindLabel(device.connectionKind)} · ${device.serial}`
-      : `${kindLabel(device.connectionKind)} · 等待选择设备`
+    connected ? `${kindLabel(device.connectionKind)} · ${device.serial}` : "等待选择设备"
   );
 </script>
 
 <header
-  class="navbar sticky top-0 z-30 min-h-14 gap-2 border-b border-base-300 bg-base-100/95 px-3 backdrop-blur sm:px-5"
+  class="app-status-bar navbar sticky top-0 z-30 min-h-14 gap-2 border-b border-base-300 bg-base-100/95 px-3 backdrop-blur sm:px-5"
 >
   <div class="flex min-w-0 flex-1 items-center gap-2.5">
     <img
@@ -59,8 +56,10 @@
       {connectionLabels[device.connectionState]}
     </span>
     <div class="hidden min-w-0 items-center gap-2 md:flex">
-      <strong class="truncate text-sm font-bold leading-tight">{deviceTitle}</strong>
-      <span class="hidden truncate text-xs font-medium leading-tight text-base-content/55 lg:inline">
+      {#if connected}
+        <strong class="truncate text-sm font-bold leading-tight">{device.name}</strong>
+      {/if}
+      <span class="truncate text-xs font-medium leading-tight text-base-content/55">
         {deviceDetail}
       </span>
     </div>

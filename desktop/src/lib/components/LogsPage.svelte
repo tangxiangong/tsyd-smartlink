@@ -34,7 +34,7 @@
   let normalizedQuery = $derived(query.trim().toLowerCase());
   let filteredLogs = $derived(logs.filter((log) => matchesFilters(log)));
   let exportStatusText = $derived(exportProgress ? exportProgressText(exportProgress) : "等待导出");
-  let exportNoticeTitle = $derived(exportError ? "导出失败" : exportProgress?.phase === "finished" ? "导出完成" : "机器日志导出");
+  let exportNoticeTitle = $derived(exportError ? "导出失败" : exportProgress?.phase === "finished" ? "导出完成" : "日志导出");
 
   function clearFilters() {
     query = "";
@@ -174,8 +174,7 @@
   {#if showHeading}
     <div class={pageHeading}>
       <div>
-        <p class={eyebrow}>机器日志 / 历史记录</p>
-        <h1 class={pageTitle} id="logs-title">TSYD CPR 机器存储日志</h1>
+        <p class={eyebrow}>日志</p>
       </div>
     </div>
   {/if}
@@ -188,7 +187,7 @@
         type="search"
         bind:value={query}
         placeholder="搜索日志"
-        aria-label="按关键词筛选机器日志"
+        aria-label="按关键词筛选日志"
       />
     </label>
 
@@ -198,7 +197,7 @@
         class={inputBase}
         type="date"
         bind:value={startDate}
-        aria-label="机器日志开始日期"
+        aria-label="日志开始日期"
       />
     </label>
 
@@ -208,13 +207,13 @@
         class={inputBase}
         type="date"
         bind:value={endDate}
-        aria-label="机器日志结束日期"
+        aria-label="日志结束日期"
       />
     </label>
 
     <label class={fieldLabel}>
       <span class={fieldLabelText}>级别</span>
-      <select class={selectBase} bind:value={levelFilter} aria-label="按级别筛选机器日志">
+      <select class={selectBase} bind:value={levelFilter} aria-label="按级别筛选日志">
         <option value="all">全部级别</option>
         <option value="INFO">INFO</option>
         <option value="WARN">WARN</option>
@@ -225,7 +224,7 @@
 
     <label class={fieldLabel}>
       <span class={fieldLabelText}>模块</span>
-      <select class={selectBase} bind:value={moduleFilter} aria-label="按模块筛选机器日志">
+      <select class={selectBase} bind:value={moduleFilter} aria-label="按模块筛选日志">
         <option value="all">全部模块</option>
         {#each moduleOptions as module}
           <option value={module}>{module}</option>
@@ -235,7 +234,7 @@
 
     <label class={fieldLabel}>
       <span class={fieldLabelText}>事件</span>
-      <select class={selectBase} bind:value={eventFilter} aria-label="按事件筛选机器日志">
+      <select class={selectBase} bind:value={eventFilter} aria-label="按事件筛选日志">
         <option value="all">全部事件</option>
         {#each eventOptions as event}
           <option value={event}>{event}</option>
@@ -253,13 +252,13 @@
   </div>
 
   {#if filteredLogs.length === 0}
-    <section class={`grid min-h-72 place-content-center gap-2.5 p-4 text-center text-base-content/55 ${surface}`} aria-label="机器日志事件列表">
-      <IconLabel icon="search" label="没有匹配的机器日志" size={20} />
+    <section class={`grid min-h-72 place-content-center gap-2.5 p-4 text-center text-base-content/55 ${surface}`} aria-label="日志事件列表">
+      <IconLabel icon="search" label="没有匹配的日志" size={20} />
     </section>
   {:else}
     <!-- Desktop / tablet: dense table -->
-    <section class={`hidden min-h-[19rem] overflow-x-auto md:block ${surface}`} aria-label="机器日志事件列表">
-      <table class="table table-pin-rows" aria-label="机器日志事件视图">
+    <section class={`hidden min-h-[19rem] overflow-x-auto md:block ${surface}`} aria-label="日志事件列表">
+      <table class="table table-pin-rows" aria-label="日志事件视图">
         <thead>
           <tr class="bg-base-200 text-xs font-bold text-base-content/60">
             <th class="w-[7.4rem] text-left">时间</th>
@@ -288,7 +287,7 @@
     </section>
 
     <!-- Mobile: stacked cards (no horizontal scroll on small screens) -->
-    <ul class="grid gap-2 md:hidden" aria-label="机器日志事件列表">
+    <ul class="grid gap-2 md:hidden" aria-label="日志事件列表">
       {#each filteredLogs as log (log.id)}
         <li class={`grid gap-1.5 p-3 ${surface}`}>
           <div class="flex items-center justify-between gap-2">

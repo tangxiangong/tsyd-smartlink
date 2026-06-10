@@ -1,13 +1,13 @@
 import type { DeviceState, MachineLog, RealtimeState, SettingsState, TrendPoint, WirelessDevice } from './types';
 
 export const wifiDevices: WirelessDevice[] = [
-  { id: 'wifi-001', name: 'TSYD-CPR-001', serial: 'SN20260609001', kind: 'wifi', signal: 'strong', lastConnected: true, hint: '同一网络' },
-  { id: 'wifi-002', name: 'TSYD-CPR-002', serial: 'SN20260609002', kind: 'wifi', signal: 'medium', lastConnected: false, hint: '同一网络' }
+  { id: 'wifi-001', name: 'TSYD-CPR-001', serial: 'SN20260609001', kind: 'wifi', signal: 'strong', lastConnected: true, hint: '' },
+  { id: 'wifi-002', name: 'TSYD-CPR-002', serial: 'SN20260609002', kind: 'wifi', signal: 'medium', lastConnected: false, hint: '' }
 ];
 
 export const bluetoothDevices: WirelessDevice[] = [
-  { id: 'bt-001', name: 'TSYD-CPR-001', serial: 'SN20260609001', kind: 'bluetooth', signal: 'strong', lastConnected: true, hint: '可直接连接' },
-  { id: 'bt-004', name: 'TSYD-CPR-004', serial: 'SN20260609004', kind: 'bluetooth', signal: 'weak', lastConnected: false, hint: '可能距离较远' }
+  { id: 'bt-001', name: 'TSYD-CPR-001', serial: 'SN20260609001', kind: 'bluetooth', signal: 'strong', lastConnected: true, hint: '' },
+  { id: 'bt-004', name: 'TSYD-CPR-004', serial: 'SN20260609004', kind: 'bluetooth', signal: 'weak', lastConnected: false, hint: '' }
 ];
 
 export const mockDeviceState: DeviceState = {

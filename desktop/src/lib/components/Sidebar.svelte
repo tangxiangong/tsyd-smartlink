@@ -1,5 +1,4 @@
 <script lang="ts">
-  import IconLabel from "./IconLabel.svelte";
   import type { PageKey } from "$lib/types";
 
   type Props = {
@@ -12,7 +11,7 @@
   const items: Array<{ key: PageKey; label: string; icon: string }> = [
     { key: "connect", label: "连接设备", icon: "link" },
     { key: "realtime", label: "实时监护", icon: "activity" },
-    { key: "records", label: "机器日志", icon: "clipboard-list" },
+    { key: "records", label: "日志", icon: "clipboard-list" },
     { key: "preferences", label: "设置", icon: "settings" }
   ];
 </script>
@@ -27,7 +26,7 @@
       {#each items as item (item.key)}
         <li>
           <button
-            class={`min-h-11 font-semibold transition-colors ${
+            class={`!flex h-14 w-full items-center justify-center px-3.5 py-0 text-center font-semibold leading-none transition-colors ${
               active === item.key
                 ? "bg-primary/12 font-bold text-primary hover:bg-primary/15"
                 : "text-base-content/75 hover:bg-base-200"
@@ -36,7 +35,14 @@
             aria-current={active === item.key ? "page" : undefined}
             onclick={() => onNavigate(item.key)}
           >
-            <IconLabel icon={item.icon} label={item.label} size={18} />
+            <span class="grid grid-cols-[1.25rem_5rem] items-center gap-2">
+              <span
+                aria-hidden="true"
+                class="inline-block size-5 bg-current [mask-image:var(--sidebar-icon-url)] [mask-position:center] [mask-repeat:no-repeat] [mask-size:18px_18px] [-webkit-mask-image:var(--sidebar-icon-url)] [-webkit-mask-position:center] [-webkit-mask-repeat:no-repeat] [-webkit-mask-size:18px_18px]"
+                style={`--sidebar-icon-url: url('/icons/${item.icon}.svg');`}
+              ></span>
+              <span class="text-center">{item.label}</span>
+            </span>
           </button>
         </li>
       {/each}

@@ -16,16 +16,12 @@
     trendPoints,
     wifiDevices
   } from "$lib/mock-data";
-  import type { ConnectionKind, ConnectionState, DeviceState, PageKey, ThemeMode, WirelessDevice } from "$lib/types";
+  import type { ConnectionKind, DeviceState, PageKey, ThemeMode, WirelessDevice } from "$lib/types";
 
   let activePage = $state<PageKey>("connect");
   let themeMode = $state<ThemeMode>(mockSettings.themeMode ?? "light");
   let device = $state<DeviceState>({ ...mockDeviceState });
   let selectedKind = $state<ConnectionKind>("wifi");
-  let connectionStates = $state<Record<ConnectionKind, ConnectionState>>({
-    wifi: "disconnected",
-    bluetooth: "disconnected"
-  });
   let systemPrefersDark = $state(false);
 
   let effectiveTheme = $derived(
@@ -33,7 +29,6 @@
       ? "cpr-dark"
       : "cpr-light"
   );
-  let selectedConnectionState = $derived(connectionStates[selectedKind]);
   let visibleDevices = $derived(selectedKind === "wifi" ? wifiDevices : bluetoothDevices);
 
   onMount(() => {
@@ -69,11 +64,7 @@
     activePage = page;
   }
 
-  function refresh() {
-    if (activePage === "connect" && connectionStates[selectedKind] !== "connected") {
-      connectionStates[selectedKind] = "discovering";
-    }
-  }
+  function refresh() {}
 
   function changeConnectionKind(kind: ConnectionKind) {
     selectedKind = kind;
@@ -81,8 +72,6 @@
 
   function connectDevice(target: WirelessDevice) {
     selectedKind = target.kind;
-    connectionStates[target.kind] = "connected";
-    connectionStates[target.kind === "wifi" ? "bluetooth" : "wifi"] = "disconnected";
     device.connectionState = "connected";
     device.connectionKind = target.kind;
     device.name = target.name;
@@ -97,7 +86,7 @@
 </script>
 
 <div
-  class="flex min-h-dvh flex-col bg-base-200 text-base-content"
+  class="app-root flex min-h-dvh flex-col bg-base-200 text-base-content"
   data-theme={effectiveTheme}
 >
   <a href="#main-content" class="skip-link btn btn-primary btn-sm">跳转到主内容</a>
@@ -109,7 +98,7 @@
 
     <main
       id="main-content"
-      class="min-w-0 flex-1 overflow-y-auto px-3 pb-24 pt-3 sm:px-5 sm:pt-5 lg:pb-6"
+      class="app-main min-w-0 flex-1 overflow-y-auto"
       aria-live="polite"
     >
       {#key activePage}
@@ -118,7 +107,6 @@
             <ConnectionPage
               connectionKind={selectedKind}
               devices={visibleDevices}
-              connectionState={selectedConnectionState}
               onKindChange={changeConnectionKind}
               onConnectDevice={connectDevice}
               onRefresh={refresh}

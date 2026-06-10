@@ -18,7 +18,7 @@
 
 <!-- Mobile / tablet primary navigation. Hidden on desktop (sidebar takes over). -->
 <nav
-  class="dock dock-md z-30 border-t border-base-300 bg-base-100 lg:hidden"
+  class="app-bottom-nav dock dock-md z-30 border-t border-base-300 bg-base-100 lg:hidden"
   aria-label="主导航"
 >
   {#each items as item (item.key)}
