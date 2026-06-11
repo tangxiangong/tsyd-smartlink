@@ -1,12 +1,28 @@
-import tailwindcss from "@tailwindcss/vite"
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
-import { sveltekit } from "@sveltejs/kit/vite";
 
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig(async () => ({
-  plugins: [sveltekit(), tailwindcss()],
+  plugins: [react(), tailwindcss()],
+
+  // Static assets live in static/ (kept from the SvelteKit layout) and are
+  // served at the web root, so /logo.png and /icons/*.svg keep working.
+  publicDir: "static",
+
+  resolve: {
+    alias: {
+      $lib: new URL("./src/lib", import.meta.url).pathname,
+    },
+  },
+
+  build: {
+    // Tauri's frontendDist points at ../build; keep emitting there.
+    outDir: "build",
+    emptyOutDir: true,
+  },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
@@ -19,10 +35,10 @@ export default defineConfig(async () => ({
     host: host || false,
     hmr: host
       ? {
-        protocol: "ws",
-        host,
-        port: 1421,
-      }
+          protocol: "ws",
+          host,
+          port: 1421,
+        }
       : undefined,
     watch: {
       // 3. tell Vite to ignore watching `src-tauri`

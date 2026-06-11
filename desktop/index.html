@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="icon" href="/icon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TSYD CPR</title>
+  </head>
+  <body>
+    <!-- display:contents keeps `body > div:first-child` resolving to the app
+         root, exactly like the SvelteKit wrapper, so the Android safe-area
+         script in scripts/tauri-mobile-safe.mjs keeps targeting the app div. -->
+    <div id="root" style="display: contents"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
