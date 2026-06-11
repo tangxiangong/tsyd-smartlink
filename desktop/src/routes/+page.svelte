@@ -86,7 +86,7 @@
 </script>
 
 <div
-  class="app-root flex min-h-dvh flex-col bg-base-200 text-base-content"
+  class="flex min-h-dvh flex-col bg-base-200 text-base-content"
   data-theme={effectiveTheme}
 >
   <a href="#main-content" class="skip-link btn btn-primary btn-sm">跳转到主内容</a>
@@ -98,7 +98,7 @@
 
     <main
       id="main-content"
-      class="app-main min-w-0 flex-1 overflow-y-auto"
+      class="min-w-0 flex-1 overflow-y-auto px-3 pb-24 pt-3 sm:px-5 sm:pt-5 lg:pb-6"
       aria-live="polite"
     >
       {#key activePage}

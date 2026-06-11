@@ -38,7 +38,7 @@
 </script>
 
 <header
-  class="app-status-bar navbar sticky top-0 z-30 min-h-14 gap-2 border-b border-base-300 bg-base-100/95 px-3 backdrop-blur sm:px-5"
+  class="navbar sticky top-0 z-30 min-h-14 gap-2 border-b border-base-300 bg-base-100/95 px-3 backdrop-blur sm:px-5"
 >
   <div class="flex min-w-0 flex-1 items-center gap-2.5">
     <img

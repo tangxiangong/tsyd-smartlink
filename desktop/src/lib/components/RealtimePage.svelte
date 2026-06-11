@@ -100,7 +100,7 @@
 
 <section class="relative grid gap-4 sm:gap-5">
   {#if activeAlarms.length > 0}
-    <div class="safe-alert-stack pointer-events-none fixed z-[60]" aria-live="assertive">
+    <div class="pointer-events-none fixed inset-x-3 top-[3.8rem] z-[60] sm:inset-x-auto sm:right-5 sm:w-[min(22rem,36vw)]" aria-live="assertive">
       {#each activeAlarms as alarm, index (alarm.id)}
         <div
           role="alert"
@@ -120,7 +120,7 @@
   {/if}
 
   {#if alarmHistory.length > 0}
-    <div class="safe-alarm-history fixed z-30 grid justify-items-end gap-2.5">
+    <div class="fixed bottom-24 right-3 z-30 grid justify-items-end gap-2.5 sm:right-5 lg:bottom-5">
       {#if alarmHistoryOpen}
         <section class={`grid max-h-[min(22rem,52vh)] w-[min(25rem,calc(100vw-1.5rem))] gap-2.5 overflow-hidden p-3 ${surface}`} aria-label="历史报警信息">
           <div class="flex min-w-0 items-center justify-between gap-3">
