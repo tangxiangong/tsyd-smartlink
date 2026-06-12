@@ -1,0 +1,475 @@
+pub const MAGIC: [u8; 2] = [0xAA, 0x56];
+pub const VERSION: u8 = 0x01;
+pub const MAX_PAYLOAD_LEN: usize = 12;
+pub const MAX_FRAME_LEN: usize = 20;
+
+const MAGIC_LEN: usize = 2;
+const VERSION_INDEX: usize = 2;
+const FRAME_TYPE_INDEX: usize = 3;
+const SEQ_INDEX: usize = 4;
+const PAYLOAD_LEN_INDEX: usize = 5;
+const PAYLOAD_INDEX: usize = 6;
+const CRC_LEN: usize = 2;
+const MIN_FRAME_LEN: usize = PAYLOAD_INDEX + CRC_LEN;
+
+const STATUS_PAYLOAD_LEN: usize = 9;
+const STATUS_STATE_OFFSET: usize = 0;
+const STATUS_MODE_OFFSET: usize = 1;
+const STATUS_RUNTIME_SECONDS_OFFSET: usize = 2;
+const STATUS_BATTERY_PERCENT_OFFSET: usize = 6;
+const STATUS_FAULT_CODE_OFFSET: usize = 7;
+const BATTERY_PERCENT_UNKNOWN: u8 = 255;
+const BATTERY_PERCENT_MAX: u8 = 100;
+
+const STREAM_SAMPLE_PAYLOAD_LEN: usize = 10;
+const STREAM_DEPTH_OFFSET: usize = 0;
+const STREAM_RATE_OFFSET: usize = 2;
+const STREAM_TIDAL_VOLUME_OFFSET: usize = 4;
+const STREAM_ETCO2_OFFSET: usize = 6;
+const STREAM_FLAGS_OFFSET: usize = 8;
+const STREAM_DEPTH_VALID_BIT: u8 = 0;
+const STREAM_RATE_VALID_BIT: u8 = 1;
+const STREAM_TIDAL_VOLUME_VALID_BIT: u8 = 2;
+const STREAM_ETCO2_VALID_BIT: u8 = 3;
+
+const LOG_EVENT_PAYLOAD_LEN: usize = 8;
+const LOG_EVENT_LEVEL_OFFSET: usize = 0;
+const LOG_EVENT_MODULE_OFFSET: usize = 1;
+const LOG_EVENT_CODE_OFFSET: usize = 2;
+const LOG_EVENT_ARG0_OFFSET: usize = 4;
+const LOG_EVENT_ARG1_OFFSET: usize = 6;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum FrameType {
+    Hello = 0x01,
+    HelloAck = 0x02,
+    GetStatus = 0x03,
+    Status = 0x04,
+    StartStream = 0x05,
+    Ack = 0x06,
+    Nack = 0x07,
+    StopStream = 0x08,
+    StreamSample = 0x20,
+    LogEvent = 0x30,
+    LogAck = 0x31,
+    Error = 0x7F,
+}
+
+impl TryFrom<u8> for FrameType {
+    type Error = ProtocolError;
+
+    fn try_from(value: u8) -> Result<Self, ProtocolError> {
+        match value {
+            0x01 => Ok(Self::Hello),
+            0x02 => Ok(Self::HelloAck),
+            0x03 => Ok(Self::GetStatus),
+            0x04 => Ok(Self::Status),
+            0x05 => Ok(Self::StartStream),
+            0x06 => Ok(Self::Ack),
+            0x07 => Ok(Self::Nack),
+            0x08 => Ok(Self::StopStream),
+            0x20 => Ok(Self::StreamSample),
+            0x30 => Ok(Self::LogEvent),
+            0x31 => Ok(Self::LogAck),
+            0x7F => Ok(Self::Error),
+            _ => Err(ProtocolError::UnknownFrameType),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProtocolError {
+    PayloadTooLong,
+    FrameTooShort,
+    BadMagic,
+    BadVersion,
+    BadLength,
+    BadCrc,
+    UnknownFrameType,
+    InvalidPayload,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BleFrame {
+    frame_type: FrameType,
+    seq: u8,
+    payload: Vec<u8>,
+}
+
+impl BleFrame {
+    pub fn new(frame_type: FrameType, seq: u8, payload: &[u8]) -> Result<Self, ProtocolError> {
+        if payload.len() > MAX_PAYLOAD_LEN {
+            return Err(ProtocolError::PayloadTooLong);
+        }
+
+        Ok(Self {
+            frame_type,
+            seq,
+            payload: payload.to_vec(),
+        })
+    }
+
+    pub fn frame_type(&self) -> FrameType {
+        self.frame_type
+    }
+
+    pub fn seq(&self) -> u8 {
+        self.seq
+    }
+
+    pub fn payload(&self) -> &[u8] {
+        &self.payload
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(MIN_FRAME_LEN + self.payload.len());
+        out.extend_from_slice(&MAGIC);
+        out.push(VERSION);
+        out.push(self.frame_type as u8);
+        out.push(self.seq);
+        out.push(self.payload.len() as u8);
+        out.extend_from_slice(&self.payload);
+        let crc = crc16_modbus(&out[VERSION_INDEX..]);
+        out.push((crc & 0xFF) as u8);
+        out.push((crc >> 8) as u8);
+        out
+    }
+}
+
+pub fn decode_frame(frame: &[u8]) -> Result<BleFrame, ProtocolError> {
+    if frame.len() < MIN_FRAME_LEN {
+        return Err(ProtocolError::FrameTooShort);
+    }
+
+    if frame.len() > MAX_FRAME_LEN {
+        return Err(ProtocolError::BadLength);
+    }
+
+    if frame[..MAGIC_LEN] != MAGIC {
+        return Err(ProtocolError::BadMagic);
+    }
+
+    if frame[VERSION_INDEX] != VERSION {
+        return Err(ProtocolError::BadVersion);
+    }
+
+    let payload_len = frame[PAYLOAD_LEN_INDEX] as usize;
+    if payload_len > MAX_PAYLOAD_LEN || frame.len() != MIN_FRAME_LEN + payload_len {
+        return Err(ProtocolError::BadLength);
+    }
+
+    let expected_crc = read_u16_le(frame, frame.len() - 2);
+    let actual_crc = crc16_modbus(&frame[VERSION_INDEX..frame.len() - CRC_LEN]);
+    if expected_crc != actual_crc {
+        return Err(ProtocolError::BadCrc);
+    }
+
+    Ok(BleFrame {
+        frame_type: FrameType::try_from(frame[FRAME_TYPE_INDEX])?,
+        seq: frame[SEQ_INDEX],
+        payload: frame[PAYLOAD_INDEX..PAYLOAD_INDEX + payload_len].to_vec(),
+    })
+}
+
+pub fn crc16_modbus(bytes: &[u8]) -> u16 {
+    let mut crc = 0xFFFFu16;
+
+    for byte in bytes {
+        crc ^= u16::from(*byte);
+        for _ in 0..8 {
+            if crc & 0x0001 != 0 {
+                crc = (crc >> 1) ^ 0xA001;
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+
+    crc
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceRunState {
+    Idle,
+    Running,
+    Paused,
+    Fault,
+}
+
+impl TryFrom<u8> for DeviceRunState {
+    type Error = ProtocolError;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self::Idle),
+            1 => Ok(Self::Running),
+            2 => Ok(Self::Paused),
+            3 => Ok(Self::Fault),
+            _ => Err(ProtocolError::InvalidPayload),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CprMode {
+    Unknown,
+    ContinuousCompression,
+    ContinuousVentilation,
+    Cpr15_2,
+    Cpr30_2,
+    Cpr50_2,
+    Ccv,
+    Child,
+}
+
+impl TryFrom<u8> for CprMode {
+    type Error = ProtocolError;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self::Unknown),
+            1 => Ok(Self::ContinuousCompression),
+            2 => Ok(Self::ContinuousVentilation),
+            3 => Ok(Self::Cpr15_2),
+            4 => Ok(Self::Cpr30_2),
+            5 => Ok(Self::Cpr50_2),
+            6 => Ok(Self::Ccv),
+            7 => Ok(Self::Child),
+            _ => Err(ProtocolError::InvalidPayload),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatusPayload {
+    pub state: DeviceRunState,
+    pub mode: CprMode,
+    pub runtime_seconds: u32,
+    pub battery_percent: Option<u8>,
+    pub fault_code: u16,
+}
+
+impl StatusPayload {
+    pub fn decode(payload: &[u8]) -> Result<Self, ProtocolError> {
+        if payload.len() != STATUS_PAYLOAD_LEN {
+            return Err(ProtocolError::InvalidPayload);
+        }
+
+        let battery_percent = match payload[STATUS_BATTERY_PERCENT_OFFSET] {
+            BATTERY_PERCENT_UNKNOWN => None,
+            percent if percent <= BATTERY_PERCENT_MAX => Some(percent),
+            _ => return Err(ProtocolError::InvalidPayload),
+        };
+
+        Ok(Self {
+            state: DeviceRunState::try_from(payload[STATUS_STATE_OFFSET])?,
+            mode: CprMode::try_from(payload[STATUS_MODE_OFFSET])?,
+            runtime_seconds: read_u32_le(payload, STATUS_RUNTIME_SECONDS_OFFSET),
+            battery_percent,
+            fault_code: read_u16_le(payload, STATUS_FAULT_CODE_OFFSET),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StreamSamplePayload {
+    pub depth_mm: Option<f32>,
+    pub rate_bpm: Option<f32>,
+    pub tidal_volume_ml: Option<u16>,
+    pub etco2_mmhg: Option<f32>,
+    pub flags: u16,
+}
+
+impl StreamSamplePayload {
+    pub fn decode(payload: &[u8]) -> Result<Self, ProtocolError> {
+        if payload.len() != STREAM_SAMPLE_PAYLOAD_LEN {
+            return Err(ProtocolError::InvalidPayload);
+        }
+
+        let flags = read_u16_le(payload, STREAM_FLAGS_OFFSET);
+
+        Ok(Self {
+            depth_mm: fixed_x10_if_valid(
+                read_u16_le(payload, STREAM_DEPTH_OFFSET),
+                flags,
+                STREAM_DEPTH_VALID_BIT,
+            ),
+            rate_bpm: fixed_x10_if_valid(
+                read_u16_le(payload, STREAM_RATE_OFFSET),
+                flags,
+                STREAM_RATE_VALID_BIT,
+            ),
+            tidal_volume_ml: value_if_valid(
+                read_u16_le(payload, STREAM_TIDAL_VOLUME_OFFSET),
+                flags,
+                STREAM_TIDAL_VOLUME_VALID_BIT,
+            ),
+            etco2_mmhg: fixed_x10_if_valid(
+                read_u16_le(payload, STREAM_ETCO2_OFFSET),
+                flags,
+                STREAM_ETCO2_VALID_BIT,
+            ),
+            flags,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogLevel {
+    Warn,
+    Error,
+}
+
+impl TryFrom<u8> for LogLevel {
+    type Error = ProtocolError;
+
+    fn try_from(value: u8) -> Result<Self, ProtocolError> {
+        match value {
+            1 => Ok(Self::Warn),
+            2 => Ok(Self::Error),
+            _ => Err(ProtocolError::InvalidPayload),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LogEventPayload {
+    pub level: LogLevel,
+    pub module: u8,
+    pub code: u16,
+    pub arg0: u16,
+    pub arg1: u16,
+}
+
+impl LogEventPayload {
+    pub fn decode(payload: &[u8]) -> Result<Self, ProtocolError> {
+        if payload.len() != LOG_EVENT_PAYLOAD_LEN {
+            return Err(ProtocolError::InvalidPayload);
+        }
+
+        Ok(Self {
+            level: LogLevel::try_from(payload[LOG_EVENT_LEVEL_OFFSET])?,
+            module: payload[LOG_EVENT_MODULE_OFFSET],
+            code: read_u16_le(payload, LOG_EVENT_CODE_OFFSET),
+            arg0: read_u16_le(payload, LOG_EVENT_ARG0_OFFSET),
+            arg1: read_u16_le(payload, LOG_EVENT_ARG1_OFFSET),
+        })
+    }
+}
+
+fn fixed_x10_if_valid(value: u16, flags: u16, valid_bit: u8) -> Option<f32> {
+    value_if_valid(value, flags, valid_bit).map(|value| value as f32 / 10.0)
+}
+
+fn value_if_valid(value: u16, flags: u16, valid_bit: u8) -> Option<u16> {
+    if flags & (1u16 << valid_bit) == 0 {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+fn read_u16_le(bytes: &[u8], offset: usize) -> u16 {
+    u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
+}
+
+fn read_u32_le(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes([
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3],
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hello_frame_is_valid_and_short() {
+        let frame = BleFrame::new(FrameType::Hello, 7, &[]).unwrap();
+        let encoded = frame.encode();
+        assert_eq!(&encoded[..2], &MAGIC);
+        assert_eq!(encoded.len(), 8);
+        assert_eq!(decode_frame(&encoded).unwrap(), frame);
+    }
+
+    #[test]
+    fn frame_accessors_expose_validated_contents() {
+        let payload = [0x10, 0x20, 0x30];
+        let frame = BleFrame::new(FrameType::Ack, 9, &payload).unwrap();
+
+        assert_eq!(frame.frame_type(), FrameType::Ack);
+        assert_eq!(frame.seq(), 9);
+        assert_eq!(frame.payload(), &payload);
+    }
+
+    #[test]
+    fn crc16_modbus_matches_standard_golden_vector() {
+        assert_eq!(crc16_modbus(b"123456789"), 0x4B37);
+    }
+
+    #[test]
+    fn hello_frame_matches_expected_wire_bytes() {
+        let frame = BleFrame::new(FrameType::Hello, 7, &[]).unwrap();
+
+        assert_eq!(
+            frame.encode(),
+            vec![0xAA, 0x56, 0x01, 0x01, 0x07, 0x00, 0x52, 0x28]
+        );
+    }
+
+    #[test]
+    fn rejects_payload_longer_than_twelve_bytes() {
+        let err = BleFrame::new(FrameType::StreamSample, 1, &[0; 13]).unwrap_err();
+        assert_eq!(err, ProtocolError::PayloadTooLong);
+    }
+
+    #[test]
+    fn decodes_status_payload() {
+        let payload = [0x01, 0x04, 0x2A, 0x00, 0x00, 0x00, 82, 0x00, 0x00];
+        let status = StatusPayload::decode(&payload).unwrap();
+        assert_eq!(status.state, DeviceRunState::Running);
+        assert_eq!(status.mode, CprMode::Cpr30_2);
+        assert_eq!(status.runtime_seconds, 42);
+        assert_eq!(status.battery_percent, Some(82));
+        assert_eq!(status.fault_code, 0);
+    }
+
+    #[test]
+    fn detects_crc_mismatch() {
+        let frame = BleFrame::new(FrameType::GetStatus, 3, &[]).unwrap();
+        let mut encoded = frame.encode();
+        let last = encoded.len() - 1;
+        encoded[last] ^= 0x80;
+        assert_eq!(decode_frame(&encoded).unwrap_err(), ProtocolError::BadCrc);
+    }
+
+    #[test]
+    fn decodes_stream_sample_payload_with_validity_flags() {
+        let payload = [0x31, 0x01, 0x38, 0x04, 0xF4, 0x01, 0x63, 0x01, 0x0B, 0x00];
+
+        let sample = StreamSamplePayload::decode(&payload).unwrap();
+
+        assert_eq!(sample.depth_mm, Some(30.5));
+        assert_eq!(sample.rate_bpm, Some(108.0));
+        assert_eq!(sample.tidal_volume_ml, None);
+        assert_eq!(sample.etco2_mmhg, Some(35.5));
+        assert_eq!(sample.flags, 0x000B);
+    }
+
+    #[test]
+    fn decodes_log_event_payload() {
+        let payload = [0x02, 0x05, 0x01, 0x05, 0x34, 0x12, 0x78, 0x56];
+
+        let log = LogEventPayload::decode(&payload).unwrap();
+
+        assert_eq!(log.level, LogLevel::Error);
+        assert_eq!(log.module, 0x05);
+        assert_eq!(log.code, 0x0501);
+        assert_eq!(log.arg0, 0x1234);
+        assert_eq!(log.arg1, 0x5678);
+    }
+}

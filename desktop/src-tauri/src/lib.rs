@@ -1,3 +1,5 @@
+pub mod ble_protocol;
+
 use std::{
     fs::File,
     io::{BufWriter, Write},
