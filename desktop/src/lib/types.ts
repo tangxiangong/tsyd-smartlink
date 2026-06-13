@@ -16,6 +16,67 @@ export interface WirelessDevice {
   hint: string;
 }
 
+export interface TrustedBleDevice {
+  peripheralId: string;
+  advertisedName: string;
+  alias: string;
+  lastConnectedAt: string;
+  trusted: boolean;
+}
+
+export interface BleDevice {
+  peripheralId: string;
+  advertisedName: string;
+  alias?: string;
+  rssi?: number;
+  lastConnected: boolean;
+  trusted: boolean;
+}
+
+export interface BleConnectedDevice {
+  peripheralId: string;
+  alias: string;
+  advertisedName: string;
+  protocolVersion: number;
+  modelId: number;
+  firmware: string;
+}
+
+export interface BleConnectionStateEvent {
+  state: 'connecting' | 'connected' | 'disconnected' | 'error';
+  peripheralId: string | null;
+  message: string | null;
+}
+
+export function isBleConnectionTerminalState(state: BleConnectionStateEvent["state"]): boolean {
+  return state === "disconnected" || state === "error";
+}
+
+export interface BleStatusEvent {
+  state: 'idle' | 'running' | 'paused' | 'fault';
+  mode: 'unknown' | 'continuousCompression' | 'continuousVentilation' | '15:2' | '30:2' | '50:2' | 'ccv' | 'child';
+  runtimeSeconds: number;
+  batteryPercent: number | null;
+  faultCode: number;
+}
+
+export interface BleStreamSampleEvent {
+  depthMm: number | null;
+  rateBpm: number | null;
+  tidalVolumeMl: number | null;
+  etco2Mmhg: number | null;
+  flags: number;
+}
+
+export interface BleLogEvent {
+  level: 'WARN' | 'ERROR';
+  module: string;
+  code: number;
+  arg0: number;
+  arg1: number;
+  summary: string;
+}
+
 export interface DeviceState {
   connectionState: ConnectionState;
   connectionKind: ConnectionKind | null;
@@ -77,4 +138,12 @@ export interface SettingsState {
   etco2Unit: 'mmHg' | 'kPa';
   tidalVolumeUnit: 'mL';
   localCacheLabel: string;
+}
+
+export function shouldApplyBleScanResult(
+  connectionKind: ConnectionKind,
+  requestId: number,
+  activeRequestId: number,
+): boolean {
+  return connectionKind === "bluetooth" && requestId === activeRequestId;
 }
