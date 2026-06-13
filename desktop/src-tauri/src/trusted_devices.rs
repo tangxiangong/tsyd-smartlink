@@ -1,0 +1,241 @@
+use std::io::Write;
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrustedDeviceRecord {
+    pub peripheral_id: String,
+    pub advertised_name: String,
+    pub alias: String,
+    pub last_connected_at: String,
+    pub trusted: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrustedDevicesFile {
+    pub version: u8,
+    pub devices: Vec<TrustedDeviceRecord>,
+}
+
+pub struct TrustedDeviceStore {
+    path: std::path::PathBuf,
+}
+
+impl TrustedDeviceStore {
+    pub fn new(path: std::path::PathBuf) -> Self {
+        Self { path }
+    }
+
+    pub fn load(&self) -> Result<TrustedDevicesFile, String> {
+        let raw = match std::fs::read_to_string(&self.path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(TrustedDevicesFile {
+                    version: 1,
+                    devices: Vec::new(),
+                });
+            }
+            Err(error) => return Err(format!("无法读取蓝牙绑定记录：{error}")),
+        };
+        serde_json::from_str(&raw).map_err(|error| format!("无法解析蓝牙绑定记录：{error}"))
+    }
+
+    pub fn upsert(&self, record: TrustedDeviceRecord) -> Result<TrustedDevicesFile, String> {
+        let mut file = self.load()?;
+        if let Some(existing) = file
+            .devices
+            .iter_mut()
+            .find(|device| device.peripheral_id == record.peripheral_id)
+        {
+            *existing = record;
+        } else {
+            file.devices.push(record);
+        }
+
+        let raw = serde_json::to_string_pretty(&file)
+            .map_err(|error| format!("无法编码蓝牙绑定记录：{error}"))?;
+        self.write_atomically(&raw)?;
+        Ok(file)
+    }
+
+    fn write_atomically(&self, raw: &str) -> Result<(), String> {
+        if let Some(parent) = self
+            .path
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("无法创建蓝牙绑定记录目录：{error}"))?;
+        }
+
+        let temp_path = self.temp_path();
+        let mut temp_file = std::fs::File::create(&temp_path)
+            .map_err(|error| format!("无法创建蓝牙绑定记录临时文件：{error}"))?;
+        temp_file
+            .write_all(raw.as_bytes())
+            .map_err(|error| format!("无法写入蓝牙绑定记录临时文件：{error}"))?;
+        temp_file
+            .sync_all()
+            .map_err(|error| format!("无法同步蓝牙绑定记录临时文件：{error}"))?;
+        drop(temp_file);
+
+        std::fs::rename(&temp_path, &self.path).map_err(|error| {
+            std::fs::remove_file(&temp_path).ok();
+            format!("无法替换蓝牙绑定记录：{error}")
+        })
+    }
+
+    fn temp_path(&self) -> std::path::PathBuf {
+        let file_name = self
+            .path
+            .file_name()
+            .unwrap_or_else(|| std::ffi::OsStr::new("trusted-devices.json"));
+        let mut temp_file_name = file_name.to_os_string();
+        temp_file_name.push(format!(".{}.tmp", std::process::id()));
+        self.path.with_file_name(temp_file_name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn test_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "trusted-devices-{}-{}-{}",
+            std::process::id(),
+            name,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn sample_record(peripheral_id: &str, alias: &str) -> TrustedDeviceRecord {
+        TrustedDeviceRecord {
+            peripheral_id: peripheral_id.to_string(),
+            advertised_name: "通盛易达-心肺复苏机".to_string(),
+            alias: alias.to_string(),
+            last_connected_at: "2026-06-12T15:30:00+08:00".to_string(),
+            trusted: true,
+        }
+    }
+
+    #[test]
+    fn load_returns_empty_v1_file_when_missing() {
+        let dir = test_dir("missing");
+        let path = dir.join("trusted-devices.json");
+        let store = TrustedDeviceStore::new(path);
+
+        let loaded = store.load().unwrap();
+
+        assert_eq!(
+            loaded,
+            TrustedDevicesFile {
+                version: 1,
+                devices: Vec::new(),
+            }
+        );
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn load_returns_read_error_when_metadata_access_is_denied() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = test_dir("permission-denied");
+        let path = dir.join("trusted-devices.json");
+        let original_permissions = std::fs::metadata(&dir).unwrap().permissions();
+        let store = TrustedDeviceStore::new(path);
+
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let result = store.load();
+        std::fs::set_permissions(&dir, original_permissions).unwrap();
+
+        let error = result.unwrap_err();
+        assert!(error.contains("无法读取蓝牙绑定记录"));
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn saves_and_loads_trusted_device_without_pin_or_sync_time() {
+        let dir = test_dir("roundtrip");
+        let path = dir.join("trusted-devices.json");
+        let store = TrustedDeviceStore::new(path.clone());
+        let record = sample_record("peripheral-1", "急诊室 1 号机");
+
+        store.upsert(record.clone()).unwrap();
+        let loaded = store.load().unwrap();
+
+        assert_eq!(loaded.version, 1);
+        assert_eq!(loaded.devices, vec![record]);
+
+        let raw = std::fs::read_to_string(path).unwrap();
+        assert!(!raw.contains("pin"));
+        assert!(!raw.contains("sync"));
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn upsert_replaces_record_with_same_peripheral_id() {
+        let dir = test_dir("replace");
+        let path = dir.join("trusted-devices.json");
+        let store = TrustedDeviceStore::new(path);
+        let original = sample_record("peripheral-1", "急诊室 1 号机");
+        let replacement = sample_record("peripheral-1", "ICU 2 号机");
+
+        store.upsert(original).unwrap();
+        let saved = store.upsert(replacement.clone()).unwrap();
+
+        assert_eq!(saved.devices, vec![replacement]);
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn load_returns_error_for_malformed_json() {
+        let dir = test_dir("malformed");
+        let path = dir.join("trusted-devices.json");
+        std::fs::write(&path, "{ not-json").unwrap();
+        let store = TrustedDeviceStore::new(path);
+
+        let error = store.load().unwrap_err();
+
+        assert!(error.contains("无法解析蓝牙绑定记录"));
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn serialized_json_uses_camel_case_keys_without_pin_or_sync_fields() {
+        let dir = test_dir("json-shape");
+        let path = dir.join("trusted-devices.json");
+        let store = TrustedDeviceStore::new(path.clone());
+
+        store
+            .upsert(sample_record("peripheral-1", "急诊室 1 号机"))
+            .unwrap();
+        let raw = std::fs::read_to_string(path).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let device = json["devices"][0].as_object().unwrap();
+
+        assert!(device.contains_key("peripheralId"));
+        assert!(device.contains_key("advertisedName"));
+        assert!(device.contains_key("lastConnectedAt"));
+        assert!(!raw.contains("peripheral_id"));
+        assert!(!raw.contains("advertised_name"));
+        assert!(!raw.contains("last_connected_at"));
+        assert!(!raw.contains("pin"));
+        assert!(!raw.contains("sync"));
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+}

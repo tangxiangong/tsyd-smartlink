@@ -1,4 +1,5 @@
 pub mod ble_protocol;
+pub mod trusted_devices;
 
 use std::{
     fs::File,
@@ -9,7 +10,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,6 +55,17 @@ enum ExportPhase {
 struct ExportLogsResult {
     path: String,
     record_count: usize,
+}
+
+pub fn trusted_device_store(
+    app: &AppHandle,
+) -> Result<trusted_devices::TrustedDeviceStore, String> {
+    let path = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("无法定位蓝牙绑定记录目录：{error}"))?
+        .join("trusted-devices.json");
+    Ok(trusted_devices::TrustedDeviceStore::new(path))
 }
 
 #[tauri::command]
