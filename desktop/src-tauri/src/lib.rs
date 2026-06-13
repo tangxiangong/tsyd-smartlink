@@ -1,4 +1,5 @@
 pub mod ble_protocol;
+mod desktop_ble;
 pub mod trusted_devices;
 
 use std::{
@@ -159,7 +160,15 @@ fn csv_record_line(log: &ExportLogRecord) -> String {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![export_machine_logs])
+        .manage(desktop_ble::DesktopBleState::default())
+        .invoke_handler(tauri::generate_handler![
+            export_machine_logs,
+            desktop_ble::ble_scan,
+            desktop_ble::ble_connect,
+            desktop_ble::ble_disconnect,
+            desktop_ble::ble_start_stream,
+            desktop_ble::ble_stop_stream,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
