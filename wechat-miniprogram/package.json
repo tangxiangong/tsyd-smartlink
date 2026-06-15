@@ -2,7 +2,13 @@
   "name": "miniprogram-ts-less-quickstart",
   "version": "1.0.0",
   "description": "",
+  "type": "module",
   "scripts": {
+    "test": "npm run test:protocol && npm run test:ble-client && npm run test:runtime-config && npm run test:assets",
+    "test:protocol": "node --experimental-strip-types --test tests/ble-protocol.test.ts",
+    "test:ble-client": "node --experimental-strip-types --import ./tests/register-ts-loader.mjs --test tests/ble-client.test.ts",
+    "test:runtime-config": "node --experimental-strip-types --test tests/runtime-config.test.ts",
+    "test:assets": "node --test tests/asset-parity.test.ts"
   },
   "keywords": [],
   "author": "",
