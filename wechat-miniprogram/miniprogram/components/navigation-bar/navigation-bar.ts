@@ -14,6 +14,14 @@ Component({
       type: String,
       value: ''
     },
+    status: {
+      type: String,
+      value: ''
+    },
+    statusTone: {
+      type: String,
+      value: 'disconnected'
+    },
     background: {
       type: String,
       value: ''
@@ -60,17 +68,15 @@ Component({
   lifetimes: {
     attached() {
       const rect = wx.getMenuButtonBoundingClientRect()
-      wx.getSystemInfo({
-        success: (res) => {
-          const isAndroid = res.platform === 'android'
-          const isDevtools = res.platform === 'devtools'
-          this.setData({
-            ios: !isAndroid,
-            innerPaddingRight: `padding-right: ${res.windowWidth - rect.left}px`,
-            leftWidth: `width: ${res.windowWidth - rect.left }px`,
-            safeAreaTop: isDevtools || isAndroid ? `height: calc(var(--height) + ${res.safeArea.top}px); padding-top: ${res.safeArea.top}px` : ``
-          })
-        }
+      const windowInfo = typeof wx.getWindowInfo === 'function' ? wx.getWindowInfo() : { windowWidth: 375, safeArea: { top: 0 } }
+      const deviceInfo = typeof wx.getDeviceInfo === 'function' ? wx.getDeviceInfo() : { platform: 'ios' }
+      const isAndroid = deviceInfo.platform === 'android'
+      const isDevtools = deviceInfo.platform === 'devtools'
+      this.setData({
+        ios: !isAndroid,
+        innerPaddingRight: `padding-right: ${Math.max(12, windowInfo.windowWidth - rect.left + 8)}px`,
+        leftWidth: 'width: 0px',
+        safeAreaTop: isDevtools || isAndroid ? `height: calc(var(--height) + ${windowInfo.safeArea.top}px); padding-top: ${windowInfo.safeArea.top}px` : ``
       })
     },
   },

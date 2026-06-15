@@ -1,0 +1,86 @@
+<navigation-bar
+  title="TSYD CPR 用户端"
+  back="{{false}}"
+  color="#122426"
+  background="#f7fafa"
+  status="{{snapshot.connectionLabel}}"
+  statusTone="{{snapshot.connectionState}}"
+></navigation-bar>
+
+<scroll-view class="page" scroll-y>
+  <view class="status-strip surface">
+    <view class="status-left">
+      <text class="status-badge status-{{statusClass}}">{{headline}}</text>
+      <view class="runtime-pill">
+        <text>{{snapshot.status && snapshot.status.state === 'running' ? '运行时间' : '上次运行'}}</text>
+        <text class="runtime-value">{{runtimeText}}</text>
+      </view>
+    </view>
+    <text class="status-badge {{snapshot.status && snapshot.status.state === 'running' ? 'status-running' : 'status-idle'}}">
+      {{snapshot.status && snapshot.status.state === 'running' ? 'CPR 开启' : 'CPR 停止'}}
+    </text>
+  </view>
+
+  <button wx:if="{{snapshot.connectionState !== 'connected'}}" class="connect-link btn btn-primary" bindtap="goConnect">
+    <image class="button-icon invert-icon" src="/assets/icons/link.svg" mode="aspectFit"></image>
+    <text>连接蓝牙设备</text>
+  </button>
+
+  <view class="metric-grid">
+    <view class="mode-card metric-card mode-card-accent">
+      <text class="metric-label">按压模式</text>
+      <text class="mode-value">{{modeLabel}}</text>
+    </view>
+    <block wx:for="{{metrics}}" wx:key="id">
+      <view class="metric-card metric-{{item.id}}">
+        <text class="metric-label">{{item.label}}</text>
+        <view wx:if="{{item.target}}" class="metric-target">
+          <text>目标</text>
+          <text class="target-value">{{item.target}}</text>
+        </view>
+        <view class="metric-value-row {{item.target ? 'metric-value-row-target' : ''}}">
+          <text wx:if="{{item.target}}" class="actual-label">实际</text>
+          <view class="metric-reading">
+            <text class="metric-value">{{item.value}}</text>
+            <text class="metric-unit">{{item.unit}}</text>
+          </view>
+        </view>
+        <text class="metric-helper">{{item.helper}}</text>
+      </view>
+    </block>
+  </view>
+
+  <view class="trend-panel surface">
+    <view class="panel-head">
+      <text class="panel-title">监护曲线</text>
+      <text wx:if="{{snapshot.trendPoints.length === 0}}" class="badge badge-muted">暂无数据</text>
+    </view>
+    <view wx:if="{{snapshot.trendPoints.length > 0}}" class="chart-stack">
+      <metric-chart title="按压深度" unit="mm" value-key="depth" target-key="targetDepth" points="{{snapshot.trendPoints}}"></metric-chart>
+      <metric-chart title="按压频率" unit="bpm" value-key="rate" target-key="targetRate" points="{{snapshot.trendPoints}}"></metric-chart>
+      <metric-chart title="潮气量" unit="mL" value-key="tidalVolume" target-key="targetTidalVolume" points="{{snapshot.trendPoints}}"></metric-chart>
+      <metric-chart title="EtCO₂" unit="mmHg" value-key="etco2" points="{{snapshot.trendPoints}}"></metric-chart>
+    </view>
+    <view wx:else class="trend-empty">
+      <text>暂无监护曲线数据</text>
+    </view>
+  </view>
+
+  <view class="panel surface">
+    <view class="panel-head">
+      <text class="panel-title">最近告警</text>
+      <text class="panel-subtitle">{{snapshot.logs.length}} 条</text>
+    </view>
+    <block wx:if="{{recentLogs.length > 0}}">
+      <block wx:for="{{recentLogs}}" wx:key="id">
+        <view class="log-row">
+          <text class="log-level level-{{item.level}}">{{item.level === 'ERROR' ? '错误' : item.level === 'WARN' ? '警告' : item.level}}</text>
+          <text class="log-text">{{item.summary}}</text>
+        </view>
+      </block>
+    </block>
+    <text wx:else class="empty-copy">暂无设备日志。</text>
+  </view>
+</scroll-view>
+
+<tab-bar active="realtime"></tab-bar>
