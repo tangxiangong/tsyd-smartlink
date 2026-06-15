@@ -11,15 +11,43 @@ type TrendSeries = {
   label: string;
   unit: string;
   tone: "accent" | "info" | "ok" | "warn";
-  targetValue: number | null;
   read: (point: TrendPoint) => number | null;
+  readTarget: (point: TrendPoint) => number | null;
 };
 
 const series: TrendSeries[] = [
-  { key: "depth", label: "按压深度", unit: "mm", tone: "accent", targetValue: 40, read: (point) => point.depth },
-  { key: "rate", label: "按压频率", unit: "bpm", tone: "info", targetValue: 110, read: (point) => point.rate },
-  { key: "tidalVolume", label: "潮气量", unit: "mL", tone: "ok", targetValue: 500, read: (point) => point.tidalVolume },
-  { key: "etco2", label: "EtCO₂", unit: "mmHg", tone: "warn", targetValue: null, read: (point) => point.etco2 },
+  {
+    key: "depth",
+    label: "按压深度",
+    unit: "mm",
+    tone: "accent",
+    read: (point) => point.depth,
+    readTarget: (point) => point.targetDepth,
+  },
+  {
+    key: "rate",
+    label: "按压频率",
+    unit: "bpm",
+    tone: "info",
+    read: (point) => point.rate,
+    readTarget: (point) => point.targetRate,
+  },
+  {
+    key: "tidalVolume",
+    label: "潮气量",
+    unit: "mL",
+    tone: "ok",
+    read: (point) => point.tidalVolume,
+    readTarget: (point) => point.targetTidalVolume,
+  },
+  {
+    key: "etco2",
+    label: "EtCO₂",
+    unit: "mmHg",
+    tone: "warn",
+    read: (point) => point.etco2,
+    readTarget: () => null,
+  },
 ];
 
 export default function TrendPanel({ points }: Props) {
@@ -43,7 +71,7 @@ export default function TrendPanel({ points }: Props) {
               tone={seriesItem.tone}
               times={times}
               values={points.map(seriesItem.read)}
-              targetValue={seriesItem.targetValue}
+              targetValues={points.map(seriesItem.readTarget)}
             />
           ))}
         </div>

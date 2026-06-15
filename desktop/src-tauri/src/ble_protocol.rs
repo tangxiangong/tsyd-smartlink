@@ -27,10 +27,16 @@ const STREAM_RATE_OFFSET: usize = 2;
 const STREAM_TIDAL_VOLUME_OFFSET: usize = 4;
 const STREAM_ETCO2_OFFSET: usize = 6;
 const STREAM_FLAGS_OFFSET: usize = 8;
+const OPTIONAL_U16_INVALID: u16 = 0xFFFF;
 const STREAM_DEPTH_VALID_BIT: u8 = 0;
 const STREAM_RATE_VALID_BIT: u8 = 1;
 const STREAM_TIDAL_VOLUME_VALID_BIT: u8 = 2;
 const STREAM_ETCO2_VALID_BIT: u8 = 3;
+
+const TARGETS_PAYLOAD_LEN: usize = 6;
+const TARGETS_DEPTH_OFFSET: usize = 0;
+const TARGETS_RATE_OFFSET: usize = 2;
+const TARGETS_TIDAL_VOLUME_OFFSET: usize = 4;
 
 const LOG_EVENT_PAYLOAD_LEN: usize = 8;
 const LOG_EVENT_LEVEL_OFFSET: usize = 0;
@@ -51,6 +57,7 @@ pub enum FrameType {
     Nack = 0x07,
     StopStream = 0x08,
     StreamSample = 0x20,
+    Targets = 0x21,
     LogEvent = 0x30,
     LogAck = 0x31,
     Error = 0x7F,
@@ -70,6 +77,7 @@ impl TryFrom<u8> for FrameType {
             0x07 => Ok(Self::Nack),
             0x08 => Ok(Self::StopStream),
             0x20 => Ok(Self::StreamSample),
+            0x21 => Ok(Self::Targets),
             0x30 => Ok(Self::LogEvent),
             0x31 => Ok(Self::LogAck),
             0x7F => Ok(Self::Error),
@@ -315,6 +323,27 @@ impl StreamSamplePayload {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TargetsPayload {
+    pub target_depth_mm: Option<f32>,
+    pub target_rate_bpm: Option<f32>,
+    pub target_tidal_volume_ml: Option<u16>,
+}
+
+impl TargetsPayload {
+    pub fn decode(payload: &[u8]) -> Result<Self, ProtocolError> {
+        if payload.len() != TARGETS_PAYLOAD_LEN {
+            return Err(ProtocolError::InvalidPayload);
+        }
+
+        Ok(Self {
+            target_depth_mm: optional_fixed_x10(read_u16_le(payload, TARGETS_DEPTH_OFFSET)),
+            target_rate_bpm: optional_fixed_x10(read_u16_le(payload, TARGETS_RATE_OFFSET)),
+            target_tidal_volume_ml: optional_u16(read_u16_le(payload, TARGETS_TIDAL_VOLUME_OFFSET)),
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogLevel {
     Warn,
@@ -368,6 +397,14 @@ fn value_if_valid(value: u16, flags: u16, valid_bit: u8) -> Option<u16> {
     } else {
         Some(value)
     }
+}
+
+fn optional_fixed_x10(value: u16) -> Option<f32> {
+    (value != OPTIONAL_U16_INVALID).then_some(value as f32 / 10.0)
+}
+
+fn optional_u16(value: u16) -> Option<u16> {
+    (value != OPTIONAL_U16_INVALID).then_some(value)
 }
 
 fn read_u16_le(bytes: &[u8], offset: usize) -> u16 {
@@ -458,6 +495,16 @@ mod tests {
         assert_eq!(sample.tidal_volume_ml, None);
         assert_eq!(sample.etco2_mmhg, Some(35.5));
         assert_eq!(sample.flags, 0x000B);
+    }
+
+    #[test]
+    fn decodes_targets_payload() {
+        let payload = [0x90, 0x01, 0x4C, 0x04, 0xF4, 0x01];
+        let targets = TargetsPayload::decode(&payload).unwrap();
+
+        assert_eq!(targets.target_depth_mm, Some(40.0));
+        assert_eq!(targets.target_rate_bpm, Some(110.0));
+        assert_eq!(targets.target_tidal_volume_ml, Some(500));
     }
 
     #[test]

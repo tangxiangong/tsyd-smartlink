@@ -81,6 +81,12 @@ export interface BleStreamSampleEvent {
   flags: number;
 }
 
+export interface BleTargetsEvent {
+  targetDepthMm: number | null;
+  targetRateBpm: number | null;
+  targetTidalVolumeMl: number | null;
+}
+
 export interface BleLogEvent {
   level: 'WARN' | 'ERROR';
   module: string;
@@ -130,6 +136,9 @@ export interface TrendPoint {
   rate: number;
   tidalVolume: number;
   etco2: number | null;
+  targetDepth: number | null;
+  targetRate: number | null;
+  targetTidalVolume: number | null;
   anomaly?: string;
 }
 

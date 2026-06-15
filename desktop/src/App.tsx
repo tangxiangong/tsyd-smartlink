@@ -14,6 +14,7 @@ import {
   listenBleLogEvent,
   listenBleStatus,
   listenBleStreamSample,
+  listenBleTargets,
   scanBleDevices,
 } from "$lib/ble-client";
 import {
@@ -22,7 +23,6 @@ import {
   establishWifiTelemetrySession,
   listenWifiConnectionState,
 } from "$lib/wifi-client";
-import { mockDeviceState, mockSettings } from "$lib/mock-data";
 import { isBleConnectionTerminalState, shouldApplyBleScanResult } from "$lib/types";
 import type {
   BleConnectionStateEvent,
@@ -30,6 +30,7 @@ import type {
   BleLogEvent,
   BleStatusEvent,
   BleStreamSampleEvent,
+  BleTargetsEvent,
   ConnectionKind,
   DeviceState,
   MachineLog,
@@ -66,6 +67,11 @@ function formatMetricValue(value: number | null, fractionDigits = 1) {
   if (value === null || Number.isNaN(value)) return "--";
   if (Number.isInteger(value)) return String(value);
   return value.toFixed(fractionDigits).replace(/\.0+$/, "").replace(/(\.\d*[1-9])0+$/, "$1");
+}
+
+function formatTargetValue(value: number | null | undefined, unit: string, fractionDigits = 1) {
+  if (value === null || value === undefined || Number.isNaN(value)) return undefined;
+  return `目标 ${formatMetricValue(value, fractionDigits)} ${unit}`;
 }
 
 function modeLabel(mode: BleStatusEvent["mode"]) {
@@ -127,10 +133,23 @@ function mapWifiConnectionState(state: WifiConnectionStateEvent["state"]): Devic
   return mapConnectionState(state);
 }
 
+const initialDeviceState: DeviceState = {
+  connectionState: "disconnected",
+  connectionKind: null,
+  name: "",
+  serial: "",
+  model: "TSYD CPR",
+  firmware: "--",
+  batteryPercent: 0,
+  lastSync: "--",
+  wifiLabel: "WiFi 未连接",
+  bluetoothLabel: "蓝牙未连接",
+};
+
 export default function App() {
   const [activePage, setActivePage] = useState<PageKey>("connect");
-  const [themeMode, setThemeMode] = useState<ThemeMode>(mockSettings.themeMode ?? "light");
-  const [device, setDevice] = useState<DeviceState>({ ...mockDeviceState });
+  const [themeMode, setThemeMode] = useState<ThemeMode>("system");
+  const [device, setDevice] = useState<DeviceState>({ ...initialDeviceState });
   const [selectedKind, setSelectedKind] = useState<ConnectionKind>("wifi");
   const [systemPrefersDark, setSystemPrefersDark] = useState(false);
   const [bluetoothDevices, setBluetoothDevices] = useState<BleDevice[]>([]);
@@ -138,9 +157,11 @@ export default function App() {
   const [connectionError, setConnectionError] = useState("");
   const [bleStatus, setBleStatus] = useState<BleStatusEvent | null>(null);
   const [latestSample, setLatestSample] = useState<BleStreamSampleEvent | null>(null);
+  const [latestTargets, setLatestTargets] = useState<BleTargetsEvent | null>(null);
   const [lastRuntimeSeconds, setLastRuntimeSeconds] = useState(0);
   const [trendPoints, setTrendPoints] = useState<TrendPoint[]>([]);
   const [machineLogs, setMachineLogs] = useState<MachineLog[]>([]);
+  const latestTargetsRef = useRef<BleTargetsEvent | null>(null);
   const bluetoothScanRequestIdRef = useRef(0);
   const selectedKindRef = useRef<ConnectionKind>(selectedKind);
 
@@ -199,6 +220,7 @@ export default function App() {
           label: "按压深度",
           value: formatMetricValue(latestSample?.depthMm ?? null),
           unit: "mm",
+          target: formatTargetValue(latestTargets?.targetDepthMm, "mm"),
           status: metricStatus(latestSample?.depthMm ?? null),
           helper: latestSample?.depthMm === null || latestSample?.depthMm === undefined ? "等待数据" : "实时接收",
         },
@@ -207,6 +229,7 @@ export default function App() {
           label: "按压频率",
           value: formatMetricValue(latestSample?.rateBpm ?? null),
           unit: "bpm",
+          target: formatTargetValue(latestTargets?.targetRateBpm, "bpm"),
           status: metricStatus(latestSample?.rateBpm ?? null),
           helper: latestSample?.rateBpm === null || latestSample?.rateBpm === undefined ? "等待数据" : "实时接收",
         },
@@ -215,6 +238,7 @@ export default function App() {
           label: "潮气量",
           value: formatMetricValue(latestSample?.tidalVolumeMl ?? null, 0),
           unit: "mL",
+          target: formatTargetValue(latestTargets?.targetTidalVolumeMl, "mL", 0),
           status: metricStatus(latestSample?.tidalVolumeMl ?? null),
           helper:
             latestSample?.tidalVolumeMl === null || latestSample?.tidalVolumeMl === undefined
@@ -234,7 +258,7 @@ export default function App() {
         },
       ],
     };
-  }, [bleStatus, latestSample, lastRuntimeSeconds]);
+  }, [bleStatus, latestSample, latestTargets, lastRuntimeSeconds]);
 
   useEffect(() => {
     const query = window.matchMedia("(prefers-color-scheme: dark)");
@@ -261,6 +285,8 @@ export default function App() {
   function clearBleTelemetry() {
     setBleStatus(null);
     setLatestSample(null);
+    setLatestTargets(null);
+    latestTargetsRef.current = null;
     setLastRuntimeSeconds(0);
     setTrendPoints([]);
   }
@@ -273,6 +299,7 @@ export default function App() {
       try {
         const [
           unlistenStatus,
+          unlistenTargets,
           unlistenSample,
           unlistenLog,
           unlistenConnectionState,
@@ -289,8 +316,13 @@ export default function App() {
               lastSync: nowTime(),
             }));
           }),
+          listenBleTargets((event) => {
+            latestTargetsRef.current = event;
+            setLatestTargets(event);
+          }),
           listenBleStreamSample((event) => {
             const receivedAt = new Date();
+            const targets = latestTargetsRef.current;
             setLatestSample(event);
             setTrendPoints((prev) => {
               const lastPoint = prev[prev.length - 1];
@@ -302,6 +334,9 @@ export default function App() {
                   rate: event.rateBpm ?? lastPoint?.rate ?? 0,
                   tidalVolume: event.tidalVolumeMl ?? lastPoint?.tidalVolume ?? 0,
                   etco2: event.etco2Mmhg ?? lastPoint?.etco2 ?? null,
+                  targetDepth: targets?.targetDepthMm ?? lastPoint?.targetDepth ?? null,
+                  targetRate: targets?.targetRateBpm ?? lastPoint?.targetRate ?? null,
+                  targetTidalVolume: targets?.targetTidalVolumeMl ?? lastPoint?.targetTidalVolume ?? null,
                   anomaly: event.flags === 0 ? undefined : `标志 0x${event.flags.toString(16).toUpperCase()}`,
                 },
               ];

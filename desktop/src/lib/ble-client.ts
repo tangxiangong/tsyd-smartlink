@@ -7,6 +7,7 @@ import type {
   BleLogEvent,
   BleStatusEvent,
   BleStreamSampleEvent,
+  BleTargetsEvent,
 } from "./types";
 
 export type BleConnectInput = {
@@ -82,6 +83,10 @@ export function listenBleStreamSample(
   listener: (event: BleStreamSampleEvent) => void,
 ): Promise<UnlistenFn> {
   return listen<BleStreamSampleEvent>("ble-stream-sample", (event) => listener(event.payload));
+}
+
+export function listenBleTargets(listener: (event: BleTargetsEvent) => void): Promise<UnlistenFn> {
+  return listen<BleTargetsEvent>("ble-targets", (event) => listener(event.payload));
 }
 
 export function listenBleLogEvent(listener: (event: BleLogEvent) => void): Promise<UnlistenFn> {

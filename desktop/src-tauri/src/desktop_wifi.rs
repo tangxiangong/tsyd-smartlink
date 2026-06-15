@@ -13,7 +13,7 @@ use tokio::{
 use crate::{
     ble_protocol::{
         BleFrame, CprMode, DeviceRunState, FrameType, LogEventPayload, LogLevel, StatusPayload,
-        StreamSamplePayload,
+        StreamSamplePayload, TargetsPayload,
     },
     wifi_envelope::{WifiEnvelopeParser, encode_wifi_envelope},
 };
@@ -64,6 +64,14 @@ struct TelemetryStreamSampleEvent {
     tidal_volume_ml: Option<u16>,
     etco2_mmhg: Option<f32>,
     flags: u16,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct TelemetryTargetsEvent {
+    target_depth_mm: Option<f32>,
+    target_rate_bpm: Option<f32>,
+    target_tidal_volume_ml: Option<u16>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -376,6 +384,19 @@ async fn emit_decoded_frame(
                 );
             }
         },
+        FrameType::Targets => match TargetsPayload::decode(frame.payload()) {
+            Ok(targets) => {
+                let _ = app.emit("ble-targets", targets_event(targets));
+            }
+            Err(error) => {
+                let _ = emit_connection_state(
+                    app,
+                    "error",
+                    None,
+                    Some(&format!("无法解码 WiFi 目标帧：{error:?}")),
+                );
+            }
+        },
         FrameType::LogEvent => match LogEventPayload::decode(frame.payload()) {
             Ok(log) => {
                 let _ = app.emit("ble-log-event", log_event(log));
@@ -443,6 +464,14 @@ fn stream_sample_event(sample: StreamSamplePayload) -> TelemetryStreamSampleEven
         tidal_volume_ml: sample.tidal_volume_ml,
         etco2_mmhg: sample.etco2_mmhg,
         flags: sample.flags,
+    }
+}
+
+fn targets_event(targets: TargetsPayload) -> TelemetryTargetsEvent {
+    TelemetryTargetsEvent {
+        target_depth_mm: targets.target_depth_mm,
+        target_rate_bpm: targets.target_rate_bpm,
+        target_tidal_volume_ml: targets.target_tidal_volume_ml,
     }
 }
 

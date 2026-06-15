@@ -8,12 +8,12 @@ type Props = {
   tone: "accent" | "info" | "ok" | "warn";
   times: string[];
   values: Array<number | null>;
-  targetValue: number | null;
+  targetValues: Array<number | null>;
 };
 
 const chartHeight = 96;
 
-export default function MetricChart({ label, unit, tone, times, values, targetValue }: Props) {
+export default function MetricChart({ label, unit, tone, times, values, targetValues }: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<uPlot | null>(null);
   const uplotRef = useRef<typeof uPlot | null>(null);
@@ -24,7 +24,12 @@ export default function MetricChart({ label, unit, tone, times, values, targetVa
     () => values.filter((value): value is number => Number.isFinite(value)),
     [values],
   );
+  const validTargetValues = useMemo(
+    () => targetValues.filter((value): value is number => Number.isFinite(value)),
+    [targetValues],
+  );
   const hasValues = validValues.length > 0;
+  const hasTargets = validTargetValues.length > 0;
   const actualMin = hasValues ? Math.min(...validValues) : null;
   const actualMax = hasValues ? Math.max(...validValues) : null;
 
@@ -48,10 +53,9 @@ export default function MetricChart({ label, unit, tone, times, values, targetVa
   }
 
   function yMarkers() {
-    if (actualMin === null || actualMax === null) return [];
-    const markers = [actualMin, actualMax];
-    if (targetValue !== null) markers.push(targetValue);
-    return uniqueSorted(markers);
+    const markers = [...validValues, ...validTargetValues];
+    if (markers.length === 0) return [];
+    return uniqueSorted([Math.min(...markers), Math.max(...markers)]);
   }
 
   function yRange(): [number, number] {
@@ -71,8 +75,7 @@ export default function MetricChart({ label, unit, tone, times, values, targetVa
 
   function chartData(): uPlot.AlignedData {
     const x = times.map((_, index) => index);
-    const target = targetValue === null ? values.map(() => null) : values.map(() => targetValue);
-    return [x, values, target] as uPlot.AlignedData;
+    return [x, values, targetValues] as uPlot.AlignedData;
   }
 
   function buildOptions(width: number): uPlot.Options {
@@ -153,10 +156,11 @@ export default function MetricChart({ label, unit, tone, times, values, targetVa
         },
         {
           label: "目标",
-          show: targetValue !== null,
+          show: hasTargets,
           stroke: targetColor,
           width: 1.5,
           dash: [7, 7],
+          spanGaps: true,
           points: { show: false },
         },
       ],
@@ -206,7 +210,7 @@ export default function MetricChart({ label, unit, tone, times, values, targetVa
   useEffect(() => {
     renderChart();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [times, values, targetValue, tone, uplotReady, hasValues]);
+  }, [times, values, targetValues, tone, uplotReady, hasValues, hasTargets]);
 
   return (
     <div
