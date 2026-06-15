@@ -8,6 +8,7 @@ import Sidebar from "$lib/components/Sidebar";
 import StatusBar from "$lib/components/StatusBar";
 import {
   BleStreamStartError,
+  disconnectBleDevice,
   establishBleTelemetrySession,
   listenBleConnectionState,
   listenBleLogEvent,
@@ -15,6 +16,12 @@ import {
   listenBleStreamSample,
   scanBleDevices,
 } from "$lib/ble-client";
+import {
+  WifiStreamStartError,
+  disconnectWifiDevice,
+  establishWifiTelemetrySession,
+  listenWifiConnectionState,
+} from "$lib/wifi-client";
 import { mockDeviceState, mockSettings } from "$lib/mock-data";
 import { isBleConnectionTerminalState, shouldApplyBleScanResult } from "$lib/types";
 import type {
@@ -31,6 +38,7 @@ import type {
   RealtimeState,
   ThemeMode,
   TrendPoint,
+  WifiConnectionStateEvent,
 } from "$lib/types";
 
 function pad(value: number) {
@@ -113,6 +121,10 @@ function mapConnectionState(state: BleConnectionStateEvent["state"]): DeviceStat
     default:
       return "disconnected";
   }
+}
+
+function mapWifiConnectionState(state: WifiConnectionStateEvent["state"]): DeviceState["connectionState"] {
+  return mapConnectionState(state);
 }
 
 export default function App() {
@@ -264,6 +276,7 @@ export default function App() {
           unlistenSample,
           unlistenLog,
           unlistenConnectionState,
+          unlistenWifiConnectionState,
         ] = await Promise.all([
           listenBleStatus((event) => {
             setBleStatus(event);
@@ -318,6 +331,9 @@ export default function App() {
             ].slice(0, 200));
           }),
           listenBleConnectionState((event) => {
+            if (selectedKindRef.current !== "bluetooth") {
+              return;
+            }
             setDevice((prev) => ({
               ...prev,
               connectionState: mapConnectionState(event.state),
@@ -346,6 +362,39 @@ export default function App() {
               setConnectionError("");
             }
           }),
+          listenWifiConnectionState((event) => {
+            if (selectedKindRef.current !== "wifi") {
+              return;
+            }
+            setDevice((prev) => ({
+              ...prev,
+              connectionState: mapWifiConnectionState(event.state),
+              connectionKind: "wifi",
+              serial: event.endpoint ?? prev.serial,
+              wifiLabel:
+                event.message ??
+                (event.state === "connected"
+                  ? "WiFi 已连接"
+                  : event.state === "connecting"
+                    ? "WiFi 连接中"
+                    : event.state === "error"
+                      ? "WiFi 连接失败"
+                      : "WiFi 已断开"),
+            }));
+
+            if (isBleConnectionTerminalState(event.state)) {
+              clearBleTelemetry();
+            }
+
+            if (event.state === "error") {
+              setConnectionError(event.message ?? "WiFi 连接失败");
+              return;
+            }
+
+            if (event.state === "connected") {
+              setConnectionError("");
+            }
+          }),
         ]);
 
         if (disposed) {
@@ -353,10 +402,17 @@ export default function App() {
           unlistenSample();
           unlistenLog();
           unlistenConnectionState();
+          unlistenWifiConnectionState();
           return;
         }
 
-        unlisteners.push(unlistenStatus, unlistenSample, unlistenLog, unlistenConnectionState);
+        unlisteners.push(
+          unlistenStatus,
+          unlistenSample,
+          unlistenLog,
+          unlistenConnectionState,
+          unlistenWifiConnectionState,
+        );
       } catch (error) {
         console.warn("蓝牙事件监听不可用", error);
       }
@@ -425,9 +481,53 @@ export default function App() {
     if (kind !== "bluetooth") {
       bluetoothScanRequestIdRef.current += 1;
       setIsRefreshing(false);
-      return;
     }
     setConnectionError("");
+  }
+
+  async function connectWifi(host: string, port: number) {
+    setSelectedKind("wifi");
+    setConnectionError("");
+    clearBleTelemetry();
+    setMachineLogs([]);
+    try {
+      await disconnectBleDevice();
+    } catch {
+      // The desktop app presents one active telemetry transport at a time.
+    }
+    setDevice((prev) => ({
+      ...prev,
+      connectionState: "connecting",
+      connectionKind: "wifi",
+      name: "TSYD CPR",
+      serial: `${host}:${port}`,
+      wifiLabel: "WiFi 连接中",
+    }));
+
+    try {
+      const connected = await establishWifiTelemetrySession({ host, port });
+      setDevice((prev) => ({
+        ...prev,
+        connectionState: "connected",
+        connectionKind: "wifi",
+        name: "TSYD CPR",
+        serial: connected.endpoint,
+        firmware: connected.firmware,
+        lastSync: nowTime(),
+        wifiLabel: "WiFi 已连接",
+      }));
+      setActivePage("realtime");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      clearBleTelemetry();
+      setConnectionError(message);
+      setDevice((prev) => ({
+        ...prev,
+        connectionState: "failed",
+        connectionKind: "wifi",
+        wifiLabel: error instanceof WifiStreamStartError ? "实时流不可用" : "WiFi 连接失败",
+      }));
+    }
   }
 
   async function connectBluetooth(target: BleDevice, alias: string) {
@@ -435,6 +535,11 @@ export default function App() {
     setConnectionError("");
     clearBleTelemetry();
     setMachineLogs([]);
+    try {
+      await disconnectWifiDevice();
+    } catch {
+      // The desktop app presents one active telemetry transport at a time.
+    }
     setDevice((prev) => ({
       ...prev,
       connectionState: "connecting",
@@ -519,6 +624,7 @@ export default function App() {
                 isRefreshing={isRefreshing}
                 connectionError={connectionError}
                 onKindChange={changeConnectionKind}
+                onConnectWifi={connectWifi}
                 onConnectBluetooth={connectBluetooth}
                 onRefresh={() => {
                   void refresh();

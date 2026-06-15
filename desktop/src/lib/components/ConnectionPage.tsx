@@ -1,8 +1,6 @@
-import { useState, type CSSProperties } from "react";
-import { signalText } from "$lib/format";
-import { wifiDevices } from "$lib/mock-data";
+import { useState, type CSSProperties, type FormEvent } from "react";
 import { buttonBase, eyebrow, focusRing, inputBase, pageShell, primaryButton } from "$lib/ui";
-import type { BleDevice, ConnectionKind, SignalStrength, WirelessDevice } from "$lib/types";
+import type { BleDevice, ConnectionKind, SignalStrength } from "$lib/types";
 import IconLabel from "./IconLabel";
 
 type Props = {
@@ -11,6 +9,7 @@ type Props = {
   isRefreshing: boolean;
   connectionError: string;
   onKindChange: (kind: ConnectionKind) => void;
+  onConnectWifi: (host: string, port: number) => void | Promise<void>;
   onConnectBluetooth: (device: BleDevice, alias: string) => void | Promise<void>;
   onRefresh: () => void;
 };
@@ -29,13 +28,6 @@ function badgeClass(tone: keyof typeof signalTones) {
   if (signalTones[tone] === "warn") return "badge-warning";
   if (signalTones[tone] === "danger") return "badge-error";
   return "badge-info";
-}
-
-function wifiSignal(device: WirelessDevice) {
-  return {
-    tone: device.signal,
-    label: signalText(device.signal),
-  };
 }
 
 function bluetoothSignal(device: BleDevice) {
@@ -59,9 +51,12 @@ export default function ConnectionPage({
   isRefreshing,
   connectionError,
   onKindChange,
+  onConnectWifi,
   onConnectBluetooth,
   onRefresh,
 }: Props) {
+  const [wifiHost, setWifiHost] = useState("192.168.4.1");
+  const [wifiPort, setWifiPort] = useState("18080");
   const [aliasDraft, setAliasDraft] = useState("");
   const [pendingBluetoothDevice, setPendingBluetoothDevice] = useState<BleDevice | null>(null);
   const refreshLabel = "刷新";
@@ -83,6 +78,12 @@ export default function ConnectionPage({
     const alias = aliasDraft.trim() || pendingBluetoothDevice.advertisedName;
     onConnectBluetooth(pendingBluetoothDevice, alias);
     setPendingBluetoothDevice(null);
+  }
+
+  function submitWifi(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const port = Number.parseInt(wifiPort, 10);
+    onConnectWifi(wifiHost.trim(), Number.isFinite(port) ? port : 0);
   }
 
   return (
@@ -124,7 +125,7 @@ export default function ConnectionPage({
         </button>
       </div>
 
-      {connectionKind === "bluetooth" && connectionError && (
+      {connectionError && (
         <div className="alert alert-error shadow-sm" role="alert">
           <span className="truncate text-sm font-semibold">{connectionError}</span>
         </div>
@@ -132,48 +133,36 @@ export default function ConnectionPage({
 
       <div className="grid gap-3 sm:grid-cols-2" aria-live="polite">
         {connectionKind === "wifi" ? (
-          wifiDevices.map((device) => {
-            const signal = wifiSignal(device);
-            return (
-              <article
-                key={device.id}
-                className="card border border-base-300 bg-base-100 shadow-sm transition-shadow hover:shadow-md"
-              >
-                <div className="card-body grid grid-cols-[auto_minmax(0,1fr)] gap-x-3.5 gap-y-3 p-4">
-                  <div className="grid size-12 place-items-center self-start rounded-box bg-primary/12 text-primary">
-                    <span
-                      aria-hidden="true"
-                      className="inline-block size-6 bg-current [mask-image:var(--device-icon-url)] [mask-position:center] [mask-repeat:no-repeat] [mask-size:contain] [-webkit-mask-image:var(--device-icon-url)] [-webkit-mask-position:center] [-webkit-mask-repeat:no-repeat] [-webkit-mask-size:contain]"
-                      style={{ "--device-icon-url": "url('/icons/wifi.svg')" } as CSSProperties}
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <h2 className="card-title m-0 truncate text-base">{device.name}</h2>
-                      {device.lastConnected && (
-                        <span className="badge badge-soft badge-success badge-sm shrink-0 font-semibold">最近连接</span>
-                      )}
-                    </div>
-                    <p className="m-0 mt-0.5 truncate text-sm font-medium text-base-content/60">{device.serial}</p>
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                      <span className={`badge badge-soft badge-sm ${badgeClass(signal.tone)}`}>{signal.label}</span>
-                      <span className="text-xs font-medium text-base-content/55">{device.hint}</span>
-                    </div>
-                  </div>
-                  <div className="col-span-2 flex justify-end">
-                    <button
-                      className={`${buttonBase} ${primaryButton} cursor-not-allowed opacity-60`}
-                      type="button"
-                      disabled
-                      aria-disabled="true"
-                    >
-                      <IconLabel icon="link" label="连接" />
-                    </button>
-                  </div>
-                </div>
-              </article>
-            );
-          })
+          <form
+            className="card col-span-full border border-base-300 bg-base-100 shadow-sm"
+            onSubmit={submitWifi}
+          >
+            <div className="card-body grid gap-4 p-4 sm:grid-cols-[minmax(0,1fr)_9rem_auto] sm:items-end">
+              <label className="grid gap-1.5">
+                <span className="text-xs font-semibold text-base-content/60">设备 IP</span>
+                <input
+                  className={inputBase}
+                  value={wifiHost}
+                  inputMode="decimal"
+                  autoComplete="off"
+                  onChange={(event) => setWifiHost(event.target.value)}
+                />
+              </label>
+              <label className="grid gap-1.5">
+                <span className="text-xs font-semibold text-base-content/60">端口</span>
+                <input
+                  className={inputBase}
+                  value={wifiPort}
+                  inputMode="numeric"
+                  autoComplete="off"
+                  onChange={(event) => setWifiPort(event.target.value)}
+                />
+              </label>
+              <button className={`${buttonBase} ${primaryButton}`} type="submit">
+                <IconLabel icon="link" label="连接" />
+              </button>
+            </div>
+          </form>
         ) : devices.length === 0 ? (
           <div className="col-span-full grid min-h-40 place-items-center gap-2 rounded-box border border-dashed border-base-300 bg-base-100 text-base-content/55">
             <IconLabel icon="search" label={emptyText} size={22} />

@@ -26,6 +26,7 @@ export function connectBleDevice(input: BleConnectInput): Promise<BleConnectedDe
 
 export type BleTelemetrySessionDeps = {
   connectBleDevice: (input: BleConnectInput) => Promise<BleConnectedDevice>;
+  disconnectBleDevice: () => Promise<void>;
   startBleStream: () => Promise<void>;
 };
 
@@ -43,6 +44,7 @@ export async function establishBleTelemetrySession(
   input: BleConnectInput,
   deps: BleTelemetrySessionDeps = {
     connectBleDevice,
+    disconnectBleDevice,
     startBleStream,
   },
 ): Promise<BleConnectedDevice> {
@@ -50,6 +52,11 @@ export async function establishBleTelemetrySession(
   try {
     await deps.startBleStream();
   } catch (error) {
+    try {
+      await deps.disconnectBleDevice();
+    } catch {
+      // Best-effort cleanup; preserve the original stream-start failure for the UI.
+    }
     throw new BleStreamStartError(error instanceof Error ? error.message : String(error), error);
   }
   return connected;

@@ -1,6 +1,8 @@
 pub mod ble_protocol;
 mod desktop_ble;
+mod desktop_wifi;
 pub mod trusted_devices;
+pub mod wifi_envelope;
 
 use std::{
     fs::File,
@@ -161,6 +163,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(desktop_ble::DesktopBleState::default())
+        .manage(desktop_wifi::DesktopWifiState::default())
         .invoke_handler(tauri::generate_handler![
             export_machine_logs,
             desktop_ble::ble_scan,
@@ -168,6 +171,10 @@ pub fn run() {
             desktop_ble::ble_disconnect,
             desktop_ble::ble_start_stream,
             desktop_ble::ble_stop_stream,
+            desktop_wifi::wifi_connect,
+            desktop_wifi::wifi_disconnect,
+            desktop_wifi::wifi_start_stream,
+            desktop_wifi::wifi_stop_stream,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

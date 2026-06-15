@@ -42,9 +42,22 @@ export interface BleConnectedDevice {
   firmware: string;
 }
 
+export interface WifiConnectedDevice {
+  endpoint: string;
+  protocolVersion: number;
+  modelId: number;
+  firmware: string;
+}
+
 export interface BleConnectionStateEvent {
   state: 'connecting' | 'connected' | 'disconnected' | 'error';
   peripheralId: string | null;
+  message: string | null;
+}
+
+export interface WifiConnectionStateEvent {
+  state: 'connecting' | 'connected' | 'disconnected' | 'error';
+  endpoint: string | null;
   message: string | null;
 }
 
