@@ -23,6 +23,7 @@ import {
   establishWifiTelemetrySession,
   listenWifiConnectionState,
 } from "$lib/wifi-client";
+import { buildTelemetryTrendPoint } from "$lib/telemetry";
 import { isBleConnectionTerminalState, shouldApplyBleScanResult } from "$lib/types";
 import type {
   BleConnectionStateEvent,
@@ -140,7 +141,7 @@ const initialDeviceState: DeviceState = {
   serial: "",
   model: "TSYD CPR",
   firmware: "--",
-  batteryPercent: 0,
+  batteryPercent: null,
   lastSync: "--",
   wifiLabel: "WiFi 未连接",
   bluetoothLabel: "蓝牙未连接",
@@ -312,7 +313,7 @@ export default function App() {
             }
             setDevice((prev) => ({
               ...prev,
-              batteryPercent: event.batteryPercent ?? prev.batteryPercent,
+              batteryPercent: event.batteryPercent,
               lastSync: nowTime(),
             }));
           }),
@@ -325,20 +326,14 @@ export default function App() {
             const targets = latestTargetsRef.current;
             setLatestSample(event);
             setTrendPoints((prev) => {
-              const lastPoint = prev[prev.length - 1];
               return [
                 ...prev.slice(-59),
-                {
+                buildTelemetryTrendPoint({
                   minute: formatMinute(receivedAt),
-                  depth: event.depthMm ?? lastPoint?.depth ?? 0,
-                  rate: event.rateBpm ?? lastPoint?.rate ?? 0,
-                  tidalVolume: event.tidalVolumeMl ?? lastPoint?.tidalVolume ?? 0,
-                  etco2: event.etco2Mmhg ?? lastPoint?.etco2 ?? null,
-                  targetDepth: targets?.targetDepthMm ?? lastPoint?.targetDepth ?? null,
-                  targetRate: targets?.targetRateBpm ?? lastPoint?.targetRate ?? null,
-                  targetTidalVolume: targets?.targetTidalVolumeMl ?? lastPoint?.targetTidalVolume ?? null,
-                  anomaly: event.flags === 0 ? undefined : `标志 0x${event.flags.toString(16).toUpperCase()}`,
-                },
+                  sample: event,
+                  targets,
+                  previous: prev[prev.length - 1],
+                }),
               ];
             });
             setDevice((prev) => ({
@@ -369,10 +364,12 @@ export default function App() {
             if (selectedKindRef.current !== "bluetooth") {
               return;
             }
+            const terminal = isBleConnectionTerminalState(event.state);
             setDevice((prev) => ({
               ...prev,
               connectionState: mapConnectionState(event.state),
               connectionKind: "bluetooth",
+              batteryPercent: terminal ? null : prev.batteryPercent,
               bluetoothLabel:
                 event.message ??
                 (event.state === "connected"
@@ -384,7 +381,7 @@ export default function App() {
                       : "蓝牙已断开"),
             }));
 
-            if (isBleConnectionTerminalState(event.state)) {
+            if (terminal) {
               clearBleTelemetry();
             }
 
@@ -401,11 +398,13 @@ export default function App() {
             if (selectedKindRef.current !== "wifi") {
               return;
             }
+            const terminal = isBleConnectionTerminalState(event.state);
             setDevice((prev) => ({
               ...prev,
               connectionState: mapWifiConnectionState(event.state),
               connectionKind: "wifi",
               serial: event.endpoint ?? prev.serial,
+              batteryPercent: terminal ? null : prev.batteryPercent,
               wifiLabel:
                 event.message ??
                 (event.state === "connected"
@@ -417,7 +416,7 @@ export default function App() {
                       : "WiFi 已断开"),
             }));
 
-            if (isBleConnectionTerminalState(event.state)) {
+            if (terminal) {
               clearBleTelemetry();
             }
 
@@ -434,6 +433,7 @@ export default function App() {
 
         if (disposed) {
           unlistenStatus();
+          unlistenTargets();
           unlistenSample();
           unlistenLog();
           unlistenConnectionState();
@@ -443,6 +443,7 @@ export default function App() {
 
         unlisteners.push(
           unlistenStatus,
+          unlistenTargets,
           unlistenSample,
           unlistenLog,
           unlistenConnectionState,
@@ -536,6 +537,7 @@ export default function App() {
       connectionKind: "wifi",
       name: "TSYD CPR",
       serial: `${host}:${port}`,
+      batteryPercent: null,
       wifiLabel: "WiFi 连接中",
     }));
 
@@ -581,6 +583,7 @@ export default function App() {
       connectionKind: "bluetooth",
       name: alias,
       serial: "",
+      batteryPercent: null,
       bluetoothLabel: "蓝牙连接中",
     }));
 

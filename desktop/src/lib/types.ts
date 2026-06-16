@@ -103,7 +103,7 @@ export interface DeviceState {
   serial: string;
   model: string;
   firmware: string;
-  batteryPercent: number;
+  batteryPercent: number | null;
   lastSync: string;
   wifiLabel: string;
   bluetoothLabel: string;
@@ -132,9 +132,9 @@ export interface RealtimeState {
 
 export interface TrendPoint {
   minute: string;
-  depth: number;
-  rate: number;
-  tidalVolume: number;
+  depth: number | null;
+  rate: number | null;
+  tidalVolume: number | null;
   etco2: number | null;
   targetDepth: number | null;
   targetRate: number | null;

@@ -1,0 +1,109 @@
+import { describe, expect, test } from "bun:test";
+import { buildTelemetryTrendPoint } from "../src/lib/telemetry";
+import type { BleStreamSampleEvent, BleTargetsEvent, TrendPoint } from "../src/lib/types";
+
+const emptySample: BleStreamSampleEvent = {
+  depthMm: null,
+  rateBpm: null,
+  tidalVolumeMl: null,
+  etco2Mmhg: null,
+  flags: 0,
+};
+
+describe("buildTelemetryTrendPoint", () => {
+  test("keeps missing realtime values empty instead of inventing chart data", () => {
+    const previous: TrendPoint = {
+      minute: "10:00",
+      depth: 31,
+      rate: 105,
+      tidalVolume: 500,
+      etco2: 35,
+      targetDepth: 30,
+      targetRate: 100,
+      targetTidalVolume: 500,
+    };
+
+    expect(
+      buildTelemetryTrendPoint({
+        minute: "10:01",
+        sample: emptySample,
+        targets: null,
+        previous,
+      }),
+    ).toEqual({
+      minute: "10:01",
+      depth: null,
+      rate: null,
+      tidalVolume: null,
+      etco2: null,
+      targetDepth: 30,
+      targetRate: 100,
+      targetTidalVolume: 500,
+      anomaly: undefined,
+    });
+  });
+
+  test("uses current frame values and target values when present", () => {
+    const sample: BleStreamSampleEvent = {
+      depthMm: 32.5,
+      rateBpm: 110,
+      tidalVolumeMl: 480,
+      etco2Mmhg: 36.5,
+      flags: 0x000B,
+    };
+    const targets: BleTargetsEvent = {
+      targetDepthMm: 30,
+      targetRateBpm: 100,
+      targetTidalVolumeMl: 500,
+    };
+
+    expect(
+      buildTelemetryTrendPoint({
+        minute: "10:02",
+        sample,
+        targets,
+      }),
+    ).toEqual({
+      minute: "10:02",
+      depth: 32.5,
+      rate: 110,
+      tidalVolume: 480,
+      etco2: 36.5,
+      targetDepth: 30,
+      targetRate: 100,
+      targetTidalVolume: 500,
+      anomaly: "标志 0xB",
+    });
+  });
+
+  test("clears previous targets when current target frame marks them unknown", () => {
+    const previous: TrendPoint = {
+      minute: "10:02",
+      depth: 32,
+      rate: 108,
+      tidalVolume: 480,
+      etco2: 36,
+      targetDepth: 30,
+      targetRate: 100,
+      targetTidalVolume: 500,
+    };
+    const targets: BleTargetsEvent = {
+      targetDepthMm: null,
+      targetRateBpm: null,
+      targetTidalVolumeMl: null,
+    };
+
+    expect(
+      buildTelemetryTrendPoint({
+        minute: "10:03",
+        sample: emptySample,
+        targets,
+        previous,
+      }),
+    ).toMatchObject({
+      targetDepth: null,
+      targetRate: null,
+      targetTidalVolume: null,
+    });
+  });
+});

@@ -1,19 +1,26 @@
 import type { CSSProperties } from "react";
 
 type Props = {
-  percent: number;
+  percent: number | null;
   compact?: boolean;
 };
 
 export default function BatteryIndicator({ percent, compact = false }: Props) {
-  const clamped = Math.min(100, Math.max(0, Math.round(percent)));
-  const fillClass = clamped <= 20 ? "bg-error" : clamped <= 40 ? "bg-warning" : "bg-success";
+  const hasPercent = percent !== null && Number.isFinite(percent);
+  const clamped = hasPercent ? Math.min(100, Math.max(0, Math.round(percent))) : 0;
+  const fillClass = !hasPercent
+    ? "bg-transparent"
+    : clamped <= 20
+      ? "bg-error"
+      : clamped <= 40
+        ? "bg-warning"
+        : "bg-success";
 
   return (
     <div
       className={`inline-flex items-center text-base-content ${compact ? "gap-1 text-xs font-bold" : "gap-1.5 text-sm font-bold"}`}
       role="img"
-      aria-label={`电池电量 ${clamped}%`}
+      aria-label={hasPercent ? `电池电量 ${clamped}%` : "电池电量未知"}
     >
       <div className={`inline-flex items-center ${compact ? "h-[1.125rem] w-[1.65rem]" : "h-5"}`} aria-hidden="true">
         <div
@@ -28,7 +35,9 @@ export default function BatteryIndicator({ percent, compact = false }: Props) {
           className={`bg-current ${compact ? "h-[0.36rem] w-[0.12rem] rounded-r-[0.12rem]" : "h-[0.52rem] w-[0.18rem] rounded-r-[0.16rem]"}`}
         />
       </div>
-      <span className={`text-right text-base-content/60 ${compact ? "min-w-8" : "min-w-[2.35rem]"}`}>{clamped}%</span>
+      <span className={`text-right text-base-content/60 ${compact ? "min-w-8" : "min-w-[2.35rem]"}`}>
+        {hasPercent ? `${clamped}%` : "--"}
+      </span>
     </div>
   );
 }

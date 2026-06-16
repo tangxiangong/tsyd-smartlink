@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import "uplot/dist/uPlot.min.css";
 import type uPlot from "uplot";
+import { destroyChartRef } from "$lib/chart-lifecycle";
 
 type Props = {
   label: string;
@@ -170,10 +171,13 @@ export default function MetricChart({ label, unit, tone, times, values, targetVa
   function renderChart() {
     const UPlot = uplotRef.current;
     const host = hostRef.current;
-    if (!UPlot || !host || !hasValues) return;
+    if (!hasValues) {
+      destroyChartRef(chartRef);
+      return;
+    }
+    if (!UPlot || !host) return;
 
-    chartRef.current?.destroy();
-    chartRef.current = null;
+    destroyChartRef(chartRef);
 
     const width = Math.max(host.clientWidth, 320);
     chartRef.current = new UPlot(buildOptions(width), chartData(), host);
@@ -200,8 +204,7 @@ export default function MetricChart({ label, unit, tone, times, values, targetVa
     return () => {
       cancelled = true;
       resizeObserverRef.current?.disconnect();
-      chartRef.current?.destroy();
-      chartRef.current = null;
+      destroyChartRef(chartRef);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
