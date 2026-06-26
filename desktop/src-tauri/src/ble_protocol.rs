@@ -385,6 +385,60 @@ impl LogEventPayload {
             arg1: read_u16_le(payload, LOG_EVENT_ARG1_OFFSET),
         })
     }
+
+    pub fn module_label(&self) -> &'static str {
+        match self.module {
+            1 => "按压控制",
+            2 => "通气控制",
+            3 => "电池管理",
+            4 => "CO2监测",
+            5 => "无线通信",
+            6 => "系统",
+            _ => "未知模块",
+        }
+    }
+
+    pub fn event_label(&self) -> &'static str {
+        match self.code {
+            0x0101 => "按压硬件故障",
+            0x0102 => "按压参数异常",
+            0x0103 => "按压参数变更",
+            0x0104 => "按压周期记录",
+            0x0105 => "按压模式变更",
+            0x0106 => "按压通气联动",
+            0x0107 => "按压停止",
+            0x0201 => "通气硬件故障",
+            0x0202 => "通气参数变更",
+            0x0203 => "通气输出记录",
+            0x0301 => "低电量",
+            0x0302 => "电池热插拔",
+            0x0303 => "充电状态",
+            0x0401 => "CO2硬件故障",
+            0x0402 => "CO2采样",
+            0x0403 => "CO2状态变更",
+            0x0501 => "无线链路状态",
+            0x0601 => "初始化完成",
+            0x0602 => "开机",
+            0x0603 => "系统硬件故障",
+            0x06FF => "系统告警",
+            _ => "未知事件",
+        }
+    }
+
+    pub fn summary(&self) -> String {
+        match self.code {
+            0x0501 => format!(
+                "无线链路状态: 参数0=0x{:04X}, 参数1=0x{:04X}",
+                self.arg0, self.arg1
+            ),
+            _ => format!(
+                "{}: 参数0=0x{:04X}, 参数1=0x{:04X}",
+                self.event_label(),
+                self.arg0,
+                self.arg1
+            ),
+        }
+    }
 }
 
 fn fixed_x10_if_valid(value: u16, flags: u16, valid_bit: u8) -> Option<f32> {
@@ -518,5 +572,11 @@ mod tests {
         assert_eq!(log.code, 0x0501);
         assert_eq!(log.arg0, 0x1234);
         assert_eq!(log.arg1, 0x5678);
+        assert_eq!(log.module_label(), "无线通信");
+        assert_eq!(log.event_label(), "无线链路状态");
+        assert_eq!(
+            log.summary(),
+            "无线链路状态: 参数0=0x1234, 参数1=0x5678"
+        );
     }
 }

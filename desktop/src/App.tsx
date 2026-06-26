@@ -94,25 +94,6 @@ function modeLabel(mode: BleStatusEvent["mode"]) {
   }
 }
 
-function moduleLabel(module: BleLogEvent["module"]) {
-  switch (module) {
-    case "press":
-      return "按压";
-    case "ventilation":
-      return "通气";
-    case "battery":
-      return "电池";
-    case "co2":
-      return "CO2";
-    case "ble":
-      return "蓝牙";
-    case "system":
-      return "系统";
-    default:
-      return module;
-  }
-}
-
 function metricStatus(value: number | null): RealtimeMetric["status"] {
   return value === null ? "invalid" : "ok";
 }
@@ -343,18 +324,16 @@ export default function App() {
           }),
           listenBleLogEvent((event) => {
             const receivedAt = new Date();
-            const module = moduleLabel(event.module);
-            const eventCode = `事件 0x${event.code.toString(16).toUpperCase().padStart(4, "0")}`;
             setMachineLogs((prev) => [
               {
                 id: `ble-log-${receivedAt.getTime()}-${event.code}-${event.arg0}-${event.arg1}`,
                 date: formatDate(receivedAt),
                 time: formatTime(receivedAt),
                 level: event.level,
-                module,
-                event: eventCode,
+                module: event.module,
+                event: event.eventName,
                 summary: event.summary,
-                rawText: `${formatTime(receivedAt)} ${module} ${event.summary}`,
+                rawText: `${formatTime(receivedAt)} ${event.module} ${event.eventName} ${event.summary} code=0x${event.code.toString(16).toUpperCase().padStart(4, "0")}`,
                 integrity: "需复核" as const,
               },
               ...prev,

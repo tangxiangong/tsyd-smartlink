@@ -79,6 +79,7 @@ struct TelemetryTargetsEvent {
 struct TelemetryLogEvent {
     level: &'static str,
     module: String,
+    event_name: String,
     code: u16,
     arg0: u16,
     arg1: u16,
@@ -478,17 +479,12 @@ fn targets_event(targets: TargetsPayload) -> TelemetryTargetsEvent {
 fn log_event(log: LogEventPayload) -> TelemetryLogEvent {
     TelemetryLogEvent {
         level: log_level_name(log.level),
-        module: log_module_name(log.module).to_string(),
+        module: log.module_label().to_string(),
+        event_name: log.event_label().to_string(),
         code: log.code,
         arg0: log.arg0,
         arg1: log.arg1,
-        summary: format!(
-            "{} 事件 0x{:04X} 参数 {}, {}",
-            log_module_name(log.module),
-            log.code,
-            log.arg0,
-            log.arg1
-        ),
+        summary: log.summary(),
     }
 }
 
@@ -518,18 +514,6 @@ fn log_level_name(level: LogLevel) -> &'static str {
     match level {
         LogLevel::Warn => "WARN",
         LogLevel::Error => "ERROR",
-    }
-}
-
-fn log_module_name(module: u8) -> &'static str {
-    match module {
-        1 => "press",
-        2 => "ventilation",
-        3 => "battery",
-        4 => "co2",
-        5 => "ble",
-        6 => "system",
-        _ => "unknown",
     }
 }
 

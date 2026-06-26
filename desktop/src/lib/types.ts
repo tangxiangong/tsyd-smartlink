@@ -90,6 +90,7 @@ export interface BleTargetsEvent {
 export interface BleLogEvent {
   level: 'WARN' | 'ERROR';
   module: string;
+  eventName: string;
   code: number;
   arg0: number;
   arg1: number;
