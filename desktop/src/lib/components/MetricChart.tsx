@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import "uplot/dist/uPlot.min.css";
 import type uPlot from "uplot";
 import { destroyChartRef } from "$lib/chart-lifecycle";
+import { useI18n } from "$lib/i18n-react";
 
 type Props = {
   label: string;
@@ -15,6 +16,7 @@ type Props = {
 const chartHeight = 96;
 
 export default function MetricChart({ label, unit, tone, times, values, targetValues }: Props) {
+  const { t } = useI18n();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<uPlot | null>(null);
   const uplotRef = useRef<typeof uPlot | null>(null);
@@ -156,7 +158,7 @@ export default function MetricChart({ label, unit, tone, times, values, targetVa
           points: { show: true, size: 7, width: 2, stroke: lineColor, fill: surfaceColor },
         },
         {
-          label: "目标",
+          label: t("realtime.targetLabel"),
           show: hasTargets,
           stroke: targetColor,
           width: 1.5,
@@ -213,12 +215,12 @@ export default function MetricChart({ label, unit, tone, times, values, targetVa
   useEffect(() => {
     renderChart();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [times, values, targetValues, tone, uplotReady, hasValues, hasTargets]);
+  }, [times, values, targetValues, tone, uplotReady, hasValues, hasTargets, t]);
 
   return (
     <div
       className="grid min-w-0 grid-cols-1 gap-1.5 sm:grid-cols-[4.8rem_minmax(0,1fr)] sm:items-center sm:gap-2"
-      aria-label={`${label}历史曲线`}
+      aria-label={t("trend.chartLabel", { label })}
     >
       <div className="truncate text-sm font-bold leading-tight text-base-content">{label}</div>
       {hasValues ? (
@@ -231,7 +233,7 @@ export default function MetricChart({ label, unit, tone, times, values, targetVa
           className="grid h-24 min-w-0 place-items-center overflow-hidden rounded-field border border-base-300 bg-base-200 text-sm font-semibold text-base-content/55"
           role="status"
         >
-          暂无有效读数
+          {t("trend.noReadings")}
         </div>
       )}
     </div>

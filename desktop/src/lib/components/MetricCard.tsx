@@ -1,3 +1,4 @@
+import { useI18n } from "$lib/i18n-react";
 import type { RealtimeMetric } from "$lib/types";
 
 type Props = {
@@ -11,7 +12,8 @@ const toneClasses = {
 };
 
 export default function MetricCard({ metric }: Props) {
-  const targetValue = metric.target?.replace(/^(目标|设定)\s*/, "") ?? "暂无";
+  const { t } = useI18n();
+  const targetValue = metric.target?.replace(/^(目标|设定|Target)\s*/, "") ?? t("realtime.none");
 
   return (
     <article
@@ -23,7 +25,7 @@ export default function MetricCard({ metric }: Props) {
 
       {metric.target && (
         <div className="flex min-w-0 items-center justify-between gap-2">
-          <span className="shrink-0 text-xs font-semibold text-base-content/55">目标</span>
+          <span className="shrink-0 text-xs font-semibold text-base-content/55">{t("realtime.targetLabel")}</span>
           <strong className="truncate text-right text-[clamp(0.82rem,1vw,1rem)] font-bold tabular-nums text-base-content">
             {targetValue}
           </strong>
@@ -31,7 +33,7 @@ export default function MetricCard({ metric }: Props) {
       )}
 
       <div className={`flex min-w-0 items-center gap-2 ${metric.target ? "justify-between" : "self-center justify-center"}`}>
-        {metric.target && <span className="shrink-0 text-xs font-semibold text-base-content/55">实际</span>}
+        {metric.target && <span className="shrink-0 text-xs font-semibold text-base-content/55">{t("realtime.actualLabel")}</span>}
         <strong
           className={`whitespace-nowrap tabular-nums text-base-content ${metric.target ? "text-[clamp(1rem,1.25vw,1.24rem)] font-bold" : "text-center text-[clamp(1.9rem,2.4vw,2.35rem)] font-bold leading-none"}`}
         >

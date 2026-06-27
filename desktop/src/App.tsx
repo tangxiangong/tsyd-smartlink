@@ -23,6 +23,8 @@ import {
   establishWifiTelemetrySession,
   listenWifiConnectionState,
 } from "$lib/wifi-client";
+import { resolveLocalizedText, type LocalizedText } from "$lib/i18n";
+import { useI18n } from "$lib/i18n-react";
 import { buildTelemetryTrendPoint } from "$lib/telemetry";
 import { isBleConnectionTerminalState, shouldApplyBleScanResult } from "$lib/types";
 import type {
@@ -70,17 +72,22 @@ function formatMetricValue(value: number | null, fractionDigits = 1) {
   return value.toFixed(fractionDigits).replace(/\.0+$/, "").replace(/(\.\d*[1-9])0+$/, "$1");
 }
 
-function formatTargetValue(value: number | null | undefined, unit: string, fractionDigits = 1) {
+function formatTargetValue(
+  value: number | null | undefined,
+  unit: string,
+  t: ReturnType<typeof useI18n>["t"],
+  fractionDigits = 1,
+) {
   if (value === null || value === undefined || Number.isNaN(value)) return undefined;
-  return `目标 ${formatMetricValue(value, fractionDigits)} ${unit}`;
+  return t("realtime.target", { value: formatMetricValue(value, fractionDigits), unit });
 }
 
-function modeLabel(mode: BleStatusEvent["mode"]) {
+function modeLabel(mode: BleStatusEvent["mode"], t: ReturnType<typeof useI18n>["t"]) {
   switch (mode) {
     case "continuousCompression":
-      return "持续按压";
+      return t("mode.continuousCompression");
     case "continuousVentilation":
-      return "持续通气";
+      return t("mode.continuousVentilation");
     case "15:2":
     case "30:2":
     case "50:2":
@@ -88,9 +95,9 @@ function modeLabel(mode: BleStatusEvent["mode"]) {
     case "ccv":
       return "CCV";
     case "child":
-      return "儿童";
+      return t("mode.child");
     default:
-      return "待机";
+      return t("mode.idle");
   }
 }
 
@@ -115,28 +122,31 @@ function mapWifiConnectionState(state: WifiConnectionStateEvent["state"]): Devic
   return mapConnectionState(state);
 }
 
-const initialDeviceState: DeviceState = {
-  connectionState: "disconnected",
-  connectionKind: null,
-  name: "",
-  serial: "",
-  model: "TSYD CPR",
-  firmware: "--",
-  batteryPercent: null,
-  lastSync: "--",
-  wifiLabel: "WiFi 未连接",
-  bluetoothLabel: "蓝牙未连接",
-};
+function createInitialDeviceState(t: ReturnType<typeof useI18n>["t"]): DeviceState {
+  return {
+    connectionState: "disconnected",
+    connectionKind: null,
+    name: "",
+    serial: "",
+    model: "TSYD CPR",
+    firmware: "--",
+    batteryPercent: null,
+    lastSync: "--",
+    wifiLabel: t("connection.wifiDisconnected"),
+    bluetoothLabel: t("connection.bluetoothDisconnected"),
+  };
+}
 
 export default function App() {
+  const { locale, t } = useI18n();
   const [activePage, setActivePage] = useState<PageKey>("connect");
   const [themeMode, setThemeMode] = useState<ThemeMode>("system");
-  const [device, setDevice] = useState<DeviceState>({ ...initialDeviceState });
+  const [device, setDevice] = useState<DeviceState>(() => createInitialDeviceState(t));
   const [selectedKind, setSelectedKind] = useState<ConnectionKind>("wifi");
   const [systemPrefersDark, setSystemPrefersDark] = useState(false);
   const [bluetoothDevices, setBluetoothDevices] = useState<BleDevice[]>([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [connectionError, setConnectionError] = useState("");
+  const [connectionError, setConnectionError] = useState<LocalizedText | null>(null);
   const [bleStatus, setBleStatus] = useState<BleStatusEvent | null>(null);
   const [latestSample, setLatestSample] = useState<BleStreamSampleEvent | null>(null);
   const [latestTargets, setLatestTargets] = useState<BleTargetsEvent | null>(null);
@@ -158,26 +168,28 @@ export default function App() {
   const realtime = useMemo<RealtimeState>(() => {
     const runtimeSeconds = bleStatus?.runtimeSeconds ?? 0;
     const running = bleStatus?.state === "running";
-    const mode = modeLabel(bleStatus?.mode ?? "unknown");
+    const mode = modeLabel(bleStatus?.mode ?? "unknown", t);
     const batteryPercent = bleStatus?.batteryPercent;
     const summary = (() => {
-      if (!bleStatus) return "等待蓝牙状态。";
-      if (bleStatus.state === "fault") return `故障代码 0x${bleStatus.faultCode.toString(16).toUpperCase().padStart(4, "0")}`;
-      if (bleStatus.state === "paused") return "运行已暂停。";
-      if (bleStatus.state === "running") {
-        return batteryPercent === null ? "运行中。" : `运行中，电量 ${batteryPercent}%。`;
+      if (!bleStatus) return t("realtime.waitingBluetooth");
+      if (bleStatus.state === "fault") {
+        return t("realtime.faultCode", { code: bleStatus.faultCode.toString(16).toUpperCase().padStart(4, "0") });
       }
-      return batteryPercent === null ? "设备待机。" : `设备待机，电量 ${batteryPercent}%。`;
+      if (bleStatus.state === "paused") return t("realtime.pausedSummary");
+      if (bleStatus.state === "running") {
+        return batteryPercent == null ? t("realtime.running") : t("realtime.runningBattery", { percent: batteryPercent });
+      }
+      return batteryPercent == null ? t("realtime.idle") : t("realtime.idleBattery", { percent: batteryPercent });
     })();
 
     const headline =
       bleStatus?.state === "fault"
-        ? "设备故障"
+        ? t("realtime.headlineFault")
         : bleStatus?.state === "paused"
-          ? "运行暂停"
+          ? t("realtime.headlinePaused")
           : bleStatus?.state === "running"
-            ? "运行正常"
-            : "待机中";
+            ? t("realtime.headlineRunning")
+            : t("realtime.headlineIdle");
 
     const headlineStatus: RealtimeState["headlineStatus"] =
       bleStatus?.state === "fault"
@@ -199,33 +211,39 @@ export default function App() {
       metrics: [
         {
           id: "depth",
-          label: "按压深度",
+          label: t("realtime.depth"),
           value: formatMetricValue(latestSample?.depthMm ?? null),
           unit: "mm",
-          target: formatTargetValue(latestTargets?.targetDepthMm, "mm"),
+          target: formatTargetValue(latestTargets?.targetDepthMm, "mm", t),
           status: metricStatus(latestSample?.depthMm ?? null),
-          helper: latestSample?.depthMm === null || latestSample?.depthMm === undefined ? "等待数据" : "实时接收",
+          helper:
+            latestSample?.depthMm === null || latestSample?.depthMm === undefined
+              ? t("realtime.waitingData")
+              : t("realtime.receiving"),
         },
         {
           id: "rate",
-          label: "按压频率",
+          label: t("realtime.rate"),
           value: formatMetricValue(latestSample?.rateBpm ?? null),
           unit: "bpm",
-          target: formatTargetValue(latestTargets?.targetRateBpm, "bpm"),
+          target: formatTargetValue(latestTargets?.targetRateBpm, "bpm", t),
           status: metricStatus(latestSample?.rateBpm ?? null),
-          helper: latestSample?.rateBpm === null || latestSample?.rateBpm === undefined ? "等待数据" : "实时接收",
+          helper:
+            latestSample?.rateBpm === null || latestSample?.rateBpm === undefined
+              ? t("realtime.waitingData")
+              : t("realtime.receiving"),
         },
         {
           id: "tidalVolume",
-          label: "潮气量",
+          label: t("realtime.tidalVolume"),
           value: formatMetricValue(latestSample?.tidalVolumeMl ?? null, 0),
           unit: "mL",
-          target: formatTargetValue(latestTargets?.targetTidalVolumeMl, "mL", 0),
+          target: formatTargetValue(latestTargets?.targetTidalVolumeMl, "mL", t, 0),
           status: metricStatus(latestSample?.tidalVolumeMl ?? null),
           helper:
             latestSample?.tidalVolumeMl === null || latestSample?.tidalVolumeMl === undefined
-              ? "等待数据"
-              : "实时接收",
+              ? t("realtime.waitingData")
+              : t("realtime.receiving"),
         },
         {
           id: "etco2",
@@ -235,12 +253,12 @@ export default function App() {
           status: metricStatus(latestSample?.etco2Mmhg ?? null),
           helper:
             latestSample?.etco2Mmhg === null || latestSample?.etco2Mmhg === undefined
-              ? "等待数据"
-              : "实时接收",
+              ? t("realtime.waitingData")
+              : t("realtime.receiving"),
         },
       ],
     };
-  }, [bleStatus, latestSample, latestTargets, lastRuntimeSeconds]);
+  }, [bleStatus, latestSample, latestTargets, lastRuntimeSeconds, t]);
 
   useEffect(() => {
     const query = window.matchMedia("(prefers-color-scheme: dark)");
@@ -352,12 +370,12 @@ export default function App() {
               bluetoothLabel:
                 event.message ??
                 (event.state === "connected"
-                  ? "蓝牙已连接"
+                  ? t("connection.bluetoothConnected")
                   : event.state === "connecting"
-                    ? "蓝牙连接中"
+                    ? t("connection.bluetoothConnecting")
                     : event.state === "error"
-                      ? "蓝牙连接失败"
-                      : "蓝牙已断开"),
+                      ? t("connection.bluetoothFailed")
+                      : t("connection.bluetoothDisconnected")),
             }));
 
             if (terminal) {
@@ -365,12 +383,12 @@ export default function App() {
             }
 
             if (event.state === "error") {
-              setConnectionError(event.message ?? "蓝牙连接失败");
+              setConnectionError(event.message ?? { key: "connection.bluetoothFailed" });
               return;
             }
 
             if (event.state === "connected") {
-              setConnectionError("");
+              setConnectionError(null);
             }
           }),
           listenWifiConnectionState((event) => {
@@ -387,12 +405,12 @@ export default function App() {
               wifiLabel:
                 event.message ??
                 (event.state === "connected"
-                  ? "WiFi 已连接"
+                  ? t("connection.wifiConnected")
                   : event.state === "connecting"
-                    ? "WiFi 连接中"
+                    ? t("connection.wifiConnecting")
                     : event.state === "error"
-                      ? "WiFi 连接失败"
-                      : "WiFi 已断开"),
+                      ? t("connection.wifiFailed")
+                      : t("connection.wifiDisconnectedShort")),
             }));
 
             if (terminal) {
@@ -400,12 +418,12 @@ export default function App() {
             }
 
             if (event.state === "error") {
-              setConnectionError(event.message ?? "WiFi 连接失败");
+              setConnectionError(event.message ?? { key: "connection.wifiFailed" });
               return;
             }
 
             if (event.state === "connected") {
-              setConnectionError("");
+              setConnectionError(null);
             }
           }),
         ]);
@@ -429,7 +447,7 @@ export default function App() {
           unlistenWifiConnectionState,
         );
       } catch (error) {
-        console.warn("蓝牙事件监听不可用", error);
+        console.warn("Telemetry event listeners unavailable", error);
       }
     }
 
@@ -439,7 +457,7 @@ export default function App() {
       disposed = true;
       unlisteners.forEach((unlisten) => unlisten());
     };
-  }, []);
+  }, [t]);
 
   function navigate(page: PageKey) {
     setActivePage(page);
@@ -452,12 +470,12 @@ export default function App() {
     bluetoothScanRequestIdRef.current = requestId;
 
     setIsRefreshing(true);
-    setConnectionError("");
+    setConnectionError(null);
     setDevice((prev) => ({
       ...prev,
       connectionState: prev.connectionState === "connected" ? prev.connectionState : "discovering",
       connectionKind: "bluetooth",
-      bluetoothLabel: "蓝牙扫描中",
+      bluetoothLabel: t("connection.bluetoothScanning"),
     }));
 
     try {
@@ -470,7 +488,8 @@ export default function App() {
         ...prev,
         connectionState: prev.connectionState === "connected" ? prev.connectionState : "disconnected",
         connectionKind: "bluetooth",
-        bluetoothLabel: devices.length > 0 ? `发现 ${devices.length} 台蓝牙设备` : "未发现蓝牙设备",
+        bluetoothLabel:
+          devices.length > 0 ? t("connection.bluetoothFound", { count: devices.length }) : t("connection.bluetoothNone"),
       }));
     } catch (error) {
       if (!shouldApplyBleScanResult(selectedKindRef.current, requestId, bluetoothScanRequestIdRef.current)) {
@@ -482,7 +501,7 @@ export default function App() {
         ...prev,
         connectionState: prev.connectionState === "connected" ? prev.connectionState : "failed",
         connectionKind: "bluetooth",
-        bluetoothLabel: "蓝牙扫描失败",
+        bluetoothLabel: t("connection.bluetoothScanFailed"),
       }));
     } finally {
       if (requestId === bluetoothScanRequestIdRef.current) {
@@ -497,12 +516,12 @@ export default function App() {
       bluetoothScanRequestIdRef.current += 1;
       setIsRefreshing(false);
     }
-    setConnectionError("");
+    setConnectionError(null);
   }
 
   async function connectWifi(host: string, port: number) {
     setSelectedKind("wifi");
-    setConnectionError("");
+    setConnectionError(null);
     clearBleTelemetry();
     setMachineLogs([]);
     try {
@@ -517,7 +536,7 @@ export default function App() {
       name: "TSYD CPR",
       serial: `${host}:${port}`,
       batteryPercent: null,
-      wifiLabel: "WiFi 连接中",
+      wifiLabel: t("connection.wifiConnecting"),
     }));
 
     try {
@@ -530,7 +549,7 @@ export default function App() {
         serial: connected.endpoint,
         firmware: connected.firmware,
         lastSync: nowTime(),
-        wifiLabel: "WiFi 已连接",
+        wifiLabel: t("connection.wifiConnected"),
       }));
       setActivePage("realtime");
     } catch (error) {
@@ -541,14 +560,14 @@ export default function App() {
         ...prev,
         connectionState: "failed",
         connectionKind: "wifi",
-        wifiLabel: error instanceof WifiStreamStartError ? "实时流不可用" : "WiFi 连接失败",
+        wifiLabel: error instanceof WifiStreamStartError ? t("connection.streamUnavailable") : t("connection.wifiFailed"),
       }));
     }
   }
 
   async function connectBluetooth(target: BleDevice, alias: string) {
     setSelectedKind("bluetooth");
-    setConnectionError("");
+    setConnectionError(null);
     clearBleTelemetry();
     setMachineLogs([]);
     try {
@@ -563,7 +582,7 @@ export default function App() {
       name: alias,
       serial: "",
       batteryPercent: null,
-      bluetoothLabel: "蓝牙连接中",
+      bluetoothLabel: t("connection.bluetoothConnecting"),
     }));
 
     try {
@@ -597,7 +616,7 @@ export default function App() {
         serial: "",
         firmware: connected.firmware,
         lastSync: nowTime(),
-        bluetoothLabel: "蓝牙已连接",
+        bluetoothLabel: t("connection.bluetoothConnected"),
       }));
       setActivePage("realtime");
     } catch (error) {
@@ -608,7 +627,7 @@ export default function App() {
         ...prev,
         connectionState: "failed",
         connectionKind: "bluetooth",
-        bluetoothLabel: error instanceof BleStreamStartError ? "实时流不可用" : "蓝牙连接失败",
+        bluetoothLabel: error instanceof BleStreamStartError ? t("connection.streamUnavailable") : t("connection.bluetoothFailed"),
       }));
     }
   }
@@ -620,7 +639,7 @@ export default function App() {
   return (
     <div className="flex min-h-dvh flex-col bg-base-200 text-base-content" data-theme={effectiveTheme}>
       <a href="#main-content" className="skip-link btn btn-primary btn-sm">
-        跳转到主内容
+        {t("app.skipToMain")}
       </a>
 
       <StatusBar device={device} />
@@ -639,7 +658,7 @@ export default function App() {
                 connectionKind={selectedKind}
                 devices={bluetoothDevices}
                 isRefreshing={isRefreshing}
-                connectionError={connectionError}
+                connectionError={connectionError ? resolveLocalizedText(locale, connectionError) : ""}
                 onKindChange={changeConnectionKind}
                 onConnectWifi={connectWifi}
                 onConnectBluetooth={connectBluetooth}

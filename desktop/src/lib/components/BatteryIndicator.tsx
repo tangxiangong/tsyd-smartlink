@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { useI18n } from "$lib/i18n-react";
 
 type Props = {
   percent: number | null;
@@ -6,6 +7,7 @@ type Props = {
 };
 
 export default function BatteryIndicator({ percent, compact = false }: Props) {
+  const { t } = useI18n();
   const hasPercent = percent !== null && Number.isFinite(percent);
   const clamped = hasPercent ? Math.min(100, Math.max(0, Math.round(percent))) : 0;
   const fillClass = !hasPercent
@@ -20,7 +22,7 @@ export default function BatteryIndicator({ percent, compact = false }: Props) {
     <div
       className={`inline-flex items-center text-base-content ${compact ? "gap-1 text-xs font-bold" : "gap-1.5 text-sm font-bold"}`}
       role="img"
-      aria-label={hasPercent ? `电池电量 ${clamped}%` : "电池电量未知"}
+      aria-label={hasPercent ? t("status.batteryPercent", { percent: clamped }) : t("status.batteryUnknown")}
     >
       <div className={`inline-flex items-center ${compact ? "h-[1.125rem] w-[1.65rem]" : "h-5"}`} aria-hidden="true">
         <div

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 import { formatRuntime } from "$lib/format";
+import { useI18n } from "$lib/i18n-react";
 import { plainBadge, statusBadge, surface } from "$lib/ui";
 import type { MachineLog, RealtimeMetric, RealtimeState, TrendPoint } from "$lib/types";
 import MetricCard from "./MetricCard";
@@ -14,11 +15,12 @@ type Props = {
 
 const headlineTones = { ok: "ok", warn: "warn", error: "danger", idle: "muted" } as const;
 
-function alarmSeverityLabel(level: MachineLog["level"]) {
-  return level === "ERROR" ? "错误" : "警告";
+function alarmSeverityLabel(level: MachineLog["level"], t: ReturnType<typeof useI18n>["t"]) {
+  return level === "ERROR" ? t("realtime.error") : t("realtime.warning");
 }
 
 export default function RealtimePage({ realtime, points, recentLogs }: Props) {
+  const { t } = useI18n();
   const [activeAlarmIds, setActiveAlarmIds] = useState<string[]>([]);
   const [seenAlarmIds, setSeenAlarmIds] = useState<string[]>([]);
   const [clearedAlarmIds, setClearedAlarmIds] = useState<string[]>([]);
@@ -115,7 +117,7 @@ export default function RealtimePage({ realtime, points, recentLogs }: Props) {
               }
               aria-label={alarm.summary}
             >
-              <span className="badge badge-sm border-0 bg-black/10 font-bold">{alarmSeverityLabel(alarm.level)}</span>
+              <span className="badge badge-sm border-0 bg-black/10 font-bold">{alarmSeverityLabel(alarm.level, t)}</span>
               <span className="min-w-0 truncate text-sm font-semibold">{alarm.summary}</span>
             </div>
           ))}
@@ -127,16 +129,16 @@ export default function RealtimePage({ realtime, points, recentLogs }: Props) {
           {alarmHistoryOpen && (
             <section
               className={`grid max-h-[min(22rem,52vh)] w-[min(25rem,calc(100vw-1.5rem))] gap-2.5 overflow-hidden p-3 ${surface}`}
-              aria-label="历史报警信息"
+              aria-label={t("realtime.alarmHistoryInfo")}
             >
               <div className="flex min-w-0 items-center justify-between gap-3">
-                <strong className="text-sm font-bold">历史报警</strong>
+                <strong className="text-sm font-bold">{t("realtime.alarmHistory")}</strong>
                 <button
                   className="btn btn-ghost btn-xs text-base-content/60 hover:btn-error"
                   type="button"
                   onClick={clearAllAlarms}
                 >
-                  清除全部
+                  {t("realtime.clearAll")}
                 </button>
               </div>
               <div className="grid gap-1.5 overflow-auto">
@@ -150,7 +152,7 @@ export default function RealtimePage({ realtime, points, recentLogs }: Props) {
                     <span
                       className={`${plainBadge(alarm.level === "ERROR" ? "danger" : "warn")} badge-sm min-w-[3.6rem] justify-center`}
                     >
-                      {alarmSeverityLabel(alarm.level)}
+                      {alarmSeverityLabel(alarm.level, t)}
                     </span>
                     <div className="grid min-w-0 gap-px">
                       <strong className="truncate text-sm font-bold">{alarm.event}</strong>
@@ -161,10 +163,10 @@ export default function RealtimePage({ realtime, points, recentLogs }: Props) {
                       <button
                         className="btn btn-ghost btn-xs text-base-content/60 hover:btn-error"
                         type="button"
-                        aria-label={`清除报警：${alarm.summary}`}
+                        aria-label={t("realtime.clearAlarm", { summary: alarm.summary })}
                         onClick={() => clearAlarm(alarm.id)}
                       >
-                        清除
+                        {t("realtime.clear")}
                       </button>
                     </div>
                   </article>
@@ -177,14 +179,14 @@ export default function RealtimePage({ realtime, points, recentLogs }: Props) {
             className="btn btn-sm gap-1.5 rounded-full border-warning/35 bg-base-100 shadow-md"
             type="button"
             aria-expanded={alarmHistoryOpen}
-            aria-label={`显示历史报警信息，警告 ${warningAlarmCount} 条，错误 ${errorAlarmCount} 条`}
+            aria-label={t("realtime.showAlarmInfo", { warning: warningAlarmCount, error: errorAlarmCount })}
             onClick={() => setAlarmHistoryOpen((open) => !open)}
           >
             <span className={`${plainBadge("warn")} badge-sm`}>
-              警告 <strong className="ml-0.5 tabular-nums">{warningAlarmCount}</strong>
+              {t("realtime.warning")} <strong className="ml-0.5 tabular-nums">{warningAlarmCount}</strong>
             </span>
             <span className={`${plainBadge("danger")} badge-sm`}>
-              错误 <strong className="ml-0.5 tabular-nums">{errorAlarmCount}</strong>
+              {t("realtime.error")} <strong className="ml-0.5 tabular-nums">{errorAlarmCount}</strong>
             </span>
           </button>
         </div>
@@ -192,26 +194,26 @@ export default function RealtimePage({ realtime, points, recentLogs }: Props) {
 
       <section
         className={`flex flex-wrap items-center justify-between gap-3 px-3.5 py-3 ${surface}`}
-        aria-label="当前运行状态"
+        aria-label={t("realtime.currentStatus")}
       >
         <div className="flex min-w-0 items-center gap-2.5">
           <span className={statusBadge(headlineTones[realtime.headlineStatus])}>{realtime.headline}</span>
           <span className="inline-flex min-w-0 items-baseline gap-1.5 rounded-full bg-base-200 px-2.5 py-1 text-xs font-semibold text-base-content/60">
-            <span className="truncate">{realtime.running ? "运行时间" : "上次运行"}</span>
+            <span className="truncate">{realtime.running ? t("realtime.runtime") : t("realtime.lastRun")}</span>
             <strong className="truncate text-sm font-bold tabular-nums text-base-content">{runtimeLabel}</strong>
           </span>
         </div>
         <span className={`inline-flex items-center gap-2 ${statusBadge(realtime.running ? "ok" : "muted")}`}>
-          {realtime.running ? "CPR 开启" : "CPR 停止"}
+          {realtime.running ? t("realtime.cprOn") : t("realtime.cprOff")}
         </span>
       </section>
 
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5" aria-label="关键监护指标">
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5" aria-label={t("realtime.keyMetrics")}>
         <article
           className="col-span-2 grid min-h-[5.5rem] grid-rows-[auto_minmax(0,1fr)] gap-1.5 overflow-hidden rounded-box border border-base-300 border-l-[3px] border-l-primary bg-gradient-to-b from-primary/10 to-base-100 p-3 shadow-sm sm:col-span-1"
-          aria-label="按压模式"
+          aria-label={t("realtime.mode")}
         >
-          <span className="truncate text-xs font-bold text-base-content/60">按压模式</span>
+          <span className="truncate text-xs font-bold text-base-content/60">{t("realtime.mode")}</span>
           <strong className="self-center justify-self-center truncate text-center text-[clamp(1.5rem,2vw,2rem)] font-bold leading-none tabular-nums text-base-content">
             {realtime.mode}
           </strong>

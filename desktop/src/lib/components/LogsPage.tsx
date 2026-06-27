@@ -15,8 +15,11 @@ import {
   surface,
 } from "$lib/ui";
 import { logLevelClass } from "$lib/format";
+import { resolveLocalizedText, type LocalizedText } from "$lib/i18n";
+import { useI18n } from "$lib/i18n-react";
 import { exportMachineLogs, type ExportProgress } from "$lib/tauri-commands";
 import type { LogLevel, MachineLog } from "$lib/types";
+import DateField from "./DateField";
 import IconLabel from "./IconLabel";
 
 type LevelFilter = LogLevel | "all";
@@ -27,6 +30,7 @@ type Props = {
 };
 
 export default function LogsPage({ logs, showHeading = true }: Props) {
+  const { locale, t } = useI18n();
   const [query, setQuery] = useState("");
   const [startDate, setStartDate] = useState("2026-06-09");
   const [endDate, setEndDate] = useState("2026-06-09");
@@ -35,7 +39,7 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
   const [eventFilter, setEventFilter] = useState("all");
   const [exportPath, setExportPath] = useState("");
   const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
-  const [exportError, setExportError] = useState("");
+  const [exportError, setExportError] = useState<LocalizedText | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [showExportNotice, setShowExportNotice] = useState(false);
 
@@ -70,17 +74,22 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
   const filteredLogs = logs.filter((log) => matchesFilters(log));
 
   function exportProgressText(progress: ExportProgress) {
-    if (progress.phase === "finished") return `导出完成 ${progress.total} 条`;
-    if (progress.phase === "preparing") return "准备导出";
-    return `正在导出 ${progress.written}/${progress.total} · ${progress.percent}%`;
+    if (progress.phase === "finished") return t("logs.exportFinishedCount", { total: progress.total });
+    if (progress.phase === "preparing") return t("logs.exportPreparing");
+    return t("logs.exportWriting", {
+      written: progress.written,
+      total: progress.total,
+      percent: progress.percent,
+    });
   }
 
-  const exportStatusText = exportProgress ? exportProgressText(exportProgress) : "等待导出";
+  const exportStatusText = exportProgress ? exportProgressText(exportProgress) : t("logs.exportWaiting");
+  const exportErrorText = exportError ? resolveLocalizedText(locale, exportError) : "";
   const exportNoticeTitle = exportError
-    ? "导出失败"
+    ? t("logs.exportFailed")
     : exportProgress?.phase === "finished"
-      ? "导出完成"
-      : "日志导出";
+      ? t("logs.exportFinished")
+      : t("logs.export");
 
   function levelBadge(level: LogLevel) {
     return `badge badge-soft badge-sm min-w-[3.4rem] justify-center font-bold ${logLevelClass(level)}`;
@@ -103,7 +112,7 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
     setLevelFilter("all");
     setModuleFilter("all");
     setEventFilter("all");
-    setExportError("");
+    setExportError(null);
   }
 
   function clearExportNoticeTimer() {
@@ -121,10 +130,10 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
   }
 
   async function exportLogs() {
-    setExportError("");
+    setExportError(null);
 
     if (filteredLogs.length === 0) {
-      setExportError("没有可导出的记录");
+      setExportError({ key: "logs.exportNoRecords" });
       setShowExportNotice(true);
       return;
     }
@@ -175,7 +184,7 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
         if (disposed) unlisten();
         else unlistenProgress = unlisten;
       } catch (error) {
-        console.warn("日志导出进度监听不可用", error);
+        console.warn("Log export progress listener unavailable", error);
       }
     })();
 
@@ -192,55 +201,42 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
       {showHeading && (
         <div className={pageHeading}>
           <div>
-            <p className={eyebrow}>日志</p>
+            <p className={eyebrow}>{t("logs.title")}</p>
           </div>
         </div>
       )}
 
-      <section className={`grid grid-cols-2 items-end gap-2.5 p-3 sm:grid-cols-3 xl:grid-cols-6 ${softSurface}`} aria-label="日志筛选">
+      <section className={`grid grid-cols-2 items-end gap-2.5 p-3 sm:grid-cols-3 xl:grid-cols-6 ${softSurface}`} aria-label={t("logs.filters")}>
         <label className={`${fieldLabel} col-span-2 sm:col-span-3 xl:col-span-1`}>
-          <span className={fieldLabelText}>关键词</span>
+          <span className={fieldLabelText}>{t("logs.keyword")}</span>
           <input
             className={inputBase}
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索日志"
-            aria-label="按关键词筛选日志"
+            placeholder={t("logs.search")}
+            aria-label={t("logs.keywordAria")}
           />
         </label>
 
-        <label className={fieldLabel}>
-          <span className={fieldLabelText}>开始日期</span>
-          <input
-            className={inputBase}
-            type="date"
-            value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
-            aria-label="日志开始日期"
-          />
-        </label>
+        <DateField
+          label={t("logs.startDate")}
+          ariaLabel={t("logs.startDateAria")}
+          value={startDate}
+          onChange={setStartDate}
+        />
+
+        <DateField label={t("logs.endDate")} ariaLabel={t("logs.endDateAria")} value={endDate} onChange={setEndDate} />
 
         <label className={fieldLabel}>
-          <span className={fieldLabelText}>结束日期</span>
-          <input
-            className={inputBase}
-            type="date"
-            value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
-            aria-label="日志结束日期"
-          />
-        </label>
-
-        <label className={fieldLabel}>
-          <span className={fieldLabelText}>级别</span>
+          <span className={fieldLabelText}>{t("logs.level")}</span>
           <select
             className={selectBase}
             value={levelFilter}
             onChange={(e) => setLevelFilter(e.target.value as LevelFilter)}
-            aria-label="按级别筛选日志"
+            aria-label={t("logs.levelAria")}
           >
-            <option value="all">全部级别</option>
+            <option value="all">{t("logs.allLevels")}</option>
             <option value="INFO">INFO</option>
             <option value="WARN">WARN</option>
             <option value="ERROR">ERROR</option>
@@ -249,14 +245,14 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
         </label>
 
         <label className={fieldLabel}>
-          <span className={fieldLabelText}>模块</span>
+          <span className={fieldLabelText}>{t("logs.module")}</span>
           <select
             className={selectBase}
             value={moduleFilter}
             onChange={(e) => setModuleFilter(e.target.value)}
-            aria-label="按模块筛选日志"
+            aria-label={t("logs.moduleAria")}
           >
-            <option value="all">全部模块</option>
+            <option value="all">{t("logs.allModules")}</option>
             {moduleOptions.map((module) => (
               <option key={module} value={module}>
                 {module}
@@ -266,14 +262,14 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
         </label>
 
         <label className={fieldLabel}>
-          <span className={fieldLabelText}>事件</span>
+          <span className={fieldLabelText}>{t("logs.event")}</span>
           <select
             className={selectBase}
             value={eventFilter}
             onChange={(e) => setEventFilter(e.target.value)}
-            aria-label="按事件筛选日志"
+            aria-label={t("logs.eventAria")}
           >
-            <option value="all">全部事件</option>
+            <option value="all">{t("logs.allEvents")}</option>
             {eventOptions.map((event) => (
               <option key={event} value={event}>
                 {event}
@@ -283,30 +279,32 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
         </label>
 
         <button className={`${buttonBase} col-span-2 sm:col-span-1`} type="button" onClick={clearFilters}>
-          <IconLabel icon="refresh" label="清除筛选" />
+          <IconLabel icon="refresh" label={t("logs.clearFilters")} />
         </button>
       </section>
 
       <div className="flex items-center justify-end gap-4">
-        <span className="text-xs font-semibold text-base-content/60">{filteredLogs.length} 条机器记录</span>
+        <span className="text-xs font-semibold text-base-content/60">
+          {t("logs.recordCount", { count: filteredLogs.length })}
+        </span>
       </div>
 
       {filteredLogs.length === 0 ? (
-        <section className={`grid min-h-72 place-content-center gap-2.5 p-4 text-center text-base-content/55 ${surface}`} aria-label="日志事件列表">
-          <IconLabel icon="search" label="没有匹配的日志" size={20} />
+        <section className={`grid min-h-72 place-content-center gap-2.5 p-4 text-center text-base-content/55 ${surface}`} aria-label={t("logs.eventList")}>
+          <IconLabel icon="search" label={t("logs.noMatches")} size={20} />
         </section>
       ) : (
         <>
           {/* Desktop / tablet: dense table */}
-          <section className={`hidden min-h-[19rem] overflow-x-auto md:block ${surface}`} aria-label="日志事件列表">
-            <table className="table table-pin-rows" aria-label="日志事件视图">
+          <section className={`hidden min-h-[19rem] overflow-x-auto md:block ${surface}`} aria-label={t("logs.eventList")}>
+            <table className="table table-pin-rows" aria-label={t("logs.eventView")}>
               <thead>
                 <tr className="bg-base-200 text-xs font-bold text-base-content/60">
-                  <th className="w-[7.4rem] text-left">时间</th>
-                  <th className="w-16 text-left">级别</th>
-                  <th className="w-[6rem] text-left">模块</th>
-                  <th className="w-[6rem] text-left">事件</th>
-                  <th className="text-left">摘要</th>
+                  <th className="w-[7.4rem] text-left">{t("logs.time")}</th>
+                  <th className="w-16 text-left">{t("logs.level")}</th>
+                  <th className="w-[6rem] text-left">{t("logs.module")}</th>
+                  <th className="w-[6rem] text-left">{t("logs.event")}</th>
+                  <th className="text-left">{t("logs.summary")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -326,7 +324,7 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
           </section>
 
           {/* Mobile: stacked cards (no horizontal scroll on small screens) */}
-          <ul className="grid gap-2 md:hidden" aria-label="日志事件列表">
+          <ul className="grid gap-2 md:hidden" aria-label={t("logs.eventList")}>
             {filteredLogs.map((log) => (
               <li key={log.id} className={`grid gap-1.5 p-3 ${surface}`}>
                 <div className="flex items-center justify-between gap-2">
@@ -347,7 +345,7 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
         </>
       )}
 
-      <div className="fixed bottom-24 right-3 z-30 flex flex-col items-end gap-2 sm:right-5 lg:bottom-5" aria-label="日志导出">
+      <div className="fixed bottom-24 right-3 z-30 flex flex-col items-end gap-2 sm:right-5 lg:bottom-5" aria-label={t("logs.export")}>
         {showExportNotice && (exportProgress || exportError) && (
           <section className={`grid w-[min(20rem,calc(100vw-1.5rem))] gap-1.5 p-3 shadow-lg ${surface}`} aria-live="polite">
             <div className="flex min-w-0 items-center justify-between gap-3">
@@ -361,7 +359,7 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
               </span>
             )}
             <span className={`truncate text-xs font-medium ${exportError ? "text-error" : "text-base-content/60"}`}>
-              {exportError || exportStatusText}
+              {exportErrorText || exportStatusText}
             </span>
           </section>
         )}
@@ -373,7 +371,7 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
           onClick={exportLogs}
         >
           {isExporting && <span className="loading loading-spinner loading-sm" />}
-          <IconLabel icon="file-down" label={isExporting ? "导出中" : "导出"} />
+          <IconLabel icon="file-down" label={isExporting ? t("logs.exportingAction") : t("logs.exportAction")} />
         </button>
       </div>
     </section>

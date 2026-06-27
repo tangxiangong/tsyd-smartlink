@@ -1,0 +1,29 @@
+import { describe, expect, test } from "bun:test";
+import { dictionaries, localeLabels, normalizeLocale, resolveLocalizedText, translate } from "../src/lib/i18n";
+
+describe("i18n", () => {
+  test("normalizes supported and browser-style locale tags", () => {
+    expect(normalizeLocale("zh-CN")).toBe("zh-CN");
+    expect(normalizeLocale("zh-Hans-CN")).toBe("zh-CN");
+    expect(normalizeLocale("en-US")).toBe("en");
+    expect(normalizeLocale("fr-FR")).toBe("zh-CN");
+  });
+
+  test("translates keys with interpolation", () => {
+    expect(translate("en", "connection.bluetoothFound", { count: 3 })).toBe("Found 3 Bluetooth devices");
+    expect(translate("zh-CN", "connection.bluetoothFound", { count: 3 })).toBe("发现 3 台蓝牙设备");
+  });
+
+  test("keeps the locale label list and dictionaries in sync", () => {
+    expect(Object.keys(localeLabels).sort()).toEqual(Object.keys(dictionaries).sort());
+    expect(Object.keys(dictionaries.en).sort()).toEqual(Object.keys(dictionaries["zh-CN"]).sort());
+  });
+
+  test("resolves app-owned localized messages at render time while preserving raw messages", () => {
+    const appOwnedMessage = { key: "logs.exportNoRecords" } as const;
+
+    expect(resolveLocalizedText("zh-CN", appOwnedMessage)).toBe("没有可导出的记录");
+    expect(resolveLocalizedText("en", appOwnedMessage)).toBe("No records to export");
+    expect(resolveLocalizedText("en", "adapter timeout")).toBe("adapter timeout");
+  });
+});

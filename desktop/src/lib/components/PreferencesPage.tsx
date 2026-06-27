@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { localeLabels, type I18nKey, type Locale } from "$lib/i18n";
+import { useI18n } from "$lib/i18n-react";
 import { buttonBase, eyebrow, pageShell, surface } from "$lib/ui";
 import type { DeviceState, ThemeMode } from "$lib/types";
 import IconLabel from "./IconLabel";
@@ -9,36 +11,39 @@ type Props = {
   onThemeChange: (theme: ThemeMode) => void;
 };
 
-const themeOptions: { value: ThemeMode; label: string; icon: string }[] = [
-  { value: "light", label: "浅色", icon: "sun" },
-  { value: "dark", label: "深色", icon: "moon" },
-  { value: "system", label: "跟随系统", icon: "check-circle" },
+const themeOptions: { value: ThemeMode; labelKey: I18nKey; icon: string }[] = [
+  { value: "light", labelKey: "preferences.light", icon: "sun" },
+  { value: "dark", labelKey: "preferences.dark", icon: "moon" },
+  { value: "system", labelKey: "preferences.system", icon: "check-circle" },
 ];
 
+const languageOptions = Object.keys(localeLabels) as Locale[];
+
 export default function PreferencesPage({ device, themeMode, onThemeChange }: Props) {
+  const { locale, setLocale, t } = useI18n();
   const [cacheCleared, setCacheCleared] = useState(false);
 
   const connected = device.connectionState === "connected";
   const connectionKindLabel =
-    device.connectionKind === "wifi" ? "WiFi" : device.connectionKind === "bluetooth" ? "蓝牙" : "未选择";
-  const serialLabel = connected ? device.serial : "等待选择";
+    device.connectionKind === "wifi" ? "WiFi" : device.connectionKind === "bluetooth" ? t("status.bluetooth") : t("status.notSelected");
+  const serialLabel = connected ? device.serial : t("preferences.waitingSelection");
 
   const deviceItems: [string, string][] = [
-    ["连接方式", connectionKindLabel],
-    ["序列号", serialLabel],
-    ["型号", device.model],
-    ["固件版本", device.firmware],
+    [t("preferences.connectionKind"), connectionKindLabel],
+    [t("preferences.serial"), serialLabel],
+    [t("preferences.model"), device.model],
+    [t("preferences.firmware"), device.firmware],
   ];
 
   return (
     <section className={pageShell} aria-labelledby="preferences-title">
       <div>
-        <p className={eyebrow}>系统设置</p>
+        <p className={eyebrow}>{t("preferences.title")}</p>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <section className={`grid content-start gap-3 p-4 ${surface}`} aria-label="设备参数">
-          <h2 className="m-0 text-sm font-bold text-base-content">设备信息</h2>
+        <section className={`grid content-start gap-3 p-4 ${surface}`} aria-label={t("preferences.deviceParams")}>
+          <h2 className="m-0 text-sm font-bold text-base-content">{t("preferences.deviceInfo")}</h2>
           <dl className="m-0 grid gap-x-4 gap-y-2 sm:grid-cols-2">
             {deviceItems.map((item) => (
               <div
@@ -52,12 +57,12 @@ export default function PreferencesPage({ device, themeMode, onThemeChange }: Pr
           </dl>
         </section>
 
-        <section className={`grid content-start gap-3 p-4 ${surface}`} aria-label="软件参数">
-          <h2 className="m-0 text-sm font-bold text-base-content">外观与维护</h2>
+        <section className={`grid content-start gap-3 p-4 ${surface}`} aria-label={t("preferences.softwareParams")}>
+          <h2 className="m-0 text-sm font-bold text-base-content">{t("preferences.appearance")}</h2>
 
           <div className="grid gap-1.5">
-            <span className="text-xs font-semibold text-base-content/55">主题</span>
-            <div className="join w-full" role="group" aria-label="选择桌面应用主题">
+            <span className="text-xs font-semibold text-base-content/55">{t("preferences.theme")}</span>
+            <div className="join w-full" role="group" aria-label={t("preferences.themeAria")}>
               {themeOptions.map((option) => (
                 <button
                   key={option.value}
@@ -66,14 +71,31 @@ export default function PreferencesPage({ device, themeMode, onThemeChange }: Pr
                   aria-pressed={themeMode === option.value}
                   onClick={() => onThemeChange(option.value)}
                 >
-                  <IconLabel icon={option.icon} label={option.label} size={15} />
+                  <IconLabel icon={option.icon} label={t(option.labelKey)} size={15} />
                 </button>
               ))}
             </div>
           </div>
 
           <div className="grid gap-1.5">
-            <span className="text-xs font-semibold text-base-content/55">本地缓存</span>
+            <span className="text-xs font-semibold text-base-content/55">{t("preferences.language")}</span>
+            <div className="join w-full" role="group" aria-label={t("preferences.languageAria")}>
+              {languageOptions.map((option) => (
+                <button
+                  key={option}
+                  className={`btn join-item flex-1 ${locale === option ? "btn-primary" : "btn-outline"}`}
+                  type="button"
+                  aria-pressed={locale === option}
+                  onClick={() => setLocale(option)}
+                >
+                  {localeLabels[option]}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid gap-1.5">
+            <span className="text-xs font-semibold text-base-content/55">{t("preferences.cache")}</span>
             <button
               className={`${buttonBase} justify-self-start`}
               type="button"
@@ -82,7 +104,7 @@ export default function PreferencesPage({ device, themeMode, onThemeChange }: Pr
             >
               <IconLabel
                 icon={cacheCleared ? "check-circle" : "refresh"}
-                label={cacheCleared ? "缓存已清空" : "清除缓存"}
+                label={cacheCleared ? t("preferences.cacheCleared") : t("preferences.clearCache")}
                 size={15}
               />
             </button>

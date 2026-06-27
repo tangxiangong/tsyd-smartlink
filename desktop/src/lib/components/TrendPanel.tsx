@@ -1,4 +1,6 @@
+import { useI18n } from "$lib/i18n-react";
 import { plainBadge, surface } from "$lib/ui";
+import type { I18nKey } from "$lib/i18n";
 import type { TrendPoint } from "$lib/types";
 import MetricChart from "./MetricChart";
 
@@ -8,7 +10,8 @@ type Props = {
 
 type TrendSeries = {
   key: "depth" | "rate" | "tidalVolume" | "etco2";
-  label: string;
+  labelKey?: I18nKey;
+  label?: string;
   unit: string;
   tone: "accent" | "info" | "ok" | "warn";
   read: (point: TrendPoint) => number | null;
@@ -18,7 +21,7 @@ type TrendSeries = {
 const series: TrendSeries[] = [
   {
     key: "depth",
-    label: "按压深度",
+    labelKey: "realtime.depth",
     unit: "mm",
     tone: "accent",
     read: (point) => point.depth,
@@ -26,7 +29,7 @@ const series: TrendSeries[] = [
   },
   {
     key: "rate",
-    label: "按压频率",
+    labelKey: "realtime.rate",
     unit: "bpm",
     tone: "info",
     read: (point) => point.rate,
@@ -34,7 +37,7 @@ const series: TrendSeries[] = [
   },
   {
     key: "tidalVolume",
-    label: "潮气量",
+    labelKey: "realtime.tidalVolume",
     unit: "mL",
     tone: "ok",
     read: (point) => point.tidalVolume,
@@ -51,14 +54,15 @@ const series: TrendSeries[] = [
 ];
 
 export default function TrendPanel({ points }: Props) {
+  const { t } = useI18n();
   const hasPoints = points.length > 0;
   const times = points.map((point) => point.minute);
 
   return (
-    <section className={`grid gap-4 p-4 ${surface}`} aria-label="监护曲线">
+    <section className={`grid gap-4 p-4 ${surface}`} aria-label={t("trend.title")}>
       <div className="flex items-center justify-between gap-4">
-        <h2 className="m-0 text-base font-bold">监护曲线</h2>
-        {!hasPoints && <span className={plainBadge("muted")}>暂无数据</span>}
+        <h2 className="m-0 text-base font-bold">{t("trend.title")}</h2>
+        {!hasPoints && <span className={plainBadge("muted")}>{t("trend.none")}</span>}
       </div>
 
       {hasPoints ? (
@@ -66,7 +70,7 @@ export default function TrendPanel({ points }: Props) {
           {series.map((seriesItem) => (
             <MetricChart
               key={seriesItem.key}
-              label={seriesItem.label}
+              label={seriesItem.labelKey ? t(seriesItem.labelKey) : (seriesItem.label ?? "")}
               unit={seriesItem.unit}
               tone={seriesItem.tone}
               times={times}
@@ -80,7 +84,7 @@ export default function TrendPanel({ points }: Props) {
           className="grid min-h-48 place-items-center rounded-field border border-dashed border-base-300 bg-base-200 text-sm font-semibold text-base-content/55"
           role="status"
         >
-          暂无监护曲线数据
+          {t("trend.empty")}
         </div>
       )}
     </section>

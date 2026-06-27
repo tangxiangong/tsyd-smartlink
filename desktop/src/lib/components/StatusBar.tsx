@@ -1,17 +1,10 @@
+import { useI18n } from "$lib/i18n-react";
 import { statusBadge } from "$lib/ui";
 import type { DeviceState } from "$lib/types";
 import BatteryIndicator from "./BatteryIndicator";
 
 type Props = {
   device: DeviceState;
-};
-
-const connectionLabels = {
-  disconnected: "未连接",
-  discovering: "正在发现",
-  connecting: "连接中",
-  connected: "已连接",
-  failed: "连接失败",
 };
 
 const connectionTones = {
@@ -22,15 +15,23 @@ const connectionTones = {
   failed: "danger",
 } as const;
 
-function kindLabel(kind: DeviceState["connectionKind"]) {
+function kindLabel(kind: DeviceState["connectionKind"], t: ReturnType<typeof useI18n>["t"]) {
   if (kind === "wifi") return "WiFi";
-  if (kind === "bluetooth") return "蓝牙";
-  return "未选择";
+  if (kind === "bluetooth") return t("status.bluetooth");
+  return t("status.notSelected");
 }
 
 export default function StatusBar({ device }: Props) {
+  const { t } = useI18n();
   const connected = device.connectionState === "connected";
-  const deviceDetail = connected ? `${kindLabel(device.connectionKind)} · ${device.serial}` : "等待选择设备";
+  const connectionLabels = {
+    disconnected: t("status.disconnected"),
+    discovering: t("status.discovering"),
+    connecting: t("status.connecting"),
+    connected: t("status.connected"),
+    failed: t("status.failed"),
+  };
+  const deviceDetail = connected ? `${kindLabel(device.connectionKind, t)} · ${device.serial}` : t("status.waitingDevice");
 
   return (
     <header className="navbar sticky top-0 z-30 min-h-14 gap-2 border-b border-base-300 bg-base-100/95 px-3 backdrop-blur sm:px-5">
@@ -38,9 +39,9 @@ export default function StatusBar({ device }: Props) {
         <img
           className="h-7 w-[4.4rem] shrink-0 rounded-md bg-white/70 object-contain px-1 py-0.5"
           src="/logo.png"
-          alt="通盛易达"
+          alt={t("app.logoAlt")}
         />
-        <p className="m-0 truncate text-sm font-bold leading-tight sm:text-base">TSYD CPR 用户端</p>
+        <p className="m-0 truncate text-sm font-bold leading-tight sm:text-base">{t("app.title")}</p>
       </div>
 
       <div className="flex min-w-0 items-center gap-2 sm:gap-3">

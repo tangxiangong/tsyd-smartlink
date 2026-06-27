@@ -1,4 +1,6 @@
 import type { CSSProperties } from "react";
+import { useI18n } from "$lib/i18n-react";
+import type { I18nKey } from "$lib/i18n";
 import type { PageKey } from "$lib/types";
 
 type Props = {
@@ -6,17 +8,19 @@ type Props = {
   onNavigate: (page: PageKey) => void;
 };
 
-const items: Array<{ key: PageKey; label: string; icon: string }> = [
-  { key: "connect", label: "连接设备", icon: "link" },
-  { key: "realtime", label: "实时监护", icon: "activity" },
-  { key: "records", label: "日志", icon: "clipboard-list" },
-  { key: "preferences", label: "设置", icon: "settings" },
+const items: Array<{ key: PageKey; labelKey: I18nKey; icon: string }> = [
+  { key: "connect", labelKey: "nav.connect", icon: "link" },
+  { key: "realtime", labelKey: "nav.realtime", icon: "activity" },
+  { key: "records", labelKey: "nav.records", icon: "clipboard-list" },
+  { key: "preferences", labelKey: "nav.preferences", icon: "settings" },
 ];
 
 export default function Sidebar({ active, onNavigate }: Props) {
+  const { t } = useI18n();
+
   return (
     // Persistent rail on desktop / nurse-station; mobile uses the bottom dock.
-    <aside className="hidden w-56 shrink-0 border-r border-base-300 bg-base-100 p-3 lg:block" aria-label="主导航">
+    <aside className="hidden w-56 shrink-0 border-r border-base-300 bg-base-100 p-3 lg:block" aria-label={t("nav.main")}>
       <nav className="sticky top-[4.5rem]">
         <ul className="menu w-full gap-1 p-0 [&_li>*]:rounded-field">
           {items.map((item) => (
@@ -37,7 +41,7 @@ export default function Sidebar({ active, onNavigate }: Props) {
                     className="inline-block size-5 bg-current [mask-image:var(--sidebar-icon-url)] [mask-position:center] [mask-repeat:no-repeat] [mask-size:18px_18px] [-webkit-mask-image:var(--sidebar-icon-url)] [-webkit-mask-position:center] [-webkit-mask-repeat:no-repeat] [-webkit-mask-size:18px_18px]"
                     style={{ "--sidebar-icon-url": `url('/icons/${item.icon}.svg')` } as CSSProperties}
                   />
-                  <span className="text-center">{item.label}</span>
+                  <span className="text-center">{t(item.labelKey)}</span>
                 </span>
               </button>
             </li>

@@ -1,4 +1,5 @@
 import { useState, type CSSProperties, type FormEvent } from "react";
+import { useI18n } from "$lib/i18n-react";
 import { buttonBase, eyebrow, focusRing, inputBase, pageShell, primaryButton } from "$lib/ui";
 import type { BleDevice, ConnectionKind, SignalStrength } from "$lib/types";
 import IconLabel from "./IconLabel";
@@ -30,12 +31,12 @@ function badgeClass(tone: keyof typeof signalTones) {
   return "badge-info";
 }
 
-function bluetoothSignal(device: BleDevice) {
+function bluetoothSignal(device: BleDevice, t: ReturnType<typeof useI18n>["t"]) {
   const tone = rssiSignal(device.rssi);
   if (device.rssi === undefined) {
     return {
       tone,
-      label: "信号未知",
+      label: t("connection.signalUnknown"),
     };
   }
 
@@ -55,12 +56,13 @@ export default function ConnectionPage({
   onConnectBluetooth,
   onRefresh,
 }: Props) {
+  const { t } = useI18n();
   const [wifiHost, setWifiHost] = useState("192.168.4.1");
   const [wifiPort, setWifiPort] = useState("18080");
   const [aliasDraft, setAliasDraft] = useState("");
   const [pendingBluetoothDevice, setPendingBluetoothDevice] = useState<BleDevice | null>(null);
-  const refreshLabel = "刷新";
-  const emptyText = "未发现";
+  const refreshLabel = t("connection.refresh");
+  const emptyText = t("connection.empty");
   const wifiActionsDisabled = connectionKind === "wifi";
 
   function openAliasDialog(device: BleDevice) {
@@ -90,7 +92,7 @@ export default function ConnectionPage({
     <section className={pageShell} aria-labelledby="connection-title">
       <div>
         <p id="connection-title" className={eyebrow}>
-          连接
+          {t("connection.title")}
         </p>
       </div>
 
@@ -110,7 +112,7 @@ export default function ConnectionPage({
             aria-selected={connectionKind === "bluetooth"}
             onClick={() => onKindChange("bluetooth")}
           >
-            <IconLabel icon="bluetooth" label="蓝牙" />
+            <IconLabel icon="bluetooth" label={t("status.bluetooth")} />
           </button>
         </div>
         <button
@@ -139,7 +141,7 @@ export default function ConnectionPage({
           >
             <div className="card-body grid gap-4 p-4 sm:grid-cols-[minmax(0,1fr)_9rem_auto] sm:items-end">
               <label className="grid gap-1.5">
-                <span className="text-xs font-semibold text-base-content/60">设备 IP</span>
+                <span className="text-xs font-semibold text-base-content/60">{t("connection.deviceIp")}</span>
                 <input
                   className={inputBase}
                   value={wifiHost}
@@ -149,7 +151,7 @@ export default function ConnectionPage({
                 />
               </label>
               <label className="grid gap-1.5">
-                <span className="text-xs font-semibold text-base-content/60">端口</span>
+                <span className="text-xs font-semibold text-base-content/60">{t("connection.port")}</span>
                 <input
                   className={inputBase}
                   value={wifiPort}
@@ -159,7 +161,7 @@ export default function ConnectionPage({
                 />
               </label>
               <button className={`${buttonBase} ${primaryButton}`} type="submit">
-                <IconLabel icon="link" label="连接" />
+                <IconLabel icon="link" label={t("connection.connect")} />
               </button>
             </div>
           </form>
@@ -169,7 +171,7 @@ export default function ConnectionPage({
           </div>
         ) : (
           devices.map((device) => {
-            const signal = bluetoothSignal(device);
+            const signal = bluetoothSignal(device, t);
             return (
               <article
                 key={device.peripheralId}
@@ -187,10 +189,14 @@ export default function ConnectionPage({
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <h2 className="card-title m-0 truncate text-base">{device.alias ?? device.advertisedName}</h2>
                       {device.lastConnected && (
-                        <span className="badge badge-soft badge-success badge-sm shrink-0 font-semibold">最近连接</span>
+                        <span className="badge badge-soft badge-success badge-sm shrink-0 font-semibold">
+                          {t("connection.recent")}
+                        </span>
                       )}
                       {device.trusted && (
-                        <span className="badge badge-soft badge-info badge-sm shrink-0 font-semibold">已信任</span>
+                        <span className="badge badge-soft badge-info badge-sm shrink-0 font-semibold">
+                          {t("connection.trusted")}
+                        </span>
                       )}
                     </div>
                     <p className="m-0 mt-0.5 truncate text-sm font-medium text-base-content/60">
@@ -203,7 +209,7 @@ export default function ConnectionPage({
                   </div>
                   <div className="col-span-2 flex justify-end">
                     <button className={`${buttonBase} ${primaryButton}`} type="button" onClick={() => openAliasDialog(device)}>
-                      <IconLabel icon="link" label="连接" />
+                      <IconLabel icon="link" label={t("connection.connect")} />
                     </button>
                   </div>
                 </div>
@@ -224,14 +230,14 @@ export default function ConnectionPage({
               }}
             >
               <div className="grid gap-1.5">
-                <h2 className="m-0 text-base font-bold">蓝牙连接</h2>
+                <h2 className="m-0 text-base font-bold">{t("connection.bluetoothDialogTitle")}</h2>
                 <p className="m-0 truncate text-sm font-medium text-base-content/60">
                   {pendingBluetoothDevice.advertisedName}
                 </p>
               </div>
 
               <label className="grid gap-1.5">
-                <span className="text-xs font-semibold text-base-content/60">设备名称</span>
+                <span className="text-xs font-semibold text-base-content/60">{t("connection.deviceName")}</span>
                 <input
                   className={inputBase}
                   value={aliasDraft}
@@ -242,17 +248,17 @@ export default function ConnectionPage({
 
               <div className="modal-action mt-0">
                 <button className="btn btn-ghost font-semibold" type="button" onClick={closeAliasDialog}>
-                  取消
+                  {t("connection.cancel")}
                 </button>
                 <button className={`${buttonBase} ${primaryButton}`} type="submit">
-                  <IconLabel icon="link" label="连接" />
+                  <IconLabel icon="link" label={t("connection.connect")} />
                 </button>
               </div>
             </form>
           </div>
           <form method="dialog" className="modal-backdrop">
             <button type="button" onClick={closeAliasDialog}>
-              关闭
+              {t("connection.close")}
             </button>
           </form>
         </dialog>
