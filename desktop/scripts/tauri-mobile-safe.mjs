@@ -54,7 +54,7 @@ function patchGeneratedAndroidProject() {
     "java",
     "com",
     "tsydmed",
-    "tsyd_cpr",
+    "smartlink",
     "MainActivity.kt",
   );
   const lightTheme = join(androidMain, "res", "values", "themes.xml");
@@ -66,7 +66,7 @@ function patchGeneratedAndroidProject() {
 
   writeFileSync(
     mainActivity,
-    `package com.tsydmed.tsyd_cpr
+    `package com.tsydmed.smartlink
 
 import android.os.Bundle
 import android.webkit.WebView
@@ -190,7 +190,7 @@ class MainActivity : TauriActivity() {
   );
 
   const theme = `<resources xmlns:tools="http://schemas.android.com/tools">
-    <style name="Theme.tsyd_cpr" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+    <style name="Theme.smartlink" parent="Theme.MaterialComponents.DayNight.NoActionBar">
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowActionBar">false</item>

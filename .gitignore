@@ -1,0 +1,11 @@
+.DS_Store
+**/.DS_Store
+**/node_modules/
+desktop/build/
+desktop/package/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/schemas/
+wechat-miniprogram/miniprogram_npm/
+.env
+.env.*
+!.env.example

@@ -1,8 +1,8 @@
 [package]
-authors = ["you"]
-description = "A Tauri App"
+authors = ["TSYD"]
+description = "TSYD SmartLink Tauri desktop client"
 edition = "2024"
-name = "tsyd-cpr"
+name = "tsyd-smartlink-desktop"
 version = "0.0.1"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -12,7 +12,7 @@ version = "0.0.1"
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 crate-type = ["cdylib", "rlib", "staticlib"]
-name = "tsyd_cpr_lib"
+name = "tsyd_smartlink_lib"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

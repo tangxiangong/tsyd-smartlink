@@ -1,5 +1,5 @@
 <navigation-bar
-  title="TSYD CPR 用户端"
+  title="TSYD SmartLink 用户端"
   back="{{false}}"
   color="#122426"
   background="#f7fafa"

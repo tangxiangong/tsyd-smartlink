@@ -1,5 +1,5 @@
 {
-  "description": "项目配置文件",
+  "description": "TSYD SmartLink 微信小程序配置",
   "miniprogramRoot": "miniprogram/",
   "compileType": "miniprogram",
   "setting": {

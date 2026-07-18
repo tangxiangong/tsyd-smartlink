@@ -574,9 +574,6 @@ mod tests {
         assert_eq!(log.arg1, 0x5678);
         assert_eq!(log.module_label(), "无线通信");
         assert_eq!(log.event_label(), "无线链路状态");
-        assert_eq!(
-            log.summary(),
-            "无线链路状态: 参数0=0x1234, 参数1=0x5678"
-        );
+        assert_eq!(log.summary(), "无线链路状态: 参数0=0x1234, 参数1=0x5678");
     }
 }

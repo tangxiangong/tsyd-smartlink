@@ -12,7 +12,7 @@ export type LocalizedText = string | { key: I18nKey; values?: TranslationValues 
 
 const zhCN = {
   "app.skipToMain": "跳转到主内容",
-  "app.title": "TSYD CPR 用户端",
+  "app.title": "TSYD SmartLink 用户端",
   "app.logoAlt": "通盛易达",
   "nav.connect": "连接设备",
   "nav.connectShort": "连接",
@@ -166,7 +166,7 @@ export type I18nKey = keyof typeof zhCN;
 
 const en: Record<I18nKey, string> = {
   "app.skipToMain": "Skip to main content",
-  "app.title": "TSYD CPR Client",
+  "app.title": "TSYD SmartLink",
   "app.logoAlt": "Tonsun Yida",
   "nav.connect": "Connect Device",
   "nav.connectShort": "Connect",

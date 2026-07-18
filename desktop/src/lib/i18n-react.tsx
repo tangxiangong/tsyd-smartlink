@@ -7,7 +7,7 @@ type I18nContextValue = {
   t: (key: I18nKey, values?: Record<string, string | number>) => string;
 };
 
-const storageKey = "tsyd-cpr-locale";
+const storageKey = "tsyd-smartlink-locale";
 const I18nContext = createContext<I18nContextValue | null>(null);
 
 function initialLocale(): Locale {

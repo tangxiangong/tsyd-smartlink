@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "通盛易达 心肺复苏机",
+  "productName": "TSYD SmartLink",
   "version": "0.0.1",
-  "identifier": "com.tsydmed.tsyd-cpr",
+  "identifier": "com.tsydmed.smartlink",
   "build": {
     "beforeDevCommand": "bun run dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "TSYD",
+        "title": "TSYD SmartLink",
         "width": 1200,
         "height": 900,
         "minWidth": 1024,

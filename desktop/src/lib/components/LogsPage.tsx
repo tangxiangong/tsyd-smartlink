@@ -98,7 +98,9 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
   function defaultExportName() {
     const start = startDate.replaceAll("-", "");
     const end = endDate.replaceAll("-", "");
-    return start === end ? `tsyd-cpr-logs-${start}.csv` : `tsyd-cpr-logs-${start}-${end}.csv`;
+    return start === end
+      ? `tsyd-smartlink-logs-${start}.csv`
+      : `tsyd-smartlink-logs-${start}-${end}.csv`;
   }
 
   function fileName(path: string) {
