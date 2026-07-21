@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use btleplug::api::{
     Central, CharPropFlags, Characteristic, Manager as _, Peripheral as _, ScanFilter, WriteType,
@@ -80,6 +80,7 @@ pub struct BleWifiNetworkDto {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BleWifiProvisionRequest {
+    pub peripheral_id: String,
     pub ssid: String,
     pub password: String,
 }
@@ -91,7 +92,7 @@ pub struct BleWifiProvisionResultDto {
     pub port: u16,
 }
 
-pub struct DesktopBleState {
+struct DesktopBleSession {
     inner: Arc<Mutex<DesktopBleInner>>,
     lifecycle: Mutex<()>,
     responses: broadcast::Sender<BleFrame>,
@@ -121,6 +122,7 @@ struct BleConnectionStateEvent {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BleStatusEvent {
+    session_id: String,
     state: &'static str,
     mode: &'static str,
     runtime_seconds: u32,
@@ -131,6 +133,7 @@ struct BleStatusEvent {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BleStreamSampleEvent {
+    session_id: String,
     depth_mm: Option<f32>,
     rate_bpm: Option<f32>,
     tidal_volume_ml: Option<u16>,
@@ -141,6 +144,7 @@ struct BleStreamSampleEvent {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BleTargetsEvent {
+    session_id: String,
     target_depth_mm: Option<f32>,
     target_rate_bpm: Option<f32>,
     target_tidal_volume_ml: Option<u16>,
@@ -149,6 +153,7 @@ struct BleTargetsEvent {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BleLogEvent {
+    session_id: String,
     level: &'static str,
     module: String,
     event_name: String,
@@ -158,7 +163,98 @@ struct BleLogEvent {
     summary: String,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BleSessionRequest {
+    pub peripheral_id: String,
+}
+
+pub struct DesktopBleState {
+    scanner: DesktopBleSession,
+    sessions: Mutex<HashMap<String, Arc<DesktopBleSession>>>,
+}
+
 impl Default for DesktopBleState {
+    fn default() -> Self {
+        Self {
+            scanner: DesktopBleSession::default(),
+            sessions: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+impl DesktopBleState {
+    async fn scan(&self, app: AppHandle) -> Result<Vec<BleDeviceDto>, String> {
+        self.scanner.scan(app).await
+    }
+
+    async fn connect(
+        &self,
+        app: AppHandle,
+        request: BleConnectRequest,
+    ) -> Result<BleConnectedDto, String> {
+        let peripheral_id = request.peripheral_id.clone();
+        let previous = self.sessions.lock().await.remove(&peripheral_id);
+        if let Some(previous) = previous {
+            previous.disconnect().await?;
+        }
+
+        let session = Arc::new(DesktopBleSession::default());
+        let connected = session.connect(app, request).await?;
+        self.sessions.lock().await.insert(peripheral_id, session);
+        Ok(connected)
+    }
+
+    async fn disconnect(&self, peripheral_id: &str) -> Result<(), String> {
+        let session = self.sessions.lock().await.remove(peripheral_id);
+        if let Some(session) = session {
+            session.disconnect().await?;
+        }
+        Ok(())
+    }
+
+    async fn write_command(
+        &self,
+        peripheral_id: &str,
+        frame_type: FrameType,
+    ) -> Result<(), String> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(peripheral_id)
+            .cloned()
+            .ok_or_else(|| "蓝牙设备会话不存在".to_string())?;
+        session.write_command(frame_type).await
+    }
+
+    async fn wifi_scan(&self, peripheral_id: &str) -> Result<Vec<BleWifiNetworkDto>, String> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(peripheral_id)
+            .cloned()
+            .ok_or_else(|| "蓝牙设备会话不存在".to_string())?;
+        session.wifi_scan().await
+    }
+
+    async fn wifi_provision(
+        &self,
+        request: BleWifiProvisionRequest,
+    ) -> Result<BleWifiProvisionResultDto, String> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(&request.peripheral_id)
+            .cloned()
+            .ok_or_else(|| "蓝牙设备会话不存在".to_string())?;
+        session.wifi_provision(&request).await
+    }
+}
+
+impl Default for DesktopBleSession {
     fn default() -> Self {
         let (responses, _) = broadcast::channel(RESPONSE_CHANNEL_CAPACITY);
         Self {
@@ -180,7 +276,7 @@ impl Default for DesktopBleState {
     }
 }
 
-impl DesktopBleState {
+impl DesktopBleSession {
     pub async fn scan(&self, app: AppHandle) -> Result<Vec<BleDeviceDto>, String> {
         #[cfg(debug_assertions)]
         eprintln!("[desktop-ble] scan started");
@@ -582,7 +678,7 @@ impl DesktopBleState {
 
     pub async fn wifi_provision(
         &self,
-        request: BleWifiProvisionRequest,
+        request: &BleWifiProvisionRequest,
     ) -> Result<BleWifiProvisionResultDto, String> {
         let _lifecycle = self.lifecycle.lock().await;
         let ssid = request.ssid.as_bytes();
@@ -888,15 +984,19 @@ pub async fn ble_connect(
 }
 
 #[tauri::command]
-pub async fn ble_disconnect(state: State<'_, DesktopBleState>) -> Result<(), String> {
-    state.disconnect().await
+pub async fn ble_disconnect(
+    state: State<'_, DesktopBleState>,
+    request: BleSessionRequest,
+) -> Result<(), String> {
+    state.disconnect(&request.peripheral_id).await
 }
 
 #[tauri::command]
 pub async fn ble_wifi_scan(
     state: State<'_, DesktopBleState>,
+    request: BleSessionRequest,
 ) -> Result<Vec<BleWifiNetworkDto>, String> {
-    state.wifi_scan().await
+    state.wifi_scan(&request.peripheral_id).await
 }
 
 #[tauri::command]
@@ -908,16 +1008,28 @@ pub async fn ble_wifi_provision(
 }
 
 #[tauri::command]
-pub async fn ble_start_stream(state: State<'_, DesktopBleState>) -> Result<(), String> {
+pub async fn ble_start_stream(
+    state: State<'_, DesktopBleState>,
+    request: BleSessionRequest,
+) -> Result<(), String> {
     state
-        .write_command(crate::ble_protocol::FrameType::StartStream)
+        .write_command(
+            &request.peripheral_id,
+            crate::ble_protocol::FrameType::StartStream,
+        )
         .await
 }
 
 #[tauri::command]
-pub async fn ble_stop_stream(state: State<'_, DesktopBleState>) -> Result<(), String> {
+pub async fn ble_stop_stream(
+    state: State<'_, DesktopBleState>,
+    request: BleSessionRequest,
+) -> Result<(), String> {
     state
-        .write_command(crate::ble_protocol::FrameType::StopStream)
+        .write_command(
+            &request.peripheral_id,
+            crate::ble_protocol::FrameType::StopStream,
+        )
         .await
 }
 
@@ -1011,10 +1123,11 @@ async fn emit_decoded_frame(
     write_type: WriteType,
     frame: &BleFrame,
 ) {
+    let session_id = format!("ble:{}", peripheral.id());
     match frame.frame_type() {
         FrameType::Status => match StatusPayload::decode(frame.payload()) {
             Ok(status) => {
-                let _ = app.emit("ble-status", status_event(status));
+                let _ = app.emit("ble-status", status_event(&session_id, status));
             }
             Err(error) => {
                 let _ = emit_connection_state(
@@ -1027,7 +1140,10 @@ async fn emit_decoded_frame(
         },
         FrameType::StreamSample => match StreamSamplePayload::decode(frame.payload()) {
             Ok(sample) => {
-                let _ = app.emit("ble-stream-sample", stream_sample_event(sample));
+                let _ = app.emit(
+                    "ble-stream-sample",
+                    stream_sample_event(&session_id, sample),
+                );
             }
             Err(error) => {
                 let _ = emit_connection_state(
@@ -1040,7 +1156,7 @@ async fn emit_decoded_frame(
         },
         FrameType::Targets => match TargetsPayload::decode(frame.payload()) {
             Ok(targets) => {
-                let _ = app.emit("ble-targets", targets_event(targets));
+                let _ = app.emit("ble-targets", targets_event(&session_id, targets));
             }
             Err(error) => {
                 let _ = emit_connection_state(
@@ -1053,7 +1169,7 @@ async fn emit_decoded_frame(
         },
         FrameType::LogEvent => match LogEventPayload::decode(frame.payload()) {
             Ok(log) => {
-                let _ = app.emit("ble-log-event", log_event(log));
+                let _ = app.emit("ble-log-event", log_event(&session_id, log));
                 if let Ok(ack) = BleFrame::new(FrameType::LogAck, frame.seq(), &[]) {
                     let _ = peripheral
                         .write(rx_characteristic, &ack.encode(), write_type)
@@ -1096,8 +1212,9 @@ fn connected_dto_from_hello_ack(
     })
 }
 
-fn status_event(status: StatusPayload) -> BleStatusEvent {
+fn status_event(session_id: &str, status: StatusPayload) -> BleStatusEvent {
     BleStatusEvent {
+        session_id: session_id.to_string(),
         state: run_state_name(status.state),
         mode: cpr_mode_name(status.mode),
         runtime_seconds: status.runtime_seconds,
@@ -1106,8 +1223,9 @@ fn status_event(status: StatusPayload) -> BleStatusEvent {
     }
 }
 
-fn stream_sample_event(sample: StreamSamplePayload) -> BleStreamSampleEvent {
+fn stream_sample_event(session_id: &str, sample: StreamSamplePayload) -> BleStreamSampleEvent {
     BleStreamSampleEvent {
+        session_id: session_id.to_string(),
         depth_mm: sample.depth_mm,
         rate_bpm: sample.rate_bpm,
         tidal_volume_ml: sample.tidal_volume_ml,
@@ -1116,16 +1234,18 @@ fn stream_sample_event(sample: StreamSamplePayload) -> BleStreamSampleEvent {
     }
 }
 
-fn targets_event(targets: TargetsPayload) -> BleTargetsEvent {
+fn targets_event(session_id: &str, targets: TargetsPayload) -> BleTargetsEvent {
     BleTargetsEvent {
+        session_id: session_id.to_string(),
         target_depth_mm: targets.target_depth_mm,
         target_rate_bpm: targets.target_rate_bpm,
         target_tidal_volume_ml: targets.target_tidal_volume_ml,
     }
 }
 
-fn log_event(log: LogEventPayload) -> BleLogEvent {
+fn log_event(session_id: &str, log: LogEventPayload) -> BleLogEvent {
     BleLogEvent {
+        session_id: session_id.to_string(),
         level: log_level_name(log.level),
         module: log.module_label().to_string(),
         event_name: log.event_label().to_string(),
@@ -1263,6 +1383,13 @@ mod tests {
         assert!(!allowed_device_name(
             "BL602-BLE-DEV [TS-300220260001] trailing"
         ));
+    }
+
+    #[test]
+    fn allowed_device_name_matches_product_series_namespace() {
+        assert!(allowed_device_name("TS-300220260001"));
+        assert!(allowed_device_name("TSYD-INFUSION-A01"));
+        assert!(allowed_device_name("TSYD-WARMING-B03"));
     }
 
     #[test]

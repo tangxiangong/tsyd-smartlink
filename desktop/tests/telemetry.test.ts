@@ -3,6 +3,7 @@ import { buildTelemetryTrendPoint } from "../src/lib/telemetry";
 import type { BleStreamSampleEvent, BleTargetsEvent, TrendPoint } from "../src/lib/types";
 
 const emptySample: BleStreamSampleEvent = {
+  sessionId: "ble:test",
   depthMm: null,
   rateBpm: null,
   tidalVolumeMl: null,
@@ -45,6 +46,7 @@ describe("buildTelemetryTrendPoint", () => {
 
   test("uses current frame values and target values when present", () => {
     const sample: BleStreamSampleEvent = {
+      sessionId: "ble:test",
       depthMm: 32.5,
       rateBpm: 110,
       tidalVolumeMl: 480,
@@ -52,6 +54,7 @@ describe("buildTelemetryTrendPoint", () => {
       flags: 0x000B,
     };
     const targets: BleTargetsEvent = {
+      sessionId: "ble:test",
       targetDepthMm: 30,
       targetRateBpm: 100,
       targetTidalVolumeMl: 500,
@@ -88,6 +91,7 @@ describe("buildTelemetryTrendPoint", () => {
       targetTidalVolume: 500,
     };
     const targets: BleTargetsEvent = {
+      sessionId: "ble:test",
       targetDepthMm: null,
       targetRateBpm: null,
       targetTidalVolumeMl: null,

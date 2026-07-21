@@ -1,0 +1,31 @@
+import type { DeviceEvent, DeviceSession } from "./types";
+import type { DeviceRegistry } from "./registry";
+
+export function createDeviceSession(profile: DeviceSession["profile"], registry: DeviceRegistry): DeviceSession {
+  const module = registry.resolve(profile);
+  if (!module) {
+    return {
+      profile,
+      moduleId: "unsupported",
+      connectionState: "connected",
+      moduleState: null,
+      summary: { runState: "unknown", batteryPercent: null, alarmCount: 0, lastSync: "--" },
+    };
+  }
+
+  const initial = module.createInitialState();
+  return {
+    profile,
+    moduleId: module.id,
+    connectionState: "connected",
+    moduleState: initial.state,
+    summary: initial.summary,
+  };
+}
+
+export function reduceDeviceSession(session: DeviceSession, event: DeviceEvent, registry: DeviceRegistry): DeviceSession {
+  const module = registry.byId(session.moduleId);
+  if (!module) return session;
+  const update = module.reduce(session.moduleState, event);
+  return { ...session, moduleState: update.state, summary: update.summary };
+}

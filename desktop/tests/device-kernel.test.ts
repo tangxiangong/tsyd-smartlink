@@ -1,0 +1,58 @@
+import { describe, expect, test } from "bun:test";
+import { DeviceRegistry } from "../src/lib/device-kernel/registry";
+import { createDeviceSession, reduceDeviceSession } from "../src/lib/device-kernel/session";
+import type { DeviceModule, DeviceProfile } from "../src/lib/device-kernel/types";
+
+const profile: DeviceProfile = {
+  sessionId: "ble:device-1",
+  transport: "bluetooth",
+  address: "device-1",
+  alias: "Device 1",
+  advertisedName: "TSYD-DEVICE-1",
+  protocolVersion: 1,
+  modelId: 0x22,
+  firmware: "1.0.0",
+};
+
+function moduleFor(modelId: number): DeviceModule {
+  return {
+    id: `model-${modelId}`,
+    matches: (candidate) => candidate.modelId === modelId,
+    displayName: () => `Model ${modelId}`,
+    createInitialState: () => ({
+      state: { samples: 0 },
+      summary: { runState: "unknown", batteryPercent: null, alarmCount: 0, lastSync: "--" },
+    }),
+    reduce: (state) => ({
+      state: { samples: (state as { samples: number }).samples + 1 },
+      summary: { runState: "running", batteryPercent: null, alarmCount: 0, lastSync: "12:00:00" },
+    }),
+    logs: () => [],
+    View: () => null,
+  };
+}
+
+describe("DeviceRegistry", () => {
+  test("resolves the module from the handshake model id", () => {
+    const module = moduleFor(0x22);
+    expect(new DeviceRegistry([module]).resolve(profile)?.id).toBe(module.id);
+  });
+
+  test("returns null when no model module is installed", () => {
+    expect(new DeviceRegistry([]).resolve(profile)).toBeNull();
+  });
+});
+
+describe("device session", () => {
+  test("keeps each event inside its selected module state", () => {
+    const registry = new DeviceRegistry([moduleFor(0x22)]);
+    const session = createDeviceSession(profile, registry);
+    const updated = reduceDeviceSession(session, {
+      type: "sample",
+      receivedAt: new Date("2026-07-18T12:00:00Z"),
+      payload: { sessionId: profile.sessionId, depthMm: null, rateBpm: null, tidalVolumeMl: null, etco2Mmhg: null, flags: 0 },
+    }, registry);
+
+    expect(updated.moduleState).toEqual({ samples: 1 });
+  });
+});

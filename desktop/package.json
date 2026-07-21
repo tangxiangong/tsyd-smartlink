@@ -1,7 +1,7 @@
 {
   "name": "tsyd-smartlink-desktop",
   "version": "0.0.1",
-  "description": "TSYD SmartLink desktop client for CPR device monitoring and logs",
+  "description": "TSYD SmartLink multi-device desktop workspace for connection, monitoring and logs",
   "type": "module",
   "scripts": {
     "dev": "vite dev",

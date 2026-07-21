@@ -1,4 +1,4 @@
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{collections::HashMap, net::SocketAddr, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::JoinHandle;
@@ -49,6 +49,7 @@ struct WifiConnectionStateEvent {
 #[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct TelemetryStatusEvent {
+    session_id: String,
     state: &'static str,
     mode: &'static str,
     runtime_seconds: u32,
@@ -59,6 +60,7 @@ struct TelemetryStatusEvent {
 #[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct TelemetryStreamSampleEvent {
+    session_id: String,
     depth_mm: Option<f32>,
     rate_bpm: Option<f32>,
     tidal_volume_ml: Option<u16>,
@@ -69,6 +71,7 @@ struct TelemetryStreamSampleEvent {
 #[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct TelemetryTargetsEvent {
+    session_id: String,
     target_depth_mm: Option<f32>,
     target_rate_bpm: Option<f32>,
     target_tidal_volume_ml: Option<u16>,
@@ -77,6 +80,7 @@ struct TelemetryTargetsEvent {
 #[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct TelemetryLogEvent {
+    session_id: String,
     level: &'static str,
     module: String,
     event_name: String,
@@ -86,7 +90,74 @@ struct TelemetryLogEvent {
     summary: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WifiSessionRequest {
+    endpoint: String,
+}
+
 pub struct DesktopWifiState {
+    sessions: Mutex<HashMap<String, Arc<DesktopWifiSession>>>,
+}
+
+impl Default for DesktopWifiState {
+    fn default() -> Self {
+        Self {
+            sessions: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+impl DesktopWifiState {
+    async fn connect(
+        &self,
+        app: AppHandle,
+        request: WifiConnectRequest,
+    ) -> Result<WifiConnectedDto, String> {
+        let endpoint = endpoint(&request)?;
+        let previous = self.sessions.lock().await.remove(&endpoint);
+        if let Some(previous) = previous {
+            previous.disconnect(app.clone()).await?;
+        }
+
+        let session = Arc::new(DesktopWifiSession::default());
+        let connected = match session.connect(app, request).await {
+            Ok(connected) => connected,
+            Err(error) => {
+                // The session is not inserted into `sessions` until the handshake
+                // succeeds, so it must tear down its reader task and socket here.
+                let _ = session.disconnect_inner().await;
+                return Err(error);
+            }
+        };
+        self.sessions.lock().await.insert(endpoint, session);
+        Ok(connected)
+    }
+
+    async fn disconnect(&self, app: AppHandle, endpoint: &str) -> Result<(), String> {
+        let session = self.sessions.lock().await.remove(endpoint);
+        if let Some(session) = session {
+            session.disconnect(app).await?;
+        }
+        Ok(())
+    }
+
+    async fn write_command(&self, endpoint: &str, frame_type: FrameType) -> Result<(), String> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(endpoint)
+            .cloned()
+            .ok_or_else(|| "WiFi 设备会话不存在".to_string())?;
+        let mut responses = session.responses.subscribe();
+        let frame = session.write_command(frame_type).await?;
+        let _ = wait_for_response(&mut responses, frame.seq(), &[FrameType::Ack]).await?;
+        Ok(())
+    }
+}
+
+struct DesktopWifiSession {
     inner: Arc<Mutex<DesktopWifiInner>>,
     responses: broadcast::Sender<BleFrame>,
 }
@@ -98,7 +169,7 @@ struct DesktopWifiInner {
     seq: u8,
 }
 
-impl Default for DesktopWifiState {
+impl Default for DesktopWifiSession {
     fn default() -> Self {
         let (responses, _) = broadcast::channel(32);
         Self {
@@ -113,7 +184,7 @@ impl Default for DesktopWifiState {
     }
 }
 
-impl DesktopWifiState {
+impl DesktopWifiSession {
     async fn connect(
         &self,
         app: AppHandle,
@@ -234,24 +305,29 @@ pub async fn wifi_connect(
 pub async fn wifi_disconnect(
     app: AppHandle,
     state: State<'_, DesktopWifiState>,
+    request: WifiSessionRequest,
 ) -> Result<(), String> {
-    state.disconnect(app).await
+    state.disconnect(app, &request.endpoint).await
 }
 
 #[tauri::command]
-pub async fn wifi_start_stream(state: State<'_, DesktopWifiState>) -> Result<(), String> {
-    let frame = state.write_command(FrameType::StartStream).await?;
-    let mut responses = state.responses.subscribe();
-    let _ = wait_for_response(&mut responses, frame.seq(), &[FrameType::Ack]).await?;
-    Ok(())
+pub async fn wifi_start_stream(
+    state: State<'_, DesktopWifiState>,
+    request: WifiSessionRequest,
+) -> Result<(), String> {
+    state
+        .write_command(&request.endpoint, FrameType::StartStream)
+        .await
 }
 
 #[tauri::command]
-pub async fn wifi_stop_stream(state: State<'_, DesktopWifiState>) -> Result<(), String> {
-    let frame = state.write_command(FrameType::StopStream).await?;
-    let mut responses = state.responses.subscribe();
-    let _ = wait_for_response(&mut responses, frame.seq(), &[FrameType::Ack]).await?;
-    Ok(())
+pub async fn wifi_stop_stream(
+    state: State<'_, DesktopWifiState>,
+    request: WifiSessionRequest,
+) -> Result<(), String> {
+    state
+        .write_command(&request.endpoint, FrameType::StopStream)
+        .await
 }
 
 fn endpoint(request: &WifiConnectRequest) -> Result<String, String> {
@@ -288,7 +364,7 @@ fn spawn_reader(
                     Ok(frames) => {
                         for frame in frames {
                             let _ = responses.send(frame.clone());
-                            emit_decoded_frame(&app, &writer, &frame).await;
+                            emit_decoded_frame(&app, &endpoint, &writer, &frame).await;
                         }
                     }
                     Err(error) => {
@@ -355,13 +431,14 @@ async fn wait_for_response(
 
 async fn emit_decoded_frame(
     app: &AppHandle,
+    endpoint: &str,
     writer: &Arc<Mutex<OwnedWriteHalf>>,
     frame: &BleFrame,
 ) {
     match frame.frame_type() {
         FrameType::Status => match StatusPayload::decode(frame.payload()) {
             Ok(status) => {
-                let _ = app.emit("ble-status", status_event(status));
+                let _ = app.emit("ble-status", status_event(endpoint, status));
             }
             Err(error) => {
                 let _ = emit_connection_state(
@@ -374,7 +451,7 @@ async fn emit_decoded_frame(
         },
         FrameType::StreamSample => match StreamSamplePayload::decode(frame.payload()) {
             Ok(sample) => {
-                let _ = app.emit("ble-stream-sample", stream_sample_event(sample));
+                let _ = app.emit("ble-stream-sample", stream_sample_event(endpoint, sample));
             }
             Err(error) => {
                 let _ = emit_connection_state(
@@ -387,7 +464,7 @@ async fn emit_decoded_frame(
         },
         FrameType::Targets => match TargetsPayload::decode(frame.payload()) {
             Ok(targets) => {
-                let _ = app.emit("ble-targets", targets_event(targets));
+                let _ = app.emit("ble-targets", targets_event(endpoint, targets));
             }
             Err(error) => {
                 let _ = emit_connection_state(
@@ -400,7 +477,7 @@ async fn emit_decoded_frame(
         },
         FrameType::LogEvent => match LogEventPayload::decode(frame.payload()) {
             Ok(log) => {
-                let _ = app.emit("ble-log-event", log_event(log));
+                let _ = app.emit("ble-log-event", log_event(endpoint, log));
                 if let Ok(ack) = BleFrame::new(FrameType::LogAck, frame.seq(), &[]) {
                     let _ = write_encoded_frame(writer, &ack).await;
                 }
@@ -448,8 +525,9 @@ fn connected_dto_from_hello_ack(
     })
 }
 
-fn status_event(status: StatusPayload) -> TelemetryStatusEvent {
+fn status_event(endpoint: &str, status: StatusPayload) -> TelemetryStatusEvent {
     TelemetryStatusEvent {
+        session_id: format!("wifi:{endpoint}"),
         state: run_state_name(status.state),
         mode: cpr_mode_name(status.mode),
         runtime_seconds: status.runtime_seconds,
@@ -458,8 +536,9 @@ fn status_event(status: StatusPayload) -> TelemetryStatusEvent {
     }
 }
 
-fn stream_sample_event(sample: StreamSamplePayload) -> TelemetryStreamSampleEvent {
+fn stream_sample_event(endpoint: &str, sample: StreamSamplePayload) -> TelemetryStreamSampleEvent {
     TelemetryStreamSampleEvent {
+        session_id: format!("wifi:{endpoint}"),
         depth_mm: sample.depth_mm,
         rate_bpm: sample.rate_bpm,
         tidal_volume_ml: sample.tidal_volume_ml,
@@ -468,16 +547,18 @@ fn stream_sample_event(sample: StreamSamplePayload) -> TelemetryStreamSampleEven
     }
 }
 
-fn targets_event(targets: TargetsPayload) -> TelemetryTargetsEvent {
+fn targets_event(endpoint: &str, targets: TargetsPayload) -> TelemetryTargetsEvent {
     TelemetryTargetsEvent {
+        session_id: format!("wifi:{endpoint}"),
         target_depth_mm: targets.target_depth_mm,
         target_rate_bpm: targets.target_rate_bpm,
         target_tidal_volume_ml: targets.target_tidal_volume_ml,
     }
 }
 
-fn log_event(log: LogEventPayload) -> TelemetryLogEvent {
+fn log_event(endpoint: &str, log: LogEventPayload) -> TelemetryLogEvent {
     TelemetryLogEvent {
+        session_id: format!("wifi:{endpoint}"),
         level: log_level_name(log.level),
         module: log.module_label().to_string(),
         event_name: log.event_label().to_string(),

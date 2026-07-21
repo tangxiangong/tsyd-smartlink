@@ -11,22 +11,22 @@ export function connectWifiDevice(input: WifiConnectInput): Promise<WifiConnecte
   return invoke<WifiConnectedDevice>("wifi_connect", { request: input });
 }
 
-export function disconnectWifiDevice(): Promise<void> {
-  return invoke<void>("wifi_disconnect");
+export function disconnectWifiDevice(endpoint: string): Promise<void> {
+  return invoke<void>("wifi_disconnect", { request: { endpoint } });
 }
 
-export function startWifiStream(): Promise<void> {
-  return invoke<void>("wifi_start_stream");
+export function startWifiStream(endpoint: string): Promise<void> {
+  return invoke<void>("wifi_start_stream", { request: { endpoint } });
 }
 
-export function stopWifiStream(): Promise<void> {
-  return invoke<void>("wifi_stop_stream");
+export function stopWifiStream(endpoint: string): Promise<void> {
+  return invoke<void>("wifi_stop_stream", { request: { endpoint } });
 }
 
 export type WifiTelemetrySessionDeps = {
   connectWifiDevice: (input: WifiConnectInput) => Promise<WifiConnectedDevice>;
-  disconnectWifiDevice: () => Promise<void>;
-  startWifiStream: () => Promise<void>;
+  disconnectWifiDevice: (endpoint: string) => Promise<void>;
+  startWifiStream: (endpoint: string) => Promise<void>;
 };
 
 export class WifiStreamStartError extends Error {
@@ -49,10 +49,10 @@ export async function establishWifiTelemetrySession(
 ): Promise<WifiConnectedDevice> {
   const connected = await deps.connectWifiDevice(input);
   try {
-    await deps.startWifiStream();
+    await deps.startWifiStream(connected.endpoint);
   } catch (error) {
     try {
-      await deps.disconnectWifiDevice();
+      await deps.disconnectWifiDevice(connected.endpoint);
     } catch {
       // Best-effort cleanup; preserve the original stream-start failure for the UI.
     }

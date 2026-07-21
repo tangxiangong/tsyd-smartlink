@@ -2,7 +2,7 @@
 @plugin "daisyui";
 
 /* ──────────────────────────────────────────────────────────────────────────
-   Clinical theme — TSYD CPR console
+   Clinical theme — TSYD multi-device workspace
    Refined teal palette. Light is the operating-room default; dark is for
    low-light bedside / night-shift use. daisyUI semantic tokens drive all
    components; the `--app-*` bridge variables keep the uPlot charts and a few
@@ -91,7 +91,7 @@
   /* Bridge variables: consumed by MetricChart (canvas) and a few bespoke
      gradient surfaces. Kept in hex so canvas strokeStyle is always valid. */
   [data-theme="cpr-light"] {
-    --font-ui: "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --font-ui: "Avenir Next", "DIN Alternate", "PingFang SC", "Microsoft YaHei", sans-serif;
     --accent: #0e827d;
     --accent-strong: #0a6f6a;
     --app-ink: #122426;
@@ -106,7 +106,7 @@
   }
 
   [data-theme="cpr-dark"] {
-    --font-ui: "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --font-ui: "Avenir Next", "DIN Alternate", "PingFang SC", "Microsoft YaHei", sans-serif;
     --accent: #2bb6ac;
     --accent-strong: #4fc8bf;
     --app-ink: #e7f0ef;
@@ -135,6 +135,13 @@
     -webkit-font-smoothing: antialiased;
   }
 
+  body {
+    background-image:
+      radial-gradient(circle at 15% 0%, color-mix(in srgb, var(--color-primary) 7%, transparent), transparent 30rem),
+      linear-gradient(180deg, var(--color-base-200), color-mix(in srgb, var(--color-base-200) 88%, var(--color-base-300)));
+    background-attachment: fixed;
+  }
+
   /* Tabular numerics everywhere readings, timers and counts appear. */
   .tabular-nums {
     font-variant-numeric: tabular-nums;
@@ -150,6 +157,31 @@
       animation-iteration-count: 1 !important;
     }
   }
+}
+
+.device-hero::before {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(115deg, color-mix(in srgb, var(--color-primary) 12%, transparent), transparent 52%),
+    repeating-linear-gradient(90deg, transparent 0 47px, color-mix(in srgb, var(--color-primary) 5%, transparent) 48px);
+  content: "";
+  pointer-events: none;
+}
+
+.device-hero::after {
+  position: absolute;
+  top: -5rem;
+  right: -2.5rem;
+  width: 18rem;
+  height: 18rem;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 18%, transparent);
+  border-radius: 999px;
+  box-shadow:
+    0 0 0 2.5rem color-mix(in srgb, var(--color-primary) 3%, transparent),
+    0 0 0 5rem color-mix(in srgb, var(--color-primary) 2%, transparent);
+  content: "";
+  pointer-events: none;
 }
 
 /* High-priority alarm pulse — meaning-carrying motion only (IEC 60601-1-8). */

@@ -1,0 +1,67 @@
+import type { ComponentType } from "react";
+import type { Locale } from "$lib/i18n";
+import type {
+  BleLogEvent,
+  BleStatusEvent,
+  BleStreamSampleEvent,
+  BleTargetsEvent,
+  ConnectionKind,
+  ConnectionState,
+  MachineLog,
+} from "$lib/types";
+
+export type DeviceProfile = {
+  sessionId: string;
+  transport: ConnectionKind;
+  address: string;
+  alias: string;
+  advertisedName: string;
+  protocolVersion: number;
+  modelId: number;
+  firmware: string;
+};
+
+export type DeviceEvent =
+  | { type: "status"; payload: BleStatusEvent; receivedAt: Date }
+  | { type: "sample"; payload: BleStreamSampleEvent; receivedAt: Date }
+  | { type: "targets"; payload: BleTargetsEvent; receivedAt: Date }
+  | { type: "log"; payload: BleLogEvent; receivedAt: Date };
+
+export type DeviceSummary = {
+  runState: "idle" | "running" | "paused" | "fault" | "unknown";
+  batteryPercent: number | null;
+  alarmCount: number;
+  lastSync: string;
+};
+
+export type DeviceModuleViewProps = {
+  profile: DeviceProfile;
+  state: unknown;
+};
+
+export type DeviceModuleUpdate = {
+  state: unknown;
+  summary: DeviceSummary;
+};
+
+/**
+ * Runtime extension point for a device model. This is the TypeScript equivalent
+ * of a trait: transport/session code only depends on this contract.
+ */
+export interface DeviceModule {
+  readonly id: string;
+  matches(profile: DeviceProfile): boolean;
+  displayName(profile: DeviceProfile, locale: Locale): string;
+  createInitialState(): DeviceModuleUpdate;
+  reduce(state: unknown, event: DeviceEvent): DeviceModuleUpdate;
+  logs(state: unknown): MachineLog[];
+  readonly View: ComponentType<DeviceModuleViewProps>;
+}
+
+export type DeviceSession = {
+  profile: DeviceProfile;
+  moduleId: string;
+  connectionState: ConnectionState;
+  moduleState: unknown;
+  summary: DeviceSummary;
+};

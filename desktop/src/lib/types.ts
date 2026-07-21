@@ -1,4 +1,4 @@
-export type PageKey = 'connect' | 'realtime' | 'records' | 'preferences';
+export type PageKey = 'overview' | 'device';
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type ConnectionKind = 'wifi' | 'bluetooth';
 export type ConnectionState = 'disconnected' | 'discovering' | 'connecting' | 'connected' | 'failed';
@@ -78,6 +78,7 @@ export function isBleConnectionTerminalState(state: BleConnectionStateEvent["sta
 }
 
 export interface BleStatusEvent {
+  sessionId: string;
   state: 'idle' | 'running' | 'paused' | 'fault';
   mode: 'unknown' | 'continuousCompression' | 'continuousVentilation' | '15:2' | '30:2' | '50:2' | 'ccv' | 'child';
   runtimeSeconds: number;
@@ -86,6 +87,7 @@ export interface BleStatusEvent {
 }
 
 export interface BleStreamSampleEvent {
+  sessionId: string;
   depthMm: number | null;
   rateBpm: number | null;
   tidalVolumeMl: number | null;
@@ -94,12 +96,14 @@ export interface BleStreamSampleEvent {
 }
 
 export interface BleTargetsEvent {
+  sessionId: string;
   targetDepthMm: number | null;
   targetRateBpm: number | null;
   targetTidalVolumeMl: number | null;
 }
 
 export interface BleLogEvent {
+  sessionId: string;
   level: 'WARN' | 'ERROR';
   module: string;
   eventName: string;

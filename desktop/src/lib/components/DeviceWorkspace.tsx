@@ -1,0 +1,43 @@
+import { deviceRegistry, type DeviceSession } from "$lib/device-kernel";
+import { useI18n } from "$lib/i18n-react";
+import AppIcon from "./AppIcon";
+
+type Props = {
+  session: DeviceSession | null;
+  onOpenDevices: () => void;
+};
+
+export default function DeviceWorkspace({ session, onOpenDevices }: Props) {
+  const { locale, t } = useI18n();
+
+  if (!session) {
+    return (
+      <section className="grid min-h-[28rem] place-items-center rounded-[1.25rem] border border-dashed border-base-300 bg-base-100 p-6 text-center">
+        <div className="max-w-md">
+          <span className="mx-auto grid size-14 place-items-center rounded-2xl bg-primary/10 text-primary">
+            <AppIcon name="devices" className="size-7" />
+          </span>
+          <h1 className="m-0 mt-4 text-xl font-extrabold">{t("device.noActiveTitle")}</h1>
+          <button className="btn btn-primary mt-5 font-semibold" type="button" onClick={onOpenDevices}>
+            {t("device.openDevices")}
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  const module = deviceRegistry.byId(session.moduleId);
+  if (!module) {
+    return (
+      <section className="grid min-h-[28rem] place-items-center rounded-[1.25rem] border border-base-300 bg-base-100 p-6 text-center">
+        <div className="max-w-lg">
+          <span className="badge badge-warning badge-soft font-semibold">Model 0x{session.profile.modelId.toString(16).toUpperCase().padStart(2, "0")}</span>
+          <h1 className="m-0 mt-4 text-xl font-extrabold">{t("device.moduleMissingTitle")}</h1>
+        </div>
+      </section>
+    );
+  }
+
+  const View = module.View;
+  return <View profile={session.profile} state={session.moduleState} key={`${session.profile.sessionId}-${locale}`} />;
+}

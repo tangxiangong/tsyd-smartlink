@@ -28,23 +28,24 @@ export function connectBleDevice(input: BleConnectInput): Promise<BleConnectedDe
   return invoke<BleConnectedDevice>("ble_connect", { request: input });
 }
 
-export function scanWifiOverBle(): Promise<BleWifiNetwork[]> {
-  return invoke<BleWifiNetwork[]>("ble_wifi_scan");
+export function scanWifiOverBle(peripheralId: string): Promise<BleWifiNetwork[]> {
+  return invoke<BleWifiNetwork[]>("ble_wifi_scan", { request: { peripheralId } });
 }
 
 export function provisionWifiOverBle(
+  peripheralId: string,
   ssid: string,
   password: string,
 ): Promise<BleWifiProvisionResult> {
   return invoke<BleWifiProvisionResult>("ble_wifi_provision", {
-    request: { ssid, password },
+    request: { peripheralId, ssid, password },
   });
 }
 
 export type BleTelemetrySessionDeps = {
   connectBleDevice: (input: BleConnectInput) => Promise<BleConnectedDevice>;
-  disconnectBleDevice: () => Promise<void>;
-  startBleStream: () => Promise<void>;
+  disconnectBleDevice: (peripheralId: string) => Promise<void>;
+  startBleStream: (peripheralId: string) => Promise<void>;
 };
 
 export class BleStreamStartError extends Error {
@@ -67,10 +68,10 @@ export async function establishBleTelemetrySession(
 ): Promise<BleConnectedDevice> {
   const connected = await deps.connectBleDevice(input);
   try {
-    await deps.startBleStream();
+    await deps.startBleStream(connected.peripheralId);
   } catch (error) {
     try {
-      await deps.disconnectBleDevice();
+      await deps.disconnectBleDevice(connected.peripheralId);
     } catch {
       // Best-effort cleanup; preserve the original stream-start failure for the UI.
     }
@@ -79,16 +80,16 @@ export async function establishBleTelemetrySession(
   return connected;
 }
 
-export function disconnectBleDevice(): Promise<void> {
-  return invoke<void>("ble_disconnect");
+export function disconnectBleDevice(peripheralId: string): Promise<void> {
+  return invoke<void>("ble_disconnect", { request: { peripheralId } });
 }
 
-export function startBleStream(): Promise<void> {
-  return invoke<void>("ble_start_stream");
+export function startBleStream(peripheralId: string): Promise<void> {
+  return invoke<void>("ble_start_stream", { request: { peripheralId } });
 }
 
-export function stopBleStream(): Promise<void> {
-  return invoke<void>("ble_stop_stream");
+export function stopBleStream(peripheralId: string): Promise<void> {
+  return invoke<void>("ble_stop_stream", { request: { peripheralId } });
 }
 
 export function listenBleStatus(listener: (event: BleStatusEvent) => void): Promise<UnlistenFn> {
