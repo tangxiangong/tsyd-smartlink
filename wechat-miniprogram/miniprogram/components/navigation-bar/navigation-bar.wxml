@@ -1,7 +1,7 @@
 <view class="status-bar {{extClass}}">
   <view class="status-bar__inner {{ios ? 'ios' : 'android'}}" style="color: {{color}}; background: {{background}}; {{displayStyle}}; {{innerPaddingRight}}; {{safeAreaTop}};">
     <view class="status-bar__brand">
-      <image class="status-bar__logo" src="/assets/logo.png" mode="aspectFit"></image>
+      <image class="status-bar__logo" src="/assets/brand-logo.png" mode="aspectFit"></image>
       <text class="status-bar__title">{{title}}</text>
     </view>
 

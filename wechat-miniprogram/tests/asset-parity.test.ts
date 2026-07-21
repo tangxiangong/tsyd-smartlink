@@ -7,6 +7,7 @@ const desktopIconDir = "../desktop/static/icons";
 const miniIconDir = "miniprogram/assets/icons";
 
 const assetPairs = [
+  ["../desktop/static/brand-logo.png", "miniprogram/assets/brand-logo.png"],
   ["../desktop/static/logo.png", "miniprogram/assets/logo.png"],
   ["../desktop/static/icon.png", "miniprogram/assets/icon.png"],
   ...readdirSync(desktopIconDir)

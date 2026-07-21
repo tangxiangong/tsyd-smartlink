@@ -48,7 +48,7 @@ test("top and bottom chrome mirror desktop console assets", () => {
   const tabShellRule = cssRule(tabBarStyle, ".tab-shell");
   const tabItemRule = cssRule(tabBarStyle, ".tab-item");
 
-  assert.match(navigationBar, /\/assets\/logo\.png/);
+  assert.match(navigationBar, /\/assets\/brand-logo\.png/);
   assert.match(tabBar, /\/assets\/icons\/\{\{item\.icon\}\}\.svg/);
   assert.match(tabShellRule, /display: flex/);
   assert.match(tabShellRule, /flex-direction: row/);
