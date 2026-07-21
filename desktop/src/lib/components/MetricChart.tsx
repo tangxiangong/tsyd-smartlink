@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import "uplot/dist/uPlot.min.css";
 import type uPlot from "uplot";
 import { destroyChartRef } from "$lib/chart-lifecycle";
+import { selectChartTickIndexes } from "$lib/chart-scale";
 import { useI18n } from "$lib/i18n-react";
 
 type Props = {
@@ -114,7 +115,7 @@ export default function MetricChart({ label, unit, tone, times, values, targetVa
           gap: 6,
           stroke: mutedColor,
           font: "700 11px Inter, system-ui, sans-serif",
-          splits: () => times.map((_, index) => index),
+          splits: () => selectChartTickIndexes(times.length, width),
           values: (_self, splits) => splits.map((split) => times[split] ?? ""),
           grid: { stroke: borderColor, width: 1 },
           ticks: { stroke: borderColor, width: 1, size: 4 },

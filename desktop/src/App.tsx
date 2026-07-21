@@ -41,8 +41,10 @@ export default function App() {
   const [wifiNetworks, setWifiNetworks] = useState<BleWifiNetwork[]>([]);
   const [isWifiProvisioning, setIsWifiProvisioning] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isConnecting, setIsConnecting] = useState(false);
   const [connectionError, setConnectionError] = useState<LocalizedText | null>(null);
   const bluetoothScanRequestIdRef = useRef(0);
+  const connectingRef = useRef(false);
   const selectedKindRef = useRef<ConnectionKind>(selectedKind);
 
   const effectiveTheme = useMemo(
@@ -174,6 +176,9 @@ export default function App() {
   }
 
   async function connectWifi(host: string, port: number, retryUntilReady = false) {
+    if (connectingRef.current) return false;
+    connectingRef.current = true;
+    setIsConnecting(true);
     setConnectionError(null);
     try {
       let connected: Awaited<ReturnType<typeof establishWifiTelemetrySession>> | undefined;
@@ -209,6 +214,9 @@ export default function App() {
     } catch (error) {
       setConnectionError(error instanceof WifiStreamStartError ? { key: "connection.streamUnavailable" } : error instanceof Error ? error.message : String(error));
       return false;
+    } finally {
+      connectingRef.current = false;
+      setIsConnecting(false);
     }
   }
 
@@ -239,6 +247,9 @@ export default function App() {
   }
 
   async function connectBluetooth(target: BleDevice, alias: string, pairingPin: string) {
+    if (connectingRef.current) return false;
+    connectingRef.current = true;
+    setIsConnecting(true);
     setConnectionError(null);
     try {
       const connected = await establishBleTelemetrySession({
@@ -263,8 +274,13 @@ export default function App() {
       setBluetoothDevices((current) => current.map((device) => device.peripheralId === connected.peripheralId ? { ...device, alias: connected.alias, lastConnected: true, trusted: true } : device));
       setActiveSessionId(profile.sessionId);
       setActivePage("device");
+      return true;
     } catch (error) {
       setConnectionError(error instanceof BleStreamStartError ? { key: "connection.streamUnavailable" } : error instanceof Error ? error.message : String(error));
+      return false;
+    } finally {
+      connectingRef.current = false;
+      setIsConnecting(false);
     }
   }
 
@@ -300,9 +316,10 @@ export default function App() {
                 wifiProvisionAvailable={provisioningBleSession !== null}
                 isWifiProvisioning={isWifiProvisioning}
                 isRefreshing={isRefreshing}
+                isConnecting={isConnecting}
                 connectionError={connectionError ? resolveLocalizedText(locale, connectionError) : ""}
                 onKindChange={changeConnectionKind}
-                onConnectWifi={(host, port) => void connectWifi(host, port)}
+                onConnectWifi={connectWifi}
                 onProvisionWifi={provisionWifi}
                 onConnectBluetooth={connectBluetooth}
                 onRefresh={() => void refresh()}

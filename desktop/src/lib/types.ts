@@ -136,6 +136,13 @@ export interface RealtimeMetric {
   helper: string;
 }
 
+export interface RealtimeFault {
+  code: number;
+  codeLabel: string;
+  title: string;
+  detail: string;
+}
+
 export interface RealtimeState {
   running: boolean;
   mode: string;
@@ -144,6 +151,7 @@ export interface RealtimeState {
   headline: string;
   headlineStatus: 'ok' | 'warn' | 'error' | 'idle';
   summary: string;
+  fault: RealtimeFault | null;
   metrics: RealtimeMetric[];
 }
 

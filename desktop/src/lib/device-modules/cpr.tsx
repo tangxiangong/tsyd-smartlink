@@ -4,6 +4,7 @@ import LogsPage from "$lib/components/LogsPage";
 import AppIcon from "$lib/components/AppIcon";
 import { useI18n } from "$lib/i18n-react";
 import { buildTelemetryTrendPoint } from "$lib/telemetry";
+import { describeCprFault } from "$lib/cpr-faults";
 import type { Locale } from "$lib/i18n";
 import type { MachineLog, RealtimeMetric, RealtimeState, TrendPoint } from "$lib/types";
 import type { DeviceEvent, DeviceModule, DeviceModuleUpdate, DeviceModuleViewProps, DeviceSummary } from "$lib/device-kernel/types";
@@ -29,8 +30,8 @@ function formatTime(date: Date) {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${String(date.getMilliseconds()).padStart(3, "0")}`;
 }
 
-function formatMinute(date: Date) {
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+function formatChartTime(date: Date) {
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
 function nowTime(date: Date) {
@@ -46,10 +47,11 @@ function isCprState(value: unknown): value is CprModuleState {
 }
 
 function summary(state: CprModuleState, receivedAt?: Date): DeviceSummary {
+  const hasStatusFault = state.status?.state === "fault";
   return {
     runState: state.status?.state ?? "unknown",
     batteryPercent: state.status?.batteryPercent ?? null,
-    alarmCount: state.logs.filter((log) => log.level === "WARN" || log.level === "ERROR").length,
+    alarmCount: state.logs.filter((log) => log.level === "WARN" || log.level === "ERROR").length + (hasStatusFault ? 1 : 0),
     lastSync: receivedAt ? nowTime(receivedAt) : "--",
   };
 }
@@ -58,9 +60,11 @@ export function reduceCprState(value: unknown, event: DeviceEvent): DeviceModule
   const state = isCprState(value) ? value : initialState();
 
   if (event.type === "status") {
+    const continuingRun = state.status?.state === "running" && event.payload.state === "running";
     const next = {
       ...state,
       status: event.payload,
+      sample: continuingRun ? state.sample : null,
       lastRuntimeSeconds:
         event.payload.runtimeSeconds > 0 || event.payload.state !== "idle"
           ? event.payload.runtimeSeconds
@@ -75,18 +79,23 @@ export function reduceCprState(value: unknown, event: DeviceEvent): DeviceModule
   }
 
   if (event.type === "sample") {
+    if (state.status?.state !== "running") {
+      return { state, summary: summary(state, event.receivedAt) };
+    }
+    const hasActualReading = [event.payload.depthMm, event.payload.rateBpm, event.payload.tidalVolumeMl, event.payload.etco2Mmhg]
+      .some((value) => value != null && Number.isFinite(value));
     const next = {
       ...state,
       sample: event.payload,
-      points: [
+      points: hasActualReading ? [
         ...state.points.slice(-59),
         buildTelemetryTrendPoint({
-          minute: formatMinute(event.receivedAt),
+          minute: formatChartTime(event.receivedAt),
           sample: event.payload,
           targets: state.targets,
           previous: state.points[state.points.length - 1],
         }),
-      ],
+      ] : state.points,
     };
     return { state: next, summary: summary(next, event.receivedAt) };
   }
@@ -148,6 +157,7 @@ function CprView({ profile, state: rawState }: DeviceModuleViewProps) {
       }
     })();
     const runState = status?.state ?? "idle";
+    const fault = runState === "fault" ? describeCprFault(status?.faultCode ?? 0, t) : null;
     return {
       running: runState === "running",
       mode,
@@ -156,6 +166,7 @@ function CprView({ profile, state: rawState }: DeviceModuleViewProps) {
       headline: runState === "fault" ? t("realtime.headlineFault") : runState === "paused" ? t("realtime.headlinePaused") : runState === "running" ? t("realtime.headlineRunning") : t("realtime.headlineIdle"),
       headlineStatus: runState === "fault" ? "error" : runState === "paused" ? "warn" : runState === "running" ? "ok" : "idle",
       summary: runState === "fault" ? t("realtime.faultCode", { code: (status?.faultCode ?? 0).toString(16).toUpperCase().padStart(4, "0") }) : t("realtime.waitingBluetooth"),
+      fault,
       metrics: [
         metric("depth", t("realtime.depth"), state.sample?.depthMm ?? null, "mm", target(state.targets?.targetDepthMm, "mm")),
         metric("rate", t("realtime.rate"), state.sample?.rateBpm ?? null, "bpm", target(state.targets?.targetRateBpm, "bpm")),

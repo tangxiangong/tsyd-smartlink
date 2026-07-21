@@ -60,6 +60,7 @@ export default function RealtimePage({ realtime, points, recentLogs }: Props) {
   const activeAlarms = activeAlarmIds
     .map((id) => alarmHistory.find((alarm) => alarm.id === id))
     .filter((alarm): alarm is MachineLog => Boolean(alarm));
+  const visibleAlarmHistory = alarmHistoryOpen ? alarmHistory : alarmHistory.slice(0, 3);
 
   function dismissAlarm(id: string) {
     setActiveAlarmIds((prev) => prev.filter((alarmId) => alarmId !== id));
@@ -124,74 +125,6 @@ export default function RealtimePage({ realtime, points, recentLogs }: Props) {
         </div>
       )}
 
-      {alarmHistory.length > 0 && (
-        <div className="fixed bottom-24 right-3 z-30 grid justify-items-end gap-2.5 sm:right-5 lg:bottom-5">
-          {alarmHistoryOpen && (
-            <section
-              className={`grid max-h-[min(22rem,52vh)] w-[min(25rem,calc(100vw-1.5rem))] gap-2.5 overflow-hidden p-3 ${surface}`}
-              aria-label={t("realtime.alarmHistoryInfo")}
-            >
-              <div className="flex min-w-0 items-center justify-between gap-3">
-                <strong className="text-sm font-bold">{t("realtime.alarmHistory")}</strong>
-                <button
-                  className="btn btn-ghost btn-xs text-base-content/60 hover:btn-error"
-                  type="button"
-                  onClick={clearAllAlarms}
-                >
-                  {t("realtime.clearAll")}
-                </button>
-              </div>
-              <div className="grid gap-1.5 overflow-auto">
-                {alarmHistory.map((alarm) => (
-                  <article
-                    key={alarm.id}
-                    className={`grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded-field border bg-base-200 px-2.5 py-2 ${
-                      alarm.level === "ERROR" ? "border-error/35" : "border-warning/30"
-                    }`}
-                  >
-                    <span
-                      className={`${plainBadge(alarm.level === "ERROR" ? "danger" : "warn")} badge-sm min-w-[3.6rem] justify-center`}
-                    >
-                      {alarmSeverityLabel(alarm.level, t)}
-                    </span>
-                    <div className="grid min-w-0 gap-px">
-                      <strong className="truncate text-sm font-bold">{alarm.event}</strong>
-                      <span className="truncate text-xs font-medium text-base-content/60">{alarm.summary}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <time className="truncate text-xs font-medium tabular-nums text-base-content/55">{alarm.time}</time>
-                      <button
-                        className="btn btn-ghost btn-xs text-base-content/60 hover:btn-error"
-                        type="button"
-                        aria-label={t("realtime.clearAlarm", { summary: alarm.summary })}
-                        onClick={() => clearAlarm(alarm.id)}
-                      >
-                        {t("realtime.clear")}
-                      </button>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            </section>
-          )}
-
-          <button
-            className="btn btn-sm gap-1.5 rounded-full border-warning/35 bg-base-100 shadow-md"
-            type="button"
-            aria-expanded={alarmHistoryOpen}
-            aria-label={t("realtime.showAlarmInfo", { warning: warningAlarmCount, error: errorAlarmCount })}
-            onClick={() => setAlarmHistoryOpen((open) => !open)}
-          >
-            <span className={`${plainBadge("warn")} badge-sm`}>
-              {t("realtime.warning")} <strong className="ml-0.5 tabular-nums">{warningAlarmCount}</strong>
-            </span>
-            <span className={`${plainBadge("danger")} badge-sm`}>
-              {t("realtime.error")} <strong className="ml-0.5 tabular-nums">{errorAlarmCount}</strong>
-            </span>
-          </button>
-        </div>
-      )}
-
       <section
         className={`flex flex-wrap items-center justify-between gap-3 px-3.5 py-3 ${surface}`}
         aria-label={t("realtime.currentStatus")}
@@ -207,6 +140,52 @@ export default function RealtimePage({ realtime, points, recentLogs }: Props) {
           {realtime.running ? t("realtime.cprOn") : t("realtime.cprOff")}
         </span>
       </section>
+
+      {realtime.fault && (
+        <section className="grid gap-2 rounded-box border border-error/35 bg-error/10 px-3.5 py-3" role="alert" aria-label={t("realtime.currentFault")}>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="badge badge-error badge-sm font-bold">{t("realtime.currentFault")}</span>
+            <strong className="text-sm font-extrabold text-error">{realtime.fault.title}</strong>
+            <code className="rounded bg-base-100/70 px-1.5 py-0.5 text-xs font-bold text-error">{realtime.fault.codeLabel}</code>
+          </div>
+          <p className="m-0 text-sm font-medium leading-relaxed text-base-content/70">{realtime.fault.detail}</p>
+        </section>
+      )}
+
+      {alarmHistory.length > 0 && (
+        <section className={`grid gap-2.5 p-3 ${surface}`} aria-label={t("realtime.alarmHistoryInfo")}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <strong className="text-sm font-bold">{t("realtime.activeIssues")}</strong>
+              <span className={`${plainBadge("warn")} badge-sm`}>{t("realtime.warning")} <strong className="ml-0.5 tabular-nums">{warningAlarmCount}</strong></span>
+              <span className={`${plainBadge("danger")} badge-sm`}>{t("realtime.error")} <strong className="ml-0.5 tabular-nums">{errorAlarmCount}</strong></span>
+            </div>
+            <div className="flex items-center gap-1">
+              {alarmHistory.length > 3 && (
+                <button className="btn btn-ghost btn-xs" type="button" aria-expanded={alarmHistoryOpen} onClick={() => setAlarmHistoryOpen((open) => !open)}>
+                  {alarmHistoryOpen ? t("realtime.collapseIssues") : t("realtime.expandIssues", { count: alarmHistory.length })}
+                </button>
+              )}
+              <button className="btn btn-ghost btn-xs text-base-content/60 hover:btn-error" type="button" onClick={clearAllAlarms}>{t("realtime.clearAll")}</button>
+            </div>
+          </div>
+          <div className="grid gap-1.5">
+            {visibleAlarmHistory.map((alarm) => (
+              <article key={alarm.id} className={`grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-2 rounded-field border bg-base-200 px-2.5 py-2 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center ${alarm.level === "ERROR" ? "border-error/35" : "border-warning/30"}`}>
+                <span className={`${plainBadge(alarm.level === "ERROR" ? "danger" : "warn")} badge-sm min-w-[3.6rem] justify-center`}>{alarmSeverityLabel(alarm.level, t)}</span>
+                <div className="grid min-w-0 gap-px">
+                  <strong className="truncate text-sm font-bold">{alarm.event}</strong>
+                  <span className="text-xs font-medium leading-relaxed text-base-content/60">{alarm.summary}</span>
+                </div>
+                <div className="col-start-2 flex items-center justify-between gap-2 sm:col-start-auto">
+                  <time className="truncate text-xs font-medium tabular-nums text-base-content/55">{alarm.time}</time>
+                  <button className="btn btn-ghost btn-xs text-base-content/60 hover:btn-error" type="button" aria-label={t("realtime.clearAlarm", { summary: alarm.summary })} onClick={() => clearAlarm(alarm.id)}>{t("realtime.clear")}</button>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
 
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5" aria-label={t("realtime.keyMetrics")}>
         <article

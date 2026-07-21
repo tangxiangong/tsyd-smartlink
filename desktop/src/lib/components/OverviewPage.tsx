@@ -14,11 +14,12 @@ type Props = {
   wifiProvisionAvailable: boolean;
   isWifiProvisioning: boolean;
   isRefreshing: boolean;
+  isConnecting: boolean;
   connectionError: string;
   onKindChange: (kind: ConnectionKind) => void;
-  onConnectWifi: (host: string, port: number) => void | Promise<void>;
+  onConnectWifi: (host: string, port: number) => boolean | Promise<boolean>;
   onProvisionWifi: (ssid: string, password: string) => void | Promise<void>;
-  onConnectBluetooth: (device: BleDevice, alias: string, pairingPin: string) => void | Promise<void>;
+  onConnectBluetooth: (device: BleDevice, alias: string, pairingPin: string) => boolean | Promise<boolean>;
   onRefresh: () => void;
   onOpenSession: (sessionId: string) => void;
   onDisconnect: (sessionId: string) => void;
@@ -107,16 +108,17 @@ export default function OverviewPage(props: Props) {
               wifiProvisionAvailable={props.wifiProvisionAvailable}
               isWifiProvisioning={props.isWifiProvisioning}
               isRefreshing={props.isRefreshing}
+              isConnecting={props.isConnecting}
               connectionError={props.connectionError}
               onKindChange={props.onKindChange}
               onConnectWifi={props.onConnectWifi}
               onProvisionWifi={props.onProvisionWifi}
               onConnectBluetooth={props.onConnectBluetooth}
               onRefresh={props.onRefresh}
-              onClose={() => setAdding(false)}
+              onClose={() => { if (!props.isConnecting) setAdding(false); }}
             />
           </div>
-          <button className="modal-backdrop cursor-default" type="button" aria-label={t("connection.close")} onClick={() => setAdding(false)} />
+          <button className="modal-backdrop cursor-default" type="button" disabled={props.isConnecting} aria-label={t("connection.close")} onClick={() => setAdding(false)} />
         </dialog>
       )}
     </section>
