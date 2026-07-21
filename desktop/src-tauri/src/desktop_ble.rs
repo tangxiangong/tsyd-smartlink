@@ -12,18 +12,26 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::ble_protocol::{
-    BleFrame, CprMode, DeviceRunState, FrameType, LogEventPayload, LogLevel, StatusPayload,
-    StreamSamplePayload, TargetsPayload, decode_frame,
+    BleFrame, BleFrameStreamDecoder, CprMode, DeviceRunState, FrameType, LogEventPayload, LogLevel,
+    StatusPayload, StreamSamplePayload, TargetsPayload,
 };
 use crate::trusted_devices::TrustedDeviceRecord;
 
 const SCAN_DURATION: Duration = Duration::from_secs(2);
+const LINK_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+const SERVICE_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(8);
+const NOTIFICATION_SETUP_TIMEOUT: Duration = Duration::from_secs(8);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(1);
 const RESPONSE_RETRIES: usize = 2;
 const RESPONSE_CHANNEL_CAPACITY: usize = 32;
 const HELLO_ACK_PAYLOAD_LEN: usize = 5;
+const PAIRING_PIN_LEN: usize = 6;
+const WIFI_OPERATION_TIMEOUT: Duration = Duration::from_secs(35);
+const WIFI_SSID_MAX_LEN: usize = 20;
+const WIFI_PASSWORD_MAX_LEN: usize = 32;
+const WIFI_CREDENTIAL_CHUNK_LEN: usize = 11;
 
-const DEVICE_NAMES: [&str; 2] = ["通盛易达-心肺复苏机", "TSYD-CPR"];
+const DEVICE_NAME_PREFIXES: [&str; 3] = ["通盛易达-", "TSYD-", "TS-"];
 const TRANSPARENT_SERVICE_UUID: &str = "55535343-fe7d-4ae5-8fa9-9fafd205e455";
 const TRANSPARENT_TX_UUID: &str = "49535343-8841-43f4-a8d4-ecbe34729bb3";
 const TRANSPARENT_RX_UUID: &str = "49535343-1e4d-4bd9-ba61-23c647249616";
@@ -46,6 +54,7 @@ pub struct BleConnectRequest {
     pub alias: String,
     pub advertised_name: String,
     pub last_connected_at: String,
+    pub pairing_pin: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -57,6 +66,29 @@ pub struct BleConnectedDto {
     pub protocol_version: u8,
     pub model_id: u8,
     pub firmware: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BleWifiNetworkDto {
+    pub ssid: String,
+    pub rssi: i8,
+    pub channel: u8,
+    pub security: u8,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BleWifiProvisionRequest {
+    pub ssid: String,
+    pub password: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BleWifiProvisionResultDto {
+    pub host: String,
+    pub port: u16,
 }
 
 pub struct DesktopBleState {
@@ -150,6 +182,8 @@ impl Default for DesktopBleState {
 
 impl DesktopBleState {
     pub async fn scan(&self, app: AppHandle) -> Result<Vec<BleDeviceDto>, String> {
+        #[cfg(debug_assertions)]
+        eprintln!("[desktop-ble] scan started");
         self.remember_app(app.clone()).await;
 
         let adapter = self.adapter().await?;
@@ -167,6 +201,12 @@ impl DesktopBleState {
         let _ = adapter.stop_scan().await;
         let peripherals = peripherals?;
 
+        #[cfg(debug_assertions)]
+        eprintln!(
+            "[desktop-ble] scan returned {} peripheral(s)",
+            peripherals.len()
+        );
+
         let trusted_devices = crate::trusted_device_store(&app)?.load()?.devices;
         let last_connected_id = trusted_devices
             .iter()
@@ -183,9 +223,11 @@ impl DesktopBleState {
             let Some(advertised_name) = properties.local_name else {
                 continue;
             };
-            if !allowed_device_name(&advertised_name) {
+            #[cfg(debug_assertions)]
+            eprintln!("[desktop-ble] advertised name: {advertised_name}");
+            let Some(configured_name) = configured_advertising_name(&advertised_name) else {
                 continue;
-            }
+            };
 
             let peripheral_id = peripheral.id().to_string();
             let trusted_record = trusted_devices
@@ -194,7 +236,7 @@ impl DesktopBleState {
 
             devices.push(BleDeviceDto {
                 peripheral_id: peripheral_id.clone(),
-                advertised_name,
+                advertised_name: configured_name.to_string(),
                 alias: trusted_record.map(|record| record.alias.clone()),
                 rssi: properties.rssi,
                 last_connected: last_connected_id == Some(peripheral_id.as_str()),
@@ -210,6 +252,9 @@ impl DesktopBleState {
                 .then_with(|| right.rssi.cmp(&left.rssi))
         });
 
+        #[cfg(debug_assertions)]
+        eprintln!("[desktop-ble] accepted {} device(s)", devices.len());
+
         Ok(devices)
     }
 
@@ -219,6 +264,7 @@ impl DesktopBleState {
         request: BleConnectRequest,
     ) -> Result<BleConnectedDto, String> {
         let _operation = self.lifecycle.lock().await;
+        validate_pairing_pin(&request.pairing_pin)?;
         self.disconnect_inner().await?;
         self.remember_app(app.clone()).await;
 
@@ -234,13 +280,27 @@ impl DesktopBleState {
             .find_peripheral(&adapter, &request.peripheral_id)
             .await?;
 
-        peripheral
-            .connect()
-            .await
-            .map_err(|error| format!("无法连接蓝牙设备：{error}"))?;
-        if let Err(error) = peripheral.discover_services().await {
-            let _ = peripheral.disconnect().await;
-            return Err(format!("无法发现蓝牙服务：{error}"));
+        match timeout(LINK_CONNECT_TIMEOUT, peripheral.connect()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                let _ = peripheral.disconnect().await;
+                return Err(format!("无法连接蓝牙设备：{error}"));
+            }
+            Err(_) => {
+                let _ = peripheral.disconnect().await;
+                return Err("蓝牙链路连接超时，请确认设备蓝牙已开启".to_string());
+            }
+        }
+        match timeout(SERVICE_DISCOVERY_TIMEOUT, peripheral.discover_services()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                let _ = peripheral.disconnect().await;
+                return Err(format!("无法发现蓝牙服务：{error}"));
+            }
+            Err(_) => {
+                let _ = peripheral.disconnect().await;
+                return Err("蓝牙服务发现超时，请重新连接设备".to_string());
+            }
         }
 
         let (tx_characteristic, rx_characteristic, rx_write_type) =
@@ -252,16 +312,33 @@ impl DesktopBleState {
                 }
             };
 
-        let mut notifications = match peripheral.notifications().await {
-            Ok(notifications) => notifications,
-            Err(error) => {
+        let mut notifications =
+            match timeout(NOTIFICATION_SETUP_TIMEOUT, peripheral.notifications()).await {
+                Ok(Ok(notifications)) => notifications,
+                Ok(Err(error)) => {
+                    let _ = peripheral.disconnect().await;
+                    return Err(format!("无法打开蓝牙通知流：{error}"));
+                }
+                Err(_) => {
+                    let _ = peripheral.disconnect().await;
+                    return Err("打开蓝牙通知流超时".to_string());
+                }
+            };
+        match timeout(
+            NOTIFICATION_SETUP_TIMEOUT,
+            peripheral.subscribe(&tx_characteristic),
+        )
+        .await
+        {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
                 let _ = peripheral.disconnect().await;
-                return Err(format!("无法打开蓝牙通知流：{error}"));
+                return Err(format!("无法订阅蓝牙通知特征：{error}"));
             }
-        };
-        if let Err(error) = peripheral.subscribe(&tx_characteristic).await {
-            let _ = peripheral.disconnect().await;
-            return Err(format!("无法订阅蓝牙通知特征：{error}"));
+            Err(_) => {
+                let _ = peripheral.disconnect().await;
+                return Err("订阅蓝牙通知超时，请重新连接设备".to_string());
+            }
         }
 
         let response_sender = self.responses.clone();
@@ -284,26 +361,29 @@ impl DesktopBleState {
         };
 
         let notify_task = tauri::async_runtime::spawn(async move {
+            let mut frame_decoder = BleFrameStreamDecoder::default();
             while let Some(notification) = notifications.next().await {
-                match decode_frame(&notification.value) {
-                    Ok(frame) => {
-                        let _ = response_sender.send(frame.clone());
-                        emit_decoded_frame(
-                            &notify_app,
-                            &notify_peripheral,
-                            &notify_rx_characteristic,
-                            rx_write_type,
-                            &frame,
-                        )
-                        .await;
-                    }
-                    Err(error) => {
-                        let _ = emit_connection_state(
-                            &notify_app,
-                            "error",
-                            Some(&notify_peripheral_id),
-                            Some(&format!("无法解码蓝牙帧：{error:?}")),
-                        );
+                for decoded in frame_decoder.push(&notification.value) {
+                    match decoded {
+                        Ok(frame) => {
+                            let _ = response_sender.send(frame.clone());
+                            emit_decoded_frame(
+                                &notify_app,
+                                &notify_peripheral,
+                                &notify_rx_characteristic,
+                                rx_write_type,
+                                &frame,
+                            )
+                            .await;
+                        }
+                        Err(error) => {
+                            let _ = emit_connection_state(
+                                &notify_app,
+                                "error",
+                                Some(&notify_peripheral_id),
+                                Some(&format!("无法解码蓝牙帧：{error:?}")),
+                            );
+                        }
                     }
                 }
             }
@@ -334,7 +414,11 @@ impl DesktopBleState {
             }
         }
 
-        let connected = match self.hello(&request).await {
+        let connection_result = match self.authenticate(&request.pairing_pin).await {
+            Ok(()) => self.hello(&request).await,
+            Err(error) => Err(error),
+        };
+        let connected = match connection_result {
             Ok(connected) => connected,
             Err(error) => {
                 let _ = self.disconnect_inner().await;
@@ -450,6 +534,100 @@ impl DesktopBleState {
         }
     }
 
+    pub async fn wifi_scan(&self) -> Result<Vec<BleWifiNetworkDto>, String> {
+        let _lifecycle = self.lifecycle.lock().await;
+        let seq = self.next_seq().await;
+        let frame = BleFrame::new(FrameType::WifiScanRequest, seq, &[])
+            .map_err(|error| format!("无法创建 WiFi 扫描帧：{error:?}"))?;
+        let mut responses = self.responses.subscribe();
+        self.write_frame(&frame).await?;
+
+        timeout(WIFI_OPERATION_TIMEOUT, async {
+            let mut payload = Vec::<u8>::new();
+            let mut received = Vec::<bool>::new();
+            loop {
+                let response =
+                    wait_for_response(&mut responses, seq, &[FrameType::WifiScanResult]).await?;
+                let chunk = response.payload();
+                if chunk.len() < 3 {
+                    return Err("设备返回的 WiFi 扫描结果长度无效".to_string());
+                }
+                if chunk[0] != 0 {
+                    let error_code = u16::from_le_bytes([chunk[1], chunk[2]]);
+                    return Err(format!("设备 WiFi 扫描失败：0x{error_code:04X}"));
+                }
+
+                let total_len = usize::from(chunk[1]);
+                let offset = usize::from(chunk[2]);
+                let data = &chunk[3..];
+                if total_len == 0 || offset > total_len || data.len() > total_len - offset {
+                    return Err("设备返回的 WiFi 扫描分片无效".to_string());
+                }
+                if payload.is_empty() {
+                    payload.resize(total_len, 0);
+                    received.resize(total_len, false);
+                } else if payload.len() != total_len {
+                    return Err("设备返回的 WiFi 扫描总长度发生变化".to_string());
+                }
+                payload[offset..offset + data.len()].copy_from_slice(data);
+                received[offset..offset + data.len()].fill(true);
+                if received.iter().all(|value| *value) {
+                    return parse_wifi_scan_payload(&payload);
+                }
+            }
+        })
+        .await
+        .map_err(|_| "等待设备 WiFi 扫描完成超时".to_string())?
+    }
+
+    pub async fn wifi_provision(
+        &self,
+        request: BleWifiProvisionRequest,
+    ) -> Result<BleWifiProvisionResultDto, String> {
+        let _lifecycle = self.lifecycle.lock().await;
+        let ssid = request.ssid.as_bytes();
+        let password = request.password.as_bytes();
+        validate_wifi_credentials(ssid, password)?;
+
+        self.send_frame_with_payload_and_wait(
+            FrameType::WifiProvisionBegin,
+            &[ssid.len() as u8, password.len() as u8],
+            &[FrameType::Ack],
+            RESPONSE_RETRIES,
+        )
+        .await?;
+
+        let mut credentials = Vec::with_capacity(ssid.len() + password.len());
+        credentials.extend_from_slice(ssid);
+        credentials.extend_from_slice(password);
+        for (offset, chunk) in credentials.chunks(WIFI_CREDENTIAL_CHUNK_LEN).enumerate() {
+            let byte_offset = offset * WIFI_CREDENTIAL_CHUNK_LEN;
+            let mut payload = Vec::with_capacity(chunk.len() + 1);
+            payload.push(byte_offset as u8);
+            payload.extend_from_slice(chunk);
+            self.send_frame_with_payload_and_wait(
+                FrameType::WifiProvisionChunk,
+                &payload,
+                &[FrameType::Ack],
+                RESPONSE_RETRIES,
+            )
+            .await?;
+        }
+
+        let seq = self.next_seq().await;
+        let frame = BleFrame::new(FrameType::WifiProvisionCommit, seq, &[])
+            .map_err(|error| format!("无法创建 WiFi 配网提交帧：{error:?}"))?;
+        let mut responses = self.responses.subscribe();
+        self.write_frame(&frame).await?;
+        let response = timeout(
+            WIFI_OPERATION_TIMEOUT,
+            wait_for_response(&mut responses, seq, &[FrameType::WifiProvisionResult]),
+        )
+        .await
+        .map_err(|_| "等待设备连接 WiFi 超时".to_string())??;
+        parse_wifi_provision_result(response.payload())
+    }
+
     async fn remember_app(&self, app: AppHandle) {
         self.inner.lock().await.app = Some(app);
     }
@@ -509,16 +687,46 @@ impl DesktopBleState {
         connected_dto_from_hello_ack(request, &response)
     }
 
+    async fn authenticate(&self, pairing_pin: &str) -> Result<(), String> {
+        let response = self
+            .send_frame_with_payload_and_wait(
+                FrameType::AuthRequest,
+                pairing_pin.as_bytes(),
+                &[FrameType::AuthResult],
+                0,
+            )
+            .await?;
+
+        match response.payload() {
+            [0] => Ok(()),
+            [1] => Err("蓝牙配对码错误".to_string()),
+            [2] => Err("蓝牙配对失败次数过多，请 30 秒后重试".to_string()),
+            [3] => Err("设备要求先完成蓝牙配对认证".to_string()),
+            _ => Err("设备返回了无效的蓝牙配对结果".to_string()),
+        }
+    }
+
     async fn send_frame_and_wait(
         &self,
         frame_type: FrameType,
         expected: &[FrameType],
     ) -> Result<BleFrame, String> {
+        self.send_frame_with_payload_and_wait(frame_type, &[], expected, RESPONSE_RETRIES)
+            .await
+    }
+
+    async fn send_frame_with_payload_and_wait(
+        &self,
+        frame_type: FrameType,
+        payload: &[u8],
+        expected: &[FrameType],
+        response_retries: usize,
+    ) -> Result<BleFrame, String> {
         let seq = self.next_seq().await;
-        let frame = BleFrame::new(frame_type, seq, &[])
+        let frame = BleFrame::new(frame_type, seq, payload)
             .map_err(|error| format!("无法创建蓝牙命令帧：{error:?}"))?;
 
-        for attempt in 0..=RESPONSE_RETRIES {
+        for attempt in 0..=response_retries {
             let mut responses = self.responses.subscribe();
             self.write_frame(&frame).await?;
 
@@ -529,7 +737,7 @@ impl DesktopBleState {
             .await
             {
                 Ok(result) => return result,
-                Err(_) if attempt < RESPONSE_RETRIES => continue,
+                Err(_) if attempt < response_retries => continue,
                 Err(_) => {
                     return Err(format!(
                         "等待蓝牙响应超时：{:?} seq={seq}",
@@ -579,6 +787,89 @@ impl DesktopBleState {
     }
 }
 
+fn validate_pairing_pin(pairing_pin: &str) -> Result<(), String> {
+    if pairing_pin.len() == PAIRING_PIN_LEN && pairing_pin.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        Ok(())
+    } else {
+        Err("蓝牙配对码必须是 6 位数字".to_string())
+    }
+}
+
+fn validate_wifi_credentials(ssid: &[u8], password: &[u8]) -> Result<(), String> {
+    if ssid.is_empty() || ssid.len() > WIFI_SSID_MAX_LEN {
+        return Err(format!(
+            "WiFi 名称必须为 1–{WIFI_SSID_MAX_LEN} 个 UTF-8 字节"
+        ));
+    }
+    if password.len() > WIFI_PASSWORD_MAX_LEN {
+        return Err(format!(
+            "WiFi 密码不能超过 {WIFI_PASSWORD_MAX_LEN} 个 UTF-8 字节"
+        ));
+    }
+    if ssid.contains(&b'\r')
+        || ssid.contains(&b'\n')
+        || password.contains(&b'\r')
+        || password.contains(&b'\n')
+    {
+        return Err("WiFi 名称和密码不能包含换行符".to_string());
+    }
+    Ok(())
+}
+
+fn parse_wifi_scan_payload(payload: &[u8]) -> Result<Vec<BleWifiNetworkDto>, String> {
+    let Some(&count) = payload.first() else {
+        return Err("设备返回了空的 WiFi 扫描结果".to_string());
+    };
+    let mut cursor = 1usize;
+    let mut networks = Vec::with_capacity(usize::from(count));
+    for _ in 0..count {
+        if cursor + 4 > payload.len() {
+            return Err("设备返回的 WiFi 扫描记录被截断".to_string());
+        }
+        let ssid_len = usize::from(payload[cursor]);
+        let rssi = payload[cursor + 1] as i8;
+        let channel = payload[cursor + 2];
+        let security = payload[cursor + 3];
+        cursor += 4;
+        if ssid_len == 0 || cursor + ssid_len > payload.len() {
+            return Err("设备返回的 WiFi 名称长度无效".to_string());
+        }
+        let ssid = String::from_utf8(payload[cursor..cursor + ssid_len].to_vec())
+            .map_err(|_| "设备返回的 WiFi 名称不是有效 UTF-8".to_string())?;
+        cursor += ssid_len;
+        networks.push(BleWifiNetworkDto {
+            ssid,
+            rssi,
+            channel,
+            security,
+        });
+    }
+    Ok(networks)
+}
+
+fn parse_wifi_provision_result(payload: &[u8]) -> Result<BleWifiProvisionResultDto, String> {
+    if payload.len() != 9 {
+        return Err("设备返回的 WiFi 配网结果长度无效".to_string());
+    }
+    let error_code = u16::from_le_bytes([payload[1], payload[2]]);
+    if payload[0] != 0 {
+        return Err(format!("设备连接 WiFi 失败：0x{error_code:04X}"));
+    }
+    let host = format!(
+        "{}.{}.{}.{}",
+        payload[3], payload[4], payload[5], payload[6]
+    );
+    if host == "0.0.0.0" {
+        return Err("设备未返回有效的 WiFi 地址".to_string());
+    }
+    let port = u16::from_le_bytes([payload[7], payload[8]]);
+    if port == 0 {
+        return Err("设备返回的 WiFi 服务端口无效".to_string());
+    }
+    Ok(BleWifiProvisionResultDto { host, port })
+}
+
 #[tauri::command]
 pub async fn ble_scan(
     app: AppHandle,
@@ -599,6 +890,21 @@ pub async fn ble_connect(
 #[tauri::command]
 pub async fn ble_disconnect(state: State<'_, DesktopBleState>) -> Result<(), String> {
     state.disconnect().await
+}
+
+#[tauri::command]
+pub async fn ble_wifi_scan(
+    state: State<'_, DesktopBleState>,
+) -> Result<Vec<BleWifiNetworkDto>, String> {
+    state.wifi_scan().await
+}
+
+#[tauri::command]
+pub async fn ble_wifi_provision(
+    state: State<'_, DesktopBleState>,
+    request: BleWifiProvisionRequest,
+) -> Result<BleWifiProvisionResultDto, String> {
+    state.wifi_provision(request).await
 }
 
 #[tauri::command]
@@ -662,13 +968,13 @@ fn discover_transparent_characteristics(
         })
         .cloned()
         .ok_or_else(|| "蓝牙设备未提供透明传输写入特征".to_string())?;
-    let rx_write_type = if rx_characteristic
+    let rx_write_type = if rx_characteristic.properties.contains(CharPropFlags::WRITE) {
+        WriteType::WithResponse
+    } else if rx_characteristic
         .properties
         .contains(CharPropFlags::WRITE_WITHOUT_RESPONSE)
     {
         WriteType::WithoutResponse
-    } else if rx_characteristic.properties.contains(CharPropFlags::WRITE) {
-        WriteType::WithResponse
     } else {
         return Err("蓝牙透明传输 RX 特征不支持写入".to_string());
     };
@@ -859,10 +1165,26 @@ fn log_level_name(level: LogLevel) -> &'static str {
     }
 }
 
+#[cfg(test)]
 fn allowed_device_name(name: &str) -> bool {
-    DEVICE_NAMES
+    configured_advertising_name(name).is_some()
+}
+
+fn configured_advertising_name(observed_name: &str) -> Option<&str> {
+    let observed_name = observed_name.trim();
+    if DEVICE_NAME_PREFIXES
         .iter()
-        .any(|expected_name| name.contains(expected_name))
+        .any(|prefix| observed_name.starts_with(prefix))
+    {
+        return Some(observed_name);
+    }
+
+    let (_, advertised_name) = observed_name.rsplit_once(" [")?;
+    let advertised_name = advertised_name.strip_suffix(']')?;
+    DEVICE_NAME_PREFIXES
+        .iter()
+        .any(|prefix| advertised_name.starts_with(prefix))
+        .then_some(advertised_name)
 }
 
 fn parse_uuid(raw: &str) -> Result<Uuid, String> {
@@ -917,18 +1239,74 @@ mod tests {
     use super::*;
 
     #[test]
-    fn allowed_device_name_matches_development_suffix() {
+    fn allowed_device_name_matches_supported_product_names() {
+        assert!(allowed_device_name("通盛易达-心肺复苏机"));
         assert!(allowed_device_name("TSYD-CPR-001"));
+        assert!(allowed_device_name("TS-300220260001"));
     }
 
     #[test]
-    fn allowed_device_name_matches_chinese_name_with_suffix() {
-        assert!(allowed_device_name("通盛易达-心肺复苏机-A01"));
+    fn allowed_device_name_matches_corebluetooth_cached_name_wrapper() {
+        assert_eq!(
+            configured_advertising_name("BL602-BLE-DEV [TS-300220260001]"),
+            Some("TS-300220260001")
+        );
+    }
+
+    #[test]
+    fn allowed_device_name_rejects_bare_module_name() {
+        assert!(!allowed_device_name("BL602-BLE-DEV"));
+    }
+
+    #[test]
+    fn allowed_device_name_rejects_malformed_cached_wrapper() {
+        assert!(!allowed_device_name(
+            "BL602-BLE-DEV [TS-300220260001] trailing"
+        ));
     }
 
     #[test]
     fn allowed_device_name_rejects_unrelated_names() {
         assert!(!allowed_device_name("CPR"));
+    }
+
+    #[test]
+    fn pairing_pin_requires_exactly_six_ascii_digits() {
+        assert_eq!(validate_pairing_pin("123456"), Ok(()));
+        assert!(validate_pairing_pin("12345").is_err());
+        assert!(validate_pairing_pin("1234567").is_err());
+        assert!(validate_pairing_pin("12345a").is_err());
+        assert!(validate_pairing_pin("１２３４５６").is_err());
+    }
+
+    #[test]
+    fn wifi_scan_payload_decodes_compact_entries() {
+        let mut payload = vec![0u8; 53];
+        let entries = [
+            2, 4, 0xD8, 6, 5, b'T', b'e', b's', b't', 3, 0xBA, 11, 0, b'L', b'a', b'b',
+        ];
+        payload[..entries.len()].copy_from_slice(&entries);
+
+        let networks = parse_wifi_scan_payload(&payload).unwrap();
+        assert_eq!(networks.len(), 2);
+        assert_eq!(networks[0].ssid, "Test");
+        assert_eq!(networks[0].rssi, -40);
+        assert_eq!(networks[0].channel, 6);
+        assert_eq!(networks[1].ssid, "Lab");
+        assert_eq!(networks[1].security, 0);
+    }
+
+    #[test]
+    fn wifi_provision_result_requires_real_ipv4_and_port() {
+        assert_eq!(
+            parse_wifi_provision_result(&[0, 0, 0, 192, 168, 1, 42, 0xA0, 0x46]),
+            Ok(BleWifiProvisionResultDto {
+                host: "192.168.1.42".to_string(),
+                port: 18080,
+            })
+        );
+        assert!(parse_wifi_provision_result(&[0, 0, 0, 0, 0, 0, 0, 0xA0, 0x46]).is_err());
+        assert!(parse_wifi_provision_result(&[1, 6, 1, 0, 0, 0, 0, 0xA0, 0x46]).is_err());
     }
 
     #[test]

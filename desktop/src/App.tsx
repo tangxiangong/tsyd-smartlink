@@ -15,7 +15,9 @@ import {
   listenBleStatus,
   listenBleStreamSample,
   listenBleTargets,
+  provisionWifiOverBle,
   scanBleDevices,
+  scanWifiOverBle,
 } from "$lib/ble-client";
 import {
   WifiStreamStartError,
@@ -34,6 +36,7 @@ import type {
   BleStatusEvent,
   BleStreamSampleEvent,
   BleTargetsEvent,
+  BleWifiNetwork,
   ConnectionKind,
   DeviceState,
   MachineLog,
@@ -145,6 +148,8 @@ export default function App() {
   const [selectedKind, setSelectedKind] = useState<ConnectionKind>("wifi");
   const [systemPrefersDark, setSystemPrefersDark] = useState(false);
   const [bluetoothDevices, setBluetoothDevices] = useState<BleDevice[]>([]);
+  const [wifiNetworks, setWifiNetworks] = useState<BleWifiNetwork[]>([]);
+  const [isWifiProvisioning, setIsWifiProvisioning] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [connectionError, setConnectionError] = useState<LocalizedText | null>(null);
   const [bleStatus, setBleStatus] = useState<BleStatusEvent | null>(null);
@@ -464,7 +469,26 @@ export default function App() {
   }
 
   async function refresh() {
-    if (selectedKindRef.current !== "bluetooth") return;
+    if (selectedKindRef.current === "wifi") {
+      if (device.connectionKind !== "bluetooth" || device.connectionState !== "connected") {
+        setConnectionError("请先通过蓝牙连接并完成设备配对");
+        return;
+      }
+      setIsRefreshing(true);
+      setConnectionError("");
+      try {
+        const networks = await scanWifiOverBle();
+        setWifiNetworks(networks);
+        if (networks.length === 0) {
+          setConnectionError("设备未扫描到可用 WiFi 网络");
+        }
+      } catch (error) {
+        setConnectionError(error instanceof Error ? error.message : String(error));
+      } finally {
+        setIsRefreshing(false);
+      }
+      return;
+    }
 
     const requestId = bluetoothScanRequestIdRef.current + 1;
     bluetoothScanRequestIdRef.current = requestId;
@@ -511,6 +535,7 @@ export default function App() {
   }
 
   function changeConnectionKind(kind: ConnectionKind) {
+    selectedKindRef.current = kind;
     setSelectedKind(kind);
     if (kind !== "bluetooth") {
       bluetoothScanRequestIdRef.current += 1;
@@ -519,7 +544,7 @@ export default function App() {
     setConnectionError(null);
   }
 
-  async function connectWifi(host: string, port: number) {
+  async function connectWifi(host: string, port: number, retryUntilReady = false) {
     setSelectedKind("wifi");
     setConnectionError(null);
     clearBleTelemetry();
@@ -540,7 +565,21 @@ export default function App() {
     }));
 
     try {
-      const connected = await establishWifiTelemetrySession({ host, port });
+      let connected: Awaited<ReturnType<typeof establishWifiTelemetrySession>> | undefined;
+      let lastError: unknown;
+      const attempts = retryUntilReady ? 8 : 1;
+      for (let attempt = 0; attempt < attempts; attempt += 1) {
+        try {
+          connected = await establishWifiTelemetrySession({ host, port });
+          break;
+        } catch (error) {
+          lastError = error;
+          if (attempt + 1 < attempts) {
+            await new Promise((resolve) => window.setTimeout(resolve, 750));
+          }
+        }
+      }
+      if (!connected) throw lastError ?? new Error("WiFi 连接失败");
       setDevice((prev) => ({
         ...prev,
         connectionState: "connected",
@@ -565,7 +604,20 @@ export default function App() {
     }
   }
 
-  async function connectBluetooth(target: BleDevice, alias: string) {
+  async function provisionWifi(ssid: string, password: string) {
+    setIsWifiProvisioning(true);
+    setConnectionError("");
+    try {
+      const endpoint = await provisionWifiOverBle(ssid, password);
+      await connectWifi(endpoint.host, endpoint.port, true);
+    } catch (error) {
+      setConnectionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setIsWifiProvisioning(false);
+    }
+  }
+
+  async function connectBluetooth(target: BleDevice, alias: string, pairingPin: string) {
     setSelectedKind("bluetooth");
     setConnectionError(null);
     clearBleTelemetry();
@@ -591,6 +643,7 @@ export default function App() {
         alias,
         advertisedName: target.advertisedName,
         lastConnectedAt: new Date().toISOString(),
+        pairingPin,
       });
 
       setBluetoothDevices((prev) =>
@@ -657,10 +710,14 @@ export default function App() {
               <ConnectionPage
                 connectionKind={selectedKind}
                 devices={bluetoothDevices}
+                wifiNetworks={wifiNetworks}
+                wifiProvisionAvailable={device.connectionKind === "bluetooth" && device.connectionState === "connected"}
+                isWifiProvisioning={isWifiProvisioning}
                 isRefreshing={isRefreshing}
                 connectionError={connectionError ? resolveLocalizedText(locale, connectionError) : ""}
                 onKindChange={changeConnectionKind}
                 onConnectWifi={connectWifi}
+                onProvisionWifi={provisionWifi}
                 onConnectBluetooth={connectBluetooth}
                 onRefresh={() => {
                   void refresh();

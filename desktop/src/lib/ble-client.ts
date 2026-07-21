@@ -8,6 +8,8 @@ import type {
   BleStatusEvent,
   BleStreamSampleEvent,
   BleTargetsEvent,
+  BleWifiNetwork,
+  BleWifiProvisionResult,
 } from "./types";
 
 export type BleConnectInput = {
@@ -15,6 +17,7 @@ export type BleConnectInput = {
   alias: string;
   advertisedName: string;
   lastConnectedAt: string;
+  pairingPin: string;
 };
 
 export function scanBleDevices(): Promise<BleDevice[]> {
@@ -23,6 +26,19 @@ export function scanBleDevices(): Promise<BleDevice[]> {
 
 export function connectBleDevice(input: BleConnectInput): Promise<BleConnectedDevice> {
   return invoke<BleConnectedDevice>("ble_connect", { request: input });
+}
+
+export function scanWifiOverBle(): Promise<BleWifiNetwork[]> {
+  return invoke<BleWifiNetwork[]>("ble_wifi_scan");
+}
+
+export function provisionWifiOverBle(
+  ssid: string,
+  password: string,
+): Promise<BleWifiProvisionResult> {
+  return invoke<BleWifiProvisionResult>("ble_wifi_provision", {
+    request: { ssid, password },
+  });
 }
 
 export type BleTelemetrySessionDeps = {

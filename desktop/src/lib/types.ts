@@ -49,6 +49,18 @@ export interface WifiConnectedDevice {
   firmware: string;
 }
 
+export interface BleWifiNetwork {
+  ssid: string;
+  rssi: number;
+  channel: number;
+  security: number;
+}
+
+export interface BleWifiProvisionResult {
+  host: string;
+  port: number;
+}
+
 export interface BleConnectionStateEvent {
   state: 'connecting' | 'connected' | 'disconnected' | 'error';
   peripheralId: string | null;

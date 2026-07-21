@@ -56,6 +56,14 @@ pub enum FrameType {
     Ack = 0x06,
     Nack = 0x07,
     StopStream = 0x08,
+    AuthRequest = 0x09,
+    AuthResult = 0x0A,
+    WifiScanRequest = 0x0B,
+    WifiScanResult = 0x0C,
+    WifiProvisionBegin = 0x0D,
+    WifiProvisionChunk = 0x0E,
+    WifiProvisionCommit = 0x0F,
+    WifiProvisionResult = 0x10,
     StreamSample = 0x20,
     Targets = 0x21,
     LogEvent = 0x30,
@@ -76,6 +84,14 @@ impl TryFrom<u8> for FrameType {
             0x06 => Ok(Self::Ack),
             0x07 => Ok(Self::Nack),
             0x08 => Ok(Self::StopStream),
+            0x09 => Ok(Self::AuthRequest),
+            0x0A => Ok(Self::AuthResult),
+            0x0B => Ok(Self::WifiScanRequest),
+            0x0C => Ok(Self::WifiScanResult),
+            0x0D => Ok(Self::WifiProvisionBegin),
+            0x0E => Ok(Self::WifiProvisionChunk),
+            0x0F => Ok(Self::WifiProvisionCommit),
+            0x10 => Ok(Self::WifiProvisionResult),
             0x20 => Ok(Self::StreamSample),
             0x21 => Ok(Self::Targets),
             0x30 => Ok(Self::LogEvent),
@@ -178,6 +194,66 @@ pub fn decode_frame(frame: &[u8]) -> Result<BleFrame, ProtocolError> {
         seq: frame[SEQ_INDEX],
         payload: frame[PAYLOAD_INDEX..PAYLOAD_INDEX + payload_len].to_vec(),
     })
+}
+
+#[derive(Debug, Default)]
+pub struct BleFrameStreamDecoder {
+    buffer: Vec<u8>,
+}
+
+impl BleFrameStreamDecoder {
+    pub fn push(&mut self, chunk: &[u8]) -> Vec<Result<BleFrame, ProtocolError>> {
+        self.buffer.extend_from_slice(chunk);
+        let mut frames = Vec::new();
+
+        loop {
+            let Some(magic_index) = self
+                .buffer
+                .windows(MAGIC_LEN)
+                .position(|window| window == MAGIC)
+            else {
+                let keep_magic_prefix = self.buffer.last() == Some(&MAGIC[0]);
+                self.buffer.clear();
+                if keep_magic_prefix {
+                    self.buffer.push(MAGIC[0]);
+                }
+                break;
+            };
+
+            if magic_index > 0 {
+                self.buffer.drain(..magic_index);
+            }
+
+            if self.buffer.len() < MIN_FRAME_LEN {
+                break;
+            }
+
+            let payload_len = self.buffer[PAYLOAD_LEN_INDEX] as usize;
+            if payload_len > MAX_PAYLOAD_LEN {
+                self.buffer.drain(..1);
+                frames.push(Err(ProtocolError::BadLength));
+                continue;
+            }
+
+            let frame_len = MIN_FRAME_LEN + payload_len;
+            if self.buffer.len() < frame_len {
+                break;
+            }
+
+            match decode_frame(&self.buffer[..frame_len]) {
+                Ok(frame) => {
+                    self.buffer.drain(..frame_len);
+                    frames.push(Ok(frame));
+                }
+                Err(error) => {
+                    self.buffer.drain(..1);
+                    frames.push(Err(error));
+                }
+            }
+        }
+
+        frames
+    }
 }
 
 pub fn crc16_modbus(bytes: &[u8]) -> u16 {
@@ -513,6 +589,15 @@ mod tests {
     }
 
     #[test]
+    fn auth_request_round_trips_six_digit_pairing_pin() {
+        let frame = BleFrame::new(FrameType::AuthRequest, 8, b"123456").unwrap();
+        let encoded = frame.encode();
+
+        assert_eq!(decode_frame(&encoded).unwrap(), frame);
+        assert_eq!(frame.payload(), b"123456");
+    }
+
+    #[test]
     fn rejects_payload_longer_than_twelve_bytes() {
         let err = BleFrame::new(FrameType::StreamSample, 1, &[0; 13]).unwrap_err();
         assert_eq!(err, ProtocolError::PayloadTooLong);
@@ -536,6 +621,35 @@ mod tests {
         let last = encoded.len() - 1;
         encoded[last] ^= 0x80;
         assert_eq!(decode_frame(&encoded).unwrap_err(), ProtocolError::BadCrc);
+    }
+
+    #[test]
+    fn stream_decoder_reassembles_split_frame() {
+        let encoded = BleFrame::new(FrameType::Status, 7, &[0; STATUS_PAYLOAD_LEN])
+            .unwrap()
+            .encode();
+        let mut decoder = BleFrameStreamDecoder::default();
+
+        assert!(decoder.push(&encoded[..5]).is_empty());
+        assert_eq!(decoder.push(&encoded[5..]), vec![decode_frame(&encoded)]);
+    }
+
+    #[test]
+    fn stream_decoder_separates_concatenated_frames() {
+        let hello_ack = BleFrame::new(FrameType::HelloAck, 1, &[1, 1, 0, 0, 1])
+            .unwrap()
+            .encode();
+        let status = BleFrame::new(FrameType::Status, 2, &[0; STATUS_PAYLOAD_LEN])
+            .unwrap()
+            .encode();
+        let mut combined = hello_ack.clone();
+        combined.extend_from_slice(&status);
+        let mut decoder = BleFrameStreamDecoder::default();
+
+        assert_eq!(
+            decoder.push(&combined),
+            vec![decode_frame(&hello_ack), decode_frame(&status)]
+        );
     }
 
     #[test]
