@@ -1,9 +1,9 @@
-# 当你在 GitHub 上发布一个 Release（tag 命名为 desktop-vX.Y.Z）时触发：构建
+# 当你在 GitHub 上发布一个 Release（tag 命名为 vX.Y.Z）时触发：构建
 # desktop/ 的桌面目标，并把安装包作为资产上传到这个已发布的 Release。
 #
-# 用法：在 Releases 页面创建并「发布」一个 Release，tag 命名为 desktop-vX.Y.Z
-# （例如 desktop-v0.1.0）。tag 前缀不是 desktop-v 的 Release 会被忽略，避免微信
-# 小程序等其他 Release 误触发桌面构建。
+# 用法：在 Releases 页面创建并「发布」一个 Release，tag 命名为 vX.Y.Z
+# （例如 v0.1.0）。tag 前缀不是 v 的 Release 会被忽略，避免非版本 Release
+# 误触发桌面构建。
 name: desktop-release
 
 on:
@@ -17,8 +17,8 @@ concurrency:
 
 jobs:
   build:
-    # 仅当 Release 的 tag 以 desktop-v 开头时才构建。
-    if: startsWith(github.event.release.tag_name, 'desktop-v')
+    # 仅当 Release 的 tag 以 v 开头时才构建。
+    if: startsWith(github.event.release.tag_name, 'v')
     permissions:
       # 上传资产到 Release 需要写权限。
       contents: write
@@ -28,14 +28,19 @@ jobs:
         include:
           - platform: windows-latest
             rust_target: x86_64-pc-windows-msvc
+            arch: x64
           - platform: macos-latest
             rust_target: x86_64-apple-darwin
+            arch: x64
           - platform: macos-latest
             rust_target: aarch64-apple-darwin
+            arch: arm64
           - platform: ubuntu-22.04
             rust_target: x86_64-unknown-linux-gnu
+            arch: x64
           - platform: ubuntu-22.04-arm
             rust_target: aarch64-unknown-linux-gnu
+            arch: arm64
 
     runs-on: ${{ matrix.platform }}
     steps:
@@ -45,7 +50,8 @@ jobs:
           # 拉取该 Release 对应 tag 的代码，确保构建的是发布点的版本。
           ref: ${{ github.event.release.tag_name }}
 
-      # Tauri v2 在 Linux 上需要 webkit2gtk 4.1 + 托盘/appindicator + rsvg + patchelf。
+      # Tauri v2 在 Linux 上需要 webkit2gtk 4.1 + 托盘/appindicator + rsvg + patchelf，
+      # AppImage 打包还会读取 xdg-open，因此显式安装 xdg-utils。
       # 在 x86_64 与 arm64 两种 Ubuntu runner 上都原生安装。
       - name: Install Linux build dependencies
         if: startsWith(matrix.platform, 'ubuntu')
@@ -55,7 +61,8 @@ jobs:
             libwebkit2gtk-4.1-dev \
             libappindicator3-dev \
             librsvg2-dev \
-            patchelf
+            patchelf \
+            xdg-utils
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -77,7 +84,7 @@ jobs:
         working-directory: desktop
         run: bun install --frozen-lockfile
 
-      - name: Build and upload to the release
+      - name: Build and upload installers to the release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -93,7 +100,6 @@ jobs:
           releaseId: ${{ github.event.release.id }}
           # 项目尚未接入 updater 插件，关闭 latest.json 生成。
           includeUpdaterJson: false
-          # productName 是中文，Tauri 产物名会丢掉非 ASCII 字符导致以 "_" 开头；
-          # 这里给上传到 Release 的资产指定 ASCII 名（[name] 取的就是中文，故不用）。
-          assetNamePattern: "TSYD-CPR_[version]_[arch][ext]"
+          # 使用 Release tag 和显式架构命名，确保各平台资产名称稳定且不会互相覆盖。
+          assetNamePattern: "TSYD-SmartLink_${{ github.event.release.tag_name }}_${{ matrix.arch }}[ext]"
           args: --target ${{ matrix.rust_target }}
