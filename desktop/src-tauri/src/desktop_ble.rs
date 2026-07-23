@@ -12,8 +12,9 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::ble_protocol::{
-    BleFrame, BleFrameStreamDecoder, CprMode, DeviceRunState, FrameType, LogEventPayload, LogLevel,
-    StatusPayload, StreamSamplePayload, TargetsPayload,
+    BleFrame, BleFrameStreamDecoder, CprMode, DeviceRunState, FrameType, LogDayPayload,
+    LogEventPayload, LogLevel, StatusPayload, StoredLogPayload, StreamSamplePayload,
+    TargetsPayload,
 };
 use crate::trusted_devices::TrustedDeviceRecord;
 
@@ -30,6 +31,7 @@ const WIFI_OPERATION_TIMEOUT: Duration = Duration::from_secs(35);
 const WIFI_SSID_MAX_LEN: usize = 20;
 const WIFI_PASSWORD_MAX_LEN: usize = 32;
 const WIFI_CREDENTIAL_CHUNK_LEN: usize = 11;
+const HISTORY_LOG_LIMIT_MAX: usize = 200;
 
 const DEVICE_NAME_PREFIXES: [&str; 3] = ["通盛易达-", "TSYD-", "TS-"];
 const TRANSPARENT_SERVICE_UUID: &str = "55535343-fe7d-4ae5-8fa9-9fafd205e455";
@@ -121,13 +123,28 @@ struct BleConnectionStateEvent {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct BleStatusEvent {
+pub struct BleStatusEvent {
     session_id: String,
     state: &'static str,
     mode: &'static str,
     runtime_seconds: u32,
     battery_percent: Option<u8>,
     fault_code: u16,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoricalLogDto {
+    date_yyyymmdd: u32,
+    record_index: u32,
+    timestamp_sec: u32,
+    level: &'static str,
+    module: String,
+    event_name: String,
+    code: u16,
+    arg0: u16,
+    arg1: u16,
+    summary: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -167,6 +184,13 @@ struct BleLogEvent {
 #[serde(rename_all = "camelCase")]
 pub struct BleSessionRequest {
     pub peripheral_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BleHistoryRequest {
+    pub peripheral_id: String,
+    pub limit: usize,
 }
 
 pub struct DesktopBleState {
@@ -226,6 +250,32 @@ impl DesktopBleState {
             .cloned()
             .ok_or_else(|| "蓝牙设备会话不存在".to_string())?;
         session.write_command(frame_type).await
+    }
+
+    async fn get_status(&self, peripheral_id: &str) -> Result<BleStatusEvent, String> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(peripheral_id)
+            .cloned()
+            .ok_or_else(|| "蓝牙设备会话不存在".to_string())?;
+        session.get_status(peripheral_id).await
+    }
+
+    async fn load_history(
+        &self,
+        peripheral_id: &str,
+        limit: usize,
+    ) -> Result<Vec<HistoricalLogDto>, String> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(peripheral_id)
+            .cloned()
+            .ok_or_else(|| "蓝牙设备会话不存在".to_string())?;
+        session.load_history(limit).await
     }
 
     async fn wifi_scan(&self, peripheral_id: &str) -> Result<Vec<BleWifiNetworkDto>, String> {
@@ -630,6 +680,64 @@ impl DesktopBleSession {
         }
     }
 
+    pub async fn get_status(&self, peripheral_id: &str) -> Result<BleStatusEvent, String> {
+        let _lifecycle = self.lifecycle.lock().await;
+        let response = self
+            .send_frame_and_wait(FrameType::GetStatus, &[FrameType::Status])
+            .await?;
+        let status = StatusPayload::decode(response.payload())
+            .map_err(|error| format!("无法解码状态响应：{error:?}"))?;
+        Ok(status_event(&format!("ble:{peripheral_id}"), status))
+    }
+
+    pub async fn load_history(&self, limit: usize) -> Result<Vec<HistoricalLogDto>, String> {
+        let _lifecycle = self.lifecycle.lock().await;
+        let limit = limit.min(HISTORY_LOG_LIMIT_MAX);
+        let mut logs = Vec::with_capacity(limit);
+        let mut day_index = 0u16;
+        let mut total_days = u16::MAX;
+
+        while logs.len() < limit && day_index < total_days {
+            let response = self
+                .send_frame_with_payload_and_wait(
+                    FrameType::LogDayRequest,
+                    &day_index.to_le_bytes(),
+                    &[FrameType::LogDay],
+                    RESPONSE_RETRIES,
+                )
+                .await?;
+            let day = LogDayPayload::decode(response.payload())
+                .map_err(|error| format!("无法解码日志日期响应：{error:?}"))?;
+            total_days = day.total_days;
+            if !day.valid {
+                break;
+            }
+
+            for record_index in (0..day.record_count).rev() {
+                if logs.len() >= limit {
+                    break;
+                }
+                let mut request = [0u8; 8];
+                request[..4].copy_from_slice(&day.date_yyyymmdd.to_le_bytes());
+                request[4..].copy_from_slice(&record_index.to_le_bytes());
+                let response = self
+                    .send_frame_with_payload_and_wait(
+                        FrameType::StoredLogRequest,
+                        &request,
+                        &[FrameType::StoredLog],
+                        RESPONSE_RETRIES,
+                    )
+                    .await?;
+                let record = StoredLogPayload::decode(response.payload())
+                    .map_err(|error| format!("无法解码历史日志响应：{error:?}"))?;
+                logs.push(historical_log(day.date_yyyymmdd, record_index, record));
+            }
+            day_index = day_index.saturating_add(1);
+        }
+
+        Ok(logs)
+    }
+
     pub async fn wifi_scan(&self) -> Result<Vec<BleWifiNetworkDto>, String> {
         let _lifecycle = self.lifecycle.lock().await;
         let seq = self.next_seq().await;
@@ -1021,6 +1129,24 @@ pub async fn ble_start_stream(
 }
 
 #[tauri::command]
+pub async fn ble_get_status(
+    state: State<'_, DesktopBleState>,
+    request: BleSessionRequest,
+) -> Result<BleStatusEvent, String> {
+    state.get_status(&request.peripheral_id).await
+}
+
+#[tauri::command]
+pub async fn ble_load_history(
+    state: State<'_, DesktopBleState>,
+    request: BleHistoryRequest,
+) -> Result<Vec<HistoricalLogDto>, String> {
+    state
+        .load_history(&request.peripheral_id, request.limit)
+        .await
+}
+
+#[tauri::command]
 pub async fn ble_stop_stream(
     state: State<'_, DesktopBleState>,
     request: BleSessionRequest,
@@ -1247,6 +1373,25 @@ fn log_event(session_id: &str, log: LogEventPayload) -> BleLogEvent {
     BleLogEvent {
         session_id: session_id.to_string(),
         level: log_level_name(log.level),
+        module: log.module_label().to_string(),
+        event_name: log.event_label().to_string(),
+        code: log.code,
+        arg0: log.arg0,
+        arg1: log.arg1,
+        summary: log.summary(),
+    }
+}
+
+fn historical_log(
+    date_yyyymmdd: u32,
+    record_index: u32,
+    log: StoredLogPayload,
+) -> HistoricalLogDto {
+    HistoricalLogDto {
+        date_yyyymmdd,
+        record_index,
+        timestamp_sec: log.timestamp_sec,
+        level: log.level.as_str(),
         module: log.module_label().to_string(),
         event_name: log.event_label().to_string(),
         code: log.code,

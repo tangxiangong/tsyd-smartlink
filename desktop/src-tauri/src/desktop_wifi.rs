@@ -12,8 +12,8 @@ use tokio::{
 
 use crate::{
     ble_protocol::{
-        BleFrame, CprMode, DeviceRunState, FrameType, LogEventPayload, LogLevel, StatusPayload,
-        StreamSamplePayload, TargetsPayload,
+        BleFrame, CprMode, DeviceRunState, FrameType, LogDayPayload, LogEventPayload, LogLevel,
+        StatusPayload, StoredLogPayload, StreamSamplePayload, TargetsPayload,
     },
     wifi_envelope::{WifiEnvelopeParser, encode_wifi_envelope},
 };
@@ -21,6 +21,7 @@ use crate::{
 const HELLO_ACK_PAYLOAD_LEN: usize = 5;
 const TCP_CONNECT_TIMEOUT_MS: u64 = 3_000;
 const RESPONSE_TIMEOUT_MS: u64 = 1_500;
+const HISTORY_LOG_LIMIT_MAX: usize = 200;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,7 +49,7 @@ struct WifiConnectionStateEvent {
 
 #[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
-struct TelemetryStatusEvent {
+pub struct TelemetryStatusEvent {
     session_id: String,
     state: &'static str,
     mode: &'static str,
@@ -90,10 +91,32 @@ struct TelemetryLogEvent {
     summary: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoricalLogDto {
+    date_yyyymmdd: u32,
+    record_index: u32,
+    timestamp_sec: u32,
+    level: &'static str,
+    module: String,
+    event_name: String,
+    code: u16,
+    arg0: u16,
+    arg1: u16,
+    summary: String,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WifiSessionRequest {
     endpoint: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WifiHistoryRequest {
+    endpoint: String,
+    limit: usize,
 }
 
 pub struct DesktopWifiState {
@@ -155,11 +178,38 @@ impl DesktopWifiState {
         let _ = wait_for_response(&mut responses, frame.seq(), &[FrameType::Ack]).await?;
         Ok(())
     }
+
+    async fn get_status(&self, endpoint: &str) -> Result<TelemetryStatusEvent, String> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(endpoint)
+            .cloned()
+            .ok_or_else(|| "WiFi 设备会话不存在".to_string())?;
+        session.get_status(endpoint).await
+    }
+
+    async fn load_history(
+        &self,
+        endpoint: &str,
+        limit: usize,
+    ) -> Result<Vec<HistoricalLogDto>, String> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(endpoint)
+            .cloned()
+            .ok_or_else(|| "WiFi 设备会话不存在".to_string())?;
+        session.load_history(limit).await
+    }
 }
 
 struct DesktopWifiSession {
     inner: Arc<Mutex<DesktopWifiInner>>,
     responses: broadcast::Sender<BleFrame>,
+    operation: Mutex<()>,
 }
 
 struct DesktopWifiInner {
@@ -180,6 +230,7 @@ impl Default for DesktopWifiSession {
                 seq: 1,
             })),
             responses,
+            operation: Mutex::new(()),
         }
     }
 }
@@ -290,6 +341,73 @@ impl DesktopWifiSession {
         write_encoded_frame(&writer, &frame).await?;
         Ok(frame)
     }
+
+    async fn request(
+        &self,
+        frame_type: FrameType,
+        payload: &[u8],
+        expected: &[FrameType],
+    ) -> Result<BleFrame, String> {
+        let mut responses = self.responses.subscribe();
+        let frame = self.write_frame(frame_type, payload).await?;
+        wait_for_response(&mut responses, frame.seq(), expected).await
+    }
+
+    async fn get_status(&self, endpoint: &str) -> Result<TelemetryStatusEvent, String> {
+        let _operation = self.operation.lock().await;
+        let response = self
+            .request(FrameType::GetStatus, &[], &[FrameType::Status])
+            .await?;
+        let status = StatusPayload::decode(response.payload())
+            .map_err(|error| format!("无法解码 WiFi 状态响应：{error:?}"))?;
+        Ok(status_event(endpoint, status))
+    }
+
+    async fn load_history(&self, limit: usize) -> Result<Vec<HistoricalLogDto>, String> {
+        let _operation = self.operation.lock().await;
+        let limit = limit.min(HISTORY_LOG_LIMIT_MAX);
+        let mut logs = Vec::with_capacity(limit);
+        let mut day_index = 0u16;
+        let mut total_days = u16::MAX;
+
+        while logs.len() < limit && day_index < total_days {
+            let response = self
+                .request(
+                    FrameType::LogDayRequest,
+                    &day_index.to_le_bytes(),
+                    &[FrameType::LogDay],
+                )
+                .await?;
+            let day = LogDayPayload::decode(response.payload())
+                .map_err(|error| format!("无法解码 WiFi 日志日期响应：{error:?}"))?;
+            total_days = day.total_days;
+            if !day.valid {
+                break;
+            }
+
+            for record_index in (0..day.record_count).rev() {
+                if logs.len() >= limit {
+                    break;
+                }
+                let mut request = [0u8; 8];
+                request[..4].copy_from_slice(&day.date_yyyymmdd.to_le_bytes());
+                request[4..].copy_from_slice(&record_index.to_le_bytes());
+                let response = self
+                    .request(
+                        FrameType::StoredLogRequest,
+                        &request,
+                        &[FrameType::StoredLog],
+                    )
+                    .await?;
+                let record = StoredLogPayload::decode(response.payload())
+                    .map_err(|error| format!("无法解码 WiFi 历史日志响应：{error:?}"))?;
+                logs.push(historical_log(day.date_yyyymmdd, record_index, record));
+            }
+            day_index = day_index.saturating_add(1);
+        }
+
+        Ok(logs)
+    }
 }
 
 #[tauri::command]
@@ -318,6 +436,22 @@ pub async fn wifi_start_stream(
     state
         .write_command(&request.endpoint, FrameType::StartStream)
         .await
+}
+
+#[tauri::command]
+pub async fn wifi_get_status(
+    state: State<'_, DesktopWifiState>,
+    request: WifiSessionRequest,
+) -> Result<TelemetryStatusEvent, String> {
+    state.get_status(&request.endpoint).await
+}
+
+#[tauri::command]
+pub async fn wifi_load_history(
+    state: State<'_, DesktopWifiState>,
+    request: WifiHistoryRequest,
+) -> Result<Vec<HistoricalLogDto>, String> {
+    state.load_history(&request.endpoint, request.limit).await
 }
 
 #[tauri::command]
@@ -560,6 +694,25 @@ fn log_event(endpoint: &str, log: LogEventPayload) -> TelemetryLogEvent {
     TelemetryLogEvent {
         session_id: format!("wifi:{endpoint}"),
         level: log_level_name(log.level),
+        module: log.module_label().to_string(),
+        event_name: log.event_label().to_string(),
+        code: log.code,
+        arg0: log.arg0,
+        arg1: log.arg1,
+        summary: log.summary(),
+    }
+}
+
+fn historical_log(
+    date_yyyymmdd: u32,
+    record_index: u32,
+    log: StoredLogPayload,
+) -> HistoricalLogDto {
+    HistoricalLogDto {
+        date_yyyymmdd,
+        record_index,
+        timestamp_sec: log.timestamp_sec,
+        level: log.level.as_str(),
         module: log.module_label().to_string(),
         event_name: log.event_label().to_string(),
         code: log.code,

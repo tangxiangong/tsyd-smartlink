@@ -5,11 +5,13 @@ import {
   TRANSPARENT_TX_UUID,
   appendFrameBytes,
   decodeHelloAckPayload,
+  decodeLogDayPayload,
+  decodeStoredLogPayload,
   encodeFrame,
 } from "./ble-protocol";
 import type { BleFrame } from "./ble-protocol";
-import { handleBleFrame, setConnected, setDisconnected, setDiscoveredDevices, setFailed } from "./device-store";
-import type { BleDevice, ConnectedDevice } from "./types";
+import { handleBleFrame, mergeHistoricalLogs, setConnected, setDisconnected, setDiscoveredDevices, setFailed } from "./device-store";
+import type { BleDevice, ConnectedDevice, MachineLog } from "./types";
 
 interface TransparentCharacteristics {
   serviceId: string;
@@ -38,6 +40,7 @@ interface PendingResponse {
 
 const DEVICE_NAME_HINTS = ["MCC-CPR", "TSYD", "CPR"];
 const NOTIFY_WRITE_DELAY_MS = 180;
+const HISTORY_LOG_LIMIT = 200;
 
 let session: BleSession | null = null;
 let adapterOpened = false;
@@ -117,7 +120,8 @@ export async function connectBleDevice(device: BleDevice): Promise<ConnectedDevi
     await delay(NOTIFY_WRITE_DELAY_MS);
 
     const helloAck = await sendCommandAndWait(FrameType.Hello, [FrameType.HelloAck], session);
-    await writeCommand(FrameType.StartStream);
+    await sendCommandAndWait(FrameType.StartStream, [FrameType.Ack], session);
+    await sendCommandAndWait(FrameType.GetStatus, [FrameType.Status], session);
     const identity = decodeHelloAckPayload(helloAck.payload);
 
     const connected: ConnectedDevice = {
@@ -129,6 +133,12 @@ export async function connectBleDevice(device: BleDevice): Promise<ConnectedDevi
       firmware: identity.firmware,
     };
     setConnected(connected);
+    const historySession = session;
+    void loadStoredHistory(historySession).catch((error) => {
+      if (historySession.active) {
+        console.warn("读取设备历史日志失败", error);
+      }
+    });
     return connected;
   } catch (error) {
     if (session?.deviceId === device.deviceId) {
@@ -172,15 +182,56 @@ export async function writeCommand(type: FrameType, target = session): Promise<v
   await enqueueWrite(target, frame);
 }
 
-async function sendCommandAndWait(type: FrameType, expectedTypes: FrameType[], target: BleSession): Promise<BleFrame> {
+async function sendCommandAndWait(
+  type: FrameType,
+  expectedTypes: FrameType[],
+  target: BleSession,
+  payload: ArrayLike<number> = [],
+): Promise<BleFrame> {
   if (!target.active) {
     throw new Error("蓝牙未连接");
   }
   const seq = nextSeq(target);
   const response = waitForResponse(target, seq, expectedTypes);
   void response.catch(() => undefined);
-  await enqueueWrite(target, encodeFrame(type, seq, []));
+  await enqueueWrite(target, encodeFrame(type, seq, payload));
   return response;
+}
+
+async function loadStoredHistory(target: BleSession) {
+  const logs: MachineLog[] = [];
+  let dayIndex = 0;
+  let totalDays = Number.MAX_SAFE_INTEGER;
+
+  while (logs.length < HISTORY_LOG_LIMIT && dayIndex < totalDays) {
+    const dayFrame = await sendCommandAndWait(
+      FrameType.LogDayRequest,
+      [FrameType.LogDay],
+      target,
+      u16Le(dayIndex),
+    );
+    const day = decodeLogDayPayload(dayFrame.payload);
+    totalDays = day.totalDays;
+    if (!day.valid) break;
+
+    for (let recordIndex = day.recordCount - 1; recordIndex >= 0; recordIndex -= 1) {
+      if (logs.length >= HISTORY_LOG_LIMIT) break;
+      const request = new Uint8Array(8);
+      request.set(u32Le(day.dateYyyymmdd), 0);
+      request.set(u32Le(recordIndex), 4);
+      const recordFrame = await sendCommandAndWait(
+        FrameType.StoredLogRequest,
+        [FrameType.StoredLog],
+        target,
+        request,
+      );
+      const record = decodeStoredLogPayload(recordFrame.payload);
+      logs.push(storedMachineLog(day.dateYyyymmdd, recordIndex, record));
+    }
+    dayIndex += 1;
+  }
+
+  mergeHistoricalLogs(logs);
 }
 
 async function ensureAdapter() {
@@ -368,6 +419,59 @@ function splitWriteChunks(bytes: Uint8Array): Uint8Array[] {
 function nextSeq(target: BleSession): number {
   target.seq = (target.seq + 1) & 0xff;
   return target.seq;
+}
+
+function storedMachineLog(
+  dateYyyymmdd: number,
+  recordIndex: number,
+  record: ReturnType<typeof decodeStoredLogPayload>,
+): MachineLog {
+  const date = storedDate(dateYyyymmdd);
+  const time = storedTime(dateYyyymmdd, record.timestampSec);
+  const code = hex16(record.code);
+  return {
+    id: `stored-${dateYyyymmdd}-${recordIndex}`,
+    date,
+    time,
+    level: record.level,
+    module: record.module,
+    event: `事件 0x${code}`,
+    summary: record.summary,
+    rawText: `${date} ${time} ${record.module} ${record.summary} code=0x${code}`,
+  };
+}
+
+function storedDate(dateYyyymmdd: number) {
+  if (dateYyyymmdd === 0) return "--";
+  const raw = String(dateYyyymmdd).padStart(8, "0");
+  return `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6, 8)}`;
+}
+
+function storedTime(dateYyyymmdd: number, timestampSec: number) {
+  if (dateYyyymmdd === 0 || timestampSec === 0) return "--";
+  const date = new Date(timestampSec * 1000);
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function u16Le(value: number) {
+  return Uint8Array.of(value & 0xff, (value >>> 8) & 0xff);
+}
+
+function u32Le(value: number) {
+  return Uint8Array.of(
+    value & 0xff,
+    (value >>> 8) & 0xff,
+    (value >>> 16) & 0xff,
+    (value >>> 24) & 0xff,
+  );
+}
+
+function pad(value: number) {
+  return String(value).padStart(2, "0");
+}
+
+function hex16(value: number) {
+  return value.toString(16).toUpperCase().padStart(4, "0");
 }
 
 function allowedDeviceName(name: string): boolean {

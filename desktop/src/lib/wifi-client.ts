@@ -1,6 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { WifiConnectedDevice, WifiConnectionStateEvent } from "./types";
+import type {
+  BleStatusEvent,
+  HistoricalLogRecord,
+  WifiConnectedDevice,
+  WifiConnectionStateEvent,
+} from "./types";
 
 export type WifiConnectInput = {
   host: string;
@@ -27,6 +32,12 @@ export type WifiTelemetrySessionDeps = {
   connectWifiDevice: (input: WifiConnectInput) => Promise<WifiConnectedDevice>;
   disconnectWifiDevice: (endpoint: string) => Promise<void>;
   startWifiStream: (endpoint: string) => Promise<void>;
+  getWifiStatus: (endpoint: string) => Promise<BleStatusEvent>;
+};
+
+export type WifiTelemetrySession = {
+  connected: WifiConnectedDevice;
+  status: BleStatusEvent;
 };
 
 export class WifiStreamStartError extends Error {
@@ -45,20 +56,35 @@ export async function establishWifiTelemetrySession(
     connectWifiDevice,
     disconnectWifiDevice,
     startWifiStream,
+    getWifiStatus,
   },
-): Promise<WifiConnectedDevice> {
+): Promise<WifiTelemetrySession> {
   const connected = await deps.connectWifiDevice(input);
   try {
     await deps.startWifiStream(connected.endpoint);
+    const status = await deps.getWifiStatus(connected.endpoint);
+    return { connected, status };
   } catch (error) {
     try {
       await deps.disconnectWifiDevice(connected.endpoint);
     } catch {
-      // Best-effort cleanup; preserve the original stream-start failure for the UI.
+      // Best-effort cleanup; preserve the original telemetry startup failure for the UI.
     }
     throw new WifiStreamStartError(error instanceof Error ? error.message : String(error), error);
   }
-  return connected;
+}
+
+export function getWifiStatus(endpoint: string): Promise<BleStatusEvent> {
+  return invoke<BleStatusEvent>("wifi_get_status", { request: { endpoint } });
+}
+
+export function loadWifiHistory(
+  endpoint: string,
+  limit = 200,
+): Promise<HistoricalLogRecord[]> {
+  return invoke<HistoricalLogRecord[]>("wifi_load_history", {
+    request: { endpoint, limit },
+  });
 }
 
 export function listenWifiConnectionState(

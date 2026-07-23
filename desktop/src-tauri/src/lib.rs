@@ -173,10 +173,14 @@ pub fn run() {
             desktop_ble::ble_wifi_provision,
             desktop_ble::ble_start_stream,
             desktop_ble::ble_stop_stream,
+            desktop_ble::ble_get_status,
+            desktop_ble::ble_load_history,
             desktop_wifi::wifi_connect,
             desktop_wifi::wifi_disconnect,
             desktop_wifi::wifi_start_stream,
             desktop_wifi::wifi_stop_stream,
+            desktop_wifi::wifi_get_status,
+            desktop_wifi::wifi_load_history,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

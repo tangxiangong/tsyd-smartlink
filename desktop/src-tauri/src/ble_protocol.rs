@@ -45,6 +45,20 @@ const LOG_EVENT_CODE_OFFSET: usize = 2;
 const LOG_EVENT_ARG0_OFFSET: usize = 4;
 const LOG_EVENT_ARG1_OFFSET: usize = 6;
 
+const LOG_DAY_PAYLOAD_LEN: usize = 11;
+const LOG_DAY_TOTAL_DAYS_OFFSET: usize = 0;
+const LOG_DAY_VALID_OFFSET: usize = 2;
+const LOG_DAY_DATE_OFFSET: usize = 3;
+const LOG_DAY_RECORD_COUNT_OFFSET: usize = 7;
+
+const STORED_LOG_PAYLOAD_LEN: usize = 12;
+const STORED_LOG_TIMESTAMP_OFFSET: usize = 0;
+const STORED_LOG_LEVEL_OFFSET: usize = 4;
+const STORED_LOG_MODULE_OFFSET: usize = 5;
+const STORED_LOG_CODE_OFFSET: usize = 6;
+const STORED_LOG_ARG0_OFFSET: usize = 8;
+const STORED_LOG_ARG1_OFFSET: usize = 10;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum FrameType {
@@ -68,6 +82,10 @@ pub enum FrameType {
     Targets = 0x21,
     LogEvent = 0x30,
     LogAck = 0x31,
+    LogDayRequest = 0x32,
+    LogDay = 0x33,
+    StoredLogRequest = 0x34,
+    StoredLog = 0x35,
     Error = 0x7F,
 }
 
@@ -96,6 +114,10 @@ impl TryFrom<u8> for FrameType {
             0x21 => Ok(Self::Targets),
             0x30 => Ok(Self::LogEvent),
             0x31 => Ok(Self::LogAck),
+            0x32 => Ok(Self::LogDayRequest),
+            0x33 => Ok(Self::LogDay),
+            0x34 => Ok(Self::StoredLogRequest),
+            0x35 => Ok(Self::StoredLog),
             0x7F => Ok(Self::Error),
             _ => Err(ProtocolError::UnknownFrameType),
         }
@@ -463,42 +485,11 @@ impl LogEventPayload {
     }
 
     pub fn module_label(&self) -> &'static str {
-        match self.module {
-            1 => "按压控制",
-            2 => "通气控制",
-            3 => "电池管理",
-            4 => "CO2监测",
-            5 => "无线通信",
-            6 => "系统",
-            _ => "未知模块",
-        }
+        log_module_label(self.module)
     }
 
     pub fn event_label(&self) -> &'static str {
-        match self.code {
-            0x0101 => "按压硬件故障",
-            0x0102 => "按压参数异常",
-            0x0103 => "按压参数变更",
-            0x0104 => "按压周期记录",
-            0x0105 => "按压模式变更",
-            0x0106 => "按压通气联动",
-            0x0107 => "按压停止",
-            0x0201 => "通气硬件故障",
-            0x0202 => "通气参数变更",
-            0x0203 => "通气输出记录",
-            0x0301 => "低电量",
-            0x0302 => "电池热插拔",
-            0x0303 => "充电状态",
-            0x0401 => "CO2硬件故障",
-            0x0402 => "CO2采样",
-            0x0403 => "CO2状态变更",
-            0x0501 => "无线链路状态",
-            0x0601 => "初始化完成",
-            0x0602 => "开机",
-            0x0603 => "系统硬件故障",
-            0x06FF => "系统告警",
-            _ => "未知事件",
-        }
+        log_event_label(self.code)
     }
 
     pub fn summary(&self) -> String {
@@ -514,6 +505,158 @@ impl LogEventPayload {
                 self.arg1
             ),
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LogDayPayload {
+    pub total_days: u16,
+    pub valid: bool,
+    pub date_yyyymmdd: u32,
+    pub record_count: u32,
+}
+
+impl LogDayPayload {
+    pub fn decode(payload: &[u8]) -> Result<Self, ProtocolError> {
+        if payload.len() != LOG_DAY_PAYLOAD_LEN {
+            return Err(ProtocolError::InvalidPayload);
+        }
+
+        let valid = match payload[LOG_DAY_VALID_OFFSET] {
+            0 => false,
+            1 => true,
+            _ => return Err(ProtocolError::InvalidPayload),
+        };
+        Ok(Self {
+            total_days: read_u16_le(payload, LOG_DAY_TOTAL_DAYS_OFFSET),
+            valid,
+            date_yyyymmdd: read_u32_le(payload, LOG_DAY_DATE_OFFSET),
+            record_count: read_u32_le(payload, LOG_DAY_RECORD_COUNT_OFFSET),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoredLogLevel {
+    Info,
+    Warn,
+    Error,
+    Debug,
+}
+
+impl TryFrom<u8> for StoredLogLevel {
+    type Error = ProtocolError;
+
+    fn try_from(value: u8) -> Result<Self, ProtocolError> {
+        match value {
+            0 => Ok(Self::Info),
+            1 => Ok(Self::Warn),
+            2 => Ok(Self::Error),
+            3 => Ok(Self::Debug),
+            _ => Err(ProtocolError::InvalidPayload),
+        }
+    }
+}
+
+impl StoredLogLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Info => "INFO",
+            Self::Warn => "WARN",
+            Self::Error => "ERROR",
+            Self::Debug => "DEBUG",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredLogPayload {
+    pub timestamp_sec: u32,
+    pub level: StoredLogLevel,
+    pub module: u8,
+    pub code: u16,
+    pub arg0: u16,
+    pub arg1: u16,
+}
+
+impl StoredLogPayload {
+    pub fn decode(payload: &[u8]) -> Result<Self, ProtocolError> {
+        if payload.len() != STORED_LOG_PAYLOAD_LEN {
+            return Err(ProtocolError::InvalidPayload);
+        }
+
+        Ok(Self {
+            timestamp_sec: read_u32_le(payload, STORED_LOG_TIMESTAMP_OFFSET),
+            level: StoredLogLevel::try_from(payload[STORED_LOG_LEVEL_OFFSET])?,
+            module: payload[STORED_LOG_MODULE_OFFSET],
+            code: read_u16_le(payload, STORED_LOG_CODE_OFFSET),
+            arg0: read_u16_le(payload, STORED_LOG_ARG0_OFFSET),
+            arg1: read_u16_le(payload, STORED_LOG_ARG1_OFFSET),
+        })
+    }
+
+    pub fn module_label(&self) -> &'static str {
+        log_module_label(self.module)
+    }
+
+    pub fn event_label(&self) -> &'static str {
+        log_event_label(self.code)
+    }
+
+    pub fn summary(&self) -> String {
+        format!(
+            "{}: 参数0=0x{:04X}, 参数1=0x{:04X}",
+            self.event_label(),
+            self.arg0,
+            self.arg1
+        )
+    }
+}
+
+fn log_module_label(module: u8) -> &'static str {
+    match module {
+        1 => "按压控制",
+        2 => "通气控制",
+        3 => "电池管理",
+        4 => "CO2监测",
+        5 => "无线通信",
+        6 => "系统",
+        7 => "有线手柄",
+        _ => "未知模块",
+    }
+}
+
+fn log_event_label(code: u16) -> &'static str {
+    match code {
+        0x0101 => "按压硬件故障",
+        0x0102 => "按压参数异常",
+        0x0103 => "按压参数变更",
+        0x0104 => "按压周期记录",
+        0x0105 => "按压模式变更",
+        0x0106 => "按压通气联动",
+        0x0107 => "按压停止",
+        0x0201 => "通气硬件故障",
+        0x0202 => "通气参数变更",
+        0x0203 => "通气输出记录",
+        0x0301 => "低电量",
+        0x0302 => "电池热插拔",
+        0x0303 => "充电状态",
+        0x0401 => "CO2硬件故障",
+        0x0402 => "CO2采样",
+        0x0403 => "CO2状态变更",
+        0x0501 => "无线链路状态",
+        0x0601 => "初始化完成",
+        0x0602 => "开机",
+        0x0603 => "系统硬件故障",
+        0x06FF => "系统告警",
+        0x0701 => "手柄热插拔",
+        0x0702 => "手柄电源变更",
+        0x0703 => "手柄参数设置",
+        0x0704 => "手柄启动",
+        0x0705 => "手柄停止",
+        0x0706 => "手柄关机",
+        0x0707 => "手柄通信异常",
+        _ => "未知事件",
     }
 }
 
@@ -689,5 +832,31 @@ mod tests {
         assert_eq!(log.module_label(), "无线通信");
         assert_eq!(log.event_label(), "无线链路状态");
         assert_eq!(log.summary(), "无线链路状态: 参数0=0x1234, 参数1=0x5678");
+    }
+
+    #[test]
+    fn decodes_log_day_payload() {
+        let mut payload = [3, 0, 1, 0, 0, 0, 0, 42, 0, 0, 0];
+        payload[3..7].copy_from_slice(&20260707u32.to_le_bytes());
+        let day = LogDayPayload::decode(&payload).unwrap();
+
+        assert_eq!(
+            day,
+            LogDayPayload {
+                total_days: 3,
+                valid: true,
+                date_yyyymmdd: 20260707,
+                record_count: 42,
+            }
+        );
+    }
+
+    #[test]
+    fn decodes_stored_log_payload_with_info_level() {
+        let payload = [0x80, 0x4F, 0x78, 0x6A, 0, 6, 0x02, 0x06, 1, 0, 2, 0];
+        let log = StoredLogPayload::decode(&payload).unwrap();
+
+        assert_eq!(log.level, StoredLogLevel::Info);
+        assert_eq!(log.code, 0x0602);
     }
 }

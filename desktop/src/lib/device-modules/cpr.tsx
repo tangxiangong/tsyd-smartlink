@@ -100,6 +100,18 @@ export function reduceCprState(value: unknown, event: DeviceEvent): DeviceModule
     return { state: next, summary: summary(next, event.receivedAt) };
   }
 
+  if (event.type === "history") {
+    const existingIds = new Set(state.logs.map((log) => log.id));
+    const next = {
+      ...state,
+      logs: [
+        ...state.logs,
+        ...event.payload.filter((log) => !existingIds.has(log.id)),
+      ].slice(0, 200),
+    };
+    return { state: next, summary: summary(next, event.receivedAt) };
+  }
+
   const log = event.payload;
   const next = {
     ...state,

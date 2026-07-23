@@ -113,6 +113,19 @@ export interface BleLogEvent {
   summary: string;
 }
 
+export interface HistoricalLogRecord {
+  dateYyyymmdd: number;
+  recordIndex: number;
+  timestampSec: number;
+  level: LogLevel;
+  module: string;
+  eventName: string;
+  code: number;
+  arg0: number;
+  arg1: number;
+  summary: string;
+}
+
 export interface DeviceState {
   connectionState: ConnectionState;
   connectionKind: ConnectionKind | null;

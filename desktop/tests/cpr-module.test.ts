@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { reduceCprState } from "../src/lib/device-modules/cpr";
-import type { BleStatusEvent, BleStreamSampleEvent, TrendPoint } from "../src/lib/types";
+import type { BleStatusEvent, BleStreamSampleEvent, MachineLog, TrendPoint } from "../src/lib/types";
 
 type CprStateSnapshot = {
   sample: BleStreamSampleEvent | null;
   points: TrendPoint[];
+  logs: MachineLog[];
 };
 
 const sample: BleStreamSampleEvent = {
@@ -47,5 +48,27 @@ describe("reduceCprState", () => {
     expect((sampled.state as CprStateSnapshot).points[0]?.minute).toBe("16:00:01");
     expect(state.sample).toBeNull();
     expect(state.points).toHaveLength(1);
+  });
+
+  test("merges verified stored history into the device log list", () => {
+    const history: MachineLog = {
+      id: "stored-20260723-1",
+      date: "2026-07-23",
+      time: "10:00:00",
+      level: "INFO",
+      module: "系统",
+      event: "开机",
+      summary: "设备开机",
+      rawText: "设备开机",
+      integrity: "已校验",
+    };
+
+    const reduced = reduceCprState(null, {
+      type: "history",
+      payload: [history],
+      receivedAt: new Date(2026, 6, 23, 10, 0, 1),
+    });
+
+    expect((reduced.state as CprStateSnapshot).logs).toEqual([history]);
   });
 });

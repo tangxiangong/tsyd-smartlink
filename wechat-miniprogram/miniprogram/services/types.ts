@@ -1,4 +1,4 @@
-import type { CprMode, LogEventPayload, RunState, StreamSamplePayload, TargetsPayload } from "./ble-protocol";
+import type { CprMode, LogModule, RunState, StreamSamplePayload, TargetsPayload } from "./ble-protocol";
 
 export type PageKey = "connect" | "realtime" | "records" | "preferences";
 export type ConnectionState = "disconnected" | "discovering" | "connecting" | "connected" | "failed";
@@ -32,8 +32,8 @@ export interface MachineLog {
   id: string;
   date: string;
   time: string;
-  level: LogEventPayload["level"];
-  module: LogEventPayload["module"];
+  level: "INFO" | "WARN" | "ERROR" | "DEBUG";
+  module: LogModule;
   event: string;
   summary: string;
   rawText: string;

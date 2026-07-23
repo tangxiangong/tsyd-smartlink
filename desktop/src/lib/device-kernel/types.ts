@@ -25,7 +25,8 @@ export type DeviceEvent =
   | { type: "status"; payload: BleStatusEvent; receivedAt: Date }
   | { type: "sample"; payload: BleStreamSampleEvent; receivedAt: Date }
   | { type: "targets"; payload: BleTargetsEvent; receivedAt: Date }
-  | { type: "log"; payload: BleLogEvent; receivedAt: Date };
+  | { type: "log"; payload: BleLogEvent; receivedAt: Date }
+  | { type: "history"; payload: MachineLog[]; receivedAt: Date };
 
 export type DeviceSummary = {
   runState: "idle" | "running" | "paused" | "fault" | "unknown";

@@ -7,7 +7,9 @@ import {
   appendFrameBytes,
   decodeFrame,
   decodeHelloAckPayload,
+  decodeLogDayPayload,
   decodeLogEventPayload,
+  decodeStoredLogPayload,
   decodeStatusPayload,
   decodeStreamSamplePayload,
   decodeTargetsPayload,
@@ -73,13 +75,44 @@ test("decodes log payload and derives summary", () => {
   const log = decodeLogEventPayload([0x01, 0x02, 0x34, 0x12, 0x78, 0x56, 0xbc, 0x9a]);
 
   assert.deepEqual(log, {
-    level: "ERROR",
+    level: "WARN",
     module: "ventilation",
     code: 0x1234,
     arg0: 0x5678,
     arg1: 0x9abc,
     summary: "事件 0x1234，参数 0x5678 / 0x9ABC",
   });
+  assert.throws(
+    () => decodeLogEventPayload([0x00, 0x02, 0x34, 0x12, 0x78, 0x56, 0xbc, 0x9a]),
+    /不支持的实时日志等级/,
+  );
+});
+
+test("decodes stored log date and record payloads", () => {
+  const date = 20260723;
+  const dayPayload = new Uint8Array(11);
+  dayPayload.set([2, 0, 1], 0);
+  dayPayload.set(u32Le(date), 3);
+  dayPayload.set(u32Le(42), 7);
+
+  assert.deepEqual(decodeLogDayPayload(dayPayload), {
+    totalDays: 2,
+    valid: true,
+    dateYyyymmdd: date,
+    recordCount: 42,
+  });
+  assert.deepEqual(
+    decodeStoredLogPayload([0x80, 0x4f, 0x78, 0x6a, 0, 6, 0x02, 0x06, 1, 0, 2, 0]),
+    {
+      timestampSec: 0x6a784f80,
+      level: "INFO",
+      module: "system",
+      code: 0x0602,
+      arg0: 1,
+      arg1: 2,
+      summary: "事件 0x0602，参数 0x0001 / 0x0002",
+    },
+  );
 });
 
 test("extracts complete frames from fragmented notification chunks", () => {
@@ -97,3 +130,7 @@ test("extracts complete frames from fragmented notification chunks", () => {
   assert.equal(secondPass.frames[1].type, FrameType.StreamSample);
   assert.equal(secondPass.remaining.length, 0);
 });
+
+function u32Le(value: number) {
+  return [value & 0xff, (value >>> 8) & 0xff, (value >>> 16) & 0xff, (value >>> 24) & 0xff];
+}

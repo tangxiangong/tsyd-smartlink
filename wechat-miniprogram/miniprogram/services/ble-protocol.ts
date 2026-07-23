@@ -29,6 +29,10 @@ export const FrameType = {
   Targets: 0x21,
   LogEvent: 0x30,
   LogAck: 0x31,
+  LogDayRequest: 0x32,
+  LogDay: 0x33,
+  StoredLogRequest: 0x34,
+  StoredLog: 0x35,
   Error: 0x7f,
 } as const;
 
@@ -77,6 +81,23 @@ export interface TargetsPayload {
 
 export interface LogEventPayload {
   level: "WARN" | "ERROR";
+  module: LogModule;
+  code: number;
+  arg0: number;
+  arg1: number;
+  summary: string;
+}
+
+export interface LogDayPayload {
+  totalDays: number;
+  valid: boolean;
+  dateYyyymmdd: number;
+  recordCount: number;
+}
+
+export interface StoredLogPayload {
+  timestampSec: number;
+  level: "INFO" | "WARN" | "ERROR" | "DEBUG";
   module: LogModule;
   code: number;
   arg0: number;
@@ -228,12 +249,49 @@ export function decodeTargetsPayload(payload: ArrayLike<number>): TargetsPayload
 
 export function decodeLogEventPayload(payload: ArrayLike<number>): LogEventPayload {
   const bytes = requirePayload(payload, 8);
+  if (bytes[0] !== 0x01 && bytes[0] !== 0x02) {
+    throw new BleProtocolError(`不支持的实时日志等级: 0x${bytes[0].toString(16).toUpperCase()}`);
+  }
   const code = readU16Le(bytes, 2);
   const arg0 = readU16Le(bytes, 4);
   const arg1 = readU16Le(bytes, 6);
   return {
-    level: bytes[0] === 0 ? "WARN" : "ERROR",
+    level: bytes[0] === 0x01 ? "WARN" : "ERROR",
     module: logModule(bytes[1]),
+    code,
+    arg0,
+    arg1,
+    summary: `事件 0x${hex16(code)}，参数 0x${hex16(arg0)} / 0x${hex16(arg1)}`,
+  };
+}
+
+export function decodeLogDayPayload(payload: ArrayLike<number>): LogDayPayload {
+  const bytes = requirePayload(payload, 11);
+  if (bytes[2] !== 0 && bytes[2] !== 1) {
+    throw new BleProtocolError("invalid log day");
+  }
+  return {
+    totalDays: readU16Le(bytes, 0),
+    valid: bytes[2] === 1,
+    dateYyyymmdd: readU32Le(bytes, 3),
+    recordCount: readU32Le(bytes, 7),
+  };
+}
+
+export function decodeStoredLogPayload(payload: ArrayLike<number>): StoredLogPayload {
+  const bytes = requirePayload(payload, 12);
+  const levels = ["INFO", "WARN", "ERROR", "DEBUG"] as const;
+  const level = levels[bytes[4]];
+  if (!level) {
+    throw new BleProtocolError("invalid stored log level");
+  }
+  const code = readU16Le(bytes, 6);
+  const arg0 = readU16Le(bytes, 8);
+  const arg1 = readU16Le(bytes, 10);
+  return {
+    timestampSec: readU32Le(bytes, 0),
+    level,
+    module: logModule(bytes[5]),
     code,
     arg0,
     arg1,

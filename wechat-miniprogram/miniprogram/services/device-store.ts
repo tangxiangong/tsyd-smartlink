@@ -167,6 +167,18 @@ export function clearLogs() {
   notify();
 }
 
+export function mergeHistoricalLogs(logs: MachineLog[]) {
+  const liveIds = new Set(snapshot.logs.map((log) => log.id));
+  snapshot.logs = [
+    ...snapshot.logs,
+    ...logs.filter((log) => !liveIds.has(log.id)),
+  ]
+    .sort((left, right) => `${right.date} ${right.time}`.localeCompare(`${left.date} ${left.time}`))
+    .slice(0, 200);
+  wx.setStorageSync(LOG_STORAGE_KEY, snapshot.logs);
+  notify();
+}
+
 function clearTelemetry(shouldNotify: boolean) {
   snapshot.status = null;
   snapshot.sample = null;

@@ -12,12 +12,14 @@ import {
   listenBleStatus,
   listenBleStreamSample,
   listenBleTargets,
+  loadBleHistory,
   provisionWifiOverBle,
   scanBleDevices,
   scanWifiOverBle,
 } from "$lib/ble-client";
-import { WifiStreamStartError, disconnectWifiDevice, establishWifiTelemetrySession, listenWifiConnectionState } from "$lib/wifi-client";
+import { WifiStreamStartError, disconnectWifiDevice, establishWifiTelemetrySession, listenWifiConnectionState, loadWifiHistory } from "$lib/wifi-client";
 import { createDeviceSession, deviceRegistry, reduceDeviceSession, type DeviceEvent, type DeviceProfile, type DeviceSession } from "$lib/device-kernel";
+import { historicalLogToMachineLog } from "$lib/historical-logs";
 import { resolveLocalizedText, type LocalizedText } from "$lib/i18n";
 import { useI18n } from "$lib/i18n-react";
 import { shouldApplyBleScanResult } from "$lib/types";
@@ -181,12 +183,12 @@ export default function App() {
     setIsConnecting(true);
     setConnectionError(null);
     try {
-      let connected: Awaited<ReturnType<typeof establishWifiTelemetrySession>> | undefined;
+      let bootstrap: Awaited<ReturnType<typeof establishWifiTelemetrySession>> | undefined;
       let lastError: unknown;
       const attempts = retryUntilReady ? 8 : 1;
       for (let attempt = 0; attempt < attempts; attempt += 1) {
         try {
-          connected = await establishWifiTelemetrySession({ host, port });
+          bootstrap = await establishWifiTelemetrySession({ host, port });
           break;
         } catch (error) {
           lastError = error;
@@ -195,7 +197,8 @@ export default function App() {
           }
         }
       }
-      if (!connected) throw lastError ?? new Error("无法连接 WiFi 设备");
+      if (!bootstrap) throw lastError ?? new Error("无法连接 WiFi 设备");
+      const { connected, status } = bootstrap;
       const profile: DeviceProfile = {
         sessionId: `wifi:${connected.endpoint}`,
         transport: "wifi",
@@ -206,10 +209,21 @@ export default function App() {
         modelId: connected.modelId,
         firmware: connected.firmware,
       };
-      const session = createDeviceSession(profile, deviceRegistry);
+      const session = reduceDeviceSession(
+        createDeviceSession(profile, deviceRegistry),
+        { type: "status", payload: status, receivedAt: new Date() },
+        deviceRegistry,
+      );
       setSessions((current) => upsertSession(current, session));
       setActiveSessionId(profile.sessionId);
       setActivePage("device");
+      void loadWifiHistory(connected.endpoint)
+        .then((records) => dispatch(profile.sessionId, {
+          type: "history",
+          payload: records.map(historicalLogToMachineLog),
+          receivedAt: new Date(),
+        }))
+        .catch((error) => console.warn("Unable to load WiFi device history", error));
       return true;
     } catch (error) {
       setConnectionError(error instanceof WifiStreamStartError ? { key: "connection.streamUnavailable" } : error instanceof Error ? error.message : String(error));
@@ -252,7 +266,7 @@ export default function App() {
     setIsConnecting(true);
     setConnectionError(null);
     try {
-      const connected = await establishBleTelemetrySession({
+      const { connected, status } = await establishBleTelemetrySession({
         peripheralId: target.peripheralId,
         alias,
         advertisedName: target.advertisedName,
@@ -269,11 +283,22 @@ export default function App() {
         modelId: connected.modelId,
         firmware: connected.firmware,
       };
-      const session = createDeviceSession(profile, deviceRegistry);
+      const session = reduceDeviceSession(
+        createDeviceSession(profile, deviceRegistry),
+        { type: "status", payload: status, receivedAt: new Date() },
+        deviceRegistry,
+      );
       setSessions((current) => upsertSession(current, session));
       setBluetoothDevices((current) => current.map((device) => device.peripheralId === connected.peripheralId ? { ...device, alias: connected.alias, lastConnected: true, trusted: true } : device));
       setActiveSessionId(profile.sessionId);
       setActivePage("device");
+      void loadBleHistory(connected.peripheralId)
+        .then((records) => dispatch(profile.sessionId, {
+          type: "history",
+          payload: records.map(historicalLogToMachineLog),
+          receivedAt: new Date(),
+        }))
+        .catch((error) => console.warn("Unable to load Bluetooth device history", error));
       return true;
     } catch (error) {
       setConnectionError(error instanceof BleStreamStartError ? { key: "connection.streamUnavailable" } : error instanceof Error ? error.message : String(error));

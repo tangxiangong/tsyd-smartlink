@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { BleConnectedDevice } from "../src/lib/types";
+import type { BleConnectedDevice, BleStatusEvent } from "../src/lib/types";
 import { BleStreamStartError, establishBleTelemetrySession, type BleConnectInput } from "../src/lib/ble-client";
 
 const request: BleConnectInput = {
@@ -7,6 +7,7 @@ const request: BleConnectInput = {
   alias: "MCC-CPR",
   advertisedName: "MCC-CPR",
   lastConnectedAt: "2026-06-13T00:00:00.000Z",
+  pairingPin: "123456",
 };
 
 const connectedDevice: BleConnectedDevice = {
@@ -18,8 +19,17 @@ const connectedDevice: BleConnectedDevice = {
   firmware: "1.0.0",
 };
 
+const initialStatus: BleStatusEvent = {
+  sessionId: "ble:ble-1",
+  state: "idle",
+  mode: "continuousCompression",
+  runtimeSeconds: 0,
+  batteryPercent: 82,
+  faultCode: 0,
+};
+
 describe("establishBleTelemetrySession", () => {
-  test("returns only after the realtime stream starts", async () => {
+  test("returns only after stream startup and an initial status snapshot", async () => {
     const steps: string[] = [];
 
     const result = await establishBleTelemetrySession(request, {
@@ -30,10 +40,15 @@ describe("establishBleTelemetrySession", () => {
       startBleStream: async () => {
         steps.push("stream");
       },
+      getBleStatus: async () => {
+        steps.push("status");
+        return initialStatus;
+      },
+      disconnectBleDevice: async () => {},
     });
 
-    expect(result).toEqual(connectedDevice);
-    expect(steps).toEqual(["connect:ble-1", "stream"]);
+    expect(result).toEqual({ connected: connectedDevice, status: initialStatus });
+    expect(steps).toEqual(["connect:ble-1", "stream", "status"]);
   });
 
   test("rejects when stream startup fails after connect", async () => {
@@ -45,6 +60,8 @@ describe("establishBleTelemetrySession", () => {
         startBleStream: async () => {
           throw streamError;
         },
+        getBleStatus: async () => initialStatus,
+        disconnectBleDevice: async () => {},
       });
       throw new Error("expected establishBleTelemetrySession to reject");
     } catch (error) {

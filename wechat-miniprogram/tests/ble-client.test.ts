@@ -76,6 +76,30 @@ test("unregisters BLE listeners on disconnect after a successful session", async
             value: toArrayBuffer(encodeFrame(FrameType.HelloAck, frame[4], [1, 2, 3, 4, 5])),
           });
         }, 0);
+      } else if (frame[3] === FrameType.StartStream) {
+        setTimeout(() => {
+          characteristicListener?.({
+            deviceId: "device-1",
+            characteristicId: "49535343-8841-43f4-a8d4-ecbe34729bb3",
+            value: toArrayBuffer(encodeFrame(FrameType.Ack, frame[4], [])),
+          });
+        }, 0);
+      } else if (frame[3] === FrameType.GetStatus) {
+        setTimeout(() => {
+          characteristicListener?.({
+            deviceId: "device-1",
+            characteristicId: "49535343-8841-43f4-a8d4-ecbe34729bb3",
+            value: toArrayBuffer(encodeFrame(FrameType.Status, frame[4], [0, 1, 0, 0, 0, 0, 82, 0, 0])),
+          });
+        }, 0);
+      } else if (frame[3] === FrameType.LogDayRequest) {
+        setTimeout(() => {
+          characteristicListener?.({
+            deviceId: "device-1",
+            characteristicId: "49535343-8841-43f4-a8d4-ecbe34729bb3",
+            value: toArrayBuffer(encodeFrame(FrameType.LogDay, frame[4], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])),
+          });
+        }, 0);
       }
     },
   });

@@ -10,6 +10,7 @@ import type {
   BleTargetsEvent,
   BleWifiNetwork,
   BleWifiProvisionResult,
+  HistoricalLogRecord,
 } from "./types";
 
 export type BleConnectInput = {
@@ -46,6 +47,12 @@ export type BleTelemetrySessionDeps = {
   connectBleDevice: (input: BleConnectInput) => Promise<BleConnectedDevice>;
   disconnectBleDevice: (peripheralId: string) => Promise<void>;
   startBleStream: (peripheralId: string) => Promise<void>;
+  getBleStatus: (peripheralId: string) => Promise<BleStatusEvent>;
+};
+
+export type BleTelemetrySession = {
+  connected: BleConnectedDevice;
+  status: BleStatusEvent;
 };
 
 export class BleStreamStartError extends Error {
@@ -64,20 +71,22 @@ export async function establishBleTelemetrySession(
     connectBleDevice,
     disconnectBleDevice,
     startBleStream,
+    getBleStatus,
   },
-): Promise<BleConnectedDevice> {
+): Promise<BleTelemetrySession> {
   const connected = await deps.connectBleDevice(input);
   try {
     await deps.startBleStream(connected.peripheralId);
+    const status = await deps.getBleStatus(connected.peripheralId);
+    return { connected, status };
   } catch (error) {
     try {
       await deps.disconnectBleDevice(connected.peripheralId);
     } catch {
-      // Best-effort cleanup; preserve the original stream-start failure for the UI.
+      // Best-effort cleanup; preserve the original telemetry startup failure for the UI.
     }
     throw new BleStreamStartError(error instanceof Error ? error.message : String(error), error);
   }
-  return connected;
 }
 
 export function disconnectBleDevice(peripheralId: string): Promise<void> {
@@ -90,6 +99,19 @@ export function startBleStream(peripheralId: string): Promise<void> {
 
 export function stopBleStream(peripheralId: string): Promise<void> {
   return invoke<void>("ble_stop_stream", { request: { peripheralId } });
+}
+
+export function getBleStatus(peripheralId: string): Promise<BleStatusEvent> {
+  return invoke<BleStatusEvent>("ble_get_status", { request: { peripheralId } });
+}
+
+export function loadBleHistory(
+  peripheralId: string,
+  limit = 200,
+): Promise<HistoricalLogRecord[]> {
+  return invoke<HistoricalLogRecord[]>("ble_load_history", {
+    request: { peripheralId, limit },
+  });
 }
 
 export function listenBleStatus(listener: (event: BleStatusEvent) => void): Promise<UnlistenFn> {
