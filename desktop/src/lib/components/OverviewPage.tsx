@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { BleConnectAttemptResult } from "$lib/ble-client";
 import { deviceRegistry, type DeviceSession } from "$lib/device-kernel";
 import { useI18n } from "$lib/i18n-react";
 import type { BleDevice, BleWifiNetwork, ConnectionKind } from "$lib/types";
@@ -19,7 +20,7 @@ type Props = {
   onKindChange: (kind: ConnectionKind) => void;
   onConnectWifi: (host: string, port: number) => boolean | Promise<boolean>;
   onProvisionWifi: (ssid: string, password: string) => void | Promise<void>;
-  onConnectBluetooth: (device: BleDevice, alias: string, pairingPin: string) => boolean | Promise<boolean>;
+  onConnectBluetooth: (device: BleDevice, alias: string, pairingPin?: string) => BleConnectAttemptResult | Promise<BleConnectAttemptResult>;
   onRefresh: () => void;
   onOpenSession: (sessionId: string) => void;
   onDisconnect: (sessionId: string) => void;

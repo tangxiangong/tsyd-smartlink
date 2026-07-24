@@ -1,6 +1,9 @@
 pub mod ble_protocol;
+pub mod cpr_protocol;
 mod desktop_ble;
 mod desktop_wifi;
+pub mod device_protocol;
+mod trusted_credentials;
 pub mod trusted_devices;
 pub mod wifi_envelope;
 

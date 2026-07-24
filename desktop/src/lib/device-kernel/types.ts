@@ -17,8 +17,9 @@ export type DeviceProfile = {
   alias: string;
   advertisedName: string;
   protocolVersion: number;
-  modelId: number;
+  profileId: number;
   firmware: string;
+  productNumber: string | null;
 };
 
 export type DeviceEvent =

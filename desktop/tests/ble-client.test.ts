@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import type { BleConnectedDevice, BleStatusEvent } from "../src/lib/types";
-import { BleStreamStartError, establishBleTelemetrySession, type BleConnectInput } from "../src/lib/ble-client";
+import {
+  BlePairingPinRequiredError,
+  BleStreamStartError,
+  establishBleTelemetrySession,
+  normalizeBleConnectError,
+  type BleConnectInput,
+} from "../src/lib/ble-client";
 
 const request: BleConnectInput = {
   peripheralId: "ble-1",
@@ -14,9 +20,10 @@ const connectedDevice: BleConnectedDevice = {
   peripheralId: "ble-1",
   alias: "MCC-CPR",
   advertisedName: "MCC-CPR",
-  protocolVersion: 1,
-  modelId: 7,
+  protocolVersion: 3,
+  profileId: 7,
   firmware: "1.0.0",
+  productNumber: null,
 };
 
 const initialStatus: BleStatusEvent = {
@@ -69,5 +76,20 @@ describe("establishBleTelemetrySession", () => {
       expect((error as BleStreamStartError).message).toBe("stream unavailable");
       expect((error as BleStreamStartError).cause).toBe(streamError);
     }
+  });
+});
+
+describe("normalizeBleConnectError", () => {
+  test("turns the backend pairing sentinel into a typed retry signal", () => {
+    const error = normalizeBleConnectError("PAIRING_PIN_REQUIRED:加密凭据尚未保存，请重新输入 PIN");
+
+    expect(error).toBeInstanceOf(BlePairingPinRequiredError);
+    expect((error as Error).message).toBe("加密凭据尚未保存，请重新输入 PIN");
+  });
+
+  test("preserves unrelated connection errors", () => {
+    const original = new Error("device unavailable");
+
+    expect(normalizeBleConnectError(original)).toBe(original);
   });
 });

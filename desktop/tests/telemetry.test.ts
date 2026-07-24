@@ -8,6 +8,8 @@ const emptySample: BleStreamSampleEvent = {
   rateBpm: null,
   tidalVolumeMl: null,
   etco2Mmhg: null,
+  spo2Percent: null,
+  pulseRateBpm: null,
   flags: 0,
 };
 
@@ -51,6 +53,8 @@ describe("buildTelemetryTrendPoint", () => {
       rateBpm: 110,
       tidalVolumeMl: 480,
       etco2Mmhg: 36.5,
+      spo2Percent: 98,
+      pulseRateBpm: 75,
       flags: 0x000B,
     };
     const targets: BleTargetsEvent = {

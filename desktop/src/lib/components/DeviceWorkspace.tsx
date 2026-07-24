@@ -31,7 +31,9 @@ export default function DeviceWorkspace({ session, onOpenDevices }: Props) {
     return (
       <section className="grid min-h-[28rem] place-items-center rounded-[1.25rem] border border-base-300 bg-base-100 p-6 text-center">
         <div className="max-w-lg">
-          <span className="badge badge-warning badge-soft font-semibold">Model 0x{session.profile.modelId.toString(16).toUpperCase().padStart(2, "0")}</span>
+          <span className="badge badge-warning badge-soft font-semibold">
+            Profile {session.profile.profileId}
+          </span>
           <h1 className="m-0 mt-4 text-xl font-extrabold">{t("device.moduleMissingTitle")}</h1>
         </div>
       </section>

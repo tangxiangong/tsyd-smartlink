@@ -11,11 +11,12 @@ use tokio::sync::{Mutex, broadcast};
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use crate::ble_protocol::{
-    BleFrame, BleFrameStreamDecoder, CprMode, DeviceRunState, FrameType, LogDayPayload,
+use crate::cpr_protocol::{
+    CPR_PROFILE_ID, CprFrame, CprMode, DeviceRunState, FrameType, HelloAckPayload, LogDayPayload,
     LogEventPayload, LogLevel, StatusPayload, StoredLogPayload, StreamSamplePayload,
     TargetsPayload,
 };
+use crate::device_protocol::{DeviceFrame, DeviceFrameEvent, DeviceFrameStreamDecoder};
 use crate::trusted_devices::TrustedDeviceRecord;
 
 const SCAN_DURATION: Duration = Duration::from_secs(2);
@@ -25,7 +26,6 @@ const NOTIFICATION_SETUP_TIMEOUT: Duration = Duration::from_secs(8);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(1);
 const RESPONSE_RETRIES: usize = 2;
 const RESPONSE_CHANNEL_CAPACITY: usize = 32;
-const HELLO_ACK_PAYLOAD_LEN: usize = 5;
 const PAIRING_PIN_LEN: usize = 6;
 const WIFI_OPERATION_TIMEOUT: Duration = Duration::from_secs(35);
 const WIFI_SSID_MAX_LEN: usize = 20;
@@ -56,7 +56,8 @@ pub struct BleConnectRequest {
     pub alias: String,
     pub advertised_name: String,
     pub last_connected_at: String,
-    pub pairing_pin: String,
+    #[serde(default)]
+    pub pairing_pin: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -66,8 +67,9 @@ pub struct BleConnectedDto {
     pub alias: String,
     pub advertised_name: String,
     pub protocol_version: u8,
-    pub model_id: u8,
+    pub profile_id: u16,
     pub firmware: String,
+    pub product_number: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -97,7 +99,7 @@ pub struct BleWifiProvisionResultDto {
 struct DesktopBleSession {
     inner: Arc<Mutex<DesktopBleInner>>,
     lifecycle: Mutex<()>,
-    responses: broadcast::Sender<BleFrame>,
+    responses: broadcast::Sender<DeviceFrame>,
 }
 
 struct DesktopBleInner {
@@ -111,6 +113,12 @@ struct DesktopBleInner {
     next_seq: u8,
     generation: u64,
     app: Option<AppHandle>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PairingPinSource {
+    Provided,
+    EncryptedStore,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -155,7 +163,9 @@ struct BleStreamSampleEvent {
     rate_bpm: Option<f32>,
     tidal_volume_ml: Option<u16>,
     etco2_mmhg: Option<f32>,
-    flags: u16,
+    spo2_percent: Option<u8>,
+    pulse_rate_bpm: Option<u16>,
+    flags: u8,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -386,7 +396,7 @@ impl DesktopBleSession {
                 alias: trusted_record.map(|record| record.alias.clone()),
                 rssi: properties.rssi,
                 last_connected: last_connected_id == Some(peripheral_id.as_str()),
-                trusted: trusted_record.is_some(),
+                trusted: trusted_record.is_some_and(|record| record.trusted),
             });
         }
 
@@ -410,7 +420,12 @@ impl DesktopBleSession {
         request: BleConnectRequest,
     ) -> Result<BleConnectedDto, String> {
         let _operation = self.lifecycle.lock().await;
-        validate_pairing_pin(&request.pairing_pin)?;
+        let trusted_store = crate::trusted_device_store(&app)?;
+        let trusted_devices = trusted_store.load()?.devices;
+        let is_trusted = trusted_devices
+            .iter()
+            .any(|device| device.trusted && device.peripheral_id == request.peripheral_id);
+        let (pairing_pin, pairing_pin_source) = resolve_pairing_pin(&request, is_trusted).await?;
         self.disconnect_inner().await?;
         self.remember_app(app.clone()).await;
 
@@ -507,20 +522,36 @@ impl DesktopBleSession {
         };
 
         let notify_task = tauri::async_runtime::spawn(async move {
-            let mut frame_decoder = BleFrameStreamDecoder::default();
+            let mut frame_decoder = DeviceFrameStreamDecoder::default();
             while let Some(notification) = notifications.next().await {
                 for decoded in frame_decoder.push(&notification.value) {
                     match decoded {
                         Ok(frame) => {
+                            let session_id = format!("ble:{}", notify_peripheral.id());
+                            let _ = notify_app
+                                .emit("device-frame", DeviceFrameEvent::new(session_id, &frame));
                             let _ = response_sender.send(frame.clone());
-                            emit_decoded_frame(
-                                &notify_app,
-                                &notify_peripheral,
-                                &notify_rx_characteristic,
-                                rx_write_type,
-                                &frame,
-                            )
-                            .await;
+                            match CprFrame::try_from(&frame) {
+                                Ok(cpr_frame) => {
+                                    emit_decoded_frame(
+                                        &notify_app,
+                                        &notify_peripheral,
+                                        &notify_rx_characteristic,
+                                        rx_write_type,
+                                        &cpr_frame,
+                                    )
+                                    .await;
+                                }
+                                Err(crate::cpr_protocol::ProtocolError::BadProfile) => {}
+                                Err(error) => {
+                                    let _ = emit_connection_state(
+                                        &notify_app,
+                                        "error",
+                                        Some(&notify_peripheral_id),
+                                        Some(&format!("无法解析 CPR 蓝牙数据：{error:?}")),
+                                    );
+                                }
+                            }
                         }
                         Err(error) => {
                             let _ = emit_connection_state(
@@ -560,8 +591,15 @@ impl DesktopBleSession {
             }
         }
 
-        let connection_result = match self.authenticate(&request.pairing_pin).await {
+        let connection_result = match self.authenticate(pairing_pin.as_str()).await {
             Ok(()) => self.hello(&request).await,
+            Err(error) if pairing_pin_source == PairingPinSource::EncryptedStore => {
+                let _ =
+                    crate::trusted_credentials::delete_pairing_pin(&request.peripheral_id).await;
+                Err(pairing_pin_required(format!(
+                    "保存的加密凭据已失效，请重新输入 PIN：{error}"
+                )))
+            }
             Err(error) => Err(error),
         };
         let connected = match connection_result {
@@ -585,19 +623,18 @@ impl DesktopBleSession {
             last_connected_at: request.last_connected_at.clone(),
             trusted: true,
         };
-        let trusted_store = match crate::trusted_device_store(&app) {
-            Ok(store) => store,
-            Err(error) => {
-                let _ = self.disconnect_inner().await;
-                let _ = emit_connection_state(
-                    &app,
-                    "error",
-                    Some(&request.peripheral_id),
-                    Some(&error),
-                );
-                return Err(error);
-            }
-        };
+        if pairing_pin_source == PairingPinSource::Provided
+            && let Err(error) = crate::trusted_credentials::store_pairing_pin(
+                &request.peripheral_id,
+                pairing_pin.as_str(),
+            )
+            .await
+        {
+            let _ = self.disconnect_inner().await;
+            let _ =
+                emit_connection_state(&app, "error", Some(&request.peripheral_id), Some(&error));
+            return Err(error);
+        }
         if let Err(error) = trusted_store.upsert(trusted_record) {
             let _ = self.disconnect_inner().await;
             let _ =
@@ -741,7 +778,7 @@ impl DesktopBleSession {
     pub async fn wifi_scan(&self) -> Result<Vec<BleWifiNetworkDto>, String> {
         let _lifecycle = self.lifecycle.lock().await;
         let seq = self.next_seq().await;
-        let frame = BleFrame::new(FrameType::WifiScanRequest, seq, &[])
+        let frame = CprFrame::new(FrameType::WifiScanRequest, seq, &[])
             .map_err(|error| format!("无法创建 WiFi 扫描帧：{error:?}"))?;
         let mut responses = self.responses.subscribe();
         self.write_frame(&frame).await?;
@@ -819,7 +856,7 @@ impl DesktopBleSession {
         }
 
         let seq = self.next_seq().await;
-        let frame = BleFrame::new(FrameType::WifiProvisionCommit, seq, &[])
+        let frame = CprFrame::new(FrameType::WifiProvisionCommit, seq, &[])
             .map_err(|error| format!("无法创建 WiFi 配网提交帧：{error:?}"))?;
         let mut responses = self.responses.subscribe();
         self.write_frame(&frame).await?;
@@ -914,7 +951,7 @@ impl DesktopBleSession {
         &self,
         frame_type: FrameType,
         expected: &[FrameType],
-    ) -> Result<BleFrame, String> {
+    ) -> Result<CprFrame, String> {
         self.send_frame_with_payload_and_wait(frame_type, &[], expected, RESPONSE_RETRIES)
             .await
     }
@@ -925,9 +962,9 @@ impl DesktopBleSession {
         payload: &[u8],
         expected: &[FrameType],
         response_retries: usize,
-    ) -> Result<BleFrame, String> {
+    ) -> Result<CprFrame, String> {
         let seq = self.next_seq().await;
-        let frame = BleFrame::new(frame_type, seq, payload)
+        let frame = CprFrame::new(frame_type, seq, payload)
             .map_err(|error| format!("无法创建蓝牙命令帧：{error:?}"))?;
 
         for attempt in 0..=response_retries {
@@ -957,7 +994,11 @@ impl DesktopBleSession {
         ))
     }
 
-    async fn write_frame(&self, frame: &BleFrame) -> Result<(), String> {
+    async fn write_frame(&self, frame: &CprFrame) -> Result<(), String> {
+        self.write_device_frame(&frame.to_device_frame()).await
+    }
+
+    async fn write_device_frame(&self, frame: &DeviceFrame) -> Result<(), String> {
         let (peripheral, characteristic, write_type) = {
             let inner = self.inner.lock().await;
             let peripheral = inner
@@ -974,10 +1015,14 @@ impl DesktopBleSession {
             (peripheral, characteristic, write_type)
         };
 
-        peripheral
-            .write(&characteristic, &frame.encode(), write_type)
-            .await
-            .map_err(|error| format!("无法写入蓝牙命令：{error}"))
+        let encoded = frame.encode();
+        for chunk in encoded.chunks(20) {
+            peripheral
+                .write(&characteristic, chunk, write_type)
+                .await
+                .map_err(|error| format!("无法写入蓝牙命令：{error}"))?;
+        }
+        Ok(())
     }
 
     async fn next_seq(&self) -> u8 {
@@ -998,6 +1043,41 @@ fn validate_pairing_pin(pairing_pin: &str) -> Result<(), String> {
     } else {
         Err("蓝牙配对码必须是 6 位数字".to_string())
     }
+}
+
+fn pairing_pin_required(message: impl AsRef<str>) -> String {
+    format!("PAIRING_PIN_REQUIRED:{}", message.as_ref())
+}
+
+async fn resolve_pairing_pin(
+    request: &BleConnectRequest,
+    is_trusted: bool,
+) -> Result<(zeroize::Zeroizing<String>, PairingPinSource), String> {
+    if let Some(pairing_pin) = request
+        .pairing_pin
+        .as_deref()
+        .filter(|pairing_pin| !pairing_pin.is_empty())
+    {
+        validate_pairing_pin(pairing_pin)?;
+        return Ok((
+            zeroize::Zeroizing::new(pairing_pin.to_owned()),
+            PairingPinSource::Provided,
+        ));
+    }
+
+    if !is_trusted {
+        return Err(pairing_pin_required("首次连接需要输入 6 位 PIN"));
+    }
+
+    let pairing_pin = crate::trusted_credentials::load_pairing_pin(&request.peripheral_id)
+        .await
+        .map_err(|error| {
+            pairing_pin_required(format!("无法读取加密凭据，请重新输入 PIN：{error}"))
+        })?
+        .ok_or_else(|| pairing_pin_required("加密凭据尚未保存，请重新输入 PIN"))?;
+    validate_pairing_pin(pairing_pin.as_str())
+        .map_err(|error| pairing_pin_required(format!("加密凭据无效，请重新输入 PIN：{error}")))?;
+    Ok((pairing_pin, PairingPinSource::EncryptedStore))
 }
 
 fn validate_wifi_credentials(ssid: &[u8], password: &[u8]) -> Result<(), String> {
@@ -1123,7 +1203,7 @@ pub async fn ble_start_stream(
     state
         .write_command(
             &request.peripheral_id,
-            crate::ble_protocol::FrameType::StartStream,
+            crate::cpr_protocol::FrameType::StartStream,
         )
         .await
 }
@@ -1154,7 +1234,7 @@ pub async fn ble_stop_stream(
     state
         .write_command(
             &request.peripheral_id,
-            crate::ble_protocol::FrameType::StopStream,
+            crate::cpr_protocol::FrameType::StopStream,
         )
         .await
 }
@@ -1221,17 +1301,21 @@ fn discover_transparent_characteristics(
 }
 
 async fn wait_for_response(
-    responses: &mut broadcast::Receiver<BleFrame>,
+    responses: &mut broadcast::Receiver<DeviceFrame>,
     seq: u8,
     expected: &[FrameType],
-) -> Result<BleFrame, String> {
+) -> Result<CprFrame, String> {
     loop {
         match responses.recv().await {
-            Ok(frame) if frame.seq() == seq && expected.contains(&frame.frame_type()) => {
-                return Ok(frame);
-            }
-            Ok(frame) if frame.seq() == seq && frame.frame_type() == FrameType::Error => {
-                return Err("设备返回蓝牙错误帧".to_string());
+            Ok(frame) if frame.profile_id() == CPR_PROFILE_ID && frame.seq() == seq => {
+                let frame = CprFrame::try_from(&frame)
+                    .map_err(|error| format!("无法解码蓝牙 CPR 响应：{error:?}"))?;
+                if expected.contains(&frame.frame_type()) {
+                    return Ok(frame);
+                }
+                if frame.frame_type() == FrameType::Error {
+                    return Err("设备返回蓝牙错误帧".to_string());
+                }
             }
             Ok(_) => continue,
             Err(broadcast::error::RecvError::Lagged(_)) => continue,
@@ -1247,7 +1331,7 @@ async fn emit_decoded_frame(
     peripheral: &Peripheral,
     rx_characteristic: &Characteristic,
     write_type: WriteType,
-    frame: &BleFrame,
+    frame: &CprFrame,
 ) {
     let session_id = format!("ble:{}", peripheral.id());
     match frame.frame_type() {
@@ -1296,7 +1380,7 @@ async fn emit_decoded_frame(
         FrameType::LogEvent => match LogEventPayload::decode(frame.payload()) {
             Ok(log) => {
                 let _ = app.emit("ble-log-event", log_event(&session_id, log));
-                if let Ok(ack) = BleFrame::new(FrameType::LogAck, frame.seq(), &[]) {
+                if let Ok(ack) = CprFrame::new(FrameType::LogAck, frame.seq(), &[]) {
                     let _ = peripheral
                         .write(rx_characteristic, &ack.encode(), write_type)
                         .await;
@@ -1317,24 +1401,23 @@ async fn emit_decoded_frame(
 
 fn connected_dto_from_hello_ack(
     request: &BleConnectRequest,
-    frame: &BleFrame,
+    frame: &CprFrame,
 ) -> Result<BleConnectedDto, String> {
     if frame.frame_type() != FrameType::HelloAck {
         return Err(format!("蓝牙握手收到意外响应：{:?}", frame.frame_type()));
     }
 
-    let payload = frame.payload();
-    if payload.len() != HELLO_ACK_PAYLOAD_LEN {
-        return Err("蓝牙握手响应长度无效".to_string());
-    }
+    let info = HelloAckPayload::decode(frame.profile_id(), frame.payload())
+        .map_err(|_| "蓝牙握手设备信息无效".to_string())?;
 
     Ok(BleConnectedDto {
         peripheral_id: request.peripheral_id.clone(),
         alias: request.alias.clone(),
         advertised_name: request.advertised_name.clone(),
-        protocol_version: payload[0],
-        model_id: payload[1],
-        firmware: format!("{}.{}.{}", payload[2], payload[3], payload[4]),
+        protocol_version: info.protocol_version,
+        profile_id: info.profile_id,
+        firmware: info.firmware(),
+        product_number: info.product_number(),
     })
 }
 
@@ -1356,6 +1439,8 @@ fn stream_sample_event(session_id: &str, sample: StreamSamplePayload) -> BleStre
         rate_bpm: sample.rate_bpm,
         tidal_volume_ml: sample.tidal_volume_ml,
         etco2_mmhg: sample.etco2_mmhg,
+        spo2_percent: sample.spo2_percent,
+        pulse_rate_bpm: sample.pulse_rate_bpm,
         flags: sample.flags,
     }
 }
@@ -1549,6 +1634,37 @@ mod tests {
         assert!(validate_pairing_pin("1234567").is_err());
         assert!(validate_pairing_pin("12345a").is_err());
         assert!(validate_pairing_pin("１２３４５６").is_err());
+    }
+
+    #[test]
+    fn provided_pairing_pin_is_used_without_credential_store_access() {
+        let request = BleConnectRequest {
+            peripheral_id: "device-1".to_string(),
+            alias: "急诊室设备".to_string(),
+            advertised_name: "TS-3002".to_string(),
+            last_connected_at: "2026-07-24T12:00:00Z".to_string(),
+            pairing_pin: Some("123456".to_string()),
+        };
+
+        let (pin, source) = block_on(resolve_pairing_pin(&request, false)).unwrap();
+
+        assert_eq!(pin.as_str(), "123456");
+        assert_eq!(source, PairingPinSource::Provided);
+    }
+
+    #[test]
+    fn missing_pairing_pin_requires_first_time_pairing() {
+        let request = BleConnectRequest {
+            peripheral_id: "device-1".to_string(),
+            alias: "急诊室设备".to_string(),
+            advertised_name: "TS-3002".to_string(),
+            last_connected_at: "2026-07-24T12:00:00Z".to_string(),
+            pairing_pin: None,
+        };
+
+        let error = block_on(resolve_pairing_pin(&request, false)).unwrap_err();
+
+        assert!(error.starts_with("PAIRING_PIN_REQUIRED:"));
     }
 
     #[test]

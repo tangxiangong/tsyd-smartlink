@@ -4,6 +4,7 @@ import DeviceTabRail from "$lib/components/DeviceTabRail";
 import OverviewPage from "$lib/components/OverviewPage";
 import StatusBar from "$lib/components/StatusBar";
 import {
+  BlePairingPinRequiredError,
   BleStreamStartError,
   disconnectBleDevice,
   establishBleTelemetrySession,
@@ -206,8 +207,9 @@ export default function App() {
         alias: connected.endpoint,
         advertisedName: "",
         protocolVersion: connected.protocolVersion,
-        modelId: connected.modelId,
+        profileId: connected.modelId,
         firmware: connected.firmware,
+        productNumber: null,
       };
       const session = reduceDeviceSession(
         createDeviceSession(profile, deviceRegistry),
@@ -260,8 +262,8 @@ export default function App() {
     }
   }
 
-  async function connectBluetooth(target: BleDevice, alias: string, pairingPin: string) {
-    if (connectingRef.current) return false;
+  async function connectBluetooth(target: BleDevice, alias: string, pairingPin?: string) {
+    if (connectingRef.current) return "failed" as const;
     connectingRef.current = true;
     setIsConnecting(true);
     setConnectionError(null);
@@ -280,8 +282,9 @@ export default function App() {
         alias: connected.alias,
         advertisedName: connected.advertisedName,
         protocolVersion: connected.protocolVersion,
-        modelId: connected.modelId,
+        profileId: connected.profileId,
         firmware: connected.firmware,
+        productNumber: connected.productNumber,
       };
       const session = reduceDeviceSession(
         createDeviceSession(profile, deviceRegistry),
@@ -299,10 +302,14 @@ export default function App() {
           receivedAt: new Date(),
         }))
         .catch((error) => console.warn("Unable to load Bluetooth device history", error));
-      return true;
+      return "connected" as const;
     } catch (error) {
+      if (error instanceof BlePairingPinRequiredError) {
+        setConnectionError(null);
+        return "pairing-required" as const;
+      }
       setConnectionError(error instanceof BleStreamStartError ? { key: "connection.streamUnavailable" } : error instanceof Error ? error.message : String(error));
-      return false;
+      return "failed" as const;
     } finally {
       connectingRef.current = false;
       setIsConnecting(false);

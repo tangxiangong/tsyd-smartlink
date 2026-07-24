@@ -18,15 +18,38 @@ export type BleConnectInput = {
   alias: string;
   advertisedName: string;
   lastConnectedAt: string;
-  pairingPin: string;
+  pairingPin?: string;
 };
+
+export type BleConnectAttemptResult = "connected" | "pairing-required" | "failed";
+
+const pairingPinRequiredPrefix = "PAIRING_PIN_REQUIRED:";
+
+export class BlePairingPinRequiredError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BlePairingPinRequiredError";
+  }
+}
+
+export function normalizeBleConnectError(error: unknown): unknown {
+  const message = error instanceof Error ? error.message : String(error);
+  if (message.startsWith(pairingPinRequiredPrefix)) {
+    return new BlePairingPinRequiredError(message.slice(pairingPinRequiredPrefix.length));
+  }
+  return error;
+}
 
 export function scanBleDevices(): Promise<BleDevice[]> {
   return invoke<BleDevice[]>("ble_scan");
 }
 
-export function connectBleDevice(input: BleConnectInput): Promise<BleConnectedDevice> {
-  return invoke<BleConnectedDevice>("ble_connect", { request: input });
+export async function connectBleDevice(input: BleConnectInput): Promise<BleConnectedDevice> {
+  try {
+    return await invoke<BleConnectedDevice>("ble_connect", { request: input });
+  } catch (error) {
+    throw normalizeBleConnectError(error);
+  }
 }
 
 export function scanWifiOverBle(peripheralId: string): Promise<BleWifiNetwork[]> {
@@ -107,7 +130,7 @@ export function getBleStatus(peripheralId: string): Promise<BleStatusEvent> {
 
 export function loadBleHistory(
   peripheralId: string,
-  limit = 200,
+  limit = 50,
 ): Promise<HistoricalLogRecord[]> {
   return invoke<HistoricalLogRecord[]>("ble_load_history", {
     request: { peripheralId, limit },

@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
+import type { BleConnectAttemptResult } from "$lib/ble-client";
 import { useI18n } from "$lib/i18n-react";
 import { inputBase } from "$lib/ui";
 import type { BleDevice, BleWifiNetwork, ConnectionKind, SignalStrength } from "$lib/types";
@@ -17,7 +18,7 @@ type Props = {
   onKindChange: (kind: ConnectionKind) => void;
   onConnectWifi: (host: string, port: number) => boolean | Promise<boolean>;
   onProvisionWifi: (ssid: string, password: string) => void | Promise<void>;
-  onConnectBluetooth: (device: BleDevice, alias: string, pairingPin: string) => boolean | Promise<boolean>;
+  onConnectBluetooth: (device: BleDevice, alias: string, pairingPin?: string) => BleConnectAttemptResult | Promise<BleConnectAttemptResult>;
   onRefresh: () => void;
   onClose: () => void;
 };
@@ -57,6 +58,17 @@ export default function ConnectionPage(props: Props) {
     setPairingPinDraft("");
   }
 
+  async function selectBluetoothDevice(device: BleDevice) {
+    if (!device.trusted) {
+      openPairingDialog(device);
+      return;
+    }
+
+    const alias = device.alias ?? device.advertisedName;
+    const result = await props.onConnectBluetooth(device, alias);
+    if (result === "pairing-required") openPairingDialog(device);
+  }
+
   function closePairingDialog() {
     if (props.isConnecting) return;
     setPendingDevice(null);
@@ -68,8 +80,8 @@ export default function ConnectionPage(props: Props) {
     if (!pendingDevice) return;
     const alias = aliasDraft.trim() || pendingDevice.advertisedName;
     if (!/^\d{6}$/.test(pairingPinDraft)) return;
-    const connected = await props.onConnectBluetooth(pendingDevice, alias, pairingPinDraft);
-    if (connected) closePairingDialog();
+    const result = await props.onConnectBluetooth(pendingDevice, alias, pairingPinDraft);
+    if (result === "connected") closePairingDialog();
   }
 
   function submitWifi(event: FormEvent<HTMLFormElement>) {
@@ -165,9 +177,9 @@ export default function ConnectionPage(props: Props) {
               {props.devices.map((device) => {
                 const signal = rssiSignal(device.rssi);
                 return (
-                  <button key={device.peripheralId} className="flex items-center gap-3 rounded-xl border border-base-300 bg-base-100 p-3 text-left hover:border-primary/40 disabled:cursor-wait disabled:opacity-55" type="button" disabled={props.isConnecting} onClick={() => openPairingDialog(device)}>
+                  <button key={device.peripheralId} className="flex items-center gap-3 rounded-xl border border-base-300 bg-base-100 p-3 text-left hover:border-primary/40 disabled:cursor-wait disabled:opacity-55" type="button" disabled={props.isConnecting} onClick={() => void selectBluetoothDevice(device)}>
                     <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><AppIcon name="device" className="size-5" /></span>
-                    <span className="min-w-0 flex-1"><strong className="block truncate text-sm">{device.alias ?? device.advertisedName}</strong><span className="block truncate text-xs text-base-content/40">{device.advertisedName}</span></span>
+                    <span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-2"><strong className="block truncate text-sm">{device.alias ?? device.advertisedName}</strong>{device.trusted && <span className="badge badge-success badge-soft badge-xs shrink-0">{t("connection.trusted")}</span>}</span><span className="block truncate text-xs text-base-content/40">{device.advertisedName}</span></span>
                     <span className={`badge badge-soft badge-sm ${signalClass(signal)}`}>{device.rssi ?? "--"}</span>
                   </button>
                 );

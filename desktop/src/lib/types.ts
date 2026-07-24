@@ -38,8 +38,9 @@ export interface BleConnectedDevice {
   alias: string;
   advertisedName: string;
   protocolVersion: number;
-  modelId: number;
+  profileId: number;
   firmware: string;
+  productNumber: string | null;
 }
 
 export interface WifiConnectedDevice {
@@ -92,6 +93,8 @@ export interface BleStreamSampleEvent {
   rateBpm: number | null;
   tidalVolumeMl: number | null;
   etco2Mmhg: number | null;
+  spo2Percent: number | null;
+  pulseRateBpm: number | null;
   flags: number;
 }
 

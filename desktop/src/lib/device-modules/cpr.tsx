@@ -237,7 +237,7 @@ function CprView({ profile, state: rawState }: DeviceModuleViewProps) {
 
 export const cprDeviceModule: DeviceModule = {
   id: "tsyd-cpr-v1",
-  matches: (profile) => profile.modelId === 0x01,
+  matches: (profile) => profile.profileId === 1,
   displayName: (_profile, locale: Locale) => locale === "zh-CN" ? "心肺复苏机" : "CPR Device",
   createInitialState: () => {
     const state = initialState();
