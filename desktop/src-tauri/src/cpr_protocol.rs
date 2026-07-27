@@ -32,6 +32,7 @@ const STREAM_SPO2_OFFSET: usize = 8;
 const STREAM_PULSE_RATE_OFFSET: usize = 9;
 const STREAM_FLAGS_OFFSET: usize = 11;
 const OPTIONAL_U16_INVALID: u16 = 0xFFFF;
+const SUPPORTED_STATUS_FAULT_CODES: &[u16] = &[0x0000, 0x0101, 0x0601];
 const STREAM_DEPTH_VALID_BIT: u8 = 0;
 const STREAM_RATE_VALID_BIT: u8 = 1;
 const STREAM_TIDAL_VOLUME_VALID_BIT: u8 = 2;
@@ -64,6 +65,11 @@ const STORED_LOG_MODULE_OFFSET: usize = 5;
 const STORED_LOG_CODE_OFFSET: usize = 6;
 const STORED_LOG_ARG0_OFFSET: usize = 8;
 const STORED_LOG_ARG1_OFFSET: usize = 10;
+const SUPPORTED_LOG_EVENT_CODES: &[u16] = &[
+    0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109, 0x010A, 0x010B, 0x0201,
+    0x0202, 0x0203, 0x0301, 0x0302, 0x0303, 0x0401, 0x0402, 0x0403, 0x0501, 0x0601, 0x0602, 0x0603,
+    0x0604, 0x0605, 0x0606, 0x0608, 0x0701, 0x0702, 0x0703, 0x0704, 0x0705, 0x0706, 0x0707,
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -319,6 +325,10 @@ impl StatusPayload {
         if payload.len() != STATUS_PAYLOAD_LEN {
             return Err(ProtocolError::InvalidPayload);
         }
+        let fault_code = read_u16_le(payload, STATUS_FAULT_CODE_OFFSET);
+        if !SUPPORTED_STATUS_FAULT_CODES.contains(&fault_code) {
+            return Err(ProtocolError::InvalidPayload);
+        }
 
         let battery_percent = match payload[STATUS_BATTERY_PERCENT_OFFSET] {
             BATTERY_PERCENT_UNKNOWN => None,
@@ -331,7 +341,7 @@ impl StatusPayload {
             mode: CprMode::try_from(payload[STATUS_MODE_OFFSET])?,
             runtime_seconds: read_u32_le(payload, STATUS_RUNTIME_SECONDS_OFFSET),
             battery_percent,
-            fault_code: read_u16_le(payload, STATUS_FAULT_CODE_OFFSET),
+            fault_code,
         })
     }
 }
@@ -469,8 +479,10 @@ impl TargetsPayload {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogLevel {
+    Info,
     Warn,
     Error,
+    Debug,
 }
 
 impl TryFrom<u8> for LogLevel {
@@ -478,8 +490,10 @@ impl TryFrom<u8> for LogLevel {
 
     fn try_from(value: u8) -> Result<Self, ProtocolError> {
         match value {
+            0 => Ok(Self::Info),
             1 => Ok(Self::Warn),
             2 => Ok(Self::Error),
+            3 => Ok(Self::Debug),
             _ => Err(ProtocolError::InvalidPayload),
         }
     }
@@ -499,11 +513,19 @@ impl LogEventPayload {
         if payload.len() != LOG_EVENT_PAYLOAD_LEN {
             return Err(ProtocolError::InvalidPayload);
         }
+        let module = payload[LOG_EVENT_MODULE_OFFSET];
+        let code = read_u16_le(payload, LOG_EVENT_CODE_OFFSET);
+        if !(1..=7).contains(&module)
+            || module != (code >> 8) as u8
+            || !SUPPORTED_LOG_EVENT_CODES.contains(&code)
+        {
+            return Err(ProtocolError::InvalidPayload);
+        }
 
         Ok(Self {
             level: LogLevel::try_from(payload[LOG_EVENT_LEVEL_OFFSET])?,
-            module: payload[LOG_EVENT_MODULE_OFFSET],
-            code: read_u16_le(payload, LOG_EVENT_CODE_OFFSET),
+            module,
+            code,
             arg0: read_u16_le(payload, LOG_EVENT_ARG0_OFFSET),
             arg1: read_u16_le(payload, LOG_EVENT_ARG1_OFFSET),
         })
@@ -518,18 +540,7 @@ impl LogEventPayload {
     }
 
     pub fn summary(&self) -> String {
-        match self.code {
-            0x0501 => format!(
-                "无线链路状态: 参数0=0x{:04X}, 参数1=0x{:04X}",
-                self.arg0, self.arg1
-            ),
-            _ => format!(
-                "{}: 参数0=0x{:04X}, 参数1=0x{:04X}",
-                self.event_label(),
-                self.arg0,
-                self.arg1
-            ),
-        }
+        log_event_summary(self.code, self.arg0, self.arg1)
     }
 }
 
@@ -609,12 +620,20 @@ impl StoredLogPayload {
         if payload.len() != STORED_LOG_PAYLOAD_LEN {
             return Err(ProtocolError::InvalidPayload);
         }
+        let module = payload[STORED_LOG_MODULE_OFFSET];
+        let code = read_u16_le(payload, STORED_LOG_CODE_OFFSET);
+        if !(1..=7).contains(&module)
+            || module != (code >> 8) as u8
+            || !SUPPORTED_LOG_EVENT_CODES.contains(&code)
+        {
+            return Err(ProtocolError::InvalidPayload);
+        }
 
         Ok(Self {
             timestamp_sec: read_u32_le(payload, STORED_LOG_TIMESTAMP_OFFSET),
             level: StoredLogLevel::try_from(payload[STORED_LOG_LEVEL_OFFSET])?,
-            module: payload[STORED_LOG_MODULE_OFFSET],
-            code: read_u16_le(payload, STORED_LOG_CODE_OFFSET),
+            module,
+            code,
             arg0: read_u16_le(payload, STORED_LOG_ARG0_OFFSET),
             arg1: read_u16_le(payload, STORED_LOG_ARG1_OFFSET),
         })
@@ -629,12 +648,69 @@ impl StoredLogPayload {
     }
 
     pub fn summary(&self) -> String {
-        format!(
-            "{}: 参数0=0x{:04X}, 参数1=0x{:04X}",
-            self.event_label(),
-            self.arg0,
-            self.arg1
-        )
+        log_event_summary(self.code, self.arg0, self.arg1)
+    }
+}
+
+fn log_event_summary(code: u16, arg0: u16, arg1: u16) -> String {
+    let first = (arg0 & 0x00FF) as u8;
+    let second = (arg0 >> 8) as u8;
+    let third = (arg1 & 0x00FF) as u8;
+    let fourth = (arg1 >> 8) as u8;
+
+    match code {
+        0x0101 => format!(
+            "按压机构异常：目标深度 {} mm，实际深度 {} mm",
+            second, third
+        ),
+        0x0102 => format!(
+            "按压参数异常：目标深度 {} mm，实际深度 {} mm",
+            second, third
+        ),
+        0x0103 => format!("按压深度已由 {} mm 调整为 {} mm", second, third),
+        0x0104 => format!(
+            "本次按压：目标 {} mm，实际 {} mm；目标频率 {} bpm，实际 {} bpm",
+            first, second, third, fourth
+        ),
+        0x0105 => "工作模式已切换".into(),
+        0x0106 => "按压与通气的联动状态发生变化".into(),
+        0x0107 => "按压已停止".into(),
+        0x0108 => "光耦传感器通信已恢复".into(),
+        0x0109 => "按压归位状态发生变化".into(),
+        0x010A if arg1 > 0 => "按压电机通信异常，请检查电机连接和响应".into(),
+        0x010A => "按压电机通信正常".into(),
+        0x010B => "光耦传感器数据异常，请检查各通道状态".into(),
+        0x0201 => "通气机构报告故障，请检查风扇、阀门和连接".into(),
+        0x0202 => format!("通气设置已更新，设定潮气量 {} mL", arg0),
+        0x0203 => format!("通气输出：设定 {} mL，估算输出 {} mL", arg0, arg1),
+        0x0301 => format!("{}号电池剩余电量 {}%", first, second),
+        0x0302 => format!("{}号电池连接状态发生变化，剩余电量 {}%", first, second),
+        0x0303 => format!("{}号电池充电状态发生变化，剩余电量 {}%", first, second),
+        0x0401 => "二氧化碳传感器报告故障".into(),
+        0x0402 => "二氧化碳监测收到新数据".into(),
+        0x0403 => "二氧化碳监测状态发生变化".into(),
+        0x0501 => "无线连接状态发生变化".into(),
+        0x0601 if arg0 > 0 => format!("系统初始化完成，用时 {} ms", arg0),
+        0x0601 => "系统初始化已完成".into(),
+        0x0602 => "设备已开机".into(),
+        0x0603 => "系统硬件自检发现故障".into(),
+        0x0604 if arg1 > 0 => {
+            format!("主控与从控通信已建立，自检用时 {} ms", arg1)
+        }
+        0x0604 => "主控与从控通信已建立".into(),
+        0x0605 => "从控通信异常，请检查连接".into(),
+        0x0606 => "操作员执行了一项设备操作".into(),
+        0x0608 => "操作界面执行失败，请重试或检查屏幕连接".into(),
+        0x0701 if first == 0 => "手柄已拔出".into(),
+        0x0701 => "手柄已接入".into(),
+        0x0702 if first == 0 => "手柄电源已关闭".into(),
+        0x0702 => "手柄电源已开启".into(),
+        0x0703 => format!("手柄已更新设置，频率 {} bpm", arg1),
+        0x0704 => "已收到手柄启动操作".into(),
+        0x0705 => "已收到手柄停止操作".into(),
+        0x0706 => "已收到手柄关机操作".into(),
+        0x0707 => "手柄通信异常，请检查连接".into(),
+        _ => unreachable!("日志事件在解码时已经过目录校验"),
     }
 }
 
@@ -647,7 +723,7 @@ fn log_module_label(module: u8) -> &'static str {
         5 => "无线通信",
         6 => "系统",
         7 => "有线手柄",
-        _ => "未知模块",
+        _ => unreachable!("日志模块在解码时已经过目录校验"),
     }
 }
 
@@ -660,6 +736,10 @@ fn log_event_label(code: u16) -> &'static str {
         0x0105 => "按压模式变更",
         0x0106 => "按压通气联动",
         0x0107 => "按压停止",
+        0x0108 => "按压传感器就绪",
+        0x0109 => "按压归位",
+        0x010A => "电机通信",
+        0x010B => "按压传感器异常",
         0x0201 => "通气硬件故障",
         0x0202 => "通气参数变更",
         0x0203 => "通气输出记录",
@@ -673,7 +753,10 @@ fn log_event_label(code: u16) -> &'static str {
         0x0601 => "初始化完成",
         0x0602 => "开机",
         0x0603 => "系统硬件故障",
-        0x06FF => "系统告警",
+        0x0604 => "从控通信就绪",
+        0x0605 => "从控通信故障",
+        0x0606 => "用户操作",
+        0x0608 => "操作界面故障",
         0x0701 => "手柄热插拔",
         0x0702 => "手柄电源变更",
         0x0703 => "手柄参数设置",
@@ -681,7 +764,7 @@ fn log_event_label(code: u16) -> &'static str {
         0x0705 => "手柄停止",
         0x0706 => "手柄关机",
         0x0707 => "手柄通信异常",
-        _ => "未知事件",
+        _ => unreachable!("日志事件在解码时已经过目录校验"),
     }
 }
 
@@ -789,6 +872,23 @@ mod tests {
     }
 
     #[test]
+    fn accepts_only_status_faults_with_facade_adapters() {
+        assert_eq!(SUPPORTED_STATUS_FAULT_CODES, &[0x0000, 0x0101, 0x0601]);
+
+        for &fault_code in SUPPORTED_STATUS_FAULT_CODES {
+            let mut payload = [0x01, 0x04, 0x2A, 0x00, 0x00, 0x00, 82, 0, 0];
+            payload[7..9].copy_from_slice(&fault_code.to_le_bytes());
+            assert!(StatusPayload::decode(&payload).is_ok());
+        }
+
+        let invalid = [0x01, 0x04, 0x2A, 0x00, 0x00, 0x00, 82, 0x34, 0x12];
+        assert_eq!(
+            StatusPayload::decode(&invalid),
+            Err(ProtocolError::InvalidPayload)
+        );
+    }
+
+    #[test]
     fn detects_crc_mismatch() {
         let frame = CprFrame::new(FrameType::GetStatus, 3, &[]).unwrap();
         let mut encoded = frame.encode();
@@ -891,7 +991,7 @@ mod tests {
         assert_eq!(log.arg1, 0x5678);
         assert_eq!(log.module_label(), "无线通信");
         assert_eq!(log.event_label(), "无线链路状态");
-        assert_eq!(log.summary(), "无线链路状态: 参数0=0x1234, 参数1=0x5678");
+        assert_eq!(log.summary(), "无线连接状态发生变化");
     }
 
     #[test]
@@ -918,5 +1018,72 @@ mod tests {
 
         assert_eq!(log.level, StoredLogLevel::Info);
         assert_eq!(log.code, 0x0602);
+    }
+
+    #[test]
+    fn every_supported_event_has_a_human_readable_facade_adapter() {
+        assert_eq!(SUPPORTED_LOG_EVENT_CODES.len(), 35);
+
+        for &code in SUPPORTED_LOG_EVENT_CODES {
+            let label = log_event_label(code);
+            let summary = log_event_summary(code, 0, 0);
+
+            assert!(!label.is_empty(), "event 0x{code:04X} has no label");
+            assert!(!summary.is_empty(), "event 0x{code:04X} has no summary");
+            for forbidden in [
+                "未知事件",
+                "未识别",
+                "payload",
+                "crc",
+                "参数0",
+                "参数1",
+                "0x",
+            ] {
+                assert!(
+                    !label.contains(forbidden) && !summary.contains(forbidden),
+                    "event 0x{code:04X} leaked facade token {forbidden}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_live_and_stored_events_without_facade_adapters() {
+        let live = [0, 6, 0x99, 0x09, 0, 0, 0, 0];
+        let stored = [0, 0, 0, 0, 0, 6, 0x99, 0x09, 0, 0, 0, 0];
+
+        assert_eq!(
+            LogEventPayload::decode(&live),
+            Err(ProtocolError::InvalidPayload)
+        );
+        assert_eq!(
+            StoredLogPayload::decode(&stored),
+            Err(ProtocolError::InvalidPayload)
+        );
+    }
+
+    #[test]
+    fn rejects_catalog_events_wrapped_in_the_wrong_module() {
+        let live = [2, 6, 0x01, 0x01, 0, 0, 0, 0];
+        let stored = [0, 0, 0, 0, 2, 6, 0x01, 0x01, 0, 0, 0, 0];
+
+        assert_eq!(
+            LogEventPayload::decode(&live),
+            Err(ProtocolError::InvalidPayload)
+        );
+        assert_eq!(
+            StoredLogPayload::decode(&stored),
+            Err(ProtocolError::InvalidPayload)
+        );
+    }
+
+    #[test]
+    fn slave_link_check_info_explains_the_reason() {
+        let payload = [0, 6, 0x04, 0x06, 5, 0, 4, 0];
+        let log = LogEventPayload::decode(&payload).unwrap();
+
+        assert_eq!(log.level, LogLevel::Info);
+        assert_eq!(log.event_label(), "从控通信就绪");
+        assert_eq!(log.summary(), "主控与从控通信已建立，自检用时 4 ms");
     }
 }
