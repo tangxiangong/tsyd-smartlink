@@ -80,7 +80,7 @@ export function getWifiStatus(endpoint: string): Promise<BleStatusEvent> {
 
 export function loadWifiHistory(
   endpoint: string,
-  limit = 200,
+  limit = 50,
 ): Promise<HistoricalLogRecord[]> {
   return invoke<HistoricalLogRecord[]>("wifi_load_history", {
     request: { endpoint, limit },

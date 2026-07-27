@@ -6,9 +6,9 @@ type Props = {
 };
 
 const toneClasses = {
-  ok: "border-l-success from-success/10",
-  warn: "border-l-warning from-warning/12",
-  invalid: "border-l-error from-error/12",
+  ok: "border-t-success from-success/10",
+  warn: "border-t-warning from-warning/12",
+  invalid: "border-t-error from-error/12",
 };
 
 export default function MetricCard({ metric }: Props) {
@@ -17,16 +17,16 @@ export default function MetricCard({ metric }: Props) {
 
   return (
     <article
-      className={`min-h-[5.5rem] overflow-hidden rounded-box border border-base-300 border-l-[3px] bg-gradient-to-b to-base-100 p-3 shadow-sm transition-colors duration-300 ${toneClasses[metric.status]} ${
-        metric.target ? "grid content-between gap-1.5" : "grid grid-rows-[auto_minmax(0,1fr)] gap-1.5"
+      className={`min-h-[7rem] overflow-hidden rounded-box border border-base-300 border-t-[3px] bg-gradient-to-b to-base-100 p-3.5 shadow-sm transition-colors duration-300 ${toneClasses[metric.status]} ${
+        metric.target ? "grid content-between gap-2" : "grid grid-rows-[auto_minmax(0,1fr)] gap-2"
       }`}
     >
-      <span className="truncate text-xs font-bold text-base-content/60">{metric.label}</span>
+      <span className="truncate text-xs font-bold uppercase tracking-[0.08em] text-base-content/50">{metric.label}</span>
 
       {metric.target && (
         <div className="flex min-w-0 items-center justify-between gap-2">
           <span className="shrink-0 text-xs font-semibold text-base-content/55">{t("realtime.targetLabel")}</span>
-          <strong className="truncate text-right text-[clamp(0.82rem,1vw,1rem)] font-bold tabular-nums text-base-content">
+          <strong className="truncate text-right text-[clamp(0.86rem,1vw,1rem)] font-extrabold tabular-nums text-base-content">
             {targetValue}
           </strong>
         </div>
@@ -35,7 +35,7 @@ export default function MetricCard({ metric }: Props) {
       <div className={`flex min-w-0 items-center gap-2 ${metric.target ? "justify-between" : "self-center justify-center"}`}>
         {metric.target && <span className="shrink-0 text-xs font-semibold text-base-content/55">{t("realtime.actualLabel")}</span>}
         <strong
-          className={`whitespace-nowrap tabular-nums text-base-content ${metric.target ? "text-[clamp(1rem,1.25vw,1.24rem)] font-bold" : "text-center text-[clamp(1.9rem,2.4vw,2.35rem)] font-bold leading-none"}`}
+          className={`whitespace-nowrap tabular-nums text-base-content ${metric.target ? "text-[clamp(1.2rem,1.55vw,1.65rem)] font-extrabold" : "text-center text-[clamp(2.1rem,2.7vw,2.65rem)] font-extrabold leading-none"}`}
         >
           {metric.value}
           <em

@@ -11,14 +11,15 @@ use tokio::{
 };
 
 use crate::{
-    ble_protocol::{
-        BleFrame, CprMode, DeviceRunState, FrameType, LogDayPayload, LogEventPayload, LogLevel,
-        StatusPayload, StoredLogPayload, StreamSamplePayload, TargetsPayload,
+    cpr_protocol::{
+        CPR_PROFILE_ID, CprFrame, CprMode, DeviceRunState, FrameType, HelloAckPayload,
+        LogDayPayload, LogEventPayload, LogLevel, StatusPayload, StoredLogPayload,
+        StreamSamplePayload, TargetsPayload,
     },
+    device_protocol::{DeviceFrame, DeviceFrameEvent},
     wifi_envelope::{WifiEnvelopeParser, encode_wifi_envelope},
 };
 
-const HELLO_ACK_PAYLOAD_LEN: usize = 5;
 const TCP_CONNECT_TIMEOUT_MS: u64 = 3_000;
 const RESPONSE_TIMEOUT_MS: u64 = 1_500;
 const HISTORY_LOG_LIMIT_MAX: usize = 200;
@@ -35,8 +36,9 @@ pub struct WifiConnectRequest {
 pub struct WifiConnectedDto {
     endpoint: String,
     protocol_version: u8,
-    model_id: u8,
+    profile_id: u16,
     firmware: String,
+    product_number: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -66,7 +68,9 @@ struct TelemetryStreamSampleEvent {
     rate_bpm: Option<f32>,
     tidal_volume_ml: Option<u16>,
     etco2_mmhg: Option<f32>,
-    flags: u16,
+    spo2_percent: Option<u8>,
+    pulse_rate_bpm: Option<u16>,
+    flags: u8,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -208,7 +212,7 @@ impl DesktopWifiState {
 
 struct DesktopWifiSession {
     inner: Arc<Mutex<DesktopWifiInner>>,
-    responses: broadcast::Sender<BleFrame>,
+    responses: broadcast::Sender<DeviceFrame>,
     operation: Mutex<()>,
 }
 
@@ -316,11 +320,11 @@ impl DesktopWifiSession {
         }
     }
 
-    async fn write_command(&self, frame_type: FrameType) -> Result<BleFrame, String> {
+    async fn write_command(&self, frame_type: FrameType) -> Result<CprFrame, String> {
         self.write_frame(frame_type, &[]).await
     }
 
-    async fn write_frame(&self, frame_type: FrameType, payload: &[u8]) -> Result<BleFrame, String> {
+    async fn write_frame(&self, frame_type: FrameType, payload: &[u8]) -> Result<CprFrame, String> {
         let (writer, seq) = {
             let mut inner = self.inner.lock().await;
             let writer = inner
@@ -336,9 +340,9 @@ impl DesktopWifiSession {
             (writer, seq)
         };
 
-        let frame = BleFrame::new(frame_type, seq, payload)
+        let frame = CprFrame::new(frame_type, seq, payload)
             .map_err(|error| format!("无法构造 WiFi 帧：{error:?}"))?;
-        write_encoded_frame(&writer, &frame).await?;
+        write_encoded_frame(&writer, &frame.to_device_frame()).await?;
         Ok(frame)
     }
 
@@ -347,7 +351,7 @@ impl DesktopWifiSession {
         frame_type: FrameType,
         payload: &[u8],
         expected: &[FrameType],
-    ) -> Result<BleFrame, String> {
+    ) -> Result<CprFrame, String> {
         let mut responses = self.responses.subscribe();
         let frame = self.write_frame(frame_type, payload).await?;
         wait_for_response(&mut responses, frame.seq(), expected).await
@@ -480,7 +484,7 @@ fn spawn_reader(
     endpoint: String,
     mut reader: tokio::net::tcp::OwnedReadHalf,
     writer: Arc<Mutex<OwnedWriteHalf>>,
-    responses: broadcast::Sender<BleFrame>,
+    responses: broadcast::Sender<DeviceFrame>,
     inner: Arc<Mutex<DesktopWifiInner>>,
 ) -> JoinHandle<()> {
     tauri::async_runtime::spawn(async move {
@@ -494,22 +498,42 @@ fn spawn_reader(
                     let _ = emit_connection_state(&app, "disconnected", Some(&endpoint), None);
                     return;
                 }
-                Ok(read_len) => match parser.push_bytes(&buf[..read_len]) {
-                    Ok(frames) => {
-                        for frame in frames {
-                            let _ = responses.send(frame.clone());
-                            emit_decoded_frame(&app, &endpoint, &writer, &frame).await;
+                Ok(read_len) => {
+                    for decoded in parser.push_bytes(&buf[..read_len]) {
+                        match decoded {
+                            Ok(frame) => {
+                                let _ = app.emit(
+                                    "device-frame",
+                                    DeviceFrameEvent::new(format!("wifi:{endpoint}"), &frame),
+                                );
+                                let _ = responses.send(frame.clone());
+                                match CprFrame::try_from(&frame) {
+                                    Ok(cpr_frame) => {
+                                        emit_decoded_frame(&app, &endpoint, &writer, &cpr_frame)
+                                            .await;
+                                    }
+                                    Err(crate::cpr_protocol::ProtocolError::BadProfile) => {}
+                                    Err(error) => {
+                                        let _ = emit_connection_state(
+                                            &app,
+                                            "error",
+                                            Some(&endpoint),
+                                            Some(&format!("无法解析 CPR WiFi 数据：{error:?}")),
+                                        );
+                                    }
+                                }
+                            }
+                            Err(error) => {
+                                let _ = emit_connection_state(
+                                    &app,
+                                    "error",
+                                    Some(&endpoint),
+                                    Some(&format!("无法解析 WiFi 数据：{error:?}")),
+                                );
+                            }
                         }
                     }
-                    Err(error) => {
-                        let _ = emit_connection_state(
-                            &app,
-                            "error",
-                            Some(&endpoint),
-                            Some(&format!("无法解析 WiFi 数据：{error:?}")),
-                        );
-                    }
-                },
+                }
                 Err(error) => {
                     clear_wifi_connection(&inner, &endpoint).await;
                     let _ = emit_connection_state(
@@ -527,7 +551,7 @@ fn spawn_reader(
 
 async fn write_encoded_frame(
     writer: &Arc<Mutex<OwnedWriteHalf>>,
-    frame: &BleFrame,
+    frame: &DeviceFrame,
 ) -> Result<(), String> {
     let envelope = encode_wifi_envelope(&frame.encode());
     let mut writer = writer.lock().await;
@@ -538,18 +562,22 @@ async fn write_encoded_frame(
 }
 
 async fn wait_for_response(
-    responses: &mut broadcast::Receiver<BleFrame>,
+    responses: &mut broadcast::Receiver<DeviceFrame>,
     seq: u8,
     expected: &[FrameType],
-) -> Result<BleFrame, String> {
+) -> Result<CprFrame, String> {
     timeout(Duration::from_millis(RESPONSE_TIMEOUT_MS), async {
         loop {
             match responses.recv().await {
-                Ok(frame) if frame.seq() == seq && expected.contains(&frame.frame_type()) => {
-                    return Ok(frame);
-                }
-                Ok(frame) if frame.seq() == seq && frame.frame_type() == FrameType::Error => {
-                    return Err("设备返回 WiFi 错误帧".to_string());
+                Ok(frame) if frame.profile_id() == CPR_PROFILE_ID && frame.seq() == seq => {
+                    let frame = CprFrame::try_from(&frame)
+                        .map_err(|error| format!("无法解码 WiFi CPR 响应：{error:?}"))?;
+                    if expected.contains(&frame.frame_type()) {
+                        return Ok(frame);
+                    }
+                    if frame.frame_type() == FrameType::Error {
+                        return Err("设备返回 WiFi 错误帧".to_string());
+                    }
                 }
                 Ok(_) => continue,
                 Err(broadcast::error::RecvError::Lagged(_)) => continue,
@@ -567,7 +595,7 @@ async fn emit_decoded_frame(
     app: &AppHandle,
     endpoint: &str,
     writer: &Arc<Mutex<OwnedWriteHalf>>,
-    frame: &BleFrame,
+    frame: &CprFrame,
 ) {
     match frame.frame_type() {
         FrameType::Status => match StatusPayload::decode(frame.payload()) {
@@ -612,8 +640,8 @@ async fn emit_decoded_frame(
         FrameType::LogEvent => match LogEventPayload::decode(frame.payload()) {
             Ok(log) => {
                 let _ = app.emit("ble-log-event", log_event(endpoint, log));
-                if let Ok(ack) = BleFrame::new(FrameType::LogAck, frame.seq(), &[]) {
-                    let _ = write_encoded_frame(writer, &ack).await;
+                if let Ok(ack) = CprFrame::new(FrameType::LogAck, frame.seq(), &[]) {
+                    let _ = write_encoded_frame(writer, &ack.to_device_frame()).await;
                 }
             }
             Err(error) => {
@@ -640,22 +668,21 @@ async fn clear_wifi_connection(inner: &Arc<Mutex<DesktopWifiInner>>, endpoint: &
 
 fn connected_dto_from_hello_ack(
     endpoint: &str,
-    frame: &BleFrame,
+    frame: &CprFrame,
 ) -> Result<WifiConnectedDto, String> {
     if frame.frame_type() != FrameType::HelloAck {
         return Err(format!("WiFi 握手收到意外响应：{:?}", frame.frame_type()));
     }
 
-    let payload = frame.payload();
-    if payload.len() != HELLO_ACK_PAYLOAD_LEN {
-        return Err("WiFi 握手响应长度无效".to_string());
-    }
+    let info = HelloAckPayload::decode(frame.profile_id(), frame.payload())
+        .map_err(|_| "WiFi 握手设备信息无效".to_string())?;
 
     Ok(WifiConnectedDto {
         endpoint: endpoint.to_string(),
-        protocol_version: payload[0],
-        model_id: payload[1],
-        firmware: format!("{}.{}.{}", payload[2], payload[3], payload[4]),
+        protocol_version: info.protocol_version,
+        profile_id: info.profile_id,
+        firmware: info.firmware(),
+        product_number: info.product_number(),
     })
 }
 
@@ -677,6 +704,8 @@ fn stream_sample_event(endpoint: &str, sample: StreamSamplePayload) -> Telemetry
         rate_bpm: sample.rate_bpm,
         tidal_volume_ml: sample.tidal_volume_ml,
         etco2_mmhg: sample.etco2_mmhg,
+        spo2_percent: sample.spo2_percent,
+        pulse_rate_bpm: sample.pulse_rate_bpm,
         flags: sample.flags,
     }
 }

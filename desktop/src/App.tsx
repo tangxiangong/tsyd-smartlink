@@ -6,25 +6,25 @@ import StatusBar from "$lib/components/StatusBar";
 import {
   BlePairingPinRequiredError,
   BleStreamStartError,
+  connectBleDevice,
   disconnectBleDevice,
   establishBleTelemetrySession,
+  getCurrentWifiNetwork,
   listenBleConnectionState,
   listenBleLogEvent,
   listenBleStatus,
   listenBleStreamSample,
   listenBleTargets,
   loadBleHistory,
-  provisionWifiOverBle,
+  provisionCurrentWifiOverBle,
   scanBleDevices,
-  scanWifiOverBle,
 } from "$lib/ble-client";
 import { WifiStreamStartError, disconnectWifiDevice, establishWifiTelemetrySession, listenWifiConnectionState, loadWifiHistory } from "$lib/wifi-client";
 import { createDeviceSession, deviceRegistry, reduceDeviceSession, type DeviceEvent, type DeviceProfile, type DeviceSession } from "$lib/device-kernel";
 import { historicalLogToMachineLog } from "$lib/historical-logs";
 import { resolveLocalizedText, type LocalizedText } from "$lib/i18n";
 import { useI18n } from "$lib/i18n-react";
-import { shouldApplyBleScanResult } from "$lib/types";
-import type { BleDevice, BleWifiNetwork, ConnectionKind, PageKey, ThemeMode } from "$lib/types";
+import type { BleDevice, ConnectionKind, CurrentWifiNetwork, PageKey, ThemeMode } from "$lib/types";
 
 function upsertSession(sessions: DeviceSession[], session: DeviceSession) {
   const index = sessions.findIndex((item) => item.profile.sessionId === session.profile.sessionId);
@@ -41,7 +41,8 @@ export default function App() {
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [selectedKind, setSelectedKind] = useState<ConnectionKind>("bluetooth");
   const [bluetoothDevices, setBluetoothDevices] = useState<BleDevice[]>([]);
-  const [wifiNetworks, setWifiNetworks] = useState<BleWifiNetwork[]>([]);
+  const [currentWifiNetwork, setCurrentWifiNetwork] = useState<CurrentWifiNetwork | null>(null);
+  const [isWifiNetworkLoading, setIsWifiNetworkLoading] = useState(false);
   const [isWifiProvisioning, setIsWifiProvisioning] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
@@ -55,17 +56,6 @@ export default function App() {
     [themeMode, systemPrefersDark],
   );
   const activeSession = sessions.find((session) => session.profile.sessionId === activeSessionId) ?? null;
-  const provisioningBleSession =
-    sessions.find(
-      (session) =>
-        session.profile.sessionId === activeSessionId &&
-        session.profile.transport === "bluetooth" &&
-        session.connectionState === "connected",
-    ) ??
-    sessions.find(
-      (session) => session.profile.transport === "bluetooth" && session.connectionState === "connected",
-    ) ??
-    null;
 
   useEffect(() => {
     const query = window.matchMedia("(prefers-color-scheme: dark)");
@@ -81,6 +71,10 @@ export default function App() {
 
   useEffect(() => {
     selectedKindRef.current = selectedKind;
+  }, [selectedKind]);
+
+  useEffect(() => {
+    if (selectedKind === "wifi") void refreshCurrentWifiNetwork();
   }, [selectedKind]);
 
   function dispatch(sessionId: string, event: DeviceEvent) {
@@ -133,48 +127,41 @@ export default function App() {
   }
 
   async function refresh() {
-    if (selectedKindRef.current === "wifi") {
-      if (!provisioningBleSession) {
-        setConnectionError({ key: "connection.wifiProvisionRequiresBluetooth" });
-        return;
-      }
-      setIsRefreshing(true);
-      setConnectionError(null);
-      try {
-        const networks = await scanWifiOverBle(provisioningBleSession.profile.address);
-        setWifiNetworks(networks);
-        if (networks.length === 0) {
-          setConnectionError({ key: "connection.wifiNone" });
-        }
-      } catch (error) {
-        setConnectionError(error instanceof Error ? error.message : String(error));
-      } finally {
-        setIsRefreshing(false);
-      }
-      return;
-    }
-
     const requestId = bluetoothScanRequestIdRef.current + 1;
     bluetoothScanRequestIdRef.current = requestId;
     setIsRefreshing(true);
     setConnectionError(null);
     try {
-      const devices = await scanBleDevices();
-      if (shouldApplyBleScanResult(selectedKindRef.current, requestId, bluetoothScanRequestIdRef.current)) setBluetoothDevices(devices);
+      const [devices] = await Promise.all([
+        scanBleDevices(),
+        selectedKindRef.current === "wifi" ? refreshCurrentWifiNetwork() : Promise.resolve(),
+      ]);
+      if (requestId === bluetoothScanRequestIdRef.current) setBluetoothDevices(devices);
     } catch (error) {
-      if (shouldApplyBleScanResult(selectedKindRef.current, requestId, bluetoothScanRequestIdRef.current)) setConnectionError(error instanceof Error ? error.message : String(error));
+      if (requestId === bluetoothScanRequestIdRef.current) {
+        setConnectionError(error instanceof Error ? error.message : String(error));
+      }
     } finally {
       if (requestId === bluetoothScanRequestIdRef.current) setIsRefreshing(false);
+    }
+  }
+
+  async function refreshCurrentWifiNetwork() {
+    setIsWifiNetworkLoading(true);
+    try {
+      const network = await getCurrentWifiNetwork();
+      setCurrentWifiNetwork(network);
+    } catch (error) {
+      setCurrentWifiNetwork(null);
+      setConnectionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setIsWifiNetworkLoading(false);
     }
   }
 
   function changeConnectionKind(kind: ConnectionKind) {
     selectedKindRef.current = kind;
     setSelectedKind(kind);
-    if (kind !== "bluetooth") {
-      bluetoothScanRequestIdRef.current += 1;
-      setIsRefreshing(false);
-    }
     setConnectionError(null);
   }
 
@@ -207,9 +194,9 @@ export default function App() {
         alias: connected.endpoint,
         advertisedName: "",
         protocolVersion: connected.protocolVersion,
-        profileId: connected.modelId,
+        profileId: connected.profileId,
         firmware: connected.firmware,
-        productNumber: null,
+        productNumber: connected.productNumber,
       };
       const session = reduceDeviceSession(
         createDeviceSession(profile, deviceRegistry),
@@ -236,30 +223,64 @@ export default function App() {
     }
   }
 
-  async function provisionWifi(ssid: string, password: string) {
-    if (!provisioningBleSession) {
-      setConnectionError({ key: "connection.wifiProvisionRequiresBluetooth" });
-      return;
-    }
-    const bleSessionId = provisioningBleSession.profile.sessionId;
-    const peripheralId = provisioningBleSession.profile.address;
+  async function connectWifiDevice(
+    target: BleDevice,
+    alias: string,
+    pairingPin?: string,
+  ) {
+    if (connectingRef.current) return "failed" as const;
+    connectingRef.current = true;
+    setIsConnecting(true);
     setIsWifiProvisioning(true);
     setConnectionError(null);
+    let connectedPeripheralId: string | null = null;
+    let endpoint: Awaited<ReturnType<typeof provisionCurrentWifiOverBle>> | null = null;
     try {
-      const endpoint = await provisionWifiOverBle(peripheralId, ssid, password);
+      const connected = await connectBleDevice({
+        peripheralId: target.peripheralId,
+        alias,
+        advertisedName: target.advertisedName,
+        lastConnectedAt: new Date().toISOString(),
+        pairingPin,
+      });
+      connectedPeripheralId = connected.peripheralId;
+      endpoint = await provisionCurrentWifiOverBle(connected.peripheralId);
       try {
-        await disconnectBleDevice(peripheralId);
+        await disconnectBleDevice(connected.peripheralId);
       } catch {
         // The device may close BLE itself while switching to WiFi.
       }
-      setSessions((current) => current.filter((session) => session.profile.sessionId !== bleSessionId));
-      if (activeSessionId === bleSessionId) setActiveSessionId(null);
-      await connectWifi(endpoint.host, endpoint.port, true);
+      connectedPeripheralId = null;
+      setBluetoothDevices((current) =>
+        current.map((device) =>
+          device.peripheralId === connected.peripheralId
+            ? { ...device, alias: connected.alias, lastConnected: true, trusted: true }
+            : device,
+        ),
+      );
     } catch (error) {
+      if (connectedPeripheralId) {
+        try {
+          await disconnectBleDevice(connectedPeripheralId);
+        } catch {
+          // Best-effort cleanup after a failed WiFi pairing attempt.
+        }
+      }
+      if (error instanceof BlePairingPinRequiredError) {
+        setConnectionError(null);
+        return "pairing-required" as const;
+      }
       setConnectionError(error instanceof Error ? error.message : String(error));
+      return "failed" as const;
     } finally {
+      connectingRef.current = false;
+      setIsConnecting(false);
       setIsWifiProvisioning(false);
     }
+
+    if (!endpoint) return "failed" as const;
+    const connected = await connectWifi(endpoint.host, endpoint.port, true);
+    return connected ? "connected" as const : "failed" as const;
   }
 
   async function connectBluetooth(target: BleDevice, alias: string, pairingPin?: string) {
@@ -344,15 +365,14 @@ export default function App() {
                 sessions={sessions}
                 connectionKind={selectedKind}
                 devices={bluetoothDevices}
-                wifiNetworks={wifiNetworks}
-                wifiProvisionAvailable={provisioningBleSession !== null}
+                currentWifiNetwork={currentWifiNetwork}
+                isWifiNetworkLoading={isWifiNetworkLoading}
                 isWifiProvisioning={isWifiProvisioning}
                 isRefreshing={isRefreshing}
                 isConnecting={isConnecting}
                 connectionError={connectionError ? resolveLocalizedText(locale, connectionError) : ""}
                 onKindChange={changeConnectionKind}
-                onConnectWifi={connectWifi}
-                onProvisionWifi={provisionWifi}
+                onConnectWifiDevice={connectWifiDevice}
                 onConnectBluetooth={connectBluetooth}
                 onRefresh={() => void refresh()}
                 onOpenSession={openSession}

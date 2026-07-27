@@ -46,8 +46,9 @@ export interface BleConnectedDevice {
 export interface WifiConnectedDevice {
   endpoint: string;
   protocolVersion: number;
-  modelId: number;
+  profileId: number;
   firmware: string;
+  productNumber: string | null;
 }
 
 export interface BleWifiNetwork {
@@ -60,6 +61,10 @@ export interface BleWifiNetwork {
 export interface BleWifiProvisionResult {
   host: string;
   port: number;
+}
+
+export interface CurrentWifiNetwork {
+  ssid: string;
 }
 
 export interface BleConnectionStateEvent {
@@ -154,16 +159,15 @@ export interface RealtimeMetric {
 
 export interface RealtimeFault {
   code: number;
-  codeLabel: string;
   title: string;
   detail: string;
 }
 
 export interface RealtimeState {
+  runState: 'idle' | 'running' | 'paused' | 'fault';
   running: boolean;
   mode: string;
   runtimeSeconds: number;
-  lastRuntimeSeconds: number;
   headline: string;
   headlineStatus: 'ok' | 'warn' | 'error' | 'idle';
   summary: string;
@@ -191,7 +195,6 @@ export interface MachineLog {
   module: string;
   event: string;
   summary: string;
-  rawText: string;
   integrity: LogIntegrity;
 }
 

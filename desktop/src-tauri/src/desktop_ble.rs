@@ -17,6 +17,7 @@ use crate::cpr_protocol::{
     TargetsPayload,
 };
 use crate::device_protocol::{DeviceFrame, DeviceFrameEvent, DeviceFrameStreamDecoder};
+use crate::host_wifi;
 use crate::trusted_devices::TrustedDeviceRecord;
 
 const SCAN_DURATION: Duration = Duration::from_secs(2);
@@ -303,14 +304,24 @@ impl DesktopBleState {
         &self,
         request: BleWifiProvisionRequest,
     ) -> Result<BleWifiProvisionResultDto, String> {
+        self.wifi_provision_credentials(&request.peripheral_id, &request.ssid, &request.password)
+            .await
+    }
+
+    async fn wifi_provision_credentials(
+        &self,
+        peripheral_id: &str,
+        ssid: &str,
+        password: &str,
+    ) -> Result<BleWifiProvisionResultDto, String> {
         let session = self
             .sessions
             .lock()
             .await
-            .get(&request.peripheral_id)
+            .get(peripheral_id)
             .cloned()
             .ok_or_else(|| "蓝牙设备会话不存在".to_string())?;
-        session.wifi_provision(&request).await
+        session.wifi_provision(ssid, password).await
     }
 }
 
@@ -823,11 +834,12 @@ impl DesktopBleSession {
 
     pub async fn wifi_provision(
         &self,
-        request: &BleWifiProvisionRequest,
+        ssid: &str,
+        password: &str,
     ) -> Result<BleWifiProvisionResultDto, String> {
         let _lifecycle = self.lifecycle.lock().await;
-        let ssid = request.ssid.as_bytes();
-        let password = request.password.as_bytes();
+        let ssid = ssid.as_bytes();
+        let password = password.as_bytes();
         validate_wifi_credentials(ssid, password)?;
 
         self.send_frame_with_payload_and_wait(
@@ -1193,6 +1205,22 @@ pub async fn ble_wifi_provision(
     request: BleWifiProvisionRequest,
 ) -> Result<BleWifiProvisionResultDto, String> {
     state.wifi_provision(request).await
+}
+
+#[tauri::command]
+pub async fn ble_wifi_provision_current(
+    app: AppHandle,
+    state: State<'_, DesktopBleState>,
+    request: BleSessionRequest,
+) -> Result<BleWifiProvisionResultDto, String> {
+    let credentials = host_wifi::current_wifi_credentials(&app).await?;
+    state
+        .wifi_provision_credentials(
+            &request.peripheral_id,
+            &credentials.ssid,
+            credentials.password.as_str(),
+        )
+        .await
 }
 
 #[tauri::command]

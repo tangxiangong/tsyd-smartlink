@@ -6,6 +6,7 @@ import MetricChart from "./MetricChart";
 
 type Props = {
   points: TrendPoint[];
+  showEtco2?: boolean;
 };
 
 type TrendSeries = {
@@ -53,10 +54,11 @@ const series: TrendSeries[] = [
   },
 ];
 
-export default function TrendPanel({ points }: Props) {
+export default function TrendPanel({ points, showEtco2 = true }: Props) {
   const { t } = useI18n();
   const hasPoints = points.length > 0;
   const times = points.map((point) => point.minute);
+  const visibleSeries = showEtco2 ? series : series.filter((item) => item.key !== "etco2");
 
   return (
     <section className={`grid gap-4 p-4 ${surface}`} aria-label={t("trend.title")}>
@@ -66,8 +68,8 @@ export default function TrendPanel({ points }: Props) {
       </div>
 
       {hasPoints ? (
-        <div className="grid gap-3">
-          {series.map((seriesItem) => (
+        <div className="grid gap-3 xl:grid-cols-2">
+          {visibleSeries.map((seriesItem) => (
             <MetricChart
               key={seriesItem.key}
               label={seriesItem.labelKey ? t(seriesItem.labelKey) : (seriesItem.label ?? "")}

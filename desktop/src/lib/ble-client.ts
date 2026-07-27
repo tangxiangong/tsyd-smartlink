@@ -10,6 +10,7 @@ import type {
   BleTargetsEvent,
   BleWifiNetwork,
   BleWifiProvisionResult,
+  CurrentWifiNetwork,
   HistoricalLogRecord,
 } from "./types";
 
@@ -63,6 +64,18 @@ export function provisionWifiOverBle(
 ): Promise<BleWifiProvisionResult> {
   return invoke<BleWifiProvisionResult>("ble_wifi_provision", {
     request: { peripheralId, ssid, password },
+  });
+}
+
+export function getCurrentWifiNetwork(): Promise<CurrentWifiNetwork> {
+  return invoke<CurrentWifiNetwork>("current_wifi_network");
+}
+
+export function provisionCurrentWifiOverBle(
+  peripheralId: string,
+): Promise<BleWifiProvisionResult> {
+  return invoke<BleWifiProvisionResult>("ble_wifi_provision_current", {
+    request: { peripheralId },
   });
 }
 

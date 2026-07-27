@@ -17,6 +17,7 @@ import {
 import { logLevelClass } from "$lib/format";
 import { resolveLocalizedText, type LocalizedText } from "$lib/i18n";
 import { useI18n } from "$lib/i18n-react";
+import { takeRecentLogs } from "$lib/log-view";
 import { exportMachineLogs, type ExportProgress } from "$lib/tauri-commands";
 import type { LogLevel, MachineLog } from "$lib/types";
 import DateField from "./DateField";
@@ -32,8 +33,8 @@ type Props = {
 export default function LogsPage({ logs, showHeading = true }: Props) {
   const { locale, t } = useI18n();
   const [query, setQuery] = useState("");
-  const [startDate, setStartDate] = useState("2026-06-09");
-  const [endDate, setEndDate] = useState("2026-06-09");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
   const [levelFilter, setLevelFilter] = useState<LevelFilter>("all");
   const [moduleFilter, setModuleFilter] = useState("all");
   const [eventFilter, setEventFilter] = useState("all");
@@ -51,7 +52,7 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
 
   function matchesKeyword(log: MachineLog) {
     if (!normalizedQuery) return true;
-    return [log.date, log.time, log.level, log.module, log.event, log.summary, log.rawText, log.integrity]
+    return [log.date, log.time, log.level, log.module, log.event, log.summary, log.integrity]
       .join(" ")
       .toLowerCase()
       .includes(normalizedQuery);
@@ -72,6 +73,7 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
   }
 
   const filteredLogs = logs.filter((log) => matchesFilters(log));
+  const visibleLogs = takeRecentLogs(filteredLogs);
 
   function exportProgressText(progress: ExportProgress) {
     if (progress.phase === "finished") return t("logs.exportFinishedCount", { total: progress.total });
@@ -95,12 +97,20 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
     return `badge badge-soft badge-sm min-w-[3.4rem] justify-center font-bold ${logLevelClass(level)}`;
   }
 
+  function levelLabel(level: LogLevel) {
+    if (level === "INFO") return t("logs.levelInfo");
+    if (level === "WARN") return t("logs.levelWarn");
+    if (level === "ERROR") return t("logs.levelError");
+    return t("logs.levelDebug");
+  }
+
   function defaultExportName() {
     const start = startDate.replaceAll("-", "");
     const end = endDate.replaceAll("-", "");
+    if (!start && !end) return "tsyd-smartlink-logs-latest.csv";
     return start === end
       ? `tsyd-smartlink-logs-${start}.csv`
-      : `tsyd-smartlink-logs-${start}-${end}.csv`;
+      : `tsyd-smartlink-logs-${start || "start"}-${end || "end"}.csv`;
   }
 
   function fileName(path: string) {
@@ -109,8 +119,8 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
 
   function clearFilters() {
     setQuery("");
-    setStartDate("2026-06-09");
-    setEndDate("2026-06-09");
+    setStartDate("");
+    setEndDate("");
     setLevelFilter("all");
     setModuleFilter("all");
     setEventFilter("all");
@@ -208,8 +218,8 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
         </div>
       )}
 
-      <section className={`grid grid-cols-2 items-end gap-2.5 p-3 sm:grid-cols-3 xl:grid-cols-6 ${softSurface}`} aria-label={t("logs.filters")}>
-        <label className={`${fieldLabel} col-span-2 sm:col-span-3 xl:col-span-1`}>
+      <section className={`grid grid-cols-12 items-end gap-3 p-3.5 sm:p-4 ${softSurface}`} aria-label={t("logs.filters")}>
+        <label className={`${fieldLabel} col-span-12 lg:col-span-4`}>
           <span className={fieldLabelText}>{t("logs.keyword")}</span>
           <input
             className={inputBase}
@@ -222,15 +232,16 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
         </label>
 
         <DateField
+          className="col-span-6 sm:col-span-3 lg:col-span-2"
           label={t("logs.startDate")}
           ariaLabel={t("logs.startDateAria")}
           value={startDate}
           onChange={setStartDate}
         />
 
-        <DateField label={t("logs.endDate")} ariaLabel={t("logs.endDateAria")} value={endDate} onChange={setEndDate} />
+        <DateField className="col-span-6 sm:col-span-3 lg:col-span-2" label={t("logs.endDate")} ariaLabel={t("logs.endDateAria")} value={endDate} onChange={setEndDate} />
 
-        <label className={fieldLabel}>
+        <label className={`${fieldLabel} col-span-6 sm:col-span-3 lg:col-span-2`}>
           <span className={fieldLabelText}>{t("logs.level")}</span>
           <select
             className={selectBase}
@@ -239,14 +250,14 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
             aria-label={t("logs.levelAria")}
           >
             <option value="all">{t("logs.allLevels")}</option>
-            <option value="INFO">INFO</option>
-            <option value="WARN">WARN</option>
-            <option value="ERROR">ERROR</option>
-            <option value="DEBUG">DEBUG</option>
+            <option value="INFO">{t("logs.levelInfo")}</option>
+            <option value="WARN">{t("logs.levelWarn")}</option>
+            <option value="ERROR">{t("logs.levelError")}</option>
+            <option value="DEBUG">{t("logs.levelDebug")}</option>
           </select>
         </label>
 
-        <label className={fieldLabel}>
+        <label className={`${fieldLabel} col-span-6 sm:col-span-3 lg:col-span-2`}>
           <span className={fieldLabelText}>{t("logs.module")}</span>
           <select
             className={selectBase}
@@ -263,7 +274,7 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
           </select>
         </label>
 
-        <label className={fieldLabel}>
+        <label className={`${fieldLabel} col-span-8 sm:col-span-4 lg:col-span-3`}>
           <span className={fieldLabelText}>{t("logs.event")}</span>
           <select
             className={selectBase}
@@ -280,15 +291,24 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
           </select>
         </label>
 
-        <button className={`${buttonBase} col-span-2 sm:col-span-1`} type="button" onClick={clearFilters}>
+        <button className={`${buttonBase} col-span-4 sm:col-span-2 lg:col-span-2`} type="button" onClick={clearFilters}>
           <IconLabel icon="refresh" label={t("logs.clearFilters")} />
         </button>
       </section>
 
-      <div className="flex items-center justify-end gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-box border border-base-300 bg-base-100 px-3.5 py-2.5">
         <span className="text-xs font-semibold text-base-content/60">
-          {t("logs.recordCount", { count: filteredLogs.length })}
+          {t("logs.recentRecordCount", { shown: visibleLogs.length, total: filteredLogs.length })}
         </span>
+        <button
+          className={`${buttonBase} ${primaryButton} shrink-0`}
+          type="button"
+          disabled={isExporting}
+          onClick={exportLogs}
+        >
+          {isExporting && <span className="loading loading-spinner loading-sm" />}
+          <IconLabel icon="file-down" label={isExporting ? t("logs.exportingAction") : t("logs.exportAction")} />
+        </button>
       </div>
 
       {filteredLogs.length === 0 ? (
@@ -304,20 +324,21 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
                 <tr className="bg-base-200 text-xs font-bold text-base-content/60">
                   <th className="w-[7.4rem] text-left">{t("logs.time")}</th>
                   <th className="w-16 text-left">{t("logs.level")}</th>
-                  <th className="w-[6rem] text-left">{t("logs.module")}</th>
-                  <th className="w-[6rem] text-left">{t("logs.event")}</th>
+                  <th className="w-[12rem] text-left">{t("logs.record")}</th>
                   <th className="text-left">{t("logs.summary")}</th>
                 </tr>
               </thead>
               <tbody>
-                {filteredLogs.map((log) => (
+                {visibleLogs.map((log) => (
                   <tr key={log.id} className="hover:bg-primary/8">
                     <td className="whitespace-nowrap text-sm font-semibold tabular-nums text-base-content/65">{log.time}</td>
                     <td>
-                      <span className={levelBadge(log.level)}>{log.level}</span>
+                      <span className={levelBadge(log.level)}>{levelLabel(log.level)}</span>
                     </td>
-                    <td className="truncate text-sm font-medium">{log.module}</td>
-                    <td className="truncate text-sm font-medium">{log.event}</td>
+                    <td className="text-sm">
+                      <strong className="block truncate font-bold">{log.event}</strong>
+                      <span className="block truncate text-xs font-medium text-base-content/50">{log.module}</span>
+                    </td>
                     <td className="text-sm font-normal">{log.summary}</td>
                   </tr>
                 ))}
@@ -327,18 +348,15 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
 
           {/* Mobile: stacked cards (no horizontal scroll on small screens) */}
           <ul className="grid gap-2 md:hidden" aria-label={t("logs.eventList")}>
-            {filteredLogs.map((log) => (
+            {visibleLogs.map((log) => (
               <li key={log.id} className={`grid gap-1.5 p-3 ${surface}`}>
                 <div className="flex items-center justify-between gap-2">
-                  <span className={levelBadge(log.level)}>{log.level}</span>
+                  <span className={levelBadge(log.level)}>{levelLabel(log.level)}</span>
                   <time className="text-xs font-semibold tabular-nums text-base-content/60">{log.time}</time>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-semibold">
-                  <span>{log.module}</span>
-                  <span className="text-base-content/40" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="text-base-content/75">{log.event}</span>
+                  <span>{log.event}</span>
+                  <span className="text-xs font-medium text-base-content/50">{log.module}</span>
                 </div>
                 <p className="m-0 text-sm font-normal text-base-content/80">{log.summary}</p>
               </li>
@@ -347,8 +365,8 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
         </>
       )}
 
-      <div className="fixed bottom-24 right-3 z-30 flex flex-col items-end gap-2 sm:right-5 lg:bottom-5" aria-label={t("logs.export")}>
-        {showExportNotice && (exportProgress || exportError) && (
+      {showExportNotice && (exportProgress || exportError) && (
+        <div className="fixed bottom-5 right-5 z-30" aria-label={t("logs.export")}>
           <section className={`grid w-[min(20rem,calc(100vw-1.5rem))] gap-1.5 p-3 shadow-lg ${surface}`} aria-live="polite">
             <div className="flex min-w-0 items-center justify-between gap-3">
               <strong className="truncate text-sm font-bold text-base-content">{exportNoticeTitle}</strong>
@@ -364,18 +382,8 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
               {exportErrorText || exportStatusText}
             </span>
           </section>
-        )}
-
-        <button
-          className={`${buttonBase} ${primaryButton} shrink-0 rounded-full shadow-lg`}
-          type="button"
-          disabled={isExporting}
-          onClick={exportLogs}
-        >
-          {isExporting && <span className="loading loading-spinner loading-sm" />}
-          <IconLabel icon="file-down" label={isExporting ? t("logs.exportingAction") : t("logs.exportAction")} />
-        </button>
-      </div>
+        </div>
+      )}
     </section>
   );
 }

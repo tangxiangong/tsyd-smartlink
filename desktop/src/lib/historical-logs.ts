@@ -20,7 +20,6 @@ function formatStoredTime(dateYyyymmdd: number, timestampSec: number) {
 export function historicalLogToMachineLog(log: HistoricalLogRecord): MachineLog {
   const date = formatStoredDate(log.dateYyyymmdd);
   const time = formatStoredTime(log.dateYyyymmdd, log.timestampSec);
-  const code = log.code.toString(16).toUpperCase().padStart(4, "0");
   return {
     id: `stored-${log.dateYyyymmdd}-${log.recordIndex}`,
     date,
@@ -29,7 +28,6 @@ export function historicalLogToMachineLog(log: HistoricalLogRecord): MachineLog 
     module: log.module,
     event: log.eventName,
     summary: log.summary,
-    rawText: `${date} ${time} ${log.module} ${log.eventName} ${log.summary} code=0x${code}`,
     integrity: "已校验",
   };
 }

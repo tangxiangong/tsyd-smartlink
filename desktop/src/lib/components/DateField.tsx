@@ -4,13 +4,14 @@ import { useI18n } from "$lib/i18n-react";
 import { buttonBase, fieldLabel, fieldLabelText, inputBase } from "$lib/ui";
 
 type Props = {
+  className?: string;
   label: string;
   ariaLabel: string;
   value: string;
   onChange: (value: string) => void;
 };
 
-export default function DateField({ label, ariaLabel, value, onChange }: Props) {
+export default function DateField({ className = "", label, ariaLabel, value, onChange }: Props) {
   const { locale, t } = useI18n();
   const selectedDate = parseIsoDate(value) ?? new Date();
   const [open, setOpen] = useState(false);
@@ -24,7 +25,7 @@ export default function DateField({ label, ariaLabel, value, onChange }: Props) 
   }
 
   return (
-    <div className={`${fieldLabel} relative`}>
+    <div className={`${fieldLabel} relative ${className}`}>
       <span className={fieldLabelText}>{label}</span>
       <button
         className={`${inputBase} flex h-10 items-center justify-between text-left font-semibold tabular-nums`}

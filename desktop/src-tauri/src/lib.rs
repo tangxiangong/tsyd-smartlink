@@ -1,8 +1,8 @@
-pub mod ble_protocol;
 pub mod cpr_protocol;
 mod desktop_ble;
 mod desktop_wifi;
 pub mod device_protocol;
+mod host_wifi;
 mod trusted_credentials;
 pub mod trusted_devices;
 pub mod wifi_envelope;
@@ -27,7 +27,6 @@ struct ExportLogRecord {
     module: String,
     event: String,
     summary: String,
-    raw_text: String,
     integrity: String,
 }
 
@@ -87,11 +86,11 @@ fn export_machine_logs(
     let mut writer = BufWriter::new(file);
 
     writer
-        .write_all("\u{feff}日期,时间,级别,模块,事件,摘要,原始文本,完整性\n".as_bytes())
+        .write_all("\u{feff}日期,时间,级别,模块,事件,说明,校验状态\n".as_bytes())
         .map_err(|error| format!("无法写入导出表头：{error}"))?;
 
     for (index, log) in request.logs.iter().enumerate() {
-        let line = csv_record_line(log);
+        let line = csv_record_line(log)?;
 
         writer
             .write_all(line.as_bytes())
@@ -146,19 +145,25 @@ fn csv_cell(value: &str) -> String {
     format!("\"{escaped}\"")
 }
 
-fn csv_record_line(log: &ExportLogRecord) -> String {
-    [
+fn csv_record_line(log: &ExportLogRecord) -> Result<String, String> {
+    let level = match log.level.as_str() {
+        "INFO" => "信息",
+        "WARN" => "警告",
+        "ERROR" => "故障",
+        "DEBUG" => "调试",
+        _ => return Err("日志级别缺少可读适配，已取消导出".into()),
+    };
+    Ok([
         log.date.as_str(),
         log.time.as_str(),
-        log.level.as_str(),
+        level,
         log.module.as_str(),
         log.event.as_str(),
         log.summary.as_str(),
-        log.raw_text.as_str(),
         log.integrity.as_str(),
     ]
     .map(csv_cell)
-    .join(",")
+    .join(","))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -174,6 +179,7 @@ pub fn run() {
             desktop_ble::ble_disconnect,
             desktop_ble::ble_wifi_scan,
             desktop_ble::ble_wifi_provision,
+            desktop_ble::ble_wifi_provision_current,
             desktop_ble::ble_start_stream,
             desktop_ble::ble_stop_stream,
             desktop_ble::ble_get_status,
@@ -184,6 +190,7 @@ pub fn run() {
             desktop_wifi::wifi_stop_stream,
             desktop_wifi::wifi_get_status,
             desktop_wifi::wifi_load_history,
+            host_wifi::current_wifi_network,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -202,13 +209,27 @@ mod tests {
             module: "按压控制".to_string(),
             event: "周期记录".to_string(),
             summary: "深度 \"38mm\"，运行稳定".to_string(),
-            raw_text: "raw".to_string(),
             integrity: "已校验".to_string(),
         };
 
         assert_eq!(
-            csv_record_line(&log),
-            "\"2026-06-09\",\"12:08:31.120\",\"INFO\",\"按压控制\",\"周期记录\",\"深度 \"\"38mm\"\"，运行稳定\",\"raw\",\"已校验\""
+            csv_record_line(&log).unwrap(),
+            "\"2026-06-09\",\"12:08:31.120\",\"信息\",\"按压控制\",\"周期记录\",\"深度 \"\"38mm\"\"，运行稳定\",\"已校验\""
         );
+    }
+
+    #[test]
+    fn csv_export_rejects_levels_without_a_facade_adapter() {
+        let log = ExportLogRecord {
+            date: "2026-06-09".to_string(),
+            time: "12:08:31.120".to_string(),
+            level: "NFO".to_string(),
+            module: "系统".to_string(),
+            event: "开机".to_string(),
+            summary: "设备已开机".to_string(),
+            integrity: "已校验".to_string(),
+        };
+
+        assert!(csv_record_line(&log).is_err());
     }
 }

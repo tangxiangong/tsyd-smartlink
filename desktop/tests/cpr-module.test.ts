@@ -5,7 +5,8 @@ import type { BleStatusEvent, BleStreamSampleEvent, MachineLog, TrendPoint } fro
 type CprStateSnapshot = {
   sample: BleStreamSampleEvent | null;
   points: TrendPoint[];
-  logs: MachineLog[];
+  liveLogs: MachineLog[];
+  storedLogs: MachineLog[];
 };
 
 const sample: BleStreamSampleEvent = {
@@ -14,6 +15,8 @@ const sample: BleStreamSampleEvent = {
   rateBpm: 100,
   tidalVolumeMl: 500,
   etco2Mmhg: null,
+  spo2Percent: null,
+  pulseRateBpm: null,
   flags: 0x0006,
 };
 
@@ -50,7 +53,22 @@ describe("reduceCprState", () => {
     expect(state.points).toHaveLength(1);
   });
 
-  test("merges verified stored history into the device log list", () => {
+  test("keeps EtCO2 available in standby without exposing compression values", () => {
+    const idle = reduceCprState(null, { type: "status", payload: status("idle"), receivedAt: new Date(2026, 6, 21, 16, 0, 0) });
+    const afterSample = reduceCprState(idle.state, {
+      type: "sample",
+      payload: { ...sample, etco2Mmhg: 36, flags: 0x0F },
+      receivedAt: new Date(2026, 6, 21, 16, 0, 1),
+    });
+    const state = afterSample.state as CprStateSnapshot;
+
+    expect(state.sample?.depthMm).toBeNull();
+    expect(state.sample?.rateBpm).toBeNull();
+    expect(state.sample?.tidalVolumeMl).toBeNull();
+    expect(state.sample?.etco2Mmhg).toBe(36);
+  });
+
+  test("keeps verified stored history out of live connection alerts", () => {
     const history: MachineLog = {
       id: "stored-20260723-1",
       date: "2026-07-23",
@@ -59,7 +77,6 @@ describe("reduceCprState", () => {
       module: "系统",
       event: "开机",
       summary: "设备开机",
-      rawText: "设备开机",
       integrity: "已校验",
     };
 
@@ -69,6 +86,53 @@ describe("reduceCprState", () => {
       receivedAt: new Date(2026, 6, 23, 10, 0, 1),
     });
 
-    expect((reduced.state as CprStateSnapshot).logs).toEqual([history]);
+    const state = reduced.state as CprStateSnapshot;
+    expect(state.storedLogs).toEqual([history]);
+    expect(state.liveLogs).toEqual([]);
+    expect(reduced.summary.alarmCount).toBe(0);
+  });
+
+  test("counts only realtime log events received after connection as live alerts", () => {
+    const receivedAt = new Date(2026, 6, 23, 10, 0, 1);
+    const reduced = reduceCprState(null, {
+      type: "log",
+      payload: {
+        sessionId: "wifi:192.168.4.1:18080",
+        level: "WARN",
+        module: "电池",
+        eventName: "低电量",
+        code: 0x0301,
+        arg0: 19,
+        arg1: 0,
+        summary: "电池电量过低",
+      },
+      receivedAt,
+    });
+
+    const state = reduced.state as CprStateSnapshot;
+    expect(state.liveLogs).toHaveLength(1);
+    expect(state.storedLogs).toEqual([]);
+    expect(reduced.summary.alarmCount).toBe(1);
+  });
+
+  test("shows realtime info events without counting them as alarms", () => {
+    const reduced = reduceCprState(null, {
+      type: "log",
+      payload: {
+        sessionId: "wifi:192.168.4.1:18080",
+        level: "INFO",
+        module: "系统",
+        eventName: "从控通信就绪",
+        code: 0x0604,
+        arg0: 5,
+        arg1: 4,
+        summary: "主控与从控通信已建立，自检用时 4 ms",
+      },
+      receivedAt: new Date(2026, 6, 23, 10, 0, 1),
+    });
+
+    const state = reduced.state as CprStateSnapshot;
+    expect(state.liveLogs[0]?.summary).toBe("主控与从控通信已建立，自检用时 4 ms");
+    expect(reduced.summary.alarmCount).toBe(0);
   });
 });
