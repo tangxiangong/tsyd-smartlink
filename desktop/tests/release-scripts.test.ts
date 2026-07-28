@@ -4,6 +4,7 @@ import {
   matchingSourceVersion,
 } from "../scripts/generate-updater-config.mjs";
 import { rewriteUpdaterManifest } from "../scripts/prepare-cos-release.mjs";
+import { retryableUploadError } from "../scripts/publish-cos-release.mjs";
 
 const bucket = "smartlink-release-1250000000";
 const region = "ap-guangzhou";
@@ -106,5 +107,23 @@ describe("rewriteUpdaterManifest", () => {
         availableAssets: new Set(["windows.zip"]),
       },
     )).toThrow("darwin-x86_64");
+  });
+});
+
+describe("retryableUploadError", () => {
+  test("retries the COS slow-network response even when it uses HTTP 400", () => {
+    expect(retryableUploadError({
+      statusCode: 400,
+      code: "RequestTimeout",
+      message: "User network is too slow.",
+    })).toBe(true);
+  });
+
+  test("does not retry permission failures", () => {
+    expect(retryableUploadError({
+      statusCode: 403,
+      code: "AccessDenied",
+      message: "Access Denied.",
+    })).toBe(false);
   });
 });

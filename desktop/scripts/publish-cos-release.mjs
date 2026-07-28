@@ -1,6 +1,7 @@
 import { createReadStream } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import COS from "cos-nodejs-sdk-v5";
 
 const MAX_UPLOAD_ATTEMPTS = 4;
@@ -29,9 +30,19 @@ function putObject(cos, parameters) {
   });
 }
 
-function retryableUploadError(error) {
+export function retryableUploadError(error) {
   const statusCode = Number(error?.statusCode ?? error?.status);
-  return !statusCode || statusCode === 408 || statusCode === 429 || statusCode >= 500;
+  const code = String(error?.code ?? error?.Code ?? "");
+  const message = errorMessage(error);
+  return (
+    !statusCode ||
+    statusCode === 408 ||
+    statusCode === 429 ||
+    statusCode >= 500 ||
+    code === "RequestTimeout" ||
+    code === "SlowDown" ||
+    /user network is too slow|socket hang up|timed? ?out|econnreset|epipe/i.test(message)
+  );
 }
 
 function errorMessage(error) {
@@ -70,12 +81,25 @@ async function uploadFile(cos, common, filePath, key, cacheControl) {
 async function assertPubliclyReadable(url) {
   let lastStatus = 0;
   for (let attempt = 1; attempt <= 3; attempt += 1) {
-    const response = await fetch(url, { method: "HEAD" });
-    lastStatus = response.status;
-    if (response.ok) return;
+    try {
+      const response = await fetch(url, { method: "HEAD" });
+      lastStatus = response.status;
+      if (response.ok) return;
+    } catch {
+      lastStatus = 0;
+    }
     await new Promise((resolve) => setTimeout(resolve, attempt * 1_000));
   }
   throw new Error(`Uploaded object is not publicly readable (${lastStatus}): ${url}`);
+}
+
+async function isPubliclyReadable(url) {
+  try {
+    const response = await fetch(url, { method: "HEAD" });
+    return response.ok;
+  } catch {
+    return false;
+  }
 }
 
 async function main() {
@@ -96,6 +120,11 @@ async function main() {
 
   for (const assetName of assetNames) {
     const key = `smartlink/releases/${releaseTag}/${assetName}`;
+    const publicUrl = `${baseUrl}/${key.split("/").map(encodeURIComponent).join("/")}`;
+    if (await isPubliclyReadable(publicUrl)) {
+      console.log(`Already published ${key}; skipping`);
+      continue;
+    }
     await uploadFile(
       cos,
       common,
@@ -103,7 +132,7 @@ async function main() {
       key,
       "public, max-age=31536000, immutable",
     );
-    await assertPubliclyReadable(`${baseUrl}/${key.split("/").map(encodeURIComponent).join("/")}`);
+    await assertPubliclyReadable(publicUrl);
   }
 
   JSON.parse(await readFile(latestPath, "utf8"));
@@ -113,7 +142,13 @@ async function main() {
   console.log(`Published updater manifest: ${baseUrl}/${latestKey}`);
 }
 
-main().catch((error) => {
-  console.error(error instanceof Error ? error.message : error);
-  process.exitCode = 1;
-});
+const isMain =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isMain) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  });
+}
