@@ -3,6 +3,8 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import COS from "cos-nodejs-sdk-v5";
 
+const MAX_UPLOAD_ATTEMPTS = 4;
+
 function requiredEnvironment(name) {
   const value = process.env[name]?.trim();
   if (!value) throw new Error(`Missing required environment variable: ${name}`);
@@ -27,18 +29,42 @@ function putObject(cos, parameters) {
   });
 }
 
+function retryableUploadError(error) {
+  const statusCode = Number(error?.statusCode ?? error?.status);
+  return !statusCode || statusCode === 408 || statusCode === 429 || statusCode >= 500;
+}
+
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
 async function uploadFile(cos, common, filePath, key, cacheControl) {
   const metadata = await stat(filePath);
-  await putObject(cos, {
-    ...common,
-    Key: key,
-    ACL: "public-read",
-    Body: createReadStream(filePath),
-    ContentLength: metadata.size,
-    ContentType: contentType(filePath),
-    CacheControl: cacheControl,
-  });
-  console.log(`Uploaded ${key} (${metadata.size} bytes)`);
+  for (let attempt = 1; attempt <= MAX_UPLOAD_ATTEMPTS; attempt += 1) {
+    try {
+      await putObject(cos, {
+        ...common,
+        Key: key,
+        ACL: "public-read",
+        Body: createReadStream(filePath),
+        ContentLength: metadata.size,
+        ContentType: contentType(filePath),
+        CacheControl: cacheControl,
+      });
+      console.log(`Uploaded ${key} (${metadata.size} bytes)`);
+      return;
+    } catch (error) {
+      if (attempt === MAX_UPLOAD_ATTEMPTS || !retryableUploadError(error)) {
+        throw error;
+      }
+      const delayMs = attempt * 5_000;
+      console.warn(
+        `Upload attempt ${attempt}/${MAX_UPLOAD_ATTEMPTS} failed for ${key}: ` +
+          `${errorMessage(error)}; retrying in ${delayMs / 1_000}s`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
 }
 
 async function assertPubliclyReadable(url) {
