@@ -1,0 +1,717 @@
+import {
+  CprFrameStreamDecoder,
+  FrameType,
+  createCprFrame,
+  decodeAuthResult,
+  decodeHelloAckPayload,
+  decodeLogDayPayload,
+  decodeLogEventPayload,
+  decodeStatusPayload,
+  decodeStoredLogPayload,
+  decodeStreamSamplePayload,
+  decodeTargetsPayload,
+  encodeCprFrame,
+  type CprFrame,
+  type FrameType as FrameTypeValue,
+} from "../protocol/cpr-protocol";
+import { u16Le, u32Le } from "../protocol/device-protocol";
+import type {
+  BleDevice,
+  DeviceProfile,
+  HistoricalLogRecord,
+  WifiNetwork,
+  WifiProvisionResult,
+} from "../services/types";
+import {
+  deleteTrustedDevicePairingPin,
+  loadTrustedDeviceCredentials,
+  upsertTrustedDeviceCredential,
+  type TrustedDeviceCredential,
+} from "../services/trusted-device-store";
+import { emitTransportEvent } from "./transport-events";
+
+const SERVICE_UUID = "55535343-FE7D-4AE5-8FA9-9FAFD205E455";
+const TX_UUID = "49535343-8841-43F4-A8D4-ECBE34729BB3";
+const RX_UUID = "49535343-1E4D-4BD9-BA61-23C647249616";
+const DEVICE_NAME_PREFIXES = ["通盛易达-", "TSYD-", "TS-"];
+const SCAN_DURATION_MS = 2_000;
+const RESPONSE_TIMEOUT_MS = 1_000;
+const RESPONSE_RETRIES = 2;
+const WIFI_OPERATION_TIMEOUT_MS = 35_000;
+const WIFI_SSID_MAX_LEN = 20;
+const WIFI_PASSWORD_MAX_LEN = 32;
+const WIFI_CREDENTIAL_CHUNK_LEN = 11;
+const BLE_WRITE_CHUNK_LEN = 20;
+const HISTORY_LIMIT_MAX = 200;
+interface PendingResponse {
+  seq: number;
+  expected: readonly FrameTypeValue[];
+  resolve: (frame: CprFrame) => void;
+  reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+type FrameListener = (frame: CprFrame | Error) => void;
+
+interface BleSession {
+  deviceId: string;
+  sessionId: string;
+  alias: string;
+  advertisedName: string;
+  serviceId: string;
+  txId: string;
+  rxId: string;
+  writeType: "write" | "writeNoResponse";
+  seq: number;
+  decoder: CprFrameStreamDecoder;
+  pending: PendingResponse[];
+  frameListeners: Set<FrameListener>;
+  writeQueue: Promise<void>;
+  active: boolean;
+}
+
+const sessions = new Map<string, BleSession>();
+let adapterOpen = false;
+let listenersInstalled = false;
+
+export class PairingPinRequiredError extends Error {
+  constructor(message = "连接设备需要输入 6 位 PIN") {
+    super(message);
+    this.name = "PairingPinRequiredError";
+  }
+}
+
+export async function scanBleDevices(): Promise<BleDevice[]> {
+  await ensureAdapter();
+  installListeners();
+  const trusted = await loadTrustedDeviceCredentials();
+  const lastConnectedId = [...trusted].sort((a, b) =>
+    b.lastConnectedAt.localeCompare(a.lastConnectedAt),
+  )[0]?.peripheralId;
+  const found = new Map<string, BleDevice>();
+
+  const onFound = (result: WechatMiniprogram.OnBluetoothDeviceFoundListenerResult) => {
+    for (const raw of result.devices ?? []) {
+      const rawName = raw.localName || raw.name || "";
+      const advertisedName = configuredAdvertisingName(rawName);
+      if (!advertisedName) continue;
+      const record = trusted.find((item) => item.peripheralId === raw.deviceId);
+      found.set(raw.deviceId, {
+        peripheralId: raw.deviceId,
+        advertisedName,
+        alias: record?.alias,
+        rssi: typeof raw.RSSI === "number" ? raw.RSSI : undefined,
+        lastConnected: raw.deviceId === lastConnectedId,
+        trusted: Boolean(record?.pairingPin),
+      });
+    }
+  };
+
+  wx.onBluetoothDeviceFound(onFound);
+  try {
+    await wx.startBluetoothDevicesDiscovery({ allowDuplicatesKey: false, interval: 0 });
+    await delay(SCAN_DURATION_MS);
+  } finally {
+    wx.offBluetoothDeviceFound?.();
+    await wx.stopBluetoothDevicesDiscovery().catch(() => undefined);
+  }
+
+  return [...found.values()].sort((left, right) =>
+    Number(right.lastConnected) - Number(left.lastConnected) ||
+    (right.rssi ?? -1000) - (left.rssi ?? -1000),
+  );
+}
+
+export async function connectBleDevice(
+  device: BleDevice,
+  alias: string,
+  pairingPin?: string,
+): Promise<DeviceProfile> {
+  let pinSource: "provided" | "encrypted";
+  let resolvedPin: string;
+  if (pairingPin) {
+    validatePairingPin(pairingPin);
+    resolvedPin = pairingPin;
+    pinSource = "provided";
+  } else {
+    const record = await trustedCredential(device.peripheralId);
+    if (!record?.pairingPin) throw new PairingPinRequiredError("加密凭据尚未保存，请重新输入 PIN");
+    try {
+      validatePairingPin(record.pairingPin);
+    } catch (error) {
+      await deleteTrustedDevicePairingPin(device.peripheralId);
+      throw new PairingPinRequiredError(`加密凭据无效，请重新输入 PIN：${errorMessage(error)}`);
+    }
+    resolvedPin = record.pairingPin;
+    pinSource = "encrypted";
+  }
+  await ensureAdapter();
+  installListeners();
+  await disconnectBleDevice(device.peripheralId).catch(() => undefined);
+
+  await withTimeout(
+    wx.createBLEConnection({ deviceId: device.peripheralId, timeout: 8_000 }),
+    8_500,
+    "蓝牙链路连接超时，请确认设备蓝牙已开启",
+  );
+  try {
+    await trySetMtu(device.peripheralId);
+    const characteristics = await discoverCharacteristics(device.peripheralId);
+    const session: BleSession = {
+      deviceId: device.peripheralId,
+      sessionId: `ble:${device.peripheralId}`,
+      alias,
+      advertisedName: device.advertisedName,
+      ...characteristics,
+      seq: 1,
+      decoder: new CprFrameStreamDecoder(),
+      pending: [],
+      frameListeners: new Set(),
+      writeQueue: Promise.resolve(),
+      active: true,
+    };
+    sessions.set(device.peripheralId, session);
+
+    await withTimeout(
+      wx.notifyBLECharacteristicValueChange({
+        state: true,
+        deviceId: session.deviceId,
+        serviceId: session.serviceId,
+        characteristicId: session.txId,
+      }),
+      8_000,
+      "订阅蓝牙通知超时，请重新连接设备",
+    );
+    await delay(180);
+
+    try {
+      const auth = await request(
+        session,
+        FrameType.AuthRequest,
+        encodeUtf8(resolvedPin),
+        [FrameType.AuthResult],
+        0,
+      );
+      decodeAuthResult(auth.payload);
+    } catch (error) {
+      if (pinSource === "encrypted") {
+        await deleteTrustedDevicePairingPin(device.peripheralId).catch(() => undefined);
+        throw new PairingPinRequiredError(`保存的加密凭据已失效，请重新输入 PIN：${errorMessage(error)}`);
+      }
+      throw error;
+    }
+    const hello = await request(session, FrameType.Hello, [], [FrameType.HelloAck]);
+    const info = decodeHelloAckPayload(hello.payload);
+
+    await upsertTrustedDeviceCredential({
+      peripheralId: device.peripheralId,
+      advertisedName: device.advertisedName,
+      alias,
+      lastConnectedAt: new Date().toISOString(),
+      pairingPin: resolvedPin,
+    });
+
+    return {
+      sessionId: session.sessionId,
+      transport: "bluetooth",
+      address: device.peripheralId,
+      alias,
+      advertisedName: device.advertisedName,
+      protocolVersion: info.protocolVersion,
+      profileId: info.profileId,
+      firmware: info.firmware,
+      productNumber: info.productNumber,
+    };
+  } catch (error) {
+    await disconnectBleDevice(device.peripheralId).catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function startBleStream(peripheralId: string): Promise<void> {
+  const session = requireSession(peripheralId);
+  await command(session, FrameType.StartStream);
+}
+
+export async function stopBleStream(peripheralId: string): Promise<void> {
+  const session = requireSession(peripheralId);
+  await command(session, FrameType.StopStream);
+}
+
+export async function getBleStatus(peripheralId: string) {
+  const session = requireSession(peripheralId);
+  const frame = await request(session, FrameType.GetStatus, [], [FrameType.Status]);
+  return decodeStatusPayload(frame.payload, session.sessionId);
+}
+
+export async function disconnectBleDevice(peripheralId: string): Promise<void> {
+  const session = sessions.get(peripheralId);
+  sessions.delete(peripheralId);
+  if (session) {
+    session.active = false;
+    rejectPending(session, new Error("蓝牙连接已断开"));
+    rejectFrameListeners(session, new Error("蓝牙连接已断开"));
+  }
+  await wx.closeBLEConnection({ deviceId: peripheralId }).catch(() => undefined);
+}
+
+export async function loadBleHistory(
+  peripheralId: string,
+  limit = 50,
+): Promise<HistoricalLogRecord[]> {
+  const session = requireSession(peripheralId);
+  const targetLimit = Math.min(limit, HISTORY_LIMIT_MAX);
+  const logs: HistoricalLogRecord[] = [];
+  let dayIndex = 0;
+  let totalDays = 0xffff;
+
+  while (logs.length < targetLimit && dayIndex < totalDays) {
+    const dayFrame = await request(
+      session,
+      FrameType.LogDayRequest,
+      u16Le(dayIndex),
+      [FrameType.LogDay],
+    );
+    const day = decodeLogDayPayload(dayFrame.payload);
+    totalDays = day.totalDays;
+    if (!day.valid) break;
+
+    for (let index = day.recordCount - 1; index >= 0 && logs.length < targetLimit; index -= 1) {
+      const payload = new Uint8Array(8);
+      payload.set(u32Le(day.dateYyyymmdd), 0);
+      payload.set(u32Le(index), 4);
+      const record = await request(
+        session,
+        FrameType.StoredLogRequest,
+        payload,
+        [FrameType.StoredLog],
+      );
+      logs.push(decodeStoredLogPayload(record.payload, day.dateYyyymmdd, index));
+    }
+    dayIndex += 1;
+  }
+  return logs;
+}
+
+export async function scanWifiOverBle(peripheralId: string): Promise<WifiNetwork[]> {
+  const session = requireSession(peripheralId);
+  const seq = nextSeq(session);
+  const payload: number[] = [];
+  let received: boolean[] = [];
+  let cancel: (error: Error) => void = () => undefined;
+  const result = new Promise<WifiNetwork[]>((resolve, reject) => {
+    const finish = (value: WifiNetwork[] | Error): void => {
+      clearTimeout(timer);
+      session.frameListeners.delete(listener);
+      if (value instanceof Error) reject(value);
+      else resolve(value);
+    };
+    const listener: FrameListener = (frame) => {
+      if (frame instanceof Error) {
+        finish(frame);
+        return;
+      }
+      if (frame.seq !== seq) return;
+      if (frame.frameType === FrameType.Error) {
+        finish(new Error("设备返回 WiFi 扫描错误帧"));
+        return;
+      }
+      if (frame.frameType !== FrameType.WifiScanResult) return;
+      try {
+        const chunk = frame.payload;
+        if (chunk.length < 3) throw new Error("设备返回的 WiFi 扫描结果长度无效");
+        if (chunk[0] !== 0) {
+          throw new Error(`设备 WiFi 扫描失败：0x${hex16(chunk[1] | (chunk[2] << 8))}`);
+        }
+        const totalLength = chunk[1];
+        const offset = chunk[2];
+        const data = chunk.slice(3);
+        if (totalLength === 0 || offset > totalLength || data.length > totalLength - offset) {
+          throw new Error("设备返回的 WiFi 扫描分片无效");
+        }
+        if (payload.length === 0) {
+          payload.length = totalLength;
+          payload.fill(0);
+          received = new Array(totalLength).fill(false);
+        } else if (payload.length !== totalLength) {
+          throw new Error("设备返回的 WiFi 扫描总长度发生变化");
+        }
+        data.forEach((byte, index) => {
+          payload[offset + index] = byte;
+          received[offset + index] = true;
+        });
+        if (received.every(Boolean)) {
+          finish(parseWifiScanPayload(Uint8Array.from(payload)));
+        }
+      } catch (error) {
+        finish(toError(error));
+      }
+    };
+    const timer = setTimeout(
+      () => finish(new Error("等待设备 WiFi 扫描完成超时")),
+      WIFI_OPERATION_TIMEOUT_MS,
+    );
+    cancel = (error) => finish(error);
+    session.frameListeners.add(listener);
+  });
+
+  try {
+    await enqueueWrite(session, encodeCprFrame(createCprFrame(FrameType.WifiScanRequest, seq)));
+    return await result;
+  } catch (error) {
+    cancel(toError(error));
+    await result.catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function provisionWifiOverBle(
+  peripheralId: string,
+  ssid: string,
+  password: string,
+): Promise<WifiProvisionResult> {
+  const session = requireSession(peripheralId);
+  const ssidBytes = encodeUtf8(ssid);
+  const passwordBytes = encodeUtf8(password);
+  if (!ssidBytes.length || ssidBytes.length > WIFI_SSID_MAX_LEN) {
+    throw new Error(`WiFi 名称长度必须为 1-${WIFI_SSID_MAX_LEN} 字节`);
+  }
+  if (passwordBytes.length > WIFI_PASSWORD_MAX_LEN) {
+    throw new Error(`WiFi 密码不能超过 ${WIFI_PASSWORD_MAX_LEN} 字节`);
+  }
+
+  await request(
+    session,
+    FrameType.WifiProvisionBegin,
+    [ssidBytes.length, passwordBytes.length],
+    [FrameType.Ack],
+  );
+  const credentials = concatBytes(ssidBytes, passwordBytes);
+  for (let offset = 0; offset < credentials.length; offset += WIFI_CREDENTIAL_CHUNK_LEN) {
+    const chunk = credentials.slice(offset, offset + WIFI_CREDENTIAL_CHUNK_LEN);
+    await request(
+      session,
+      FrameType.WifiProvisionChunk,
+      Uint8Array.of(offset, ...chunk),
+      [FrameType.Ack],
+    );
+  }
+  const result = await request(
+    session,
+    FrameType.WifiProvisionCommit,
+    [],
+    [FrameType.WifiProvisionResult],
+    0,
+    WIFI_OPERATION_TIMEOUT_MS,
+  );
+  return parseWifiProvisionResult(result.payload);
+}
+
+function installListeners(): void {
+  if (listenersInstalled) return;
+  listenersInstalled = true;
+  wx.onBLECharacteristicValueChange((event) => {
+    const session = sessions.get(event.deviceId);
+    if (!session || !sameUuid(event.characteristicId, session.txId)) return;
+    for (const decoded of session.decoder.push(event.value)) {
+      if (decoded instanceof Error) {
+        emitTransportEvent({ type: "error", sessionId: session.sessionId, message: `无法解码蓝牙帧：${decoded.message}` });
+        continue;
+      }
+      dispatchFrame(session, decoded);
+    }
+  });
+  wx.onBLEConnectionStateChange((event) => {
+    if (event.connected) return;
+    const session = sessions.get(event.deviceId);
+    if (!session) return;
+    sessions.delete(event.deviceId);
+    session.active = false;
+    rejectPending(session, new Error("蓝牙连接已断开"));
+    rejectFrameListeners(session, new Error("蓝牙连接已断开"));
+    emitTransportEvent({ type: "disconnected", sessionId: session.sessionId, message: "蓝牙设备已断开" });
+  });
+}
+
+function dispatchFrame(session: BleSession, frame: CprFrame): void {
+  for (const listener of [...session.frameListeners]) listener(frame);
+  for (const pending of [...session.pending]) {
+    if (pending.seq !== frame.seq) continue;
+    if (frame.frameType === FrameType.Error) {
+      settlePending(session, pending, new Error("设备返回蓝牙错误帧"));
+    } else if (pending.expected.includes(frame.frameType)) {
+      settlePending(session, pending, frame);
+    }
+  }
+
+  try {
+    if (frame.frameType === FrameType.Status) {
+      emitTransportEvent({ type: "status", payload: decodeStatusPayload(frame.payload, session.sessionId) });
+    } else if (frame.frameType === FrameType.StreamSample) {
+      emitTransportEvent({ type: "sample", payload: decodeStreamSamplePayload(frame.payload, session.sessionId) });
+    } else if (frame.frameType === FrameType.Targets) {
+      emitTransportEvent({ type: "targets", payload: decodeTargetsPayload(frame.payload, session.sessionId) });
+    } else if (frame.frameType === FrameType.LogEvent) {
+      emitTransportEvent({ type: "log", payload: decodeLogEventPayload(frame.payload, session.sessionId) });
+      void enqueueWrite(session, encodeCprFrame(createCprFrame(FrameType.LogAck, frame.seq)))
+        .catch((error) => {
+          emitTransportEvent({
+            type: "error",
+            sessionId: session.sessionId,
+            message: `无法确认设备日志：${toError(error).message}`,
+          });
+        });
+    }
+  } catch (error) {
+    emitTransportEvent({
+      type: "error",
+      sessionId: session.sessionId,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+async function command(session: BleSession, frameType: FrameTypeValue): Promise<void> {
+  const response = await request(session, frameType, [], [FrameType.Ack, FrameType.Nack]);
+  if (response.frameType === FrameType.Nack) throw new Error("设备拒绝蓝牙命令");
+}
+
+async function request(
+  session: BleSession,
+  frameType: FrameTypeValue,
+  payload: ArrayLike<number>,
+  expected: readonly FrameTypeValue[],
+  retries = RESPONSE_RETRIES,
+  timeoutMs = RESPONSE_TIMEOUT_MS,
+): Promise<CprFrame> {
+  const seq = nextSeq(session);
+  const encoded = encodeCprFrame(createCprFrame(frameType, seq, payload));
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    const response = waitForResponse(session, seq, expected, timeoutMs);
+    const write = enqueueWrite(session, encoded);
+    try {
+      const [, frame] = await Promise.all([write, response]);
+      return frame;
+    } catch (error) {
+      const pending = session.pending.find((item) => item.seq === seq);
+      if (pending) settlePending(session, pending, toError(error));
+      await Promise.allSettled([write, response]);
+      if (attempt === retries) throw error;
+    }
+  }
+  throw new Error("等待蓝牙响应失败");
+}
+
+function waitForResponse(
+  session: BleSession,
+  seq: number,
+  expected: readonly FrameTypeValue[],
+  timeoutMs: number,
+): Promise<CprFrame> {
+  return new Promise((resolve, reject) => {
+    const pending: PendingResponse = {
+      seq,
+      expected,
+      resolve,
+      reject,
+      timer: setTimeout(() => {
+        session.pending = session.pending.filter((item) => item !== pending);
+        reject(new Error(`等待蓝牙响应超时：seq=${seq}`));
+      }, timeoutMs),
+    };
+    session.pending.push(pending);
+  });
+}
+
+function settlePending(session: BleSession, pending: PendingResponse, result: CprFrame | Error): void {
+  clearTimeout(pending.timer);
+  session.pending = session.pending.filter((item) => item !== pending);
+  if (result instanceof Error) pending.reject(result);
+  else pending.resolve(result);
+}
+
+function rejectPending(session: BleSession, error: Error): void {
+  for (const pending of session.pending) {
+    clearTimeout(pending.timer);
+    pending.reject(error);
+  }
+  session.pending = [];
+}
+
+function rejectFrameListeners(session: BleSession, error: Error): void {
+  for (const listener of [...session.frameListeners]) listener(error);
+  session.frameListeners.clear();
+}
+
+function enqueueWrite(session: BleSession, bytes: Uint8Array): Promise<void> {
+  const next = session.writeQueue.catch(() => undefined).then(async () => {
+    if (!session.active) throw new Error("蓝牙设备未连接");
+    for (let offset = 0; offset < bytes.length; offset += BLE_WRITE_CHUNK_LEN) {
+      const value = Uint8Array.from(bytes.slice(offset, offset + BLE_WRITE_CHUNK_LEN)).buffer;
+      await wx.writeBLECharacteristicValue({
+        deviceId: session.deviceId,
+        serviceId: session.serviceId,
+        characteristicId: session.rxId,
+        value,
+        ...(session.writeType === "writeNoResponse" ? { writeType: "writeNoResponse" as const } : {}),
+      });
+    }
+  });
+  session.writeQueue = next;
+  return next;
+}
+
+async function ensureAdapter(): Promise<void> {
+  if (adapterOpen) return;
+  try {
+    await wx.openBluetoothAdapter();
+    adapterOpen = true;
+  } catch (error) {
+    throw new Error(bluetoothErrorMessage(error));
+  }
+}
+
+async function trySetMtu(deviceId: string): Promise<void> {
+  if (!wx.setBLEMTU) return;
+  await wx.setBLEMTU({ deviceId, mtu: 64 }).catch(() => undefined);
+}
+
+async function discoverCharacteristics(deviceId: string): Promise<Pick<BleSession, "serviceId" | "txId" | "rxId" | "writeType">> {
+  const services = await wx.getBLEDeviceServices({ deviceId });
+  const service = services.services.find((item) => sameUuid(item.uuid, SERVICE_UUID));
+  if (!service) throw new Error("蓝牙设备未提供透明传输服务");
+  const result = await wx.getBLEDeviceCharacteristics({ deviceId, serviceId: service.uuid });
+  const tx = result.characteristics.find(
+    (item) => sameUuid(item.uuid, TX_UUID) && (item.properties.notify || item.properties.indicate),
+  );
+  if (!tx) throw new Error("蓝牙设备未提供透明传输通知特征");
+  const rx = result.characteristics.find((item) => sameUuid(item.uuid, RX_UUID));
+  if (!rx) throw new Error("蓝牙设备未提供透明传输写入特征");
+  const writeType = rx.properties.write ? "write" : rx.properties.writeNoResponse ? "writeNoResponse" : null;
+  if (!writeType) throw new Error("蓝牙透明传输 RX 特征不支持写入");
+  return { serviceId: service.uuid, txId: tx.uuid, rxId: rx.uuid, writeType };
+}
+
+function parseWifiScanPayload(payload: Uint8Array): WifiNetwork[] {
+  const networks: WifiNetwork[] = [];
+  let offset = 0;
+  while (offset < payload.length) {
+    const ssidLength = payload[offset];
+    const end = offset + 1 + ssidLength + 3;
+    if (ssidLength === 0 || end > payload.length) throw new Error("设备返回的 WiFi 扫描列表无效");
+    const ssid = decodeUtf8(payload.slice(offset + 1, offset + 1 + ssidLength));
+    networks.push({
+      ssid,
+      rssi: (payload[offset + 1 + ssidLength] << 24) >> 24,
+      channel: payload[offset + 2 + ssidLength],
+      security: payload[offset + 3 + ssidLength],
+    });
+    offset = end;
+  }
+  return networks;
+}
+
+function parseWifiProvisionResult(payload: Uint8Array): WifiProvisionResult {
+  if (payload.length !== 9) throw new Error("设备返回的 WiFi 配网结果长度无效");
+  if (payload[0] !== 0) throw new Error(`设备 WiFi 配网失败：0x${hex16(payload[1] | (payload[2] << 8))}`);
+  const host = `${payload[3]}.${payload[4]}.${payload[5]}.${payload[6]}`;
+  const port = payload[7] | (payload[8] << 8);
+  if (host === "0.0.0.0" || port === 0) throw new Error("设备未返回有效的 WiFi 地址");
+  return { host, port };
+}
+
+function requireSession(peripheralId: string): BleSession {
+  const session = sessions.get(peripheralId);
+  if (!session?.active) throw new Error("蓝牙设备会话不存在");
+  return session;
+}
+
+function nextSeq(session: BleSession): number {
+  const value = session.seq;
+  session.seq = (session.seq + 1) & 0xff;
+  if (session.seq === 0) session.seq = 1;
+  return value;
+}
+
+function configuredAdvertisingName(name: string): string | null {
+  return DEVICE_NAME_PREFIXES.some((prefix) => name.startsWith(prefix)) ? name : null;
+}
+
+function validatePairingPin(pin: string): void {
+  if (!/^[0-9]{6}$/.test(pin)) throw new Error("蓝牙配对码必须为 6 位数字");
+}
+
+async function trustedCredential(
+  peripheralId: string,
+): Promise<TrustedDeviceCredential | undefined> {
+  return (await loadTrustedDeviceCredentials())
+    .find((record) => record.peripheralId === peripheralId);
+}
+
+function sameUuid(left: string, right: string): boolean {
+  return left.replace(/-/g, "").toLowerCase() === right.replace(/-/g, "").toLowerCase();
+}
+
+function encodeUtf8(value: string): Uint8Array {
+  const escaped = encodeURIComponent(value);
+  const bytes: number[] = [];
+  for (let index = 0; index < escaped.length; index += 1) {
+    if (escaped[index] === "%") {
+      bytes.push(Number.parseInt(escaped.slice(index + 1, index + 3), 16));
+      index += 2;
+    } else {
+      bytes.push(escaped.charCodeAt(index));
+    }
+  }
+  return Uint8Array.from(bytes);
+}
+
+function decodeUtf8(value: Uint8Array): string {
+  const escaped = Array.from(value, (byte) => `%${byte.toString(16).padStart(2, "0")}`).join("");
+  return decodeURIComponent(escaped);
+}
+
+function concatBytes(left: Uint8Array, right: Uint8Array): Uint8Array {
+  const out = new Uint8Array(left.length + right.length);
+  out.set(left);
+  out.set(right, left.length);
+  return out;
+}
+
+function hex16(value: number): string {
+  return value.toString(16).toUpperCase().padStart(4, "0");
+}
+
+function bluetoothErrorMessage(error: unknown): string {
+  const code = typeof error === "object" && error !== null && "errCode" in error ? Number(error.errCode) : 0;
+  if (code === 10001) return "手机蓝牙不可用，请开启蓝牙后重试";
+  if (code === 10000) return "蓝牙适配器未初始化";
+  if (code === 10006) return "蓝牙设备已断开";
+  return error instanceof Error ? error.message : String(error);
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function toError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(String(error));
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}

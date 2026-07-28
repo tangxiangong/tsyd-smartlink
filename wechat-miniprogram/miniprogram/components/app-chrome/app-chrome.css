@@ -1,0 +1,124 @@
+.app-frame {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--base-200);
+  color: var(--base-content);
+}
+
+.topbar {
+  flex: 0 0 auto;
+  min-height: calc(104rpx + env(safe-area-inset-top));
+  padding: calc(18rpx + env(safe-area-inset-top)) 180rpx 18rpx 24rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  border-bottom: 1rpx solid var(--base-300);
+  background: rgba(247, 250, 250, 0.97);
+  box-sizing: border-box;
+}
+
+.topbar-brand {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+}
+
+.topbar-logo {
+  width: 88rpx;
+  height: 54rpx;
+  flex: 0 0 auto;
+  border-radius: 12rpx;
+  background: rgba(255, 255, 255, 0.8);
+}
+
+.topbar-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--base-content);
+  font-size: 26rpx;
+  line-height: 34rpx;
+  font-weight: 900;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-status {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 8rpx;
+}
+
+.app-content {
+  min-height: 0;
+  flex: 1;
+}
+
+.bottom-nav {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 30;
+  height: calc(104rpx + env(safe-area-inset-bottom));
+  padding: 10rpx 12rpx calc(10rpx + env(safe-area-inset-bottom));
+  display: flex;
+  align-items: stretch;
+  border-top: 1rpx solid var(--base-300);
+  background: rgba(247, 250, 250, 0.98);
+  box-shadow: 0 -2rpx 8rpx rgba(18, 36, 38, 0.08);
+  box-sizing: border-box;
+}
+
+.bottom-nav-item {
+  width: 25%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3rpx;
+  border-radius: 14rpx;
+  color: var(--muted);
+}
+
+.bottom-nav-item.is-active {
+  background: rgba(14, 130, 125, 0.12);
+  color: var(--primary);
+}
+
+.bottom-nav-icon {
+  width: 36rpx;
+  height: 36rpx;
+  opacity: 0.58;
+}
+
+.bottom-nav-item.is-active .bottom-nav-icon {
+  opacity: 1;
+}
+
+.bottom-nav-label {
+  font-size: 21rpx;
+  line-height: 26rpx;
+  font-weight: 800;
+}
+
+.theme-dark {
+  --base-100: #18363d;
+  --base-200: #10292f;
+  --base-300: rgba(255, 255, 255, 0.1);
+  --base-content: #f5fbf9;
+  --muted: #b6c9c6;
+}
+
+.theme-dark .topbar,
+.theme-dark .bottom-nav {
+  background: rgba(24, 54, 61, 0.98);
+}
+
+.theme-dark .badge-muted {
+  background: rgba(255, 255, 255, 0.1);
+  color: #dceae7;
+}

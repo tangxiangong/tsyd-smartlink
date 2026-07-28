@@ -1,16 +1,20 @@
 # TSYD SmartLink 微信小程序
 
-原生 TypeScript 微信小程序客户端，提供 BLE 扫描连接、实时设备状态、趋势、日志和偏好设置。
+基于 Taro 4、React 和 TypeScript 的微信小程序客户端。页面结构、设备内核与协议行为以同仓库 `desktop/` 当前实现为基线，小程序使用微信 BLE/TCP API 提供平台适配。
 
 ## 测试
 
 ```bash
-npm install
-npm test
+bun install --frozen-lockfile
+bun test
+bun run check
+bun run build:weapp
 ```
 
-测试覆盖 BLE 帧协议、BLE 客户端行为、运行时配置以及与桌面端静态资源的一致性。
+测试覆盖通用设备帧、CPR Profile、BLE/WiFi 共用协议、TCP 封装、运行时结构以及与桌面端静态资源的一致性。
 
 ## 微信开发者工具
 
-使用微信开发者工具打开当前目录。项目入口由 `project.config.json` 指向 `miniprogram/`，实际设备调试需要系统蓝牙权限和受支持的微信基础库。
+使用微信开发者工具打开当前目录。项目入口由 `project.config.json` 指向 Taro 产物目录 `dist/`。开发时运行 `bun run dev:weapp`，实际设备调试需要系统蓝牙、局域网权限和受支持的微信基础库。
+
+可信设备的六位配对码仅通过微信异步 `setStorage/getStorage` 的 `encrypt: true` 模式保存，不写入同步存储。该能力要求微信基础库不低于 2.21.3。

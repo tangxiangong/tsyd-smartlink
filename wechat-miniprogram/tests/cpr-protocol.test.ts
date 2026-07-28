@@ -1,0 +1,117 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  CprFrameStreamDecoder,
+  CprProtocolError,
+  FrameType,
+  createCprFrame,
+  decodeCprFrame,
+  decodeHelloAckPayload,
+  decodeLogDayPayload,
+  decodeLogEventPayload,
+  decodeStatusPayload,
+  decodeStoredLogPayload,
+  decodeStreamSamplePayload,
+  decodeTargetsPayload,
+  encodeCprFrame,
+} from "../miniprogram/protocol/cpr-protocol";
+
+test("Hello frame matches current desktop wire header", () => {
+  const encoded = encodeCprFrame(createCprFrame(FrameType.Hello, 7));
+  assert.deepEqual(
+    [...encoded.slice(0, 10)],
+    [0xaa, 0x56, 0x01, 0x00, 0x01, 0x00, 0x01, 0x07, 0, 0],
+  );
+  assert.equal(decodeCprFrame(encoded).frameType, FrameType.Hello);
+});
+
+test("auth request round-trips six digit PIN", () => {
+  const pin = new TextEncoder().encode("123456");
+  const decoded = decodeCprFrame(encodeCprFrame(createCprFrame(FrameType.AuthRequest, 8, pin)));
+  assert.deepEqual([...decoded.payload], [...pin]);
+});
+
+test("status decoder preserves unknown battery as null", () => {
+  const status = decodeStatusPayload([1, 4, 42, 0, 0, 0, 0xff, 0, 0], "session");
+  assert.equal(status.state, "running");
+  assert.equal(status.mode, "30:2");
+  assert.equal(status.runtimeSeconds, 42);
+  assert.equal(status.batteryPercent, null);
+  assert.equal(status.faultCode, 0);
+});
+
+test("status decoder accepts only firmware-supported facade fault codes", () => {
+  for (const fault of [0x0000, 0x0101, 0x0601]) {
+    assert.equal(
+      decodeStatusPayload([1, 4, 42, 0, 0, 0, 82, fault & 0xff, fault >> 8], "session").faultCode,
+      fault,
+    );
+  }
+  assert.throws(
+    () => decodeStatusPayload([1, 4, 42, 0, 0, 0, 82, 0x34, 0x12], "session"),
+    (error) => error instanceof CprProtocolError && error.code === "invalid-payload",
+  );
+});
+
+test("stream sample validity flags keep missing readings null", () => {
+  const sample = decodeStreamSamplePayload(
+    [0x31, 0x01, 0x38, 0x04, 0xf4, 0x01, 0x63, 0x01, 98, 0x4b, 0, 0x3b],
+    "session",
+  );
+  assert.equal(sample.depthMm, 30.5);
+  assert.equal(sample.rateBpm, 108);
+  assert.equal(sample.tidalVolumeMl, null);
+  assert.equal(sample.etco2Mmhg, 35.5);
+  assert.equal(sample.spo2Percent, 98);
+  assert.equal(sample.pulseRateBpm, 75);
+});
+
+test("HelloAck, targets and logs decode like desktop", () => {
+  const info = decodeHelloAckPayload([
+    1, 2, 3, 15, 0x54, 0x53, 0x2d, 0x33, 0x30, 0x30, 0x32, 0x30, 0x31, 0x32,
+    0x33, 0x34, 0x35, 0x36, 0x37,
+  ]);
+  assert.deepEqual(info, {
+    profileId: 1,
+    protocolVersion: "1.0",
+    firmware: "1.2.3",
+    productNumber: "TS-300201234567",
+  });
+  assert.deepEqual(decodeTargetsPayload([0x90, 0x01, 0x4c, 0x04, 0xf4, 0x01], "session"), {
+    sessionId: "session",
+    targetDepthMm: 40,
+    targetRateBpm: 110,
+    targetTidalVolumeMl: 500,
+  });
+  const event = decodeLogEventPayload([2, 5, 1, 5, 0x34, 0x12, 0x78, 0x56], "session");
+  assert.equal(event.module, "无线通信");
+  assert.equal(event.eventName, "无线链路状态");
+});
+
+test("history payloads decode current desktop layout", () => {
+  const dayPayload = [3, 0, 1, 0, 0, 0, 0, 42, 0, 0, 0];
+  const date = 20260707;
+  dayPayload.splice(3, 4, date & 0xff, (date >>> 8) & 0xff, (date >>> 16) & 0xff, (date >>> 24) & 0xff);
+  assert.deepEqual(decodeLogDayPayload(dayPayload), {
+    totalDays: 3,
+    valid: true,
+    dateYyyymmdd: date,
+    recordCount: 42,
+  });
+  const stored = decodeStoredLogPayload(
+    [0x80, 0x4f, 0x78, 0x6a, 0, 6, 0x02, 0x06, 1, 0, 2, 0],
+    date,
+    0,
+  );
+  assert.equal(stored.level, "INFO");
+  assert.equal(stored.code, 0x0602);
+});
+
+test("stream decoder reassembles split CPR frame", () => {
+  const encoded = encodeCprFrame(createCprFrame(FrameType.Status, 7, new Uint8Array(9)));
+  const decoder = new CprFrameStreamDecoder();
+  assert.deepEqual(decoder.push(encoded.slice(0, 5)), []);
+  const decoded = decoder.push(encoded.slice(5));
+  assert.equal(decoded.length, 1);
+  assert.equal(decoded[0] instanceof Error, false);
+});

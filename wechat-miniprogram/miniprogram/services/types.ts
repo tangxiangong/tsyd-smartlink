@@ -1,26 +1,42 @@
-import type { CprMode, LogModule, RunState, StreamSamplePayload, TargetsPayload } from "./ble-protocol";
-
-export type PageKey = "connect" | "realtime" | "records" | "preferences";
+export type ThemeMode = "light" | "dark" | "system";
+export type ConnectionKind = "wifi" | "bluetooth";
 export type ConnectionState = "disconnected" | "discovering" | "connecting" | "connected" | "failed";
+export type LogLevel = "INFO" | "WARN" | "ERROR" | "DEBUG";
+export type LogIntegrity = "已校验" | "未校验" | "需复核";
+export type RunState = "idle" | "running" | "paused" | "fault";
+export type CprMode =
+  | "unknown"
+  | "continuousCompression"
+  | "continuousVentilation"
+  | "15:2"
+  | "30:2"
+  | "50:2"
+  | "ccv"
+  | "child";
 
 export interface BleDevice {
-  deviceId: string;
+  peripheralId: string;
   advertisedName: string;
-  alias: string;
-  rssi: number | null;
+  alias?: string;
+  rssi?: number;
   lastConnected: boolean;
+  trusted: boolean;
 }
 
-export interface ConnectedDevice {
-  deviceId: string;
+export interface DeviceProfile {
+  sessionId: string;
+  transport: ConnectionKind;
+  address: string;
   alias: string;
   advertisedName: string;
-  protocolVersion: number;
-  modelId: number;
+  protocolVersion: string;
+  profileId: number;
   firmware: string;
+  productNumber: string | null;
 }
 
 export interface StatusEvent {
+  sessionId: string;
   state: RunState;
   mode: CprMode;
   runtimeSeconds: number;
@@ -28,22 +44,64 @@ export interface StatusEvent {
   faultCode: number;
 }
 
+export interface StreamSampleEvent {
+  sessionId: string;
+  depthMm: number | null;
+  rateBpm: number | null;
+  tidalVolumeMl: number | null;
+  etco2Mmhg: number | null;
+  spo2Percent: number | null;
+  pulseRateBpm: number | null;
+  flags: number;
+}
+
+export interface TargetsEvent {
+  sessionId: string;
+  targetDepthMm: number | null;
+  targetRateBpm: number | null;
+  targetTidalVolumeMl: number | null;
+}
+
+export interface LogEvent {
+  sessionId: string;
+  level: "WARN" | "ERROR";
+  module: string;
+  eventName: string;
+  code: number;
+  arg0: number;
+  arg1: number;
+  summary: string;
+}
+
+export interface HistoricalLogRecord {
+  dateYyyymmdd: number;
+  recordIndex: number;
+  timestampSec: number;
+  level: LogLevel;
+  module: string;
+  eventName: string;
+  code: number;
+  arg0: number;
+  arg1: number;
+  summary: string;
+}
+
 export interface MachineLog {
   id: string;
   date: string;
   time: string;
-  level: "INFO" | "WARN" | "ERROR" | "DEBUG";
-  module: LogModule;
+  level: LogLevel;
+  module: string;
   event: string;
   summary: string;
-  rawText: string;
+  integrity: LogIntegrity;
 }
 
 export interface TrendPoint {
   minute: string;
-  depth: number;
-  rate: number;
-  tidalVolume: number;
+  depth: number | null;
+  rate: number | null;
+  tidalVolume: number | null;
   etco2: number | null;
   targetDepth: number | null;
   targetRate: number | null;
@@ -51,20 +109,36 @@ export interface TrendPoint {
   anomaly?: string;
 }
 
-export interface DeviceStoreSnapshot {
+export interface DeviceSession {
+  profile: DeviceProfile;
   connectionState: ConnectionState;
-  connectionLabel: string;
-  bluetoothLabel: string;
-  deviceName: string;
-  firmware: string;
-  lastSync: string;
-  errorMessage: string;
-  devices: BleDevice[];
-  connectedDevice: ConnectedDevice | null;
   status: StatusEvent | null;
-  sample: StreamSamplePayload | null;
-  targets: TargetsPayload | null;
-  trendPoints: TrendPoint[];
-  logs: MachineLog[];
-  themeMode: "light" | "dark" | "system";
+  sample: StreamSampleEvent | null;
+  targets: TargetsEvent | null;
+  points: TrendPoint[];
+  liveLogs: MachineLog[];
+  storedLogs: MachineLog[];
+  lastSync: string;
+}
+
+export interface WifiNetwork {
+  ssid: string;
+  rssi: number;
+  channel: number;
+  security: number;
+}
+
+export interface WifiProvisionResult {
+  host: string;
+  port: number;
+}
+
+export interface AppSnapshot {
+  sessions: DeviceSession[];
+  activeSessionId: string | null;
+  devices: BleDevice[];
+  connectionKind: ConnectionKind;
+  connectionState: ConnectionState;
+  connectionError: string;
+  themeMode: ThemeMode;
 }

@@ -1,0 +1,21 @@
+import type { LogEvent, StatusEvent, StreamSampleEvent, TargetsEvent } from "../services/types";
+
+export type TransportEvent =
+  | { type: "status"; payload: StatusEvent }
+  | { type: "sample"; payload: StreamSampleEvent }
+  | { type: "targets"; payload: TargetsEvent }
+  | { type: "log"; payload: LogEvent }
+  | { type: "disconnected"; sessionId: string; message: string }
+  | { type: "error"; sessionId: string | null; message: string };
+
+type Listener = (event: TransportEvent) => void;
+const listeners = new Set<Listener>();
+
+export function emitTransportEvent(event: TransportEvent): void {
+  listeners.forEach((listener) => listener(event));
+}
+
+export function subscribeTransportEvents(listener: Listener): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}

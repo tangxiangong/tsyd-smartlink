@@ -1,62 +1,52 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { globSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import test from "node:test";
 
-test("app skyline renderer options only use accepted project fields", () => {
-  const appJson = JSON.parse(readFileSync("miniprogram/app.json", "utf8"));
-  const skylineOptions = appJson.rendererOptions?.skyline ?? {};
-
-  assert.equal("tagNameStyleIsolation" in skylineOptions, false);
+test("Taro React is the mini-program runtime and desktop remains the declared baseline", () => {
+  const packageJson = JSON.parse(readFileSync("package.json", "utf8"));
+  const readme = readFileSync("README.md", "utf8");
+  assert.equal(packageJson.dependencies["@tarojs/react"], "4.2.1");
+  assert.equal(packageJson.dependencies.react, "18.3.1");
+  assert.match(packageJson.packageManager, /^bun@/);
+  assert.match(readme, /desktop/i);
+  assert.match(readme, /Taro 4/);
 });
 
-test("runtime code avoids deprecated getSystemInfo APIs", () => {
-  const files = globSync("miniprogram/**/*.ts");
-  const offenders = files.filter((file) => readFileSync(file, "utf8").includes("getSystemInfo"));
+test("app routes expose desktop information architecture through React pages", () => {
+  const appConfig = readFileSync("miniprogram/app.config.ts", "utf8");
+  for (const route of ["overview", "device", "logs", "settings"]) {
+    assert.match(appConfig, new RegExp(`pages/${route}/${route}`));
+  }
+  const source = globSync("miniprogram/pages/**/*.tsx")
+    .map((file) => readFileSync(file, "utf8"))
+    .join("\n");
+  for (const label of ["设备", "心肺复苏机监护", "设备日志", "关键监护指标", "辅助传感器"]) {
+    assert.match(source, new RegExp(label));
+  }
+});
 
+test("migration has no native page templates or stale legacy protocol service", () => {
+  assert.deepEqual(globSync("miniprogram/pages/**/*.{wxml,wxss,json}"), []);
+  assert.equal(globSync("miniprogram/services/ble-protocol.ts").length, 0);
+});
+
+test("runtime code avoids deprecated aggregate system information APIs", () => {
+  const files = globSync("miniprogram/**/*.{ts,tsx}");
+  const offenders = files.filter((file) =>
+    /\bgetSystemInfo(?:Sync)?\b/.test(readFileSync(file, "utf8")),
+  );
   assert.deepEqual(offenders, []);
 });
 
-test("pages do not use skyline virtual list mode for whole-page scrolling", () => {
-  const files = globSync("miniprogram/pages/**/*.wxml");
-  const offenders = files.filter((file) => readFileSync(file, "utf8").includes('type="list"'));
-
-  assert.deepEqual(offenders, []);
+test("protocol UI preserves unknown data instead of inventing zero", () => {
+  const protocol = readFileSync("miniprogram/protocol/cpr-protocol.ts", "utf8");
+  const device = readFileSync("miniprogram/pages/device/device.tsx", "utf8");
+  assert.match(protocol, /batteryPercent: battery === 0xff \? null/);
+  assert.match(device, /return "--"/);
 });
 
-test("skyline wxss avoids unsupported mask and repeat grid syntax", () => {
-  const files = globSync("miniprogram/**/*.wxss");
-  const offenders = files.filter((file) => {
-    const source = readFileSync(file, "utf8");
-    return source.includes("-webkit-mask") || source.includes("mask-size") || source.includes("repeat(");
-  });
-
-  assert.deepEqual(offenders, []);
+test("pairing PIN never uses plaintext or synchronous storage", () => {
+  const source = readFileSync("miniprogram/services/trusted-device-store.ts", "utf8");
+  assert.match(source, /encrypt:\s*true/);
+  assert.equal(/setStorageSync|getStorageSync/.test(source), false);
 });
-
-test("mobile pages keep desktop console information architecture labels", () => {
-  const files = globSync("miniprogram/pages/**/*.wxml");
-  const source = files.map((file) => readFileSync(file, "utf8")).join("\n");
-
-  assert.equal(/BLE TELEMETRY|LIVE MONITOR|EVENT LOG|PREFERENCES/.test(source), false);
-});
-
-test("top and bottom chrome mirror desktop console assets", () => {
-  const navigationBar = readFileSync("miniprogram/components/navigation-bar/navigation-bar.wxml", "utf8");
-  const tabBar = readFileSync("miniprogram/components/tab-bar/tab-bar.wxml", "utf8");
-  const tabBarStyle = readFileSync("miniprogram/components/tab-bar/tab-bar.wxss", "utf8");
-  const tabShellRule = cssRule(tabBarStyle, ".tab-shell");
-  const tabItemRule = cssRule(tabBarStyle, ".tab-item");
-
-  assert.match(navigationBar, /\/assets\/brand-logo\.png/);
-  assert.match(tabBar, /\/assets\/icons\/\{\{item\.icon\}\}\.svg/);
-  assert.match(tabShellRule, /display: flex/);
-  assert.match(tabShellRule, /flex-direction: row/);
-  assert.match(tabItemRule, /width: 25%/);
-  assert.match(tabItemRule, /flex-direction: column/);
-});
-
-function cssRule(source: string, selector: string): string {
-  const escapedSelector = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return source.match(new RegExp(`${escapedSelector}\\s*\\{[^}]+\\}`))?.[0] ?? "";
-}

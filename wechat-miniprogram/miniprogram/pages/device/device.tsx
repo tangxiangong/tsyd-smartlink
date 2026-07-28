@@ -1,0 +1,345 @@
+import { useEffect, useMemo, useState } from "react";
+import { Button, Image, ScrollView, Text, View } from "@tarojs/components";
+import Taro from "@tarojs/taro";
+import { AppChrome } from "../../components/app-chrome/app-chrome";
+import { MetricChart } from "../../components/metric-chart/metric-chart";
+import type { DeviceSession } from "../../services/types";
+import { getAlarmCount, setActiveSession } from "../../state/app-store";
+import { useAppStore } from "../../state/use-app-store";
+import "./device.css";
+
+export default function DevicePage() {
+  const snapshot = useAppStore();
+  const [alarmsOpen, setAlarmsOpen] = useState(false);
+  const session =
+    snapshot.sessions.find((item) => item.profile.sessionId === snapshot.activeSessionId) ??
+    snapshot.sessions[0] ??
+    null;
+
+  useEffect(() => {
+    if (session && snapshot.activeSessionId !== session.profile.sessionId) {
+      setActiveSession(session.profile.sessionId);
+    }
+  }, [session, snapshot.activeSessionId]);
+
+  return (
+    <AppChrome page="device">
+      <ScrollView className="screen-scroll device-scroll" scrollY>
+        {!session ? <EmptyWorkspace /> : (
+          <DeviceWorkspace session={session} alarmsOpen={alarmsOpen} onToggleAlarms={() => setAlarmsOpen((open) => !open)} />
+        )}
+      </ScrollView>
+    </AppChrome>
+  );
+}
+
+function EmptyWorkspace() {
+  return (
+    <View className="empty-workspace surface">
+      <View className="empty-workspace-icon">
+        <Image src="/assets/icons/link.svg" mode="aspectFit" />
+      </View>
+      <Text className="empty-workspace-title">未选择设备</Text>
+      <Button className="primary-button" onClick={() => void Taro.redirectTo({ url: "/pages/overview/overview" })}>
+        设备
+      </Button>
+    </View>
+  );
+}
+
+function DeviceWorkspace({
+  session,
+  alarmsOpen,
+  onToggleAlarms,
+}: {
+  session: DeviceSession;
+  alarmsOpen: boolean;
+  onToggleAlarms: () => void;
+}) {
+  const status = session.status;
+  const sample = session.sample;
+  const targets = session.targets;
+  const runState = status?.state ?? "idle";
+  const showRunDetails = runState !== "idle";
+  const alarms = session.liveLogs.filter((log) => log.level === "WARN" || log.level === "ERROR");
+  const metrics = useMemo(
+    () => [
+      {
+        id: "depth",
+        label: "按压深度",
+        value: sample?.depthMm ?? null,
+        unit: "mm",
+        target: targets?.targetDepthMm ?? null,
+      },
+      {
+        id: "rate",
+        label: "按压频率",
+        value: sample?.rateBpm ?? null,
+        unit: "bpm",
+        target: targets?.targetRateBpm ?? null,
+      },
+      {
+        id: "tidal",
+        label: "潮气量",
+        value: sample?.tidalVolumeMl ?? null,
+        unit: "mL",
+        target: targets?.targetTidalVolumeMl ?? null,
+      },
+    ],
+    [sample, targets],
+  );
+
+  return (
+    <View className="workspace">
+      <View className="workspace-header surface">
+        <View className="workspace-heading-copy">
+          <Text className="workspace-alias">{session.profile.alias}</Text>
+          <Text className="workspace-title">心肺复苏机监护</Text>
+        </View>
+        <View className="workspace-tools">
+          <Battery percent={status?.batteryPercent ?? null} />
+          <View className="workspace-tabs">
+            <Button className="workspace-tab is-active">监护</Button>
+            <Button className="workspace-tab" onClick={() => void Taro.redirectTo({ url: "/pages/logs/logs" })}>
+              设备日志
+            </Button>
+          </View>
+        </View>
+      </View>
+
+      <View className="version-panel surface">
+        <Text className="version-title">连接设备版本</Text>
+        <View className="version-grid">
+          {[
+            ["连接方式", session.profile.transport === "wifi" ? "WiFi" : "蓝牙"],
+            ["设备地址", session.profile.address],
+            ["型号", "心肺复苏机"],
+            ["固件版本", session.profile.firmware],
+            ["通信协议", `V${session.profile.protocolVersion}`],
+            ["设备编号", session.profile.productNumber ?? "未编号"],
+          ].map(([label, value]) => (
+            <View key={label} className="version-item">
+              <Text className="version-label">{label}</Text>
+              <Text className="version-value">{value}</Text>
+            </View>
+          ))}
+        </View>
+      </View>
+
+      <View className={`run-panel surface run-${runState}`}>
+        <View className="run-copy">
+          <View className="run-badges">
+            <Text className={`badge badge-${statusTone(runState)}`}>{headline(runState)}</Text>
+            {runState === "running" && <Text className="badge badge-success">CPR 开启</Text>}
+          </View>
+          <Text className="run-summary">{statusSummary(session)}</Text>
+        </View>
+        {showRunDetails && (
+          <View className="runtime-box">
+            <Text className="runtime-label">运行时间</Text>
+            <Text className="runtime-value">{formatRuntime(status?.runtimeSeconds ?? 0)}</Text>
+          </View>
+        )}
+      </View>
+
+      {runState === "fault" && (
+        <View className="fault-panel">
+          <View className="fault-heading">
+            <Text className="badge badge-error">当前故障</Text>
+            <Text className="fault-title">{faultTitle(status?.faultCode ?? 0)}</Text>
+          </View>
+          <Text className="fault-detail">设备报告运行故障，请检查对应硬件和连接；详细原因可在设备日志中查看。</Text>
+        </View>
+      )}
+
+      {alarms.length > 0 && (
+        <View className="alarm-panel surface">
+          <View className="alarm-heading" onClick={onToggleAlarms}>
+            <View>
+              <Text className="alarm-title">本次连接故障与警告</Text>
+              <Text className="alarm-summary">共 {getAlarmCount(session)} 条</Text>
+            </View>
+            <Text className="alarm-toggle">{alarmsOpen ? "收起" : "查看全部"}</Text>
+          </View>
+          {alarmsOpen && (
+            <View className="alarm-list">
+              {alarms.map((alarm) => (
+                <View key={alarm.id} className="alarm-row">
+                  <Text className={`badge badge-${alarm.level === "ERROR" ? "error" : "warning"}`}>
+                    {alarm.level === "ERROR" ? "故障" : "警告"}
+                  </Text>
+                  <View className="alarm-copy">
+                    <Text className="alarm-event">{alarm.event}</Text>
+                    <Text className="alarm-text">{alarm.summary}</Text>
+                  </View>
+                  <Text className="alarm-time">{alarm.time}</Text>
+                </View>
+              ))}
+            </View>
+          )}
+        </View>
+      )}
+
+      <SectionTitle title="关键监护指标" />
+      <View className="metric-grid">
+        {showRunDetails && (
+          <View className="metric-card metric-mode">
+            <Text className="metric-label">按压模式</Text>
+            <Text className="mode-value">{modeLabel(status?.mode)}</Text>
+          </View>
+        )}
+        {metrics.map((metric) => (
+          <View key={metric.id} className={`metric-card ${metric.value === null ? "metric-invalid" : ""}`}>
+            <Text className="metric-label">{metric.label}</Text>
+            {metric.target !== null && (
+              <View className="metric-target-row">
+                <Text>目标</Text>
+                <Text className="metric-target">{formatValue(metric.target)} {metric.unit}</Text>
+              </View>
+            )}
+            <View className={`metric-reading-row ${metric.target !== null ? "with-target" : ""}`}>
+              {metric.target !== null && <Text className="actual-label">实际</Text>}
+              <View className="metric-reading">
+                <Text className="metric-value">{formatValue(metric.value)}</Text>
+                <Text className="metric-unit">{metric.unit}</Text>
+              </View>
+            </View>
+          </View>
+        ))}
+      </View>
+
+      <SectionTitle title="辅助传感器" />
+      <View className="sensor-grid">
+        <View className="sensor-card surface">
+          <View className="sensor-icon sensor-co2">CO₂</View>
+          <View className="sensor-copy">
+            <View className="sensor-heading">
+              <Text className="sensor-title">二氧化碳传感器</Text>
+              <Text className={`badge ${sample?.etco2Mmhg !== null && sample?.etco2Mmhg !== undefined ? "badge-success" : "badge-muted"}`}>
+                {sample?.etco2Mmhg !== null && sample?.etco2Mmhg !== undefined ? "接收中" : "等待数据"}
+              </Text>
+            </View>
+            <View className="sensor-reading">
+              <Text className="sensor-value">{formatValue(sample?.etco2Mmhg ?? null)}</Text>
+              <Text className="sensor-unit">mmHg</Text>
+            </View>
+            <Text className="sensor-caption">EtCO₂</Text>
+          </View>
+        </View>
+
+        {session.profile.transport === "wifi" && (
+          <View className="sensor-card surface">
+            <View className="sensor-icon sensor-spo2">SpO₂</View>
+            <View className="sensor-copy">
+              <View className="sensor-heading">
+                <Text className="sensor-title">血氧仪</Text>
+                <Text className="badge badge-info">仅 WiFi</Text>
+              </View>
+              <View className="pulse-readings">
+                <View>
+                  <Text className="pulse-value">{formatValue(sample?.spo2Percent ?? null)}</Text>
+                  <Text className="sensor-unit">%</Text>
+                  <Text className="sensor-caption">SpO₂</Text>
+                </View>
+                <View>
+                  <Text className="pulse-value">{formatValue(sample?.pulseRateBpm ?? null)}</Text>
+                  <Text className="sensor-unit">bpm</Text>
+                  <Text className="sensor-caption">脉率</Text>
+                </View>
+              </View>
+            </View>
+          </View>
+        )}
+      </View>
+
+      <View className="trend-panel surface">
+        <View className="trend-heading">
+          <Text className="trend-title">监护曲线</Text>
+          {session.points.length === 0 && <Text className="badge badge-muted">暂无数据</Text>}
+        </View>
+        {session.points.length === 0 ? (
+          <View className="trend-empty">暂无监护曲线数据</View>
+        ) : (
+          <View className="chart-grid">
+            <MetricChart title="按压深度" unit="mm" tone="accent" valueKey="depth" targetKey="targetDepth" points={session.points} />
+            <MetricChart title="按压频率" unit="bpm" tone="info" valueKey="rate" targetKey="targetRate" points={session.points} />
+            <MetricChart title="潮气量" unit="mL" tone="ok" valueKey="tidalVolume" targetKey="targetTidalVolume" points={session.points} />
+            <MetricChart title="EtCO₂" unit="mmHg" tone="warn" valueKey="etco2" points={session.points} />
+          </View>
+        )}
+      </View>
+    </View>
+  );
+}
+
+function SectionTitle({ title }: { title: string }) {
+  return (
+    <View className="section-title-row">
+      <Text className="section-title">{title}</Text>
+      <View className="section-line" />
+    </View>
+  );
+}
+
+function Battery({ percent }: { percent: number | null }) {
+  return (
+    <View className="battery">
+      <View className="battery-shell">
+        <View className="battery-fill" style={{ width: `${percent ?? 0}%` }} />
+      </View>
+      <Text>{percent === null ? "--" : `${percent}%`}</Text>
+    </View>
+  );
+}
+
+function headline(state: string): string {
+  if (state === "running") return "运行正常";
+  if (state === "paused") return "运行暂停";
+  if (state === "fault") return "设备故障";
+  return "待机中";
+}
+
+function statusTone(state: string): string {
+  if (state === "running") return "success";
+  if (state === "paused") return "warning";
+  if (state === "fault") return "error";
+  return "muted";
+}
+
+function statusSummary(session: DeviceSession): string {
+  const status = session.status;
+  if (!status) return "等待设备状态。";
+  if (status.state === "fault") return faultTitle(status.faultCode);
+  if (status.state === "paused") return "运行已暂停。";
+  if (status.state === "running") {
+    return status.batteryPercent === null ? "运行中。" : `运行中，电量 ${status.batteryPercent}%。`;
+  }
+  return status.batteryPercent === null ? "设备待机。" : `设备待机，电量 ${status.batteryPercent}%。`;
+}
+
+function faultTitle(code: number): string {
+  if (code === 0x0101) return "按压硬件故障";
+  if (code === 0x0601) return "从控通信离线";
+  return "设备状态数据异常";
+}
+
+function modeLabel(mode?: string): string {
+  if (mode === "continuousCompression") return "持续按压";
+  if (mode === "continuousVentilation") return "持续通气";
+  if (mode === "child") return "儿童";
+  if (mode === "ccv") return "CCV";
+  if (mode === "15:2" || mode === "30:2" || mode === "50:2") return mode;
+  return "待机";
+}
+
+function formatValue(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return "--";
+  return Number.isInteger(value)
+    ? String(value)
+    : value.toFixed(1).replace(/\.0+$/, "").replace(/(\.\d*[1-9])0+$/, "$1");
+}
+
+function formatRuntime(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  return `${String(minutes).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+}

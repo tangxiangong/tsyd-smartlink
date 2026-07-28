@@ -1,7 +1,0 @@
-{
-  "usingComponents": {
-    "navigation-bar": "/components/navigation-bar/navigation-bar",
-    "metric-chart": "/components/metric-chart/metric-chart",
-    "tab-bar": "/components/tab-bar/tab-bar"
-  }
-}

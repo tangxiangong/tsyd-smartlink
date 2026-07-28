@@ -1,7 +1,0 @@
-<view class="chart-panel">
-  <view class="chart-head">
-    <text class="chart-title">{{title}}</text>
-    <text class="chart-unit">{{unit}}</text>
-  </view>
-  <canvas id="metricCanvas" type="2d" class="metric-canvas"></canvas>
-</view>

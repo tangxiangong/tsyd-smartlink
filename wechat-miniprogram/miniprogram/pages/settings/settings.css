@@ -1,0 +1,151 @@
+.settings-scroll {
+  height: 100%;
+}
+
+.settings-title {
+  display: block;
+  margin-bottom: 20rpx;
+  font-size: 42rpx;
+  font-weight: 900;
+}
+
+.settings-section,
+.about-card {
+  margin-bottom: 18rpx;
+  padding: 24rpx;
+}
+
+.settings-section-title {
+  display: block;
+  margin-bottom: 18rpx;
+  color: var(--muted);
+  font-size: 22rpx;
+  font-weight: 900;
+}
+
+.theme-options {
+  padding: 8rpx;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8rpx;
+  border-radius: 18rpx;
+  background: var(--base-200);
+}
+
+.theme-option {
+  min-height: 86rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6rpx;
+  border-radius: 14rpx;
+  color: var(--muted);
+  font-size: 21rpx;
+  font-weight: 800;
+}
+
+.theme-option image {
+  width: 32rpx;
+  height: 32rpx;
+}
+
+.theme-option.is-active {
+  background: var(--base-100);
+  color: var(--primary);
+  box-shadow: 0 2rpx 8rpx rgba(18, 36, 38, 0.1);
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20rpx;
+}
+
+.settings-row-title,
+.settings-row-help {
+  display: block;
+}
+
+.settings-row-title {
+  font-size: 26rpx;
+  font-weight: 900;
+}
+
+.settings-row-help {
+  margin-top: 6rpx;
+  color: var(--muted);
+  font-size: 20rpx;
+  line-height: 29rpx;
+}
+
+.compact-button {
+  min-height: 60rpx;
+  padding: 0 16rpx;
+  flex: 0 0 auto;
+  font-size: 21rpx;
+  line-height: 60rpx;
+}
+
+.about-card {
+  padding-top: 34rpx;
+  text-align: center;
+}
+
+.about-logo {
+  width: 224rpx;
+  height: 96rpx;
+}
+
+.about-title,
+.about-version {
+  display: block;
+}
+
+.about-title {
+  margin-top: 12rpx;
+  font-size: 30rpx;
+  font-weight: 900;
+}
+
+.about-version {
+  margin-top: 7rpx;
+  color: var(--muted);
+  font-size: 22rpx;
+  font-weight: 700;
+}
+
+.contact-list {
+  margin-top: 24rpx;
+  padding: 0 18rpx;
+  border: 1rpx solid var(--base-300);
+  border-radius: 18rpx;
+  background: var(--base-200);
+  text-align: left;
+}
+
+.contact-row {
+  min-height: 82rpx;
+  display: grid;
+  grid-template-columns: 88rpx 1fr;
+  align-items: center;
+  gap: 18rpx;
+  border-bottom: 1rpx solid var(--base-300);
+}
+
+.contact-row:last-child {
+  border-bottom: 0;
+}
+
+.contact-label {
+  color: var(--muted);
+  font-size: 21rpx;
+  font-weight: 800;
+}
+
+.contact-value {
+  overflow-wrap: anywhere;
+  font-size: 22rpx;
+  font-weight: 750;
+}

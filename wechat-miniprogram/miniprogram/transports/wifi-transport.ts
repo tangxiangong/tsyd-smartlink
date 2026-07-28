@@ -1,0 +1,298 @@
+import Taro from "@tarojs/taro";
+import {
+  CPR_PROFILE_ID,
+  FrameType,
+  createCprFrame,
+  decodeHelloAckPayload,
+  decodeLogDayPayload,
+  decodeLogEventPayload,
+  decodeStatusPayload,
+  decodeStoredLogPayload,
+  decodeStreamSamplePayload,
+  decodeTargetsPayload,
+  type CprFrame,
+  type FrameType as FrameTypeValue,
+} from "../protocol/cpr-protocol";
+import {
+  createDeviceFrame,
+  encodeDeviceFrame,
+  u16Le,
+  u32Le,
+  type DeviceFrame,
+} from "../protocol/device-protocol";
+import { encodeWifiEnvelope, WifiEnvelopeParser } from "../protocol/wifi-envelope";
+import type { DeviceProfile, HistoricalLogRecord } from "../services/types";
+import { emitTransportEvent } from "./transport-events";
+
+interface TcpSocket {
+  connect(options: { address: string; port: number; timeout?: number }): void;
+  write(data: ArrayBuffer): void;
+  close(): void;
+  onConnect(callback: () => void): void;
+  onMessage(callback: (message: ArrayBuffer) => void): void;
+  onError(callback: (error: { errMsg?: string }) => void): void;
+  onClose(callback: () => void): void;
+}
+
+interface PendingResponse {
+  seq: number;
+  expected: readonly FrameTypeValue[];
+  resolve: (frame: CprFrame) => void;
+  reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+interface WifiSession {
+  endpoint: string;
+  sessionId: string;
+  socket: TcpSocket;
+  parser: WifiEnvelopeParser;
+  pending: PendingResponse[];
+  seq: number;
+  connected: boolean;
+}
+
+const sessions = new Map<string, WifiSession>();
+const RESPONSE_TIMEOUT_MS = 1_500;
+const HISTORY_LIMIT_MAX = 200;
+
+export async function connectWifiDevice(host: string, port: number): Promise<DeviceProfile> {
+  if (!host || port < 1 || port > 65_535) throw new Error("WiFi 地址无效");
+  const endpoint = `${host}:${port}`;
+  await disconnectWifiDevice(endpoint).catch(() => undefined);
+
+  const socket = (
+    Taro as unknown as { createTCPSocket(): TcpSocket }
+  ).createTCPSocket();
+  const session: WifiSession = {
+    endpoint,
+    sessionId: `wifi:${endpoint}`,
+    socket,
+    parser: new WifiEnvelopeParser(),
+    pending: [],
+    seq: 1,
+    connected: false,
+  };
+  sessions.set(endpoint, session);
+  bindSocket(session);
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("WiFi 连接超时")), 3_000);
+      socket.onConnect(() => {
+        clearTimeout(timer);
+        session.connected = true;
+        resolve();
+      });
+      socket.onError((error) => {
+        clearTimeout(timer);
+        reject(new Error(`无法连接 WiFi 设备：${error.errMsg ?? "未知错误"}`));
+      });
+      socket.connect({ address: host, port, timeout: 3_000 });
+    });
+    const hello = await request(session, FrameType.Hello, [], [FrameType.HelloAck]);
+    const info = decodeHelloAckPayload(hello.payload);
+    return {
+      sessionId: session.sessionId,
+      transport: "wifi",
+      address: endpoint,
+      alias: info.productNumber ?? endpoint,
+      advertisedName: endpoint,
+      protocolVersion: info.protocolVersion,
+      profileId: info.profileId,
+      firmware: info.firmware,
+      productNumber: info.productNumber,
+    };
+  } catch (error) {
+    await disconnectWifiDevice(endpoint).catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function disconnectWifiDevice(endpoint: string): Promise<void> {
+  const session = sessions.get(endpoint);
+  sessions.delete(endpoint);
+  if (!session) return;
+  session.connected = false;
+  rejectPending(session, new Error("WiFi 连接已断开"));
+  session.socket.close();
+}
+
+export async function startWifiStream(endpoint: string): Promise<void> {
+  await command(requireSession(endpoint), FrameType.StartStream);
+}
+
+export async function stopWifiStream(endpoint: string): Promise<void> {
+  await command(requireSession(endpoint), FrameType.StopStream);
+}
+
+export async function getWifiStatus(endpoint: string) {
+  const session = requireSession(endpoint);
+  const frame = await request(session, FrameType.GetStatus, [], [FrameType.Status]);
+  return decodeStatusPayload(frame.payload, session.sessionId);
+}
+
+export async function loadWifiHistory(endpoint: string, limit = 50): Promise<HistoricalLogRecord[]> {
+  const session = requireSession(endpoint);
+  const targetLimit = Math.min(limit, HISTORY_LIMIT_MAX);
+  const logs: HistoricalLogRecord[] = [];
+  let dayIndex = 0;
+  let totalDays = 0xffff;
+  while (logs.length < targetLimit && dayIndex < totalDays) {
+    const dayFrame = await request(session, FrameType.LogDayRequest, u16Le(dayIndex), [FrameType.LogDay]);
+    const day = decodeLogDayPayload(dayFrame.payload);
+    totalDays = day.totalDays;
+    if (!day.valid) break;
+    for (let index = day.recordCount - 1; index >= 0 && logs.length < targetLimit; index -= 1) {
+      const payload = new Uint8Array(8);
+      payload.set(u32Le(day.dateYyyymmdd));
+      payload.set(u32Le(index), 4);
+      const record = await request(session, FrameType.StoredLogRequest, payload, [FrameType.StoredLog]);
+      logs.push(decodeStoredLogPayload(record.payload, day.dateYyyymmdd, index));
+    }
+    dayIndex += 1;
+  }
+  return logs;
+}
+
+function bindSocket(session: WifiSession): void {
+  session.socket.onMessage((message) => {
+    for (const decoded of session.parser.push(message)) {
+      if (decoded instanceof Error) {
+        emitTransportEvent({ type: "error", sessionId: session.sessionId, message: `无法解析 WiFi 数据：${decoded.message}` });
+        continue;
+      }
+      dispatchFrame(session, decoded);
+    }
+  });
+  session.socket.onClose(() => {
+    if (!sessions.has(session.endpoint)) return;
+    sessions.delete(session.endpoint);
+    session.connected = false;
+    rejectPending(session, new Error("WiFi 连接已断开"));
+    emitTransportEvent({ type: "disconnected", sessionId: session.sessionId, message: "WiFi 设备已断开" });
+  });
+  session.socket.onError((error) => {
+    emitTransportEvent({
+      type: "error",
+      sessionId: session.sessionId,
+      message: `WiFi 连接已中断：${error.errMsg ?? "未知错误"}`,
+    });
+  });
+}
+
+function dispatchFrame(session: WifiSession, generic: DeviceFrame): void {
+  if (generic.profileId !== CPR_PROFILE_ID) return;
+  const frame = createCprFrame(generic.opcode as FrameTypeValue, generic.seq, generic.payload);
+  for (const pending of [...session.pending]) {
+    if (pending.seq !== frame.seq) continue;
+    if (frame.frameType === FrameType.Error) {
+      settlePending(session, pending, new Error("设备返回 WiFi 错误帧"));
+    } else if (pending.expected.includes(frame.frameType)) {
+      settlePending(session, pending, frame);
+    }
+  }
+
+  try {
+    if (frame.frameType === FrameType.Status) {
+      emitTransportEvent({ type: "status", payload: decodeStatusPayload(frame.payload, session.sessionId) });
+    } else if (frame.frameType === FrameType.StreamSample) {
+      emitTransportEvent({ type: "sample", payload: decodeStreamSamplePayload(frame.payload, session.sessionId) });
+    } else if (frame.frameType === FrameType.Targets) {
+      emitTransportEvent({ type: "targets", payload: decodeTargetsPayload(frame.payload, session.sessionId) });
+    } else if (frame.frameType === FrameType.LogEvent) {
+      emitTransportEvent({ type: "log", payload: decodeLogEventPayload(frame.payload, session.sessionId) });
+      writeFrame(session, createCprFrame(FrameType.LogAck, frame.seq));
+    }
+  } catch (error) {
+    emitTransportEvent({
+      type: "error",
+      sessionId: session.sessionId,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+async function command(session: WifiSession, type: FrameTypeValue): Promise<void> {
+  const response = await request(session, type, [], [FrameType.Ack, FrameType.Nack]);
+  if (response.frameType === FrameType.Nack) throw new Error("设备拒绝 WiFi 命令");
+}
+
+async function request(
+  session: WifiSession,
+  type: FrameTypeValue,
+  payload: ArrayLike<number>,
+  expected: readonly FrameTypeValue[],
+): Promise<CprFrame> {
+  const seq = nextSeq(session);
+  const response = waitForResponse(session, seq, expected);
+  try {
+    writeFrame(session, createCprFrame(type, seq, payload));
+  } catch (error) {
+    const pending = session.pending.find((item) => item.seq === seq);
+    if (pending) settlePending(session, pending, toError(error));
+    await response.catch(() => undefined);
+    throw error;
+  }
+  return response;
+}
+
+function writeFrame(session: WifiSession, frame: CprFrame): void {
+  if (!session.connected) throw new Error("WiFi 未连接");
+  const generic = createDeviceFrame(CPR_PROFILE_ID, frame.frameType, frame.seq, frame.payload);
+  const envelope = encodeWifiEnvelope(encodeDeviceFrame(generic));
+  const buffer = Uint8Array.from(envelope).buffer;
+  session.socket.write(buffer);
+}
+
+function waitForResponse(
+  session: WifiSession,
+  seq: number,
+  expected: readonly FrameTypeValue[],
+): Promise<CprFrame> {
+  return new Promise((resolve, reject) => {
+    const pending: PendingResponse = {
+      seq,
+      expected,
+      resolve,
+      reject,
+      timer: setTimeout(() => {
+        session.pending = session.pending.filter((item) => item !== pending);
+        reject(new Error("等待 WiFi 响应超时"));
+      }, RESPONSE_TIMEOUT_MS),
+    };
+    session.pending.push(pending);
+  });
+}
+
+function settlePending(session: WifiSession, pending: PendingResponse, result: CprFrame | Error): void {
+  clearTimeout(pending.timer);
+  session.pending = session.pending.filter((item) => item !== pending);
+  if (result instanceof Error) pending.reject(result);
+  else pending.resolve(result);
+}
+
+function rejectPending(session: WifiSession, error: Error): void {
+  for (const pending of session.pending) {
+    clearTimeout(pending.timer);
+    pending.reject(error);
+  }
+  session.pending = [];
+}
+
+function requireSession(endpoint: string): WifiSession {
+  const session = sessions.get(endpoint);
+  if (!session?.connected) throw new Error("WiFi 设备会话不存在");
+  return session;
+}
+
+function nextSeq(session: WifiSession): number {
+  const seq = session.seq;
+  session.seq = (session.seq + 1) & 0xff;
+  if (session.seq === 0) session.seq = 1;
+  return seq;
+}
+
+function toError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(String(error));
+}

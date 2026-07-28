@@ -1,0 +1,27 @@
+export default defineAppConfig({
+  pages: [
+    "pages/overview/overview",
+    "pages/device/device",
+    "pages/logs/logs",
+    "pages/settings/settings",
+  ],
+  window: {
+    navigationBarTextStyle: "black",
+    navigationStyle: "custom",
+    backgroundColor: "#eaf1f2",
+  },
+  style: "v2",
+  renderer: "skyline",
+  rendererOptions: {
+    skyline: {
+      defaultDisplayBlock: true,
+      defaultContentBox: true,
+      disableABTest: true,
+      sdkVersionBegin: "3.0.0",
+      sdkVersionEnd: "15.255.255",
+    },
+  },
+  componentFramework: "glass-easel",
+  sitemapLocation: "sitemap.json",
+  lazyCodeLoading: "requiredComponents",
+});

@@ -1,0 +1,180 @@
+.logs-scroll {
+  height: 100%;
+}
+
+.logs-heading {
+  margin-bottom: 20rpx;
+}
+
+.logs-title {
+  font-size: 42rpx;
+  font-weight: 900;
+}
+
+.log-filters {
+  padding: 20rpx;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16rpx;
+}
+
+.filter-field {
+  min-width: 0;
+  display: grid;
+  gap: 8rpx;
+}
+
+.filter-keyword {
+  grid-column: 1 / -1;
+}
+
+.filter-label {
+  color: var(--muted);
+  font-size: 21rpx;
+  font-weight: 800;
+}
+
+.filter-input-shell,
+.picker-field {
+  height: 68rpx;
+  border: 1rpx solid var(--base-300);
+  border-radius: 15rpx;
+  background: var(--base-100);
+  box-sizing: border-box;
+}
+
+.filter-input-shell {
+  padding: 0 18rpx;
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.filter-input-shell image {
+  width: 28rpx;
+  height: 28rpx;
+  opacity: 0.58;
+}
+
+.filter-input {
+  min-width: 0;
+  height: 66rpx;
+  flex: 1;
+  font-size: 23rpx;
+}
+
+.picker-field {
+  padding: 0 18rpx;
+  overflow: hidden;
+  color: var(--base-content);
+  font-size: 22rpx;
+  line-height: 68rpx;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker-placeholder {
+  color: var(--muted);
+}
+
+.clear-button {
+  align-self: end;
+}
+
+.log-toolbar {
+  min-height: 82rpx;
+  margin: 18rpx 0;
+  padding: 12rpx 16rpx 12rpx 20rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18rpx;
+}
+
+.log-count {
+  color: var(--muted);
+  font-size: 21rpx;
+  font-weight: 800;
+}
+
+.export-button {
+  min-height: 58rpx;
+  padding: 0 18rpx;
+  line-height: 58rpx;
+}
+
+.export-icon {
+  filter: brightness(0) invert(1);
+}
+
+.logs-empty {
+  min-height: 420rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18rpx;
+  color: var(--muted);
+  font-size: 24rpx;
+  font-weight: 800;
+}
+
+.logs-empty image {
+  width: 64rpx;
+  height: 64rpx;
+  opacity: 0.4;
+}
+
+.log-list {
+  display: grid;
+  gap: 14rpx;
+}
+
+.log-card {
+  padding: 20rpx;
+}
+
+.log-card-heading,
+.log-record {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14rpx;
+}
+
+.log-time,
+.log-module,
+.log-integrity {
+  color: var(--muted);
+  font-size: 20rpx;
+  font-weight: 700;
+}
+
+.log-record {
+  margin-top: 16rpx;
+}
+
+.log-event {
+  min-width: 0;
+  flex: 1;
+  font-size: 26rpx;
+  font-weight: 900;
+}
+
+.log-module {
+  flex: 0 0 auto;
+}
+
+.log-summary {
+  display: block;
+  margin-top: 10rpx;
+  color: rgba(18, 36, 38, 0.78);
+  font-size: 23rpx;
+  line-height: 34rpx;
+}
+
+.log-integrity {
+  display: block;
+  margin-top: 12rpx;
+  text-align: right;
+}

@@ -1,0 +1,456 @@
+import {
+  DeviceFrameStreamDecoder,
+  DeviceProtocolError,
+  createDeviceFrame,
+  decodeDeviceFrame,
+  encodeDeviceFrame,
+  protocolVersionString,
+  readU16Le,
+  readU32Le,
+} from "./device-protocol";
+import type {
+  CprMode,
+  HistoricalLogRecord,
+  LogEvent,
+  LogLevel,
+  RunState,
+  StatusEvent,
+  StreamSampleEvent,
+  TargetsEvent,
+} from "../services/types";
+
+export const CPR_PROFILE_ID = 1;
+
+export const FrameType = {
+  Hello: 0x01,
+  HelloAck: 0x02,
+  GetStatus: 0x03,
+  Status: 0x04,
+  StartStream: 0x05,
+  Ack: 0x06,
+  Nack: 0x07,
+  StopStream: 0x08,
+  AuthRequest: 0x09,
+  AuthResult: 0x0a,
+  WifiScanRequest: 0x0b,
+  WifiScanResult: 0x0c,
+  WifiProvisionBegin: 0x0d,
+  WifiProvisionChunk: 0x0e,
+  WifiProvisionCommit: 0x0f,
+  WifiProvisionResult: 0x10,
+  StreamSample: 0x20,
+  Targets: 0x21,
+  LogEvent: 0x30,
+  LogAck: 0x31,
+  LogDayRequest: 0x32,
+  LogDay: 0x33,
+  StoredLogRequest: 0x34,
+  StoredLog: 0x35,
+  Error: 0x7f,
+} as const;
+
+export type FrameType = (typeof FrameType)[keyof typeof FrameType];
+
+export interface CprFrame {
+  frameType: FrameType;
+  seq: number;
+  payload: Uint8Array;
+}
+
+export interface HelloAckPayload {
+  profileId: number;
+  protocolVersion: string;
+  firmware: string;
+  productNumber: string | null;
+}
+
+export interface LogDayPayload {
+  totalDays: number;
+  valid: boolean;
+  dateYyyymmdd: number;
+  recordCount: number;
+}
+
+export class CprProtocolError extends Error {
+  readonly code:
+    | "payload-too-long"
+    | "bad-profile"
+    | "unknown-frame-type"
+    | "invalid-payload"
+    | "device-frame";
+
+  constructor(
+    code:
+      | "payload-too-long"
+      | "bad-profile"
+      | "unknown-frame-type"
+      | "invalid-payload"
+      | "device-frame",
+  ) {
+    super(code);
+    this.code = code;
+    this.name = "CprProtocolError";
+  }
+}
+
+const frameTypes = new Set<number>(Object.values(FrameType));
+const supportedFaultCodes = new Set([0x0000, 0x0101, 0x0601]);
+const supportedLogCodes = new Set([
+  0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109, 0x010a,
+  0x010b, 0x0201, 0x0202, 0x0203, 0x0301, 0x0302, 0x0303, 0x0401, 0x0402, 0x0403,
+  0x0501, 0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x0606, 0x0608, 0x0701, 0x0702,
+  0x0703, 0x0704, 0x0705, 0x0706, 0x0707,
+]);
+
+export function createCprFrame(
+  frameType: FrameType,
+  seq: number,
+  payload: ArrayLike<number> = [],
+): CprFrame {
+  if (payload.length > 28) throw new CprProtocolError("payload-too-long");
+  return {
+    frameType,
+    seq: seq & 0xff,
+    payload: Uint8Array.from(Array.from(payload)),
+  };
+}
+
+export function encodeCprFrame(frame: CprFrame): Uint8Array {
+  return encodeDeviceFrame(
+    createDeviceFrame(CPR_PROFILE_ID, frame.frameType, frame.seq, frame.payload),
+  );
+}
+
+export function decodeCprFrame(input: ArrayLike<number>): CprFrame {
+  try {
+    const frame = decodeDeviceFrame(input);
+    if (frame.profileId !== CPR_PROFILE_ID) throw new CprProtocolError("bad-profile");
+    if (!frameTypes.has(frame.opcode)) throw new CprProtocolError("unknown-frame-type");
+    return createCprFrame(frame.opcode as FrameType, frame.seq, frame.payload);
+  } catch (error) {
+    if (error instanceof CprProtocolError) throw error;
+    if (error instanceof DeviceProtocolError) throw new CprProtocolError("device-frame");
+    throw error;
+  }
+}
+
+export class CprFrameStreamDecoder {
+  private readonly generic = new DeviceFrameStreamDecoder();
+
+  push(chunk: ArrayBuffer | ArrayLike<number>): Array<CprFrame | Error> {
+    return this.generic.push(chunk).map((result) => {
+      if (result instanceof Error) return result;
+      if (result.profileId !== CPR_PROFILE_ID) return new CprProtocolError("bad-profile");
+      if (!frameTypes.has(result.opcode)) return new CprProtocolError("unknown-frame-type");
+      return createCprFrame(result.opcode as FrameType, result.seq, result.payload);
+    });
+  }
+}
+
+export function decodeHelloAckPayload(payload: ArrayLike<number>): HelloAckPayload {
+  const bytes = toBytes(payload);
+  if (bytes.length < 4) invalid();
+  const productNumberLength = bytes[3];
+  if (productNumberLength > 15 || bytes.length !== 4 + productNumberLength) invalid();
+
+  let productNumber: string | null = null;
+  if (productNumberLength > 0) {
+    const productBytes = bytes.slice(4);
+    if (
+      !Array.from(productBytes).every(
+        (byte) =>
+          (byte >= 0x30 && byte <= 0x39) ||
+          (byte >= 0x41 && byte <= 0x5a) ||
+          (byte >= 0x61 && byte <= 0x7a) ||
+          byte === 0x2d,
+      )
+    ) {
+      invalid();
+    }
+    productNumber = String.fromCharCode(...productBytes);
+  }
+
+  return {
+    profileId: CPR_PROFILE_ID,
+    protocolVersion: protocolVersionString(),
+    firmware: `${bytes[0]}.${bytes[1]}.${bytes[2]}`,
+    productNumber,
+  };
+}
+
+export function decodeStatusPayload(payload: ArrayLike<number>, sessionId: string): StatusEvent {
+  const bytes = exactBytes(payload, 9);
+  const faultCode = readU16Le(bytes, 7);
+  if (!supportedFaultCodes.has(faultCode)) invalid();
+  const battery = bytes[6];
+  if (battery !== 0xff && battery > 100) invalid();
+
+  return {
+    sessionId,
+    state: decodeRunState(bytes[0]),
+    mode: decodeCprMode(bytes[1]),
+    runtimeSeconds: readU32Le(bytes, 2),
+    batteryPercent: battery === 0xff ? null : battery,
+    faultCode,
+  };
+}
+
+export function decodeStreamSamplePayload(
+  payload: ArrayLike<number>,
+  sessionId: string,
+): StreamSampleEvent {
+  const bytes = exactBytes(payload, 12);
+  const flags = bytes[11];
+  return {
+    sessionId,
+    depthMm: fixedX10IfValid(readU16Le(bytes, 0), flags, 0),
+    rateBpm: fixedX10IfValid(readU16Le(bytes, 2), flags, 1),
+    tidalVolumeMl: valueIfValid(readU16Le(bytes, 4), flags, 2),
+    etco2Mmhg: fixedX10IfValid(readU16Le(bytes, 6), flags, 3),
+    spo2Percent: flagIsSet(flags, 4) ? bytes[8] : null,
+    pulseRateBpm: valueIfValid(readU16Le(bytes, 9), flags, 5),
+    flags,
+  };
+}
+
+export function decodeTargetsPayload(payload: ArrayLike<number>, sessionId: string): TargetsEvent {
+  const bytes = exactBytes(payload, 6);
+  return {
+    sessionId,
+    targetDepthMm: optionalFixedX10(readU16Le(bytes, 0)),
+    targetRateBpm: optionalFixedX10(readU16Le(bytes, 2)),
+    targetTidalVolumeMl: optionalValue(readU16Le(bytes, 4)),
+  };
+}
+
+export function decodeLogEventPayload(payload: ArrayLike<number>, sessionId: string): LogEvent {
+  const bytes = exactBytes(payload, 8);
+  const level = decodeLogLevel(bytes[0]);
+  if (level !== "WARN" && level !== "ERROR") invalid();
+  const module = bytes[1];
+  const code = readU16Le(bytes, 2);
+  validateLogCatalogEntry(module, code);
+  const arg0 = readU16Le(bytes, 4);
+  const arg1 = readU16Le(bytes, 6);
+  return {
+    sessionId,
+    level,
+    module: logModuleLabel(module),
+    eventName: logEventLabel(code),
+    code,
+    arg0,
+    arg1,
+    summary: logEventSummary(code, arg0, arg1),
+  };
+}
+
+export function decodeLogDayPayload(payload: ArrayLike<number>): LogDayPayload {
+  const bytes = exactBytes(payload, 11);
+  if (bytes[2] !== 0 && bytes[2] !== 1) invalid();
+  return {
+    totalDays: readU16Le(bytes, 0),
+    valid: bytes[2] === 1,
+    dateYyyymmdd: readU32Le(bytes, 3),
+    recordCount: readU32Le(bytes, 7),
+  };
+}
+
+export function decodeStoredLogPayload(
+  payload: ArrayLike<number>,
+  dateYyyymmdd: number,
+  recordIndex: number,
+): HistoricalLogRecord {
+  const bytes = exactBytes(payload, 12);
+  const module = bytes[5];
+  const code = readU16Le(bytes, 6);
+  validateLogCatalogEntry(module, code);
+  const arg0 = readU16Le(bytes, 8);
+  const arg1 = readU16Le(bytes, 10);
+  return {
+    dateYyyymmdd,
+    recordIndex,
+    timestampSec: readU32Le(bytes, 0),
+    level: decodeLogLevel(bytes[4]),
+    module: logModuleLabel(module),
+    eventName: logEventLabel(code),
+    code,
+    arg0,
+    arg1,
+    summary: logEventSummary(code, arg0, arg1),
+  };
+}
+
+export function decodeAuthResult(payload: ArrayLike<number>): void {
+  const bytes = exactBytes(payload, 1);
+  if (bytes[0] === 0) return;
+  if (bytes[0] === 1) throw new Error("蓝牙配对码错误");
+  if (bytes[0] === 2) throw new Error("蓝牙配对失败次数过多，请 30 秒后重试");
+  if (bytes[0] === 3) throw new Error("设备要求先完成蓝牙配对认证");
+  throw new Error("设备返回了无效的蓝牙配对结果");
+}
+
+function validateLogCatalogEntry(module: number, code: number): void {
+  if (module < 1 || module > 7 || module !== (code >> 8) || !supportedLogCodes.has(code)) invalid();
+}
+
+function decodeRunState(value: number): RunState {
+  if (value === 0) return "idle";
+  if (value === 1) return "running";
+  if (value === 2) return "paused";
+  if (value === 3) return "fault";
+  return invalid();
+}
+
+function decodeCprMode(value: number): CprMode {
+  const modes: CprMode[] = [
+    "unknown",
+    "continuousCompression",
+    "continuousVentilation",
+    "15:2",
+    "30:2",
+    "50:2",
+    "ccv",
+    "child",
+  ];
+  return modes[value] ?? invalid();
+}
+
+function decodeLogLevel(value: number): LogLevel {
+  const levels: LogLevel[] = ["INFO", "WARN", "ERROR", "DEBUG"];
+  return levels[value] ?? invalid();
+}
+
+function logModuleLabel(module: number): string {
+  return (
+    {
+      1: "按压控制",
+      2: "通气控制",
+      3: "电池管理",
+      4: "CO2监测",
+      5: "无线通信",
+      6: "系统",
+      7: "有线手柄",
+    }[module] ?? invalid()
+  );
+}
+
+function logEventLabel(code: number): string {
+  return (
+    {
+      0x0101: "按压硬件故障",
+      0x0102: "按压参数异常",
+      0x0103: "按压参数变更",
+      0x0104: "按压周期记录",
+      0x0105: "按压模式变更",
+      0x0106: "按压通气联动",
+      0x0107: "按压停止",
+      0x0108: "按压传感器就绪",
+      0x0109: "按压归位",
+      0x010a: "电机通信",
+      0x010b: "按压传感器异常",
+      0x0201: "通气硬件故障",
+      0x0202: "通气参数变更",
+      0x0203: "通气输出记录",
+      0x0301: "低电量",
+      0x0302: "电池热插拔",
+      0x0303: "充电状态",
+      0x0401: "CO2硬件故障",
+      0x0402: "CO2采样",
+      0x0403: "CO2状态变更",
+      0x0501: "无线链路状态",
+      0x0601: "初始化完成",
+      0x0602: "开机",
+      0x0603: "系统硬件故障",
+      0x0604: "从控通信就绪",
+      0x0605: "从控通信故障",
+      0x0606: "用户操作",
+      0x0608: "操作界面故障",
+      0x0701: "手柄热插拔",
+      0x0702: "手柄电源变更",
+      0x0703: "手柄参数设置",
+      0x0704: "手柄启动",
+      0x0705: "手柄停止",
+      0x0706: "手柄关机",
+      0x0707: "手柄通信异常",
+    }[code] ?? invalid()
+  );
+}
+
+function logEventSummary(code: number, arg0: number, arg1: number): string {
+  const first = arg0 & 0xff;
+  const second = arg0 >> 8;
+  const third = arg1 & 0xff;
+  const fourth = arg1 >> 8;
+  switch (code) {
+    case 0x0101: return `按压机构异常：目标深度 ${second} mm，实际深度 ${third} mm`;
+    case 0x0102: return `按压参数异常：目标深度 ${second} mm，实际深度 ${third} mm`;
+    case 0x0103: return `按压深度已由 ${second} mm 调整为 ${third} mm`;
+    case 0x0104: return `本次按压：目标 ${first} mm，实际 ${second} mm；目标频率 ${third} bpm，实际 ${fourth} bpm`;
+    case 0x0105: return "工作模式已切换";
+    case 0x0106: return "按压与通气的联动状态发生变化";
+    case 0x0107: return "按压已停止";
+    case 0x0108: return "光耦传感器通信已恢复";
+    case 0x0109: return "按压归位状态发生变化";
+    case 0x010a: return arg1 > 0 ? "按压电机通信异常，请检查电机连接和响应" : "按压电机通信正常";
+    case 0x010b: return "光耦传感器数据异常，请检查各通道状态";
+    case 0x0201: return "通气机构报告故障，请检查风扇、阀门和连接";
+    case 0x0202: return `通气设置已更新，设定潮气量 ${arg0} mL`;
+    case 0x0203: return `通气输出：设定 ${arg0} mL，估算输出 ${arg1} mL`;
+    case 0x0301: return `${first}号电池剩余电量 ${second}%`;
+    case 0x0302: return `${first}号电池连接状态发生变化，剩余电量 ${second}%`;
+    case 0x0303: return `${first}号电池充电状态发生变化，剩余电量 ${second}%`;
+    case 0x0401: return "二氧化碳传感器报告故障";
+    case 0x0402: return "二氧化碳监测收到新数据";
+    case 0x0403: return "二氧化碳监测状态发生变化";
+    case 0x0501: return "无线连接状态发生变化";
+    case 0x0601: return arg0 > 0 ? `系统初始化完成，用时 ${arg0} ms` : "系统初始化已完成";
+    case 0x0602: return "设备已开机";
+    case 0x0603: return "系统硬件自检发现故障";
+    case 0x0604: return arg1 > 0 ? `主控与从控通信已建立，自检用时 ${arg1} ms` : "主控与从控通信已建立";
+    case 0x0605: return "从控通信异常，请检查连接";
+    case 0x0606: return "操作员执行了一项设备操作";
+    case 0x0608: return "操作界面执行失败，请重试或检查屏幕连接";
+    case 0x0701: return first === 0 ? "手柄已拔出" : "手柄已接入";
+    case 0x0702: return first === 0 ? "手柄电源已关闭" : "手柄电源已开启";
+    case 0x0703: return `手柄已更新设置，频率 ${arg1} bpm`;
+    case 0x0704: return "已收到手柄启动操作";
+    case 0x0705: return "已收到手柄停止操作";
+    case 0x0706: return "已收到手柄关机操作";
+    case 0x0707: return "手柄通信异常，请检查连接";
+    default: return invalid();
+  }
+}
+
+function exactBytes(payload: ArrayLike<number>, length: number): Uint8Array {
+  const bytes = toBytes(payload);
+  if (bytes.length !== length) invalid();
+  return bytes;
+}
+
+function toBytes(payload: ArrayLike<number>): Uint8Array {
+  return payload instanceof Uint8Array ? payload : Uint8Array.from(Array.from(payload));
+}
+
+function fixedX10IfValid(value: number, flags: number, bit: number): number | null {
+  return flagIsSet(flags, bit) ? value / 10 : null;
+}
+
+function valueIfValid(value: number, flags: number, bit: number): number | null {
+  return flagIsSet(flags, bit) ? value : null;
+}
+
+function flagIsSet(flags: number, bit: number): boolean {
+  return (flags & (1 << bit)) !== 0;
+}
+
+function optionalFixedX10(value: number): number | null {
+  return value === 0xffff ? null : value / 10;
+}
+
+function optionalValue(value: number): number | null {
+  return value === 0xffff ? null : value;
+}
+
+function invalid(): never {
+  throw new CprProtocolError("invalid-payload");
+}
