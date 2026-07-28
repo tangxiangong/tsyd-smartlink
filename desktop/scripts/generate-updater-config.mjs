@@ -1,8 +1,9 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DEFAULT_OUTPUT = "src-tauri/tauri.updater.generated.json";
+const DESKTOP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const RELEASE_TAG_PATTERN =
   /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/;
 const BUCKET_PATTERN = /^[a-z0-9][a-z0-9-]*-\d+$/;
@@ -14,7 +15,7 @@ function requiredEnvironment(name, environment) {
   return value;
 }
 
-export function createUpdaterBuildConfig(environment = process.env) {
+export function createUpdaterBuildConfig(sourceVersion, environment = process.env) {
   const releaseTag = requiredEnvironment("RELEASE_TAG", environment);
   const bucket = requiredEnvironment("COS_BUCKET", environment);
   const region = requiredEnvironment("COS_REGION", environment);
@@ -22,6 +23,11 @@ export function createUpdaterBuildConfig(environment = process.env) {
 
   if (!versionMatch) {
     throw new Error(`RELEASE_TAG must use the vX.Y.Z format, received: ${releaseTag}`);
+  }
+  if (versionMatch[1] !== sourceVersion) {
+    throw new Error(
+      `RELEASE_TAG version ${versionMatch[1]} does not match source version ${sourceVersion}`,
+    );
   }
   if (!BUCKET_PATTERN.test(bucket)) {
     throw new Error(
@@ -33,7 +39,6 @@ export function createUpdaterBuildConfig(environment = process.env) {
   }
 
   return {
-    version: versionMatch[1],
     plugins: {
       updater: {
         endpoints: [
@@ -44,9 +49,42 @@ export function createUpdaterBuildConfig(environment = process.env) {
   };
 }
 
+export function matchingSourceVersion(packageVersion, tauriVersion, cargoVersion) {
+  const versions = new Set([packageVersion, tauriVersion, cargoVersion]);
+  if (versions.size !== 1) {
+    throw new Error(
+      `Desktop source versions do not match: package.json=${packageVersion}, ` +
+        `tauri.conf.json=${tauriVersion}, Cargo.toml=${cargoVersion}`,
+    );
+  }
+  return packageVersion;
+}
+
+async function readSourceVersion() {
+  const packageJson = JSON.parse(
+    await readFile(path.join(DESKTOP_ROOT, "package.json"), "utf8"),
+  );
+  const tauriConfig = JSON.parse(
+    await readFile(path.join(DESKTOP_ROOT, "src-tauri", "tauri.conf.json"), "utf8"),
+  );
+  const cargoToml = await readFile(
+    path.join(DESKTOP_ROOT, "src-tauri", "Cargo.toml"),
+    "utf8",
+  );
+  const cargoVersion = /^version\s*=\s*"([^"]+)"/m.exec(cargoToml)?.[1];
+  if (!packageJson.version || !tauriConfig.version || !cargoVersion) {
+    throw new Error("Unable to read every desktop source version");
+  }
+  return matchingSourceVersion(
+    packageJson.version,
+    tauriConfig.version,
+    cargoVersion,
+  );
+}
+
 async function main() {
   const outputPath = path.resolve(process.env.UPDATER_CONFIG_OUTPUT || DEFAULT_OUTPUT);
-  const config = createUpdaterBuildConfig();
+  const config = createUpdaterBuildConfig(await readSourceVersion());
   await mkdir(path.dirname(outputPath), { recursive: true });
   await writeFile(outputPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
   console.log(`Generated updater build config: ${outputPath}`);

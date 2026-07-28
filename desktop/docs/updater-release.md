@@ -44,7 +44,8 @@ smartlink/
 
 在 GitHub Releases 发布 tag 为 `vX.Y.Z` 的 Release。工作流将：
 
-1. 把 tag 中的 `X.Y.Z` 作为桌面应用版本；
+1. 校验 tag 中的 `X.Y.Z` 与 `package.json`、`Cargo.toml` 和
+   `tauri.conf.json` 的版本完全一致，不一致时立即停止发布；
 2. 为 Windows x64、macOS x64/arm64、Linux x64/arm64 构建并签名；
 3. 把产物和原始 `latest.json` 保留在 GitHub Release；
 4. 校验五个平台均存在后，将下载地址改写为 COS 默认域名；

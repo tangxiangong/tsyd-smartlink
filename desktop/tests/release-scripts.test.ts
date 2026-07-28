@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { createUpdaterBuildConfig } from "../scripts/generate-updater-config.mjs";
+import {
+  createUpdaterBuildConfig,
+  matchingSourceVersion,
+} from "../scripts/generate-updater-config.mjs";
 import { rewriteUpdaterManifest } from "../scripts/prepare-cos-release.mjs";
 
 const bucket = "smartlink-release-1250000000";
@@ -7,13 +10,12 @@ const region = "ap-guangzhou";
 const releaseTag = "v1.2.3";
 
 describe("createUpdaterBuildConfig", () => {
-  test("uses the release tag as the app version and the COS default domain as endpoint", () => {
-    expect(createUpdaterBuildConfig({
+  test("requires the release tag to match source and writes the COS endpoint", () => {
+    expect(createUpdaterBuildConfig("1.2.3", {
       RELEASE_TAG: releaseTag,
       COS_BUCKET: bucket,
       COS_REGION: region,
     })).toEqual({
-      version: "1.2.3",
       plugins: {
         updater: {
           endpoints: [
@@ -24,12 +26,31 @@ describe("createUpdaterBuildConfig", () => {
     });
   });
 
+  test("rejects a release tag that does not match the source version", () => {
+    expect(() => createUpdaterBuildConfig("1.2.4", {
+      RELEASE_TAG: releaseTag,
+      COS_BUCKET: bucket,
+      COS_REGION: region,
+    })).toThrow("does not match source version");
+  });
+
   test("rejects a bucket name without the Tencent Cloud APPID suffix", () => {
-    expect(() => createUpdaterBuildConfig({
+    expect(() => createUpdaterBuildConfig("1.2.3", {
       RELEASE_TAG: releaseTag,
       COS_BUCKET: "smartlink-release",
       COS_REGION: region,
     })).toThrow("including APPID");
+  });
+});
+
+describe("matchingSourceVersion", () => {
+  test("accepts one version shared by all desktop manifests", () => {
+    expect(matchingSourceVersion("0.1.0", "0.1.0", "0.1.0")).toBe("0.1.0");
+  });
+
+  test("rejects drift between desktop manifests", () => {
+    expect(() => matchingSourceVersion("0.1.0", "0.0.1", "0.1.0"))
+      .toThrow("Desktop source versions do not match");
   });
 });
 
