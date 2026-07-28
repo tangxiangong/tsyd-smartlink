@@ -179,6 +179,7 @@ pub fn run() {
             desktop_ble::ble_scan,
             desktop_ble::ble_connect,
             desktop_ble::ble_disconnect,
+            desktop_ble::ble_forget,
             desktop_ble::ble_wifi_scan,
             desktop_ble::ble_wifi_provision,
             desktop_ble::ble_wifi_provision_current,

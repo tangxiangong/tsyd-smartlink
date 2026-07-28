@@ -58,6 +58,21 @@ impl TrustedDeviceStore {
         Ok(file)
     }
 
+    pub fn remove(&self, peripheral_id: &str) -> Result<bool, String> {
+        let mut file = self.load()?;
+        let original_len = file.devices.len();
+        file.devices
+            .retain(|device| device.peripheral_id != peripheral_id);
+        if file.devices.len() == original_len {
+            return Ok(false);
+        }
+
+        let raw = serde_json::to_string_pretty(&file)
+            .map_err(|error| format!("无法编码蓝牙绑定记录：{error}"))?;
+        self.write_atomically(&raw)?;
+        Ok(true)
+    }
+
     fn write_atomically(&self, raw: &str) -> Result<(), String> {
         if let Some(parent) = self
             .path
@@ -196,6 +211,35 @@ mod tests {
         let saved = store.upsert(replacement.clone()).unwrap();
 
         assert_eq!(saved.devices, vec![replacement]);
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn remove_deletes_only_the_matching_peripheral() {
+        let dir = test_dir("remove");
+        let path = dir.join("trusted-devices.json");
+        let store = TrustedDeviceStore::new(path);
+        let retained = sample_record("peripheral-2", "ICU 2 号机");
+
+        store
+            .upsert(sample_record("peripheral-1", "急诊室 1 号机"))
+            .unwrap();
+        store.upsert(retained.clone()).unwrap();
+
+        assert!(store.remove("peripheral-1").unwrap());
+        assert_eq!(store.load().unwrap().devices, vec![retained]);
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn remove_returns_false_when_peripheral_is_not_trusted() {
+        let dir = test_dir("remove-missing");
+        let path = dir.join("trusted-devices.json");
+        let store = TrustedDeviceStore::new(path);
+
+        assert!(!store.remove("peripheral-1").unwrap());
 
         std::fs::remove_dir_all(dir).ok();
     }

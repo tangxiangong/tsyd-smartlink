@@ -9,6 +9,7 @@ import {
   connectBleDevice,
   disconnectBleDevice,
   establishBleTelemetrySession,
+  forgetBleDevice,
   getCurrentWifiNetwork,
   listenBleConnectionState,
   listenBleLogEvent,
@@ -21,6 +22,7 @@ import {
 } from "$lib/ble-client";
 import { WifiStreamStartError, disconnectWifiDevice, establishWifiTelemetrySession, listenWifiConnectionState, loadWifiHistory } from "$lib/wifi-client";
 import { createDeviceSession, deviceRegistry, reduceDeviceSession, type DeviceEvent, type DeviceProfile, type DeviceSession } from "$lib/device-kernel";
+import { forgetTrustedDeviceConnections } from "$lib/forget-device";
 import { historicalLogToMachineLog } from "$lib/historical-logs";
 import { resolveLocalizedText, type LocalizedText } from "$lib/i18n";
 import { useI18n } from "$lib/i18n-react";
@@ -165,7 +167,12 @@ export default function App() {
     setConnectionError(null);
   }
 
-  async function connectWifi(host: string, port: number, retryUntilReady = false) {
+  async function connectWifi(
+    host: string,
+    port: number,
+    retryUntilReady = false,
+    trustedDevice?: Pick<BleDevice, "peripheralId" | "advertisedName" | "alias">,
+  ) {
     if (connectingRef.current) return false;
     connectingRef.current = true;
     setIsConnecting(true);
@@ -191,8 +198,9 @@ export default function App() {
         sessionId: `wifi:${connected.endpoint}`,
         transport: "wifi",
         address: connected.endpoint,
-        alias: connected.endpoint,
-        advertisedName: "",
+        trustedDeviceId: trustedDevice?.peripheralId ?? null,
+        alias: trustedDevice?.alias ?? trustedDevice?.advertisedName ?? connected.endpoint,
+        advertisedName: trustedDevice?.advertisedName ?? "",
         protocolVersion: connected.protocolVersion,
         profileId: connected.profileId,
         firmware: connected.firmware,
@@ -279,7 +287,11 @@ export default function App() {
     }
 
     if (!endpoint) return "failed" as const;
-    const connected = await connectWifi(endpoint.host, endpoint.port, true);
+    const connected = await connectWifi(endpoint.host, endpoint.port, true, {
+      peripheralId: target.peripheralId,
+      advertisedName: target.advertisedName,
+      alias,
+    });
     return connected ? "connected" as const : "failed" as const;
   }
 
@@ -300,6 +312,7 @@ export default function App() {
         sessionId: `ble:${connected.peripheralId}`,
         transport: "bluetooth",
         address: connected.peripheralId,
+        trustedDeviceId: connected.peripheralId,
         alias: connected.alias,
         advertisedName: connected.advertisedName,
         protocolVersion: connected.protocolVersion,
@@ -350,6 +363,30 @@ export default function App() {
     }
   }
 
+  async function forgetTrustedDevice(trustedDeviceId: string) {
+    const relatedSessions = sessions.filter(
+      (item) => item.profile.trustedDeviceId === trustedDeviceId,
+    );
+    await forgetTrustedDeviceConnections(trustedDeviceId, relatedSessions, {
+      disconnectWifiDevice,
+      forgetBleDevice,
+    });
+
+    setSessions((current) =>
+      current.filter((item) => item.profile.trustedDeviceId !== trustedDeviceId),
+    );
+    setBluetoothDevices((current) =>
+      current.map((device) =>
+        device.peripheralId === trustedDeviceId
+          ? { ...device, alias: undefined, lastConnected: false, trusted: false }
+          : device,
+      ),
+    );
+    if (relatedSessions.some((item) => item.profile.sessionId === activeSessionId)) {
+      setActiveSessionId(null);
+    }
+  }
+
   return (
     <div className="flex min-h-dvh flex-col bg-base-200 text-base-content" data-theme={effectiveTheme}>
       <a href="#main-content" className="skip-link btn btn-primary btn-sm">{t("app.skipToMain")}</a>
@@ -377,6 +414,7 @@ export default function App() {
                 onRefresh={() => void refresh()}
                 onOpenSession={openSession}
                 onDisconnect={(sessionId) => void disconnectSession(sessionId)}
+                onForgetTrustedDevice={forgetTrustedDevice}
               />
             ) : (
               <DeviceWorkspace session={activeSession} onOpenDevices={() => setActivePage("overview")} />

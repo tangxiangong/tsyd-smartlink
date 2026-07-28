@@ -229,9 +229,16 @@ impl DesktopBleState {
         request: BleConnectRequest,
     ) -> Result<BleConnectedDto, String> {
         let peripheral_id = request.peripheral_id.clone();
-        let previous = self.sessions.lock().await.remove(&peripheral_id);
+        let previous = self.sessions.lock().await.get(&peripheral_id).cloned();
         if let Some(previous) = previous {
             previous.disconnect().await?;
+            let mut sessions = self.sessions.lock().await;
+            if sessions
+                .get(&peripheral_id)
+                .is_some_and(|current| Arc::ptr_eq(current, &previous))
+            {
+                sessions.remove(&peripheral_id);
+            }
         }
 
         let session = Arc::new(DesktopBleSession::default());
@@ -241,9 +248,16 @@ impl DesktopBleState {
     }
 
     async fn disconnect(&self, peripheral_id: &str) -> Result<(), String> {
-        let session = self.sessions.lock().await.remove(peripheral_id);
+        let session = self.sessions.lock().await.get(peripheral_id).cloned();
         if let Some(session) = session {
             session.disconnect().await?;
+            let mut sessions = self.sessions.lock().await;
+            if sessions
+                .get(peripheral_id)
+                .is_some_and(|current| Arc::ptr_eq(current, &session))
+            {
+                sessions.remove(peripheral_id);
+            }
         }
         Ok(())
     }
@@ -408,6 +422,23 @@ impl DesktopBleSession {
                 rssi: properties.rssi,
                 last_connected: last_connected_id == Some(peripheral_id.as_str()),
                 trusted: trusted_record.is_some_and(|record| record.trusted),
+            });
+        }
+
+        for record in trusted_devices.iter().filter(|record| record.trusted) {
+            if devices
+                .iter()
+                .any(|device| device.peripheral_id == record.peripheral_id)
+            {
+                continue;
+            }
+            devices.push(BleDeviceDto {
+                peripheral_id: record.peripheral_id.clone(),
+                advertised_name: record.advertised_name.clone(),
+                alias: Some(record.alias.clone()),
+                rssi: None,
+                last_connected: last_connected_id == Some(record.peripheral_id.as_str()),
+                trusted: true,
             });
         }
 
@@ -679,8 +710,8 @@ impl DesktopBleSession {
             }
             (
                 inner.notify_task.take(),
-                inner.peripheral.take(),
-                inner.peripheral_id.take(),
+                inner.peripheral.clone(),
+                inner.peripheral_id.clone(),
                 inner.app.clone(),
                 had_connection,
             )
@@ -690,17 +721,23 @@ impl DesktopBleSession {
             task.abort();
         }
 
-        if let Some(peripheral) = peripheral
-            && let Ok(true) = peripheral.is_connected().await
-        {
-            peripheral
-                .disconnect()
-                .await
-                .map_err(|error| format!("无法断开蓝牙设备：{error}"))?;
+        if let Some(peripheral) = peripheral.as_ref() {
+            match peripheral.is_connected().await {
+                Ok(true) => {
+                    peripheral
+                        .disconnect()
+                        .await
+                        .map_err(|error| format!("无法断开蓝牙设备：{error}"))?;
+                }
+                Ok(false) => {}
+                Err(error) => return Err(format!("无法确认蓝牙设备连接状态：{error}")),
+            }
         }
 
         {
             let mut inner = self.inner.lock().await;
+            inner.peripheral = None;
+            inner.peripheral_id = None;
             inner.rx_characteristic = None;
             inner.rx_write_type = None;
         }
@@ -1189,6 +1226,37 @@ pub async fn ble_disconnect(
     request: BleSessionRequest,
 ) -> Result<(), String> {
     state.disconnect(&request.peripheral_id).await
+}
+
+#[tauri::command]
+pub async fn ble_forget(
+    app: AppHandle,
+    state: State<'_, DesktopBleState>,
+    request: BleSessionRequest,
+) -> Result<(), String> {
+    let mut errors = Vec::new();
+
+    if let Err(error) = state.disconnect(&request.peripheral_id).await {
+        errors.push(error);
+    }
+    match crate::trusted_device_store(&app) {
+        Ok(store) => {
+            if let Err(error) = store.remove(&request.peripheral_id) {
+                errors.push(error);
+            }
+        }
+        Err(error) => errors.push(error),
+    }
+    if let Err(error) = crate::trusted_credentials::delete_pairing_pin(&request.peripheral_id).await
+    {
+        errors.push(error);
+    }
+
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("；"))
+    }
 }
 
 #[tauri::command]

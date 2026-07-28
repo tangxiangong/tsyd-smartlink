@@ -7,6 +7,7 @@ const profile: DeviceProfile = {
   sessionId: "ble:device-1",
   transport: "bluetooth",
   address: "device-1",
+  trustedDeviceId: "device-1",
   alias: "Device 1",
   advertisedName: "TSYD-DEVICE-1",
   protocolVersion: "1.0",

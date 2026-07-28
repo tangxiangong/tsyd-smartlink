@@ -14,6 +14,7 @@ export type DeviceProfile = {
   sessionId: string;
   transport: ConnectionKind;
   address: string;
+  trustedDeviceId: string | null;
   alias: string;
   advertisedName: string;
   protocolVersion: string;

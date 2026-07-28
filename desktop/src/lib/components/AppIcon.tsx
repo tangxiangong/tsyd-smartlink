@@ -1,6 +1,6 @@
 import type { SVGProps } from "react";
 
-export type AppIconName = "devices" | "device" | "plus" | "sliders" | "bluetooth" | "wifi" | "search" | "close" | "unplug" | "arrow" | "info" | "sun" | "moon" | "system" | "refresh";
+export type AppIconName = "devices" | "device" | "plus" | "sliders" | "bluetooth" | "wifi" | "search" | "close" | "unplug" | "trash" | "arrow" | "info" | "sun" | "moon" | "system" | "refresh";
 
 type Props = SVGProps<SVGSVGElement> & { name: AppIconName };
 
@@ -14,6 +14,7 @@ const paths: Record<AppIconName, React.ReactNode> = {
   search: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></>,
   close: <><path d="m6 6 12 12M18 6 6 18" /></>,
   unplug: <><path d="m8 12-3 3 4 4 3-3M16 12l3-3-4-4-3 3M9 15l6-6" /><path d="M5 5l14 14" /></>,
+  trash: <><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13" /><path d="M10 11v5M14 11v5" /></>,
   arrow: <><path d="M5 12h14M14 7l5 5-5 5" /></>,
   info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v6" /><path d="M12 7.5h.01" /></>,
   sun: <><circle cx="12" cy="12" r="3.5" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></>,

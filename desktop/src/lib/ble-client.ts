@@ -129,6 +129,10 @@ export function disconnectBleDevice(peripheralId: string): Promise<void> {
   return invoke<void>("ble_disconnect", { request: { peripheralId } });
 }
 
+export function forgetBleDevice(peripheralId: string): Promise<void> {
+  return invoke<void>("ble_forget", { request: { peripheralId } });
+}
+
 export function startBleStream(peripheralId: string): Promise<void> {
   return invoke<void>("ble_start_stream", { request: { peripheralId } });
 }

@@ -31,6 +31,7 @@ type Props = {
     alias: string,
     pairingPin?: string,
   ) => BleConnectAttemptResult | Promise<BleConnectAttemptResult>;
+  onRequestForget: (device: BleDevice) => void;
   onRefresh: () => void;
   onClose: () => void;
 };
@@ -202,35 +203,51 @@ export default function ConnectionPage(props: Props) {
             {props.devices.map((device) => {
               const signal = rssiSignal(device.rssi);
               return (
-                <button
+                <div
                   key={device.peripheralId}
-                  className="flex items-center gap-3 rounded-xl border border-base-300 bg-base-100 p-3 text-left hover:border-primary/40 disabled:cursor-not-allowed disabled:opacity-55"
-                  type="button"
-                  disabled={isBusy || wifiUnavailable}
-                  onClick={() => void selectDevice(device)}
+                  className="flex items-center gap-1 rounded-xl border border-base-300 bg-base-100 p-2 transition-colors hover:border-primary/40"
                 >
-                  <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
-                    <AppIcon name="device" className="size-5" />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <strong className="block truncate text-sm">
-                        {device.alias ?? device.advertisedName}
-                      </strong>
-                      {device.trusted && (
-                        <span className="badge badge-success badge-soft badge-xs shrink-0">
-                          {t("connection.trusted")}
-                        </span>
-                      )}
+                  <button
+                    className="flex min-w-0 flex-1 items-center gap-3 rounded-lg p-1 text-left disabled:cursor-not-allowed disabled:opacity-55"
+                    type="button"
+                    disabled={isBusy || wifiUnavailable}
+                    onClick={() => void selectDevice(device)}
+                  >
+                    <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                      <AppIcon name="device" className="size-5" />
                     </span>
-                    <span className="block truncate text-xs text-base-content/40">
-                      {device.advertisedName}
+                    <span className="min-w-0 flex-1">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <strong className="block truncate text-sm">
+                          {device.alias ?? device.advertisedName}
+                        </strong>
+                        {device.trusted && (
+                          <span className="badge badge-success badge-soft badge-xs shrink-0">
+                            {t("connection.trusted")}
+                          </span>
+                        )}
+                      </span>
+                      <span className="block truncate text-xs text-base-content/40">
+                        {device.advertisedName}
+                      </span>
                     </span>
-                  </span>
-                  <span className={`badge badge-soft badge-sm ${signalClass(signal)}`}>
-                    {device.rssi ?? "--"}
-                  </span>
-                </button>
+                    <span className={`badge badge-soft badge-sm ${signalClass(signal)}`}>
+                      {device.rssi ?? "--"}
+                    </span>
+                  </button>
+                  {device.trusted && (
+                    <button
+                      className="btn btn-ghost btn-sm btn-square shrink-0 text-error hover:bg-error/10"
+                      type="button"
+                      disabled={isBusy}
+                      aria-label={t("device.forget")}
+                      title={t("device.forget")}
+                      onClick={() => props.onRequestForget(device)}
+                    >
+                      <AppIcon name="trash" className="size-4" />
+                    </button>
+                  )}
+                </div>
               );
             })}
           </div>
