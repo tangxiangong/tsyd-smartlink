@@ -5,6 +5,8 @@ import {
 } from "../scripts/generate-updater-config.mjs";
 import { rewriteUpdaterManifest } from "../scripts/prepare-cos-release.mjs";
 import {
+  createCosClientOptions,
+  createUploadParameters,
   retryableUploadError,
   runConcurrent,
 } from "../scripts/publish-cos-release.mjs";
@@ -162,6 +164,37 @@ describe("retryableUploadError", () => {
       code: "AccessDenied",
       message: "Access Denied.",
     })).toBe(false);
+  });
+});
+
+describe("COS upload configuration", () => {
+  test("uses global acceleration with resumable multipart uploads", () => {
+    expect(createCosClientOptions("secret-id", "secret-key")).toEqual({
+      SecretId: "secret-id",
+      SecretKey: "secret-key",
+      UseAccelerate: true,
+      ChunkRetryTimes: 5,
+      FileParallelLimit: 1,
+      ChunkParallelLimit: 2,
+      ChunkSize: 1024 * 1024,
+      SliceSize: 1024 * 1024,
+    });
+
+    expect(createUploadParameters(
+      { Bucket: bucket, Region: region },
+      "/tmp/TSYD-SmartLink_v1.2.3_x64.app.tar.gz",
+      "smartlink/releases/v1.2.3/TSYD-SmartLink_v1.2.3_x64.app.tar.gz",
+      "public, max-age=31536000, immutable",
+    )).toEqual({
+      Bucket: bucket,
+      Region: region,
+      Key: "smartlink/releases/v1.2.3/TSYD-SmartLink_v1.2.3_x64.app.tar.gz",
+      ACL: "public-read",
+      FilePath: "/tmp/TSYD-SmartLink_v1.2.3_x64.app.tar.gz",
+      SliceSize: 1024 * 1024,
+      ContentType: "application/gzip",
+      CacheControl: "public, max-age=31536000, immutable",
+    });
   });
 });
 

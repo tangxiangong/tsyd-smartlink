@@ -1,4 +1,3 @@
-import { createReadStream } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,6 +5,8 @@ import COS from "cos-nodejs-sdk-v5";
 
 const MAX_UPLOAD_ATTEMPTS = 4;
 const MAX_CONCURRENT_UPLOADS = 1;
+const MULTIPART_CHUNK_SIZE = 1024 * 1024;
+const MULTIPART_CHUNK_CONCURRENCY = 2;
 
 function requiredEnvironment(name) {
   const value = process.env[name]?.trim();
@@ -22,13 +23,38 @@ function contentType(filename) {
   return "application/octet-stream";
 }
 
-function putObject(cos, parameters) {
+function advancedUpload(cos, parameters) {
   return new Promise((resolve, reject) => {
-    cos.putObject(parameters, (error, data) => {
+    cos.uploadFile(parameters, (error, data) => {
       if (error) reject(error);
       else resolve(data);
     });
   });
+}
+
+export function createCosClientOptions(secretId, secretKey) {
+  return {
+    SecretId: secretId,
+    SecretKey: secretKey,
+    UseAccelerate: true,
+    ChunkRetryTimes: 5,
+    FileParallelLimit: MAX_CONCURRENT_UPLOADS,
+    ChunkParallelLimit: MULTIPART_CHUNK_CONCURRENCY,
+    ChunkSize: MULTIPART_CHUNK_SIZE,
+    SliceSize: MULTIPART_CHUNK_SIZE,
+  };
+}
+
+export function createUploadParameters(common, filePath, key, cacheControl) {
+  return {
+    ...common,
+    Key: key,
+    ACL: "public-read",
+    FilePath: filePath,
+    SliceSize: MULTIPART_CHUNK_SIZE,
+    ContentType: contentType(filePath),
+    CacheControl: cacheControl,
+  };
 }
 
 export function retryableUploadError(error) {
@@ -54,15 +80,10 @@ async function uploadFile(cos, common, filePath, key, cacheControl) {
   const metadata = await stat(filePath);
   for (let attempt = 1; attempt <= MAX_UPLOAD_ATTEMPTS; attempt += 1) {
     try {
-      await putObject(cos, {
-        ...common,
-        Key: key,
-        ACL: "public-read",
-        Body: createReadStream(filePath),
-        ContentLength: metadata.size,
-        ContentType: contentType(filePath),
-        CacheControl: cacheControl,
-      });
+      await advancedUpload(
+        cos,
+        createUploadParameters(common, filePath, key, cacheControl),
+      );
       console.log(`Uploaded ${key} (${metadata.size} bytes)`);
       return;
     } catch (error) {
@@ -128,7 +149,7 @@ async function main() {
   const latestPath = path.join(releaseDirectory, "stable", "latest.json");
   const baseUrl = `https://${bucket}.cos.${region}.myqcloud.com`;
   const common = { Bucket: bucket, Region: region };
-  const cos = new COS({ SecretId: secretId, SecretKey: secretKey });
+  const cos = new COS(createCosClientOptions(secretId, secretKey));
 
   const assetNames = await readdir(versionDirectory);
   if (assetNames.length === 0) throw new Error("No updater artifacts to publish");
