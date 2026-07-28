@@ -6,8 +6,12 @@ on:
       release_tag:
         description: Existing desktop Release tag to republish to Tencent COS
         required: true
-        default: v0.1.0
         type: string
+      reset_existing:
+        description: Delete this version and stable manifest before republishing
+        required: true
+        default: false
+        type: boolean
 
 env:
   COS_BUCKET: tsyd-1302963684
@@ -41,6 +45,7 @@ jobs:
         run: gh release download "$RELEASE_TAG" --dir desktop/release-assets
 
       - name: Reset existing Tencent COS release
+        if: ${{ inputs.reset_existing }}
         working-directory: desktop
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}

@@ -56,8 +56,10 @@ smartlink/
 
 若五个平台已构建成功、仅 COS 上传因网络中断失败，可手动运行
 `desktop-publish-cos` 工作流并填写现有 Release tag。该工作流会复用签名资产，
-先精确删除该版本的 COS 更新对象和稳定版清单，再只准备 Windows/macOS 更新包，
-优先并发上传大文件并按对象重试，不会重新构建或删除 GitHub Release 安装包。
+默认跳过已公开对象并按大小从大到小单路重传 Windows/macOS 更新包，不会重新构建
+或删除 GitHub Release 安装包。仅在需要彻底重置同一版本时启用 `reset_existing`；
+该选项会先精确删除该版本的 COS 更新对象和稳定版清单，并要求
+`cos:DeleteObject` 权限。
 
 不要用同一个 tag 覆盖已经发布的版本。修复或回滚都应发布一个更高的新版本，
 例如从 `v1.2.3` 发布 `v1.2.4`。

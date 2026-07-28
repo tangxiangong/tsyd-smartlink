@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import COS from "cos-nodejs-sdk-v5";
 
 const MAX_UPLOAD_ATTEMPTS = 4;
-const MAX_CONCURRENT_UPLOADS = 3;
+const MAX_CONCURRENT_UPLOADS = 1;
 
 function requiredEnvironment(name) {
   const value = process.env[name]?.trim();
