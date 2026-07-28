@@ -17,6 +17,7 @@ type Props = {
   isRefreshing: boolean;
   isConnecting: boolean;
   connectionError: string;
+  onConnectionFlowReset: () => void;
   onKindChange: (kind: ConnectionKind) => void;
   onConnectWifiDevice: (device: BleDevice, alias: string, pairingPin?: string) => BleConnectAttemptResult | Promise<BleConnectAttemptResult>;
   onConnectBluetooth: (device: BleDevice, alias: string, pairingPin?: string) => BleConnectAttemptResult | Promise<BleConnectAttemptResult>;
@@ -44,11 +45,21 @@ export default function OverviewPage(props: Props) {
   const running = online.filter((session) => session.summary.runState === "running").length;
   const alarms = online.reduce((count, session) => count + session.summary.alarmCount, 0);
 
+  function openConnectionPage() {
+    props.onConnectionFlowReset();
+    setAdding(true);
+  }
+
+  function closeConnectionPage() {
+    props.onConnectionFlowReset();
+    setAdding(false);
+  }
+
   return (
     <section className="grid gap-4">
       <header className="flex min-h-12 items-center justify-between gap-4">
         <h1 className="m-0 text-2xl font-extrabold tracking-[-0.03em]">{t("nav.connectShort")}</h1>
-        <button className="btn btn-primary gap-2 font-bold" type="button" onClick={() => setAdding(true)}>
+        <button className="btn btn-primary gap-2 font-bold" type="button" onClick={openConnectionPage}>
           <AppIcon name="plus" className="size-4" />
           {t("overview.addDevice")}
         </button>
@@ -68,7 +79,7 @@ export default function OverviewPage(props: Props) {
       </div>
 
       {props.sessions.length === 0 ? (
-        <button className="group grid min-h-72 place-items-center rounded-2xl border border-dashed border-base-300 bg-base-100 text-base-content/45 transition-colors hover:border-primary/40 hover:text-primary" type="button" onClick={() => setAdding(true)}>
+        <button className="group grid min-h-72 place-items-center rounded-2xl border border-dashed border-base-300 bg-base-100 text-base-content/45 transition-colors hover:border-primary/40 hover:text-primary" type="button" onClick={openConnectionPage}>
           <span className="grid justify-items-center gap-3">
             <span className="grid size-16 place-items-center rounded-2xl bg-base-200 group-hover:bg-primary/10">
               <AppIcon name="devices" className="size-8" />
@@ -142,7 +153,7 @@ export default function OverviewPage(props: Props) {
               onConnectWifiDevice={props.onConnectWifiDevice}
               onConnectBluetooth={props.onConnectBluetooth}
               onRequestForget={(device) => {
-                setAdding(false);
+                closeConnectionPage();
                 setForgetError("");
                 setForgetCandidate({
                   trustedDeviceId: device.peripheralId,
@@ -151,10 +162,14 @@ export default function OverviewPage(props: Props) {
                 });
               }}
               onRefresh={props.onRefresh}
-              onClose={() => { if (!props.isConnecting && !props.isWifiProvisioning) setAdding(false); }}
+              onClose={() => {
+                if (!props.isConnecting && !props.isWifiProvisioning) {
+                  closeConnectionPage();
+                }
+              }}
             />
           </div>
-          <button className="modal-backdrop cursor-default" type="button" disabled={props.isConnecting || props.isWifiProvisioning} aria-label={t("connection.close")} onClick={() => setAdding(false)} />
+          <button className="modal-backdrop cursor-default" type="button" disabled={props.isConnecting || props.isWifiProvisioning} aria-label={t("connection.close")} onClick={closeConnectionPage} />
         </dialog>
       )}
 
@@ -185,7 +200,7 @@ export default function OverviewPage(props: Props) {
                 disabled={isForgetting}
                 onClick={() => {
                   setForgetCandidate(null);
-                  if (forgetCandidate.reopenDevices) setAdding(true);
+                  if (forgetCandidate.reopenDevices) openConnectionPage();
                 }}
               >
                 {t("connection.cancel")}
@@ -200,7 +215,7 @@ export default function OverviewPage(props: Props) {
                   void props.onForgetTrustedDevice(forgetCandidate.trustedDeviceId)
                     .then(() => {
                       setForgetCandidate(null);
-                      if (forgetCandidate.reopenDevices) setAdding(true);
+                      if (forgetCandidate.reopenDevices) openConnectionPage();
                     })
                     .catch((error) => {
                       const message = error instanceof Error ? error.message : String(error);
@@ -221,7 +236,7 @@ export default function OverviewPage(props: Props) {
             aria-label={t("connection.close")}
             onClick={() => {
               setForgetCandidate(null);
-              if (forgetCandidate.reopenDevices) setAdding(true);
+              if (forgetCandidate.reopenDevices) openConnectionPage();
             }}
           />
         </dialog>

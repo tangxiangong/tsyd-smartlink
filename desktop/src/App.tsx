@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import DeviceWorkspace from "$lib/components/DeviceWorkspace";
 import DeviceTabRail from "$lib/components/DeviceTabRail";
 import OverviewPage from "$lib/components/OverviewPage";
@@ -20,6 +20,10 @@ import {
   provisionCurrentWifiOverBle,
   scanBleDevices,
 } from "$lib/ble-client";
+import {
+  initialConnectionFeedback,
+  reduceConnectionFeedback,
+} from "$lib/connection-feedback";
 import { WifiStreamStartError, disconnectWifiDevice, establishWifiTelemetrySession, listenWifiConnectionState, loadWifiHistory } from "$lib/wifi-client";
 import { createDeviceSession, deviceRegistry, reduceDeviceSession, type DeviceEvent, type DeviceProfile, type DeviceSession } from "$lib/device-kernel";
 import { forgetTrustedDeviceConnections } from "$lib/forget-device";
@@ -48,7 +52,11 @@ export default function App() {
   const [isWifiProvisioning, setIsWifiProvisioning] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
-  const [connectionError, setConnectionError] = useState<LocalizedText | null>(null);
+  const [connectionFeedback, dispatchConnectionFeedback] = useReducer(
+    reduceConnectionFeedback,
+    initialConnectionFeedback,
+  );
+  const connectionFeedbackGenerationRef = useRef(0);
   const bluetoothScanRequestIdRef = useRef(0);
   const connectingRef = useRef(false);
   const selectedKindRef = useRef<ConnectionKind>(selectedKind);
@@ -83,6 +91,25 @@ export default function App() {
     setSessions((current) => current.map((session) => session.profile.sessionId === sessionId ? reduceDeviceSession(session, event, deviceRegistry) : session));
   }
 
+  function resetConnectionFeedback() {
+    const generation = connectionFeedbackGenerationRef.current + 1;
+    connectionFeedbackGenerationRef.current = generation;
+    dispatchConnectionFeedback({ type: "reset", generation });
+    return generation;
+  }
+
+  function reportConnectionError(
+    generation: number,
+    message: LocalizedText,
+  ) {
+    dispatchConnectionFeedback({
+      type: "report",
+      generation,
+      source: "connection-flow",
+      message,
+    });
+  }
+
   useEffect(() => {
     let disposed = false;
     const unlisteners: Array<() => void> = [];
@@ -97,13 +124,27 @@ export default function App() {
             if (!event.peripheralId) return;
             const sessionId = `ble:${event.peripheralId}`;
             setSessions((current) => current.map((session) => session.profile.sessionId === sessionId ? { ...session, connectionState: event.state === "error" ? "failed" : event.state } : session));
-            if (event.state === "error") setConnectionError(event.message ?? { key: "connection.bluetoothFailed" });
+            if (event.state === "error") {
+              dispatchConnectionFeedback({
+                type: "report",
+                generation: connectionFeedbackGenerationRef.current,
+                source: "session",
+                message: event.message ?? { key: "connection.bluetoothFailed" },
+              });
+            }
           }),
           listenWifiConnectionState((event) => {
             if (!event.endpoint) return;
             const sessionId = `wifi:${event.endpoint}`;
             setSessions((current) => current.map((session) => session.profile.sessionId === sessionId ? { ...session, connectionState: event.state === "error" ? "failed" : event.state } : session));
-            if (event.state === "error") setConnectionError(event.message ?? { key: "connection.wifiFailed" });
+            if (event.state === "error") {
+              dispatchConnectionFeedback({
+                type: "report",
+                generation: connectionFeedbackGenerationRef.current,
+                source: "session",
+                message: event.message ?? { key: "connection.wifiFailed" },
+              });
+            }
           }),
         ]);
         if (disposed) listeners.forEach((unlisten) => unlisten());
@@ -129,33 +170,43 @@ export default function App() {
   }
 
   async function refresh() {
+    const feedbackGeneration = resetConnectionFeedback();
     const requestId = bluetoothScanRequestIdRef.current + 1;
     bluetoothScanRequestIdRef.current = requestId;
     setIsRefreshing(true);
-    setConnectionError(null);
     try {
       const [devices] = await Promise.all([
         scanBleDevices(),
-        selectedKindRef.current === "wifi" ? refreshCurrentWifiNetwork() : Promise.resolve(),
+        selectedKindRef.current === "wifi"
+          ? refreshCurrentWifiNetwork(feedbackGeneration)
+          : Promise.resolve(),
       ]);
       if (requestId === bluetoothScanRequestIdRef.current) setBluetoothDevices(devices);
     } catch (error) {
       if (requestId === bluetoothScanRequestIdRef.current) {
-        setConnectionError(error instanceof Error ? error.message : String(error));
+        reportConnectionError(
+          feedbackGeneration,
+          error instanceof Error ? error.message : String(error),
+        );
       }
     } finally {
       if (requestId === bluetoothScanRequestIdRef.current) setIsRefreshing(false);
     }
   }
 
-  async function refreshCurrentWifiNetwork() {
+  async function refreshCurrentWifiNetwork(
+    feedbackGeneration = resetConnectionFeedback(),
+  ) {
     setIsWifiNetworkLoading(true);
     try {
       const network = await getCurrentWifiNetwork();
       setCurrentWifiNetwork(network);
     } catch (error) {
       setCurrentWifiNetwork(null);
-      setConnectionError(error instanceof Error ? error.message : String(error));
+      reportConnectionError(
+        feedbackGeneration,
+        error instanceof Error ? error.message : String(error),
+      );
     } finally {
       setIsWifiNetworkLoading(false);
     }
@@ -164,7 +215,7 @@ export default function App() {
   function changeConnectionKind(kind: ConnectionKind) {
     selectedKindRef.current = kind;
     setSelectedKind(kind);
-    setConnectionError(null);
+    resetConnectionFeedback();
   }
 
   async function connectWifi(
@@ -174,9 +225,9 @@ export default function App() {
     trustedDevice?: Pick<BleDevice, "peripheralId" | "advertisedName" | "alias">,
   ) {
     if (connectingRef.current) return false;
+    const feedbackGeneration = resetConnectionFeedback();
     connectingRef.current = true;
     setIsConnecting(true);
-    setConnectionError(null);
     try {
       let bootstrap: Awaited<ReturnType<typeof establishWifiTelemetrySession>> | undefined;
       let lastError: unknown;
@@ -223,7 +274,14 @@ export default function App() {
         .catch((error) => console.warn("Unable to load WiFi device history", error));
       return true;
     } catch (error) {
-      setConnectionError(error instanceof WifiStreamStartError ? { key: "connection.streamUnavailable" } : error instanceof Error ? error.message : String(error));
+      reportConnectionError(
+        feedbackGeneration,
+        error instanceof WifiStreamStartError
+          ? { key: "connection.streamUnavailable" }
+          : error instanceof Error
+            ? error.message
+            : String(error),
+      );
       return false;
     } finally {
       connectingRef.current = false;
@@ -237,10 +295,10 @@ export default function App() {
     pairingPin?: string,
   ) {
     if (connectingRef.current) return "failed" as const;
+    const feedbackGeneration = resetConnectionFeedback();
     connectingRef.current = true;
     setIsConnecting(true);
     setIsWifiProvisioning(true);
-    setConnectionError(null);
     let connectedPeripheralId: string | null = null;
     let endpoint: Awaited<ReturnType<typeof provisionCurrentWifiOverBle>> | null = null;
     try {
@@ -275,10 +333,13 @@ export default function App() {
         }
       }
       if (error instanceof BlePairingPinRequiredError) {
-        setConnectionError(null);
+        resetConnectionFeedback();
         return "pairing-required" as const;
       }
-      setConnectionError(error instanceof Error ? error.message : String(error));
+      reportConnectionError(
+        feedbackGeneration,
+        error instanceof Error ? error.message : String(error),
+      );
       return "failed" as const;
     } finally {
       connectingRef.current = false;
@@ -297,9 +358,9 @@ export default function App() {
 
   async function connectBluetooth(target: BleDevice, alias: string, pairingPin?: string) {
     if (connectingRef.current) return "failed" as const;
+    const feedbackGeneration = resetConnectionFeedback();
     connectingRef.current = true;
     setIsConnecting(true);
-    setConnectionError(null);
     try {
       const { connected, status } = await establishBleTelemetrySession({
         peripheralId: target.peripheralId,
@@ -339,10 +400,17 @@ export default function App() {
       return "connected" as const;
     } catch (error) {
       if (error instanceof BlePairingPinRequiredError) {
-        setConnectionError(null);
+        resetConnectionFeedback();
         return "pairing-required" as const;
       }
-      setConnectionError(error instanceof BleStreamStartError ? { key: "connection.streamUnavailable" } : error instanceof Error ? error.message : String(error));
+      reportConnectionError(
+        feedbackGeneration,
+        error instanceof BleStreamStartError
+          ? { key: "connection.streamUnavailable" }
+          : error instanceof Error
+            ? error.message
+            : String(error),
+      );
       return "failed" as const;
     } finally {
       connectingRef.current = false;
@@ -359,7 +427,12 @@ export default function App() {
       setSessions((current) => current.filter((item) => item.profile.sessionId !== sessionId));
       if (activeSessionId === sessionId) setActiveSessionId(null);
     } catch (error) {
-      setConnectionError(error instanceof Error ? error.message : String(error));
+      dispatchConnectionFeedback({
+        type: "report",
+        generation: connectionFeedbackGenerationRef.current,
+        source: "session",
+        message: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -407,7 +480,8 @@ export default function App() {
                 isWifiProvisioning={isWifiProvisioning}
                 isRefreshing={isRefreshing}
                 isConnecting={isConnecting}
-                connectionError={connectionError ? resolveLocalizedText(locale, connectionError) : ""}
+                connectionError={connectionFeedback.message ? resolveLocalizedText(locale, connectionFeedback.message) : ""}
+                onConnectionFlowReset={resetConnectionFeedback}
                 onKindChange={changeConnectionKind}
                 onConnectWifiDevice={connectWifiDevice}
                 onConnectBluetooth={connectBluetooth}
