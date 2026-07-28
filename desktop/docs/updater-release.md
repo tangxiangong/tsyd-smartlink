@@ -10,8 +10,9 @@
    「公有读、私有写」。桌面客户端匿名读取该目录内的更新文件，
    CI 使用密钥写入，并在上传时为每个更新对象显式设置 `public-read`；
    不需要为 Tauri 配置浏览器 CORS。
-3. 创建专用 CAM 子用户和 API 密钥，不使用主账号密钥。子用户只需对该
-   存储桶下的 `smartlink/*` 对象具有 `cos:PutObject` 权限。
+3. 创建专用 CAM 子用户和 API 密钥，不使用主账号密钥。子用户对该存储桶下的
+   `smartlink/*` 对象需要 `cos:PutObject` 权限；若要运行手动重置重发工作流，
+   还需要 `cos:DeleteObject` 权限。
 
 CI 会使用以下对象路径：
 
@@ -49,12 +50,14 @@ smartlink/
    `tauri.conf.json` 的版本完全一致，不一致时立即停止发布；
 2. 为 Windows x64、macOS x64/arm64、Linux x64/arm64 构建并签名；
 3. 把产物和原始 `latest.json` 保留在 GitHub Release；
-4. 校验五个平台均存在后，将下载地址改写为 COS 默认域名；
+4. 校验 Windows x64、macOS Intel 和 macOS Apple Silicon 均存在后，将下载地址
+   改写为 COS 默认域名，并过滤 Linux 条目；
 5. 上传更新包，最后发布 `smartlink/stable/latest.json`。
 
 若五个平台已构建成功、仅 COS 上传因网络中断失败，可手动运行
 `desktop-publish-cos` 工作流并填写现有 Release tag。该工作流会复用签名资产，
-按对象重试上传，不会重新构建桌面安装包。
+先精确删除该版本的 COS 更新对象和稳定版清单，再只准备 Windows/macOS 更新包，
+优先并发上传大文件并按对象重试，不会重新构建或删除 GitHub Release 安装包。
 
 不要用同一个 tag 覆盖已经发布的版本。修复或回滚都应发布一个更高的新版本，
 例如从 `v1.2.3` 发布 `v1.2.4`。

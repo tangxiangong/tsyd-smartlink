@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import COS from "cos-nodejs-sdk-v5";
 
 const MAX_UPLOAD_ATTEMPTS = 4;
+const MAX_CONCURRENT_UPLOADS = 3;
 
 function requiredEnvironment(name) {
   const value = process.env[name]?.trim();
@@ -102,6 +103,20 @@ async function isPubliclyReadable(url) {
   }
 }
 
+export async function runConcurrent(items, concurrency, operation) {
+  let nextIndex = 0;
+  const workerCount = Math.min(concurrency, items.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const item = items[nextIndex];
+        nextIndex += 1;
+        await operation(item);
+      }
+    }),
+  );
+}
+
 async function main() {
   const secretId = requiredEnvironment("COS_SECRET_ID");
   const secretKey = requiredEnvironment("COS_SECRET_KEY");
@@ -117,13 +132,20 @@ async function main() {
 
   const assetNames = await readdir(versionDirectory);
   if (assetNames.length === 0) throw new Error("No updater artifacts to publish");
+  const assets = await Promise.all(
+    assetNames.map(async (assetName) => ({
+      assetName,
+      size: (await stat(path.join(versionDirectory, assetName))).size,
+    })),
+  );
+  assets.sort((left, right) => right.size - left.size);
 
-  for (const assetName of assetNames) {
+  await runConcurrent(assets, MAX_CONCURRENT_UPLOADS, async ({ assetName }) => {
     const key = `smartlink/releases/${releaseTag}/${assetName}`;
     const publicUrl = `${baseUrl}/${key.split("/").map(encodeURIComponent).join("/")}`;
     if (await isPubliclyReadable(publicUrl)) {
       console.log(`Already published ${key}; skipping`);
-      continue;
+      return;
     }
     await uploadFile(
       cos,
@@ -133,7 +155,7 @@ async function main() {
       "public, max-age=31536000, immutable",
     );
     await assertPubliclyReadable(publicUrl);
-  }
+  });
 
   JSON.parse(await readFile(latestPath, "utf8"));
   const latestKey = "smartlink/stable/latest.json";

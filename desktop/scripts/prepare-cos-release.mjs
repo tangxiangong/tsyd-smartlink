@@ -6,8 +6,6 @@ const REQUIRED_PLATFORM_PREFIXES = [
   "windows-x86_64",
   "darwin-x86_64",
   "darwin-aarch64",
-  "linux-x86_64",
-  "linux-aarch64",
 ];
 const RELEASE_TAG_PATTERN =
   /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/;
@@ -53,26 +51,29 @@ export function rewriteUpdaterManifest(manifest, options) {
 
   const referencedAssets = new Set();
   const platforms = Object.fromEntries(
-    Object.entries(manifest.platforms).map(([platform, entry]) => {
-      if (!entry || typeof entry !== "object" || typeof entry.url !== "string") {
-        throw new Error(`latest.json has an invalid updater entry for ${platform}`);
-      }
-      const assetName = updateAssetName(entry.url);
-      if (!availableAssets.has(assetName)) {
-        throw new Error(`Referenced updater asset is missing: ${assetName}`);
-      }
-      referencedAssets.add(assetName);
-      const encodedAssetName = encodeURIComponent(assetName);
-      return [
-        platform,
-        {
-          ...entry,
-          url:
-            `https://${bucket}.cos.${region}.myqcloud.com/` +
-            `smartlink/releases/${releaseTag}/${encodedAssetName}`,
-        },
-      ];
-    }),
+    Object.entries(manifest.platforms)
+      .filter(([platform]) =>
+        REQUIRED_PLATFORM_PREFIXES.some((prefix) => matchesPlatform(platform, prefix)))
+      .map(([platform, entry]) => {
+        if (!entry || typeof entry !== "object" || typeof entry.url !== "string") {
+          throw new Error(`latest.json has an invalid updater entry for ${platform}`);
+        }
+        const assetName = updateAssetName(entry.url);
+        if (!availableAssets.has(assetName)) {
+          throw new Error(`Referenced updater asset is missing: ${assetName}`);
+        }
+        referencedAssets.add(assetName);
+        const encodedAssetName = encodeURIComponent(assetName);
+        return [
+          platform,
+          {
+            ...entry,
+            url:
+              `https://${bucket}.cos.${region}.myqcloud.com/` +
+              `smartlink/releases/${releaseTag}/${encodedAssetName}`,
+          },
+        ];
+      }),
   );
 
   return {

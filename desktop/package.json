@@ -11,6 +11,7 @@
     "check:watch": "tsc --noEmit --watch",
     "release:updater-config": "bun run scripts/generate-updater-config.mjs",
     "release:prepare-cos": "bun run scripts/prepare-cos-release.mjs",
+    "release:reset-cos": "bun run scripts/reset-cos-release.mjs",
     "release:publish-cos": "bun run scripts/publish-cos-release.mjs",
     "tauri": "bun run scripts/tauri-mobile-safe.mjs"
   },

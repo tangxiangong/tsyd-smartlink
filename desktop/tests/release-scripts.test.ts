@@ -4,7 +4,11 @@ import {
   matchingSourceVersion,
 } from "../scripts/generate-updater-config.mjs";
 import { rewriteUpdaterManifest } from "../scripts/prepare-cos-release.mjs";
-import { retryableUploadError } from "../scripts/publish-cos-release.mjs";
+import {
+  retryableUploadError,
+  runConcurrent,
+} from "../scripts/publish-cos-release.mjs";
+import { cleanupKeys } from "../scripts/reset-cos-release.mjs";
 
 const bucket = "smartlink-release-1250000000";
 const region = "ap-guangzhou";
@@ -61,8 +65,6 @@ describe("rewriteUpdaterManifest", () => {
       "windows-x86_64-nsis",
       "darwin-x86_64-app",
       "darwin-aarch64-app",
-      "linux-x86_64-appimage",
-      "linux-aarch64-appimage",
     ].map((platform) => [
       platform,
       {
@@ -87,6 +89,41 @@ describe("rewriteUpdaterManifest", () => {
     expect(result.manifest.platforms["windows-x86_64-nsis"].signature).toBe(
       "windows-x86_64-nsis-signature",
     );
+  });
+
+  test("filters Linux entries out of the published updater manifest", () => {
+    const platforms = Object.fromEntries([
+      "windows-x86_64-nsis",
+      "darwin-x86_64-app",
+      "darwin-aarch64-app",
+      "linux-x86_64-appimage",
+      "linux-aarch64-appimage",
+    ].map((platform) => [
+      platform,
+      {
+        signature: `${platform}-signature`,
+        url: `https://github.com/example/releases/download/v1.2.3/${platform}.zip`,
+      },
+    ]));
+    const assets = new Set(
+      Object.keys(platforms).map((platform) => `${platform}.zip`),
+    );
+
+    const result = rewriteUpdaterManifest(
+      { version: "1.2.3", platforms },
+      { releaseTag, bucket, region, availableAssets: assets },
+    );
+
+    expect(Object.keys(result.manifest.platforms)).toEqual([
+      "windows-x86_64-nsis",
+      "darwin-x86_64-app",
+      "darwin-aarch64-app",
+    ]);
+    expect(result.referencedAssets).toEqual(new Set([
+      "windows-x86_64-nsis.zip",
+      "darwin-x86_64-app.zip",
+      "darwin-aarch64-app.zip",
+    ]));
   });
 
   test("fails before publishing an incomplete platform manifest", () => {
@@ -125,5 +162,43 @@ describe("retryableUploadError", () => {
       code: "AccessDenied",
       message: "Access Denied.",
     })).toBe(false);
+  });
+});
+
+describe("runConcurrent", () => {
+  test("processes every item while respecting the worker limit", async () => {
+    let active = 0;
+    let peakActive = 0;
+    const processed: number[] = [];
+
+    await runConcurrent([1, 2, 3, 4, 5], 3, async (item) => {
+      active += 1;
+      peakActive = Math.max(peakActive, active);
+      await Bun.sleep(5);
+      processed.push(item);
+      active -= 1;
+    });
+
+    expect(peakActive).toBe(3);
+    expect(processed.sort()).toEqual([1, 2, 3, 4, 5]);
+  });
+});
+
+describe("cleanupKeys", () => {
+  test("targets the stable manifest and every release updater object", () => {
+    expect(cleanupKeys({
+      platforms: {
+        "windows-x86_64-nsis": {
+          url: "https://example.test/v1.2.3/windows.exe",
+        },
+        "linux-x86_64-appimage": {
+          url: "https://example.test/v1.2.3/linux.AppImage",
+        },
+      },
+    }, releaseTag)).toEqual([
+      "smartlink/stable/latest.json",
+      "smartlink/releases/v1.2.3/windows.exe",
+      "smartlink/releases/v1.2.3/linux.AppImage",
+    ]);
   });
 });
