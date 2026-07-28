@@ -28,6 +28,13 @@ describe("i18n", () => {
     expect(Object.keys(dictionaries.en).sort()).toEqual(Object.keys(dictionaries["zh-CN"]).sort());
   });
 
+  test("localizes about contact labels", () => {
+    expect(translate("zh-CN", "about.phone")).toBe("电话");
+    expect(translate("zh-CN", "about.website")).toBe("官网");
+    expect(translate("zh-CN", "about.email")).toBe("邮箱");
+    expect(translate("en", "about.phone")).toBe("Phone");
+  });
+
   test("resolves app-owned localized messages at render time while preserving raw messages", () => {
     const appOwnedMessage = { key: "logs.exportNoRecords" } as const;
 

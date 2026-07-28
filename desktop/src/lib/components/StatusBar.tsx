@@ -20,6 +20,12 @@ const themeOptions: Array<{ value: ThemeMode; label: "toolbar.themeLight" | "too
   { value: "system", label: "toolbar.themeSystem", icon: "system" },
 ];
 
+const companyContact = {
+  phone: "4006-373-006",
+  website: "https://tsydmed.com/",
+  email: "tsydmed@126.com",
+} as const;
+
 export default function StatusBar({ sessions, themeMode, onThemeChange, onNavigate }: Props) {
   const { locale, setLocale, t } = useI18n();
   const [version, setVersion] = useState<string | null>(null);
@@ -45,7 +51,7 @@ export default function StatusBar({ sessions, themeMode, onThemeChange, onNaviga
     <>
       <header className="navbar sticky top-0 z-30 min-h-16 gap-3 border-b border-base-300 bg-base-100/95 px-3 backdrop-blur sm:px-5">
         <button className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg text-left" type="button" onClick={() => onNavigate("overview")}>
-          <img className="h-7 w-[4.4rem] shrink-0 rounded-md bg-white/75 object-contain px-1 py-0.5" src="/brand-logo.png" alt={t("app.logoAlt")} />
+          <img className="h-7 w-[4.4rem] shrink-0 rounded-md bg-white/75 object-contain px-1 py-0.5" src="/logo.png" alt={t("app.logoAlt")} />
           <p className="m-0 truncate text-sm font-extrabold leading-tight sm:text-base">{t("app.shortName")}</p>
         </button>
 
@@ -173,11 +179,25 @@ export default function StatusBar({ sessions, themeMode, onThemeChange, onNaviga
 
       {aboutOpen && (
         <dialog className="modal modal-open">
-          <div className="modal-box max-w-sm text-center">
+          <div className="modal-box max-w-md text-center">
             <button className="btn btn-ghost btn-sm btn-square absolute right-3 top-3" type="button" aria-label={t("connection.close")} onClick={() => setAboutOpen(false)}><AppIcon name="close" className="size-5" /></button>
-            <img className="mx-auto h-12 w-28 object-contain" src="/brand-logo.png" alt={t("app.logoAlt")} />
+            <img className="mx-auto h-12 w-28 object-contain" src="/logo.png" alt={t("app.logoAlt")} />
             <h2 className="m-0 mt-4 text-xl font-extrabold">{t("app.name")}</h2>
             <p className="m-0 mt-2 text-sm font-bold tabular-nums text-base-content/50">v{version ?? "—"}</p>
+            <dl className="mt-5 divide-y divide-base-300 rounded-box border border-base-300 bg-base-200/55 px-4 text-left text-sm">
+              <div className="grid grid-cols-[4.5rem_1fr] gap-3 py-3">
+                <dt className="font-bold text-base-content/55">{t("about.phone")}</dt>
+                <dd className="m-0 select-text font-semibold tabular-nums">{companyContact.phone}</dd>
+              </div>
+              <div className="grid grid-cols-[4.5rem_1fr] gap-3 py-3">
+                <dt className="font-bold text-base-content/55">{t("about.website")}</dt>
+                <dd className="m-0 select-text break-all font-semibold">{companyContact.website}</dd>
+              </div>
+              <div className="grid grid-cols-[4.5rem_1fr] gap-3 py-3">
+                <dt className="font-bold text-base-content/55">{t("about.email")}</dt>
+                <dd className="m-0 select-text break-all font-semibold">{companyContact.email}</dd>
+              </div>
+            </dl>
           </div>
           <button className="modal-backdrop cursor-default" type="button" aria-label={t("connection.close")} onClick={() => setAboutOpen(false)} />
         </dialog>
