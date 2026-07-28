@@ -14,6 +14,15 @@ describe("i18n", () => {
     expect(translate("zh-CN", "connection.bluetoothFound", { count: 3 })).toBe("发现 3 台蓝牙设备");
   });
 
+  test("localizes the SmartLink brand for Chinese", () => {
+    expect(translate("zh-CN", "app.name")).toBe("通盛易达智联平台");
+    expect(translate("zh-CN", "app.shortName")).toBe("通盛易达智联平台");
+    expect(translate("zh-CN", "app.title")).toBe("通盛易达智联平台");
+    expect(translate("en", "app.name")).toBe("TSYD SmartLink");
+    expect(translate("en", "app.shortName")).toBe("SmartLink");
+    expect(translate("en", "app.title")).toBe("TSYD SmartLink");
+  });
+
   test("keeps the locale label list and dictionaries in sync", () => {
     expect(Object.keys(localeLabels).sort()).toEqual(Object.keys(dictionaries).sort());
     expect(Object.keys(dictionaries.en).sort()).toEqual(Object.keys(dictionaries["zh-CN"]).sort());

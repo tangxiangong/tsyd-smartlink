@@ -21,7 +21,8 @@ pub(crate) struct WifiCredentials {
 #[tauri::command]
 pub async fn current_wifi_network(app: AppHandle) -> Result<CurrentWifiNetworkDto, String> {
     ensure_wifi_info_access(&app).await?;
-    tokio::task::spawn_blocking(current_ssid)
+    let app_name = app.package_info().name.clone();
+    tokio::task::spawn_blocking(move || current_ssid(&app_name))
         .await
         .map_err(|error| format!("读取当前 WiFi 任务失败：{error}"))?
         .map(|ssid| CurrentWifiNetworkDto { ssid })
@@ -29,8 +30,9 @@ pub async fn current_wifi_network(app: AppHandle) -> Result<CurrentWifiNetworkDt
 
 pub(crate) async fn current_wifi_credentials(app: &AppHandle) -> Result<WifiCredentials, String> {
     ensure_wifi_info_access(app).await?;
-    tokio::task::spawn_blocking(|| {
-        let ssid = current_ssid()?;
+    let app_name = app.package_info().name.clone();
+    tokio::task::spawn_blocking(move || {
+        let ssid = current_ssid(&app_name)?;
         let password = platform_wifi_password(&ssid)?;
         Ok(WifiCredentials { ssid, password })
     })
@@ -67,7 +69,7 @@ async fn ensure_wifi_info_access(app: &AppHandle) -> Result<(), String> {
         .await
         .map_err(|_| "macOS 定位权限请求未完成".to_string())?;
     if status == CLAuthorizationStatus::Denied || status == CLAuthorizationStatus::Restricted {
-        return Err("请在“系统设置 → 隐私与安全性 → 定位服务”中允许 TSYD SmartLink".to_string());
+        return Err(macos_location_settings_hint(&app.package_info().name));
     }
     if status == CLAuthorizationStatus::AuthorizedAlways
         || status == CLAuthorizationStatus::AuthorizedWhenInUse
@@ -85,14 +87,14 @@ async fn ensure_wifi_info_access(app: &AppHandle) -> Result<(), String> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn current_ssid() -> Result<String, String> {
+fn current_ssid(_app_name: &str) -> Result<String, String> {
     ssid::get_ssid()
         .filter(|ssid| !ssid.trim().is_empty())
         .ok_or_else(|| "未检测到电脑当前连接的 WiFi".to_string())
 }
 
 #[cfg(target_os = "macos")]
-fn current_ssid() -> Result<String, String> {
+fn current_ssid(app_name: &str) -> Result<String, String> {
     if let Some(ssid) = ssid::get_ssid().filter(|ssid| !ssid.trim().is_empty()) {
         return Ok(ssid);
     }
@@ -114,9 +116,15 @@ fn current_ssid() -> Result<String, String> {
         "读取当前 WiFi",
     )?;
     macos_wifi_ssid(&network).ok_or_else(|| {
-        "无法读取当前 WiFi 名称，请在“系统设置 → 隐私与安全性 → 定位服务”中允许 TSYD SmartLink"
-            .to_string()
+        format!(
+            "无法读取当前 WiFi 名称，{}",
+            macos_location_settings_hint(app_name)
+        )
     })
+}
+
+fn macos_location_settings_hint(app_name: &str) -> String {
+    format!("请在“系统设置 → 隐私与安全性 → 定位服务”中允许“{app_name}”")
 }
 
 #[cfg(target_os = "macos")]
@@ -280,6 +288,14 @@ fn platform_wifi_password(_ssid: &str) -> Result<Zeroizing<String>, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn macos_location_hint_uses_the_registered_app_name() {
+        assert_eq!(
+            super::macos_location_settings_hint("TSYD SmartLink"),
+            "请在“系统设置 → 隐私与安全性 → 定位服务”中允许“TSYD SmartLink”"
+        );
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_networksetup_parser_returns_wifi_interface_and_ssid() {
