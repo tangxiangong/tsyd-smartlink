@@ -32,6 +32,7 @@ async function uploadFile(cos, common, filePath, key, cacheControl) {
   await putObject(cos, {
     ...common,
     Key: key,
+    ACL: "public-read",
     Body: createReadStream(filePath),
     ContentLength: metadata.size,
     ContentType: contentType(filePath),
