@@ -3,8 +3,11 @@
 **/node_modules/
 desktop/build/
 desktop/package/
+desktop/release-assets/
+desktop/cos-release/
 desktop/src-tauri/target/
 desktop/src-tauri/gen/schemas/
+desktop/src-tauri/tauri.updater.generated.json
 wechat-miniprogram/miniprogram_npm/
 .env
 .env.*

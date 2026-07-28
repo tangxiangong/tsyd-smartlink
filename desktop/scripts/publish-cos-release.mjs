@@ -1,0 +1,92 @@
+import { createReadStream } from "node:fs";
+import { readdir, readFile, stat } from "node:fs/promises";
+import path from "node:path";
+import COS from "cos-nodejs-sdk-v5";
+
+function requiredEnvironment(name) {
+  const value = process.env[name]?.trim();
+  if (!value) throw new Error(`Missing required environment variable: ${name}`);
+  return value;
+}
+
+function contentType(filename) {
+  const extension = path.extname(filename).toLowerCase();
+  if (extension === ".json") return "application/json; charset=utf-8";
+  if (extension === ".zip") return "application/zip";
+  if (extension === ".gz") return "application/gzip";
+  if (extension === ".exe") return "application/vnd.microsoft.portable-executable";
+  return "application/octet-stream";
+}
+
+function putObject(cos, parameters) {
+  return new Promise((resolve, reject) => {
+    cos.putObject(parameters, (error, data) => {
+      if (error) reject(error);
+      else resolve(data);
+    });
+  });
+}
+
+async function uploadFile(cos, common, filePath, key, cacheControl) {
+  const metadata = await stat(filePath);
+  await putObject(cos, {
+    ...common,
+    Key: key,
+    Body: createReadStream(filePath),
+    ContentLength: metadata.size,
+    ContentType: contentType(filePath),
+    CacheControl: cacheControl,
+  });
+  console.log(`Uploaded ${key} (${metadata.size} bytes)`);
+}
+
+async function assertPubliclyReadable(url) {
+  let lastStatus = 0;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const response = await fetch(url, { method: "HEAD" });
+    lastStatus = response.status;
+    if (response.ok) return;
+    await new Promise((resolve) => setTimeout(resolve, attempt * 1_000));
+  }
+  throw new Error(`Uploaded object is not publicly readable (${lastStatus}): ${url}`);
+}
+
+async function main() {
+  const secretId = requiredEnvironment("COS_SECRET_ID");
+  const secretKey = requiredEnvironment("COS_SECRET_KEY");
+  const bucket = requiredEnvironment("COS_BUCKET");
+  const region = requiredEnvironment("COS_REGION");
+  const releaseTag = requiredEnvironment("RELEASE_TAG");
+  const releaseDirectory = path.resolve(process.env.COS_RELEASE_DIR || "cos-release");
+  const versionDirectory = path.join(releaseDirectory, "releases", releaseTag);
+  const latestPath = path.join(releaseDirectory, "stable", "latest.json");
+  const baseUrl = `https://${bucket}.cos.${region}.myqcloud.com`;
+  const common = { Bucket: bucket, Region: region };
+  const cos = new COS({ SecretId: secretId, SecretKey: secretKey });
+
+  const assetNames = await readdir(versionDirectory);
+  if (assetNames.length === 0) throw new Error("No updater artifacts to publish");
+
+  for (const assetName of assetNames) {
+    const key = `smartlink/releases/${releaseTag}/${assetName}`;
+    await uploadFile(
+      cos,
+      common,
+      path.join(versionDirectory, assetName),
+      key,
+      "public, max-age=31536000, immutable",
+    );
+    await assertPubliclyReadable(`${baseUrl}/${key.split("/").map(encodeURIComponent).join("/")}`);
+  }
+
+  JSON.parse(await readFile(latestPath, "utf8"));
+  const latestKey = "smartlink/stable/latest.json";
+  await uploadFile(cos, common, latestPath, latestKey, "no-cache, max-age=60");
+  await assertPubliclyReadable(`${baseUrl}/${latestKey}`);
+  console.log(`Published updater manifest: ${baseUrl}/${latestKey}`);
+}
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exitCode = 1;
+});

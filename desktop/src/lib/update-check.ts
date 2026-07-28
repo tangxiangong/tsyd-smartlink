@@ -1,30 +1,100 @@
-const RELEASE_API = "https://api.github.com/repos/tangxiangong/tsyd-smartlink/releases/latest";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
 
-function parts(version: string) {
-  return version.replace(/^v/i, "").split("-")[0].split(".").map((part) => Number.parseInt(part, 10) || 0);
-}
+const CHECK_TIMEOUT_MS = 30_000;
+const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 
-export function compareVersions(left: string, right: string) {
-  const a = parts(left);
-  const b = parts(right);
-  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
-    const difference = (a[index] ?? 0) - (b[index] ?? 0);
-    if (difference !== 0) return difference > 0 ? 1 : -1;
-  }
-  return 0;
-}
+export type DownloadProgress = {
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number | null;
+  finished: boolean;
+};
+
+export const initialDownloadProgress: DownloadProgress = {
+  downloadedBytes: 0,
+  totalBytes: null,
+  percent: null,
+  finished: false,
+};
 
 export type UpdateCheckResult = {
   currentVersion: string;
   latestVersion: string;
+  notes: string | null;
+  publishedAt: string | null;
+  update: Update | null;
   updateAvailable: boolean;
 };
 
+function progressPercent(downloadedBytes: number, totalBytes: number | null) {
+  if (!totalBytes || totalBytes <= 0) return null;
+  return Math.min(100, Math.round((downloadedBytes / totalBytes) * 100));
+}
+
+export function reduceDownloadProgress(
+  current: DownloadProgress,
+  event: DownloadEvent,
+): DownloadProgress {
+  switch (event.event) {
+    case "Started": {
+      const totalBytes = event.data.contentLength ?? null;
+      return {
+        downloadedBytes: 0,
+        totalBytes,
+        percent: progressPercent(0, totalBytes),
+        finished: false,
+      };
+    }
+    case "Progress": {
+      const downloadedBytes = current.downloadedBytes + event.data.chunkLength;
+      return {
+        ...current,
+        downloadedBytes,
+        percent: progressPercent(downloadedBytes, current.totalBytes),
+      };
+    }
+    case "Finished":
+      return {
+        ...current,
+        downloadedBytes: current.totalBytes ?? current.downloadedBytes,
+        percent: 100,
+        finished: true,
+      };
+  }
+}
+
 export async function checkForUpdates(currentVersion: string): Promise<UpdateCheckResult> {
-  const response = await fetch(RELEASE_API, { headers: { Accept: "application/vnd.github+json" } });
-  if (!response.ok) throw new Error(`GitHub release API returned ${response.status}`);
-  const release = await response.json() as { tag_name?: string };
-  if (!release.tag_name) throw new Error("Latest release has no tag");
-  const latestVersion = release.tag_name.replace(/^v/i, "");
-  return { currentVersion, latestVersion, updateAvailable: compareVersions(latestVersion, currentVersion) > 0 };
+  const update = await check({ timeout: CHECK_TIMEOUT_MS });
+  if (!update) {
+    return {
+      currentVersion,
+      latestVersion: currentVersion,
+      notes: null,
+      publishedAt: null,
+      update: null,
+      updateAvailable: false,
+    };
+  }
+
+  return {
+    currentVersion: update.currentVersion,
+    latestVersion: update.version,
+    notes: update.body?.trim() || null,
+    publishedAt: update.date ?? null,
+    update,
+    updateAvailable: true,
+  };
+}
+
+export async function downloadInstallAndRestart(
+  update: Update,
+  onProgress: (progress: DownloadProgress) => void,
+) {
+  let progress = initialDownloadProgress;
+  await update.downloadAndInstall((event) => {
+    progress = reduceDownloadProgress(progress, event);
+    onProgress(progress);
+  }, { timeout: DOWNLOAD_TIMEOUT_MS });
+  await relaunch();
 }

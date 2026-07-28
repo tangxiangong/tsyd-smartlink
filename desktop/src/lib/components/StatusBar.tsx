@@ -4,7 +4,7 @@ import { useI18n } from "$lib/i18n-react";
 import type { DeviceSession } from "$lib/device-kernel";
 import type { PageKey, ThemeMode } from "$lib/types";
 import { statusBadge } from "$lib/ui";
-import { checkForUpdates, type UpdateCheckResult } from "$lib/update-check";
+import { useAppUpdater } from "$lib/use-app-updater";
 import AppIcon, { type AppIconName } from "./AppIcon";
 
 type Props = {
@@ -22,36 +22,23 @@ const themeOptions: Array<{ value: ThemeMode; label: "toolbar.themeLight" | "too
 
 export default function StatusBar({ sessions, themeMode, onThemeChange, onNavigate }: Props) {
   const { locale, setLocale, t } = useI18n();
-  const [version, setVersion] = useState("0.0.1");
+  const [version, setVersion] = useState<string | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
-  const [updateOpen, setUpdateOpen] = useState(false);
-  const [checking, setChecking] = useState(false);
-  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
-  const [updateFailed, setUpdateFailed] = useState(false);
   const themeMenuRef = useRef<HTMLDetailsElement>(null);
   const languageMenuRef = useRef<HTMLDetailsElement>(null);
   const connected = sessions.filter((session) => session.connectionState === "connected").length;
   const alarms = sessions.reduce((count, session) => count + session.summary.alarmCount, 0);
   const themeIcon = themeOptions.find((option) => option.value === themeMode)?.icon ?? "system";
+  const updater = useAppUpdater(version);
 
   useEffect(() => {
     void getVersion().then(setVersion).catch(() => undefined);
   }, []);
 
-  async function checkUpdate() {
+  function checkUpdate() {
     themeMenuRef.current?.removeAttribute("open");
     languageMenuRef.current?.removeAttribute("open");
-    setUpdateOpen(true);
-    setChecking(true);
-    setUpdateFailed(false);
-    setUpdateResult(null);
-    try {
-      setUpdateResult(await checkForUpdates(version));
-    } catch {
-      setUpdateFailed(true);
-    } finally {
-      setChecking(false);
-    }
+    void updater.checkNow(true);
   }
 
   return (
@@ -83,20 +70,104 @@ export default function StatusBar({ sessions, themeMode, onThemeChange, onNaviga
             </ul>
           </details>
 
-          <button className="btn btn-ghost btn-sm btn-square" type="button" title={t("toolbar.checkUpdates")} aria-label={t("toolbar.checkUpdates")} onClick={() => void checkUpdate()}><AppIcon name="refresh" className="size-5" /></button>
+          <button className="btn btn-ghost btn-sm btn-square" type="button" title={t("toolbar.checkUpdates")} aria-label={t("toolbar.checkUpdates")} onClick={checkUpdate}><AppIcon name="refresh" className="size-5" /></button>
           <button className="btn btn-ghost btn-sm btn-square" type="button" title={t("toolbar.about")} aria-label={t("toolbar.about")} onClick={() => { themeMenuRef.current?.removeAttribute("open"); languageMenuRef.current?.removeAttribute("open"); setAboutOpen(true); }}><AppIcon name="info" className="size-5" /></button>
         </div>
       </header>
 
-      {updateOpen && (
+      {updater.open && (
         <dialog className="modal modal-open">
-          <div className="modal-box max-w-sm">
-            <div className="flex items-center justify-between gap-3"><h2 className="m-0 text-lg font-extrabold">{t("toolbar.checkUpdates")}</h2><button className="btn btn-ghost btn-sm btn-square" type="button" aria-label={t("connection.close")} onClick={() => setUpdateOpen(false)}><AppIcon name="close" className="size-5" /></button></div>
-            <div className="mt-5 text-center">
-              {checking ? <span className="loading loading-spinner loading-md text-primary" /> : updateFailed ? <strong className="text-error">{t("update.failed")}</strong> : updateResult?.updateAvailable ? <><strong className="block text-lg">{t("update.available")}</strong><span className="mt-1 block text-sm tabular-nums text-base-content/50">v{updateResult.currentVersion} → v{updateResult.latestVersion}</span></> : <><strong className="block text-lg">{t("update.latest")}</strong><span className="mt-1 block text-sm tabular-nums text-base-content/50">v{version}</span></>}
+          <div className="modal-box max-w-lg">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="m-0 text-lg font-extrabold">{t("toolbar.checkUpdates")}</h2>
+              <button
+                className="btn btn-ghost btn-sm btn-square"
+                type="button"
+                aria-label={t("connection.close")}
+                disabled={updater.downloading}
+                onClick={updater.close}
+              >
+                <AppIcon name="close" className="size-5" />
+              </button>
             </div>
+
+            {updater.checking ? (
+              <div className="mt-8 flex flex-col items-center gap-3 text-center">
+                <span className="loading loading-spinner loading-md text-primary" />
+                <strong>{t("update.checking")}</strong>
+              </div>
+            ) : updater.failed ? (
+              <div className="mt-8 text-center">
+                <strong className="block text-error">{t("update.failed")}</strong>
+                <button className="btn btn-primary btn-sm mt-5" type="button" onClick={() => void updater.checkNow(true)}>
+                  {t("update.retry")}
+                </button>
+              </div>
+            ) : updater.result?.updateAvailable ? (
+              <div className="mt-5">
+                <div className="rounded-box bg-primary/8 p-4 text-center">
+                  <strong className="block text-lg">{t("update.available")}</strong>
+                  <span className="mt-1 block text-sm tabular-nums text-base-content/60">
+                    v{updater.result.currentVersion} → v{updater.result.latestVersion}
+                  </span>
+                </div>
+
+                {updater.result.notes && (
+                  <section className="mt-4">
+                    <h3 className="m-0 text-sm font-extrabold">{t("update.releaseNotes")}</h3>
+                    <p className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap rounded-box bg-base-200 p-3 text-sm leading-6 text-base-content/75">
+                      {updater.result.notes}
+                    </p>
+                  </section>
+                )}
+
+                {updater.downloading && (
+                  <div className="mt-5">
+                    <div className="mb-2 flex items-center justify-between gap-3 text-sm font-bold">
+                      <span>{updater.progress.finished ? t("update.installing") : t("update.downloading")}</span>
+                      {updater.progress.percent !== null && <span className="tabular-nums">{updater.progress.percent}%</span>}
+                    </div>
+                    <progress
+                      className="progress progress-primary w-full"
+                      max={100}
+                      value={updater.progress.percent ?? undefined}
+                    />
+                  </div>
+                )}
+
+                {updater.installFailed && (
+                  <p className="mt-4 text-center text-sm font-bold text-error">{t("update.installFailed")}</p>
+                )}
+
+                {connected > 0 && !updater.downloading && (
+                  <div role="alert" className="alert alert-warning mt-4 py-3 text-sm">
+                    <AppIcon name="info" className="size-5 shrink-0" />
+                    <span>{t("update.disconnectFirst", { count: connected })}</span>
+                  </div>
+                )}
+
+                <div className="modal-action">
+                  <button className="btn btn-ghost" type="button" disabled={updater.downloading} onClick={updater.close}>
+                    {t("update.later")}
+                  </button>
+                  <button
+                    className="btn btn-primary"
+                    type="button"
+                    disabled={updater.downloading || connected > 0}
+                    onClick={() => void updater.install()}
+                  >
+                    {updater.downloading ? t("update.updating") : t("update.downloadAndInstall")}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-8 text-center">
+                <strong className="block text-lg">{t("update.latest")}</strong>
+                <span className="mt-1 block text-sm tabular-nums text-base-content/50">v{version ?? "—"}</span>
+              </div>
+            )}
           </div>
-          <button className="modal-backdrop cursor-default" type="button" aria-label={t("connection.close")} onClick={() => setUpdateOpen(false)} />
+          <button className="modal-backdrop cursor-default" type="button" aria-label={t("connection.close")} disabled={updater.downloading} onClick={updater.close} />
         </dialog>
       )}
 
@@ -106,7 +177,7 @@ export default function StatusBar({ sessions, themeMode, onThemeChange, onNaviga
             <button className="btn btn-ghost btn-sm btn-square absolute right-3 top-3" type="button" aria-label={t("connection.close")} onClick={() => setAboutOpen(false)}><AppIcon name="close" className="size-5" /></button>
             <img className="mx-auto h-12 w-28 object-contain" src="/brand-logo.png" alt={t("app.logoAlt")} />
             <h2 className="m-0 mt-4 text-xl font-extrabold">TSYD SmartLink</h2>
-            <p className="m-0 mt-2 text-sm font-bold tabular-nums text-base-content/50">v{version}</p>
+            <p className="m-0 mt-2 text-sm font-bold tabular-nums text-base-content/50">v{version ?? "—"}</p>
           </div>
           <button className="modal-backdrop cursor-default" type="button" aria-label={t("connection.close")} onClick={() => setAboutOpen(false)} />
         </dialog>

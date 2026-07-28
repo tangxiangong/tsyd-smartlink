@@ -170,6 +170,8 @@ fn csv_record_line(log: &ExportLogRecord) -> Result<String, String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(desktop_ble::DesktopBleState::default())
         .manage(desktop_wifi::DesktopWifiState::default())
         .invoke_handler(tauri::generate_handler![

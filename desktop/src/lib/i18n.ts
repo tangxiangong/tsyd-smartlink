@@ -229,9 +229,19 @@ const zhCN = {
   "toolbar.language": "语言",
   "toolbar.checkUpdates": "检查更新",
   "toolbar.about": "关于",
+  "update.checking": "正在检查更新…",
   "update.failed": "检查失败",
+  "update.retry": "重新检查",
   "update.available": "发现新版本",
   "update.latest": "已是最新版本",
+  "update.releaseNotes": "更新说明",
+  "update.downloading": "正在下载更新",
+  "update.installing": "正在安装，即将重启",
+  "update.installFailed": "更新失败，请检查网络后重试",
+  "update.disconnectFirst": "请先断开当前在线的 {count} 台设备，再下载安装更新。",
+  "update.later": "稍后",
+  "update.downloadAndInstall": "下载并安装",
+  "update.updating": "正在更新…",
 } as const;
 
 export type I18nKey = keyof typeof zhCN;
@@ -455,9 +465,19 @@ const en: Record<I18nKey, string> = {
   "toolbar.language": "Language",
   "toolbar.checkUpdates": "Check for Updates",
   "toolbar.about": "About",
+  "update.checking": "Checking for updates…",
   "update.failed": "Update check failed",
+  "update.retry": "Check Again",
   "update.available": "New version available",
   "update.latest": "You're up to date",
+  "update.releaseNotes": "Release Notes",
+  "update.downloading": "Downloading update",
+  "update.installing": "Installing and restarting",
+  "update.installFailed": "Update failed. Check your network and try again.",
+  "update.disconnectFirst": "Disconnect the {count} online device(s) before downloading and installing the update.",
+  "update.later": "Later",
+  "update.downloadAndInstall": "Download and Install",
+  "update.updating": "Updating…",
 };
 
 export const dictionaries: Record<Locale, Record<I18nKey, string>> = {
