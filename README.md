@@ -6,7 +6,7 @@ TSYD SmartLink 是通盛易达心肺复苏设备的独立用户端应用仓库�
 
 ## 目录
 
-- `desktop/`：React 19 + TypeScript + Vite + Tauri 2 桌面与移动客户端。
+- `desktop/`：React 19 + TypeScript + Vite + Tauri 2 桌面客户端。
 - `wechat-miniprogram/`：原生 TypeScript 微信小程序。
 
 ## 桌面客户端

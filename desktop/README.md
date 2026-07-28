@@ -28,4 +28,4 @@ cargo test --manifest-path src-tauri/Cargo.toml
 bun run tauri build
 ```
 
-Tauri bundle identifier 为 `com.tsydmed.smartlink`。Android 和 iOS 命令通过 `scripts/tauri-mobile-safe.mjs` 统一调用 Tauri CLI，并处理生成工程的安全区适配。
+Tauri bundle identifier 为 `com.tsydmed.smartlink`。
