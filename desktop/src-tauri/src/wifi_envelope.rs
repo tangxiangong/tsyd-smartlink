@@ -154,7 +154,7 @@ mod tests {
         let frame = CprFrame::new(FrameType::Hello, 0, &[]).unwrap();
         let encoded = encode_wifi_envelope(&frame.encode());
 
-        assert_eq!(&encoded[..6], b"TSL10B");
+        assert_eq!(&encoded[..6], b"TSL10C");
     }
 
     #[test]
@@ -202,7 +202,7 @@ mod tests {
     fn parser_reports_invalid_hex() {
         let mut parser = WifiEnvelopeParser::new();
 
-        let frames = parser.push_bytes(b"TSL10BAA5603010001000000000Z");
+        let frames = parser.push_bytes(b"TSL10CAA560100010001000000000Z");
 
         assert_eq!(frames, vec![Err(WifiEnvelopeError::InvalidHex)]);
     }

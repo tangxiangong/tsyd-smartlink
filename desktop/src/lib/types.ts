@@ -37,7 +37,7 @@ export interface BleConnectedDevice {
   peripheralId: string;
   alias: string;
   advertisedName: string;
-  protocolVersion: number;
+  protocolVersion: string;
   profileId: number;
   firmware: string;
   productNumber: string | null;
@@ -45,7 +45,7 @@ export interface BleConnectedDevice {
 
 export interface WifiConnectedDevice {
   endpoint: string;
-  protocolVersion: number;
+  protocolVersion: string;
   profileId: number;
   firmware: string;
   productNumber: string | null;

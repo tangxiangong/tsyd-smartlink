@@ -9,7 +9,7 @@ const profile: DeviceProfile = {
   address: "device-1",
   alias: "Device 1",
   advertisedName: "TSYD-DEVICE-1",
-  protocolVersion: 3,
+  protocolVersion: "1.0",
   profileId: 0x22,
   firmware: "1.0.0",
   productNumber: null,

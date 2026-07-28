@@ -1,7 +1,8 @@
 use crate::device_protocol::{self, DeviceFrame, DeviceFrameStreamDecoder};
 
 pub use crate::device_protocol::{
-    MAGIC, MAX_FRAME_LEN, MAX_PAYLOAD_LEN, MIN_FRAME_LEN, VERSION, crc16_modbus,
+    MAGIC, MAX_FRAME_LEN, MAX_PAYLOAD_LEN, MIN_FRAME_LEN, VERSION_MAJOR, VERSION_MINOR,
+    crc16_modbus,
 };
 
 pub const CPR_PROFILE_ID: u16 = 1;
@@ -348,7 +349,6 @@ impl StatusPayload {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HelloAckPayload {
-    pub protocol_version: u8,
     pub profile_id: u16,
     pub firmware_major: u8,
     pub firmware_minor: u8,
@@ -384,7 +384,6 @@ impl HelloAckPayload {
         };
 
         Ok(Self {
-            protocol_version: VERSION,
             profile_id,
             firmware_major: payload[HELLO_ACK_FIRMWARE_MAJOR_OFFSET],
             firmware_minor: payload[HELLO_ACK_FIRMWARE_MINOR_OFFSET],
@@ -839,8 +838,8 @@ mod tests {
         let encoded = frame.encode();
 
         assert_eq!(
-            &encoded[..9],
-            &[0xAA, 0x56, 0x03, 0x01, 0x00, 0x01, 0x07, 0, 0]
+            &encoded[..10],
+            &[0xAA, 0x56, 0x01, 0x00, 0x01, 0x00, 0x01, 0x07, 0, 0]
         );
         assert_eq!(decode_frame(&encoded).unwrap(), frame);
     }

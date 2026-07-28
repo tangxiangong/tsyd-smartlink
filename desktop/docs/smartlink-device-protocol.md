@@ -1,6 +1,7 @@
 # SmartLink 通用设备协议
 
-状态：当前实现基线。桌面端与设备端均只实现本文定义的 V3 Profile 帧。
+状态：当前实现基线。桌面端与设备端均只实现本文定义的 V1.0 应用协议，
+不兼容开发阶段的旧线格式。
 
 ## 1. 设计边界
 
@@ -15,16 +16,17 @@ BLE 和 Wi-Fi 只负责传输同一种应用帧。通用层提供帧边界、版
 | 偏移 | 长度 | 字段 |
 | ---: | ---: | --- |
 | 0 | 2 | Magic：`AA 56` |
-| 2 | 1 | Version：`03` |
-| 3 | 2 | `profile_id`，little-endian |
-| 5 | 1 | `opcode` |
-| 6 | 1 | `seq` |
-| 7 | 2 | `payload_len`，little-endian，范围 `0..28` |
-| 9 | N | Profile Payload |
-| 9+N | 2 | CRC16-Modbus，little-endian |
+| 2 | 1 | `version_major`：`01` |
+| 3 | 1 | `version_minor`：`00` |
+| 4 | 2 | `profile_id`，little-endian |
+| 6 | 1 | `opcode` |
+| 7 | 1 | `seq` |
+| 8 | 2 | `payload_len`，little-endian，范围 `0..28` |
+| 10 | N | Profile Payload |
+| 10+N | 2 | CRC16-Modbus，little-endian |
 
-完整帧长度为 `11 + payload_len`，最大 39 字节。CRC 初值 `0xFFFF`、多项式
-`0xA001`，覆盖 `version` 到 Payload 末尾，不包含 Magic 和 CRC 自身。
+完整帧长度为 `12 + payload_len`，最大 40 字节。CRC 初值 `0xFFFF`、多项式
+`0xA001`，覆盖 `version_major` 到 Payload 末尾，不包含 Magic 和 CRC 自身。
 
 接收端必须支持拆包、粘包、前导噪声、坏 CRC 后重新同步，并严格拒绝错误版本和
 错误长度。通用帧解码层保留未知 Profile，具体产品 codec 必须拒绝不属于自己的

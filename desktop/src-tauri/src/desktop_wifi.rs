@@ -35,7 +35,7 @@ pub struct WifiConnectRequest {
 #[serde(rename_all = "camelCase")]
 pub struct WifiConnectedDto {
     endpoint: String,
-    protocol_version: u8,
+    protocol_version: String,
     profile_id: u16,
     firmware: String,
     product_number: Option<String>,
@@ -679,7 +679,7 @@ fn connected_dto_from_hello_ack(
 
     Ok(WifiConnectedDto {
         endpoint: endpoint.to_string(),
-        protocol_version: info.protocol_version,
+        protocol_version: crate::device_protocol::protocol_version_string(),
         profile_id: info.profile_id,
         firmware: info.firmware(),
         product_number: info.product_number(),

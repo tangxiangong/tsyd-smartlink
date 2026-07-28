@@ -1,19 +1,26 @@
 use serde::Serialize;
 
 pub const MAGIC: [u8; 2] = [0xAA, 0x56];
-pub const VERSION: u8 = 0x03;
+pub const VERSION_MAJOR: u8 = 1;
+pub const VERSION_MINOR: u8 = 0;
 pub const CORE_PROFILE_ID: u16 = 0;
 pub const MAX_PAYLOAD_LEN: usize = 28;
-pub const MAX_FRAME_LEN: usize = 39;
-pub const MIN_FRAME_LEN: usize = 11;
+pub const MAX_FRAME_LEN: usize = 40;
+pub const MIN_FRAME_LEN: usize = 12;
 
-const VERSION_INDEX: usize = 2;
-const PROFILE_INDEX: usize = 3;
-const OPCODE_INDEX: usize = 5;
-const SEQ_INDEX: usize = 6;
-const PAYLOAD_LEN_INDEX: usize = 7;
-const PAYLOAD_INDEX: usize = 9;
+const VERSION_MAJOR_INDEX: usize = 2;
+const VERSION_MINOR_INDEX: usize = 3;
+const PROFILE_INDEX: usize = 4;
+const OPCODE_INDEX: usize = 6;
+const SEQ_INDEX: usize = 7;
+const PAYLOAD_LEN_INDEX: usize = 8;
+const PAYLOAD_INDEX: usize = 10;
 const CRC_LEN: usize = 2;
+
+/// Formats the same major/minor bytes carried by every frame for user-facing APIs.
+pub fn protocol_version_string() -> String {
+    format!("{VERSION_MAJOR}.{VERSION_MINOR}")
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProtocolError {
@@ -92,13 +99,14 @@ impl DeviceFrame {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(MIN_FRAME_LEN + self.payload.len());
         out.extend_from_slice(&MAGIC);
-        out.push(VERSION);
+        out.push(VERSION_MAJOR);
+        out.push(VERSION_MINOR);
         out.extend_from_slice(&self.profile_id.to_le_bytes());
         out.push(self.opcode);
         out.push(self.seq);
         out.extend_from_slice(&(self.payload.len() as u16).to_le_bytes());
         out.extend_from_slice(&self.payload);
-        let crc = crc16_modbus(&out[VERSION_INDEX..]);
+        let crc = crc16_modbus(&out[VERSION_MAJOR_INDEX..]);
         out.extend_from_slice(&crc.to_le_bytes());
         out
     }
@@ -114,7 +122,7 @@ pub fn decode_frame(frame: &[u8]) -> Result<DeviceFrame, ProtocolError> {
     if frame[..MAGIC.len()] != MAGIC {
         return Err(ProtocolError::BadMagic);
     }
-    if frame[VERSION_INDEX] != VERSION {
+    if frame[VERSION_MAJOR_INDEX] != VERSION_MAJOR || frame[VERSION_MINOR_INDEX] != VERSION_MINOR {
         return Err(ProtocolError::BadVersion);
     }
 
@@ -127,7 +135,7 @@ pub fn decode_frame(frame: &[u8]) -> Result<DeviceFrame, ProtocolError> {
     }
 
     let expected_crc = u16::from_le_bytes([frame[frame.len() - 2], frame[frame.len() - 1]]);
-    let actual_crc = crc16_modbus(&frame[VERSION_INDEX..frame.len() - CRC_LEN]);
+    let actual_crc = crc16_modbus(&frame[VERSION_MAJOR_INDEX..frame.len() - CRC_LEN]);
     if expected_crc != actual_crc {
         return Err(ProtocolError::BadCrc);
     }
@@ -220,6 +228,16 @@ pub fn crc16_modbus(bytes: &[u8]) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn protocol_version_is_v1_0_without_legacy_v3_compatibility() {
+        assert_eq!(protocol_version_string(), "1.0");
+        assert_eq!((VERSION_MAJOR, VERSION_MINOR), (1, 0));
+
+        let mut legacy = DeviceFrame::new(1, 1, 1, &[]).unwrap().encode();
+        legacy[VERSION_MAJOR_INDEX] = 0x03;
+        assert_eq!(decode_frame(&legacy), Err(ProtocolError::BadVersion));
+    }
 
     #[test]
     fn generic_layer_round_trips_unknown_profile_and_opcode() {

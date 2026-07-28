@@ -20,7 +20,7 @@ const connectedDevice: BleConnectedDevice = {
   peripheralId: "ble-1",
   alias: "MCC-CPR",
   advertisedName: "MCC-CPR",
-  protocolVersion: 3,
+  protocolVersion: "1.0",
   profileId: 7,
   firmware: "1.0.0",
   productNumber: null,
