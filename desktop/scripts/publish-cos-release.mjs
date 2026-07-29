@@ -32,11 +32,11 @@ function advancedUpload(cos, parameters) {
   });
 }
 
-export function createCosClientOptions(secretId, secretKey) {
+export function createCosClientOptions(secretId, secretKey, useAccelerate = true) {
   return {
     SecretId: secretId,
     SecretKey: secretKey,
-    UseAccelerate: true,
+    UseAccelerate: useAccelerate,
     ChunkRetryTimes: 5,
     FileParallelLimit: MAX_CONCURRENT_UPLOADS,
     ChunkParallelLimit: MULTIPART_CHUNK_CONCURRENCY,
@@ -72,31 +72,56 @@ export function retryableUploadError(error) {
   );
 }
 
+export function regionalFallbackError(error) {
+  const statusCode = Number(error?.statusCode ?? error?.status);
+  const code = String(error?.code ?? error?.Code ?? "");
+  return (
+    retryableUploadError(error) ||
+    (statusCode === 403 &&
+      (code === "AccessDenied" || /access denied/i.test(errorMessage(error))))
+  );
+}
+
 function errorMessage(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function uploadFile(cos, common, filePath, key, cacheControl) {
+async function uploadFile(clients, common, filePath, key, cacheControl) {
   const metadata = await stat(filePath);
-  for (let attempt = 1; attempt <= MAX_UPLOAD_ATTEMPTS; attempt += 1) {
-    try {
-      await advancedUpload(
-        cos,
-        createUploadParameters(common, filePath, key, cacheControl),
-      );
-      console.log(`Uploaded ${key} (${metadata.size} bytes)`);
-      return;
-    } catch (error) {
-      if (attempt === MAX_UPLOAD_ATTEMPTS || !retryableUploadError(error)) {
-        throw error;
+  for (let clientIndex = 0; clientIndex < clients.length; clientIndex += 1) {
+    const { client, label } = clients[clientIndex];
+    let lastError;
+    for (let attempt = 1; attempt <= MAX_UPLOAD_ATTEMPTS; attempt += 1) {
+      try {
+        await advancedUpload(
+          client,
+          createUploadParameters(common, filePath, key, cacheControl),
+        );
+        console.log(`Uploaded ${key} via ${label} (${metadata.size} bytes)`);
+        return;
+      } catch (error) {
+        lastError = error;
+        if (attempt === MAX_UPLOAD_ATTEMPTS || !retryableUploadError(error)) {
+          break;
+        }
+        const delayMs = attempt * 5_000;
+        console.warn(
+          `Upload attempt ${attempt}/${MAX_UPLOAD_ATTEMPTS} failed for ${key} ` +
+            `via ${label}: ${errorMessage(error)}; retrying in ${delayMs / 1_000}s`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
       }
-      const delayMs = attempt * 5_000;
-      console.warn(
-        `Upload attempt ${attempt}/${MAX_UPLOAD_ATTEMPTS} failed for ${key}: ` +
-          `${errorMessage(error)}; retrying in ${delayMs / 1_000}s`,
-      );
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
+
+    const hasFallback = clientIndex + 1 < clients.length;
+    if (hasFallback && regionalFallbackError(lastError)) {
+      console.warn(
+        `Upload via ${label} failed for ${key}: ${errorMessage(lastError)}; ` +
+          `falling back to ${clients[clientIndex + 1].label}`,
+      );
+      continue;
+    }
+    throw lastError;
   }
 }
 
@@ -149,7 +174,16 @@ async function main() {
   const latestPath = path.join(releaseDirectory, "stable", "latest.json");
   const baseUrl = `https://${bucket}.cos.${region}.myqcloud.com`;
   const common = { Bucket: bucket, Region: region };
-  const cos = new COS(createCosClientOptions(secretId, secretKey));
+  const clients = [
+    {
+      label: "global acceleration",
+      client: new COS(createCosClientOptions(secretId, secretKey)),
+    },
+    {
+      label: "Guangzhou regional endpoint",
+      client: new COS(createCosClientOptions(secretId, secretKey, false)),
+    },
+  ];
 
   const assetNames = await readdir(versionDirectory);
   if (assetNames.length === 0) throw new Error("No updater artifacts to publish");
@@ -169,7 +203,7 @@ async function main() {
       return;
     }
     await uploadFile(
-      cos,
+      clients,
       common,
       path.join(versionDirectory, assetName),
       key,
@@ -180,7 +214,7 @@ async function main() {
 
   JSON.parse(await readFile(latestPath, "utf8"));
   const latestKey = "smartlink/stable/latest.json";
-  await uploadFile(cos, common, latestPath, latestKey, "no-cache, max-age=60");
+  await uploadFile(clients, common, latestPath, latestKey, "no-cache, max-age=60");
   await assertPubliclyReadable(`${baseUrl}/${latestKey}`);
   console.log(`Published updater manifest: ${baseUrl}/${latestKey}`);
 }

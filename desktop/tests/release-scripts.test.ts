@@ -7,6 +7,7 @@ import { rewriteUpdaterManifest } from "../scripts/prepare-cos-release.mjs";
 import {
   createCosClientOptions,
   createUploadParameters,
+  regionalFallbackError,
   retryableUploadError,
   runConcurrent,
 } from "../scripts/publish-cos-release.mjs";
@@ -168,11 +169,21 @@ describe("retryableUploadError", () => {
 });
 
 describe("COS upload configuration", () => {
-  test("uses global acceleration with resumable multipart uploads", () => {
+  test("prefers global acceleration and can fall back to the regional endpoint", () => {
     expect(createCosClientOptions("secret-id", "secret-key")).toEqual({
       SecretId: "secret-id",
       SecretKey: "secret-key",
       UseAccelerate: true,
+      ChunkRetryTimes: 5,
+      FileParallelLimit: 1,
+      ChunkParallelLimit: 2,
+      ChunkSize: 1024 * 1024,
+      SliceSize: 1024 * 1024,
+    });
+    expect(createCosClientOptions("secret-id", "secret-key", false)).toEqual({
+      SecretId: "secret-id",
+      SecretKey: "secret-key",
+      UseAccelerate: false,
       ChunkRetryTimes: 5,
       FileParallelLimit: 1,
       ChunkParallelLimit: 2,
@@ -195,6 +206,24 @@ describe("COS upload configuration", () => {
       ContentType: "application/gzip",
       CacheControl: "public, max-age=31536000, immutable",
     });
+  });
+
+  test("falls back only for acceleration access and transport failures", () => {
+    expect(regionalFallbackError({
+      statusCode: 403,
+      code: "AccessDenied",
+      message: "Access Denied.",
+    })).toBe(true);
+    expect(regionalFallbackError({
+      statusCode: 400,
+      code: "RequestTimeout",
+      message: "User network is too slow.",
+    })).toBe(true);
+    expect(regionalFallbackError({
+      statusCode: 400,
+      code: "InvalidArgument",
+      message: "Invalid upload parameters.",
+    })).toBe(false);
   });
 });
 
