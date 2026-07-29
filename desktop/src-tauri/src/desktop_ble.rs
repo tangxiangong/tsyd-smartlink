@@ -438,12 +438,18 @@ impl DesktopBleSession {
                 Ok(None) | Err(_) => continue,
             };
 
-            let Some(advertised_name) = properties.local_name else {
+            let Some(advertised_name) = preferred_advertising_name(
+                properties.advertisement_name.as_deref(),
+                properties.local_name.as_deref(),
+            ) else {
                 continue;
             };
             #[cfg(debug_assertions)]
-            eprintln!("[desktop-ble] advertised name: {advertised_name}");
-            let Some(configured_name) = configured_advertising_name(&advertised_name) else {
+            eprintln!(
+                "[desktop-ble] advertisement name: {:?}, cached local name: {:?}",
+                properties.advertisement_name, properties.local_name
+            );
+            let Some(configured_name) = configured_advertising_name(advertised_name) else {
                 continue;
             };
 
@@ -1660,6 +1666,13 @@ fn allowed_device_name(name: &str) -> bool {
     configured_advertising_name(name).is_some()
 }
 
+fn preferred_advertising_name<'a>(
+    advertisement_name: Option<&'a str>,
+    local_name: Option<&'a str>,
+) -> Option<&'a str> {
+    advertisement_name.or(local_name)
+}
+
 fn configured_advertising_name(observed_name: &str) -> Option<&str> {
     let observed_name = observed_name.trim();
     if DEVICE_NAME_PREFIXES
@@ -1732,14 +1745,22 @@ mod tests {
     fn allowed_device_name_matches_supported_product_names() {
         assert!(allowed_device_name("通盛易达-心肺复苏机"));
         assert!(allowed_device_name("TSYD-CPR-001"));
-        assert!(allowed_device_name("TS-300220260001"));
+        assert!(allowed_device_name("TS-3003E20260001"));
+    }
+
+    #[test]
+    fn scan_prefers_current_advertisement_name_over_cached_local_name() {
+        assert_eq!(
+            preferred_advertising_name(Some("TS-3003E"), Some("TS-3002")),
+            Some("TS-3003E")
+        );
     }
 
     #[test]
     fn allowed_device_name_matches_corebluetooth_cached_name_wrapper() {
         assert_eq!(
-            configured_advertising_name("BL602-BLE-DEV [TS-300220260001]"),
-            Some("TS-300220260001")
+            configured_advertising_name("BL602-BLE-DEV [TS-3003E20260001]"),
+            Some("TS-3003E20260001")
         );
     }
 
@@ -1751,13 +1772,13 @@ mod tests {
     #[test]
     fn allowed_device_name_rejects_malformed_cached_wrapper() {
         assert!(!allowed_device_name(
-            "BL602-BLE-DEV [TS-300220260001] trailing"
+            "BL602-BLE-DEV [TS-3003E20260001] trailing"
         ));
     }
 
     #[test]
     fn allowed_device_name_matches_product_series_namespace() {
-        assert!(allowed_device_name("TS-300220260001"));
+        assert!(allowed_device_name("TS-3003E20260001"));
         assert!(allowed_device_name("TSYD-INFUSION-A01"));
         assert!(allowed_device_name("TSYD-WARMING-B03"));
     }
@@ -1797,7 +1818,7 @@ mod tests {
         let request = BleConnectRequest {
             peripheral_id: "device-1".to_string(),
             alias: "急诊室设备".to_string(),
-            advertised_name: "TS-3002".to_string(),
+            advertised_name: "TS-3003E".to_string(),
             last_connected_at: "2026-07-24T12:00:00Z".to_string(),
             pairing_pin: Some("123456".to_string()),
         };
@@ -1813,7 +1834,7 @@ mod tests {
         let request = BleConnectRequest {
             peripheral_id: "device-1".to_string(),
             alias: "急诊室设备".to_string(),
-            advertised_name: "TS-3002".to_string(),
+            advertised_name: "TS-3003E".to_string(),
             last_connected_at: "2026-07-24T12:00:00Z".to_string(),
             pairing_pin: None,
         };

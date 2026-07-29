@@ -1,4 +1,5 @@
 import type { DeviceProfile } from "$lib/device-kernel";
+import { CPR_MODEL_NAME } from "$lib/device-identification";
 import { useI18n } from "$lib/i18n-react";
 import AppIcon from "./AppIcon";
 
@@ -13,7 +14,7 @@ export default function DeviceVersionInfo({ profile }: Props) {
     [t("device.reportedFirmware"), profile.firmware || "--"],
     [t("device.protocol"), `V${profile.protocolVersion}`],
     [t("device.connection"), transport],
-    [t("device.model"), profile.profileId === 1 ? "TS-3002" : "--"],
+    [t("device.model"), profile.profileId === 1 ? CPR_MODEL_NAME : "--"],
     [t("device.productNumber"), profile.productNumber ?? t("device.unnumbered")],
   ];
 

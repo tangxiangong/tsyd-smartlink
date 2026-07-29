@@ -68,14 +68,14 @@ test("stream sample validity flags keep missing readings null", () => {
 
 test("HelloAck, targets and logs decode like desktop", () => {
   const info = decodeHelloAckPayload([
-    1, 2, 3, 15, 0x54, 0x53, 0x2d, 0x33, 0x30, 0x30, 0x32, 0x30, 0x31, 0x32,
-    0x33, 0x34, 0x35, 0x36, 0x37,
+    1, 2, 3, 16, 0x54, 0x53, 0x2d, 0x33, 0x30, 0x30, 0x33, 0x45, 0x30, 0x31,
+    0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
   ]);
   assert.deepEqual(info, {
     profileId: 1,
     protocolVersion: "1.0",
     firmware: "1.2.3",
-    productNumber: "TS-300201234567",
+    productNumber: "TS-3003E01234567",
   });
   assert.deepEqual(decodeTargetsPayload([0x90, 0x01, 0x4c, 0x04, 0xf4, 0x01], "session"), {
     sessionId: "session",

@@ -3,12 +3,12 @@ import { identifyDevice } from "../src/lib/device-identification";
 import { rssiSignal } from "../src/lib/signal";
 
 describe("identifyDevice", () => {
-  test("identifies a CPR device from the TS-3002 Bluetooth name prefix", () => {
-    expect(identifyDevice("TS-300220260001", "zh-CN")).toEqual({
+  test("identifies a CPR device from the TS-3003E Bluetooth name prefix", () => {
+    expect(identifyDevice("TS-3003E20260001", "zh-CN")).toEqual({
       type: "cpr",
       displayName: "心肺复苏机",
     });
-    expect(identifyDevice("ts-3002-demo", "en").displayName).toBe("CPR Device");
+    expect(identifyDevice("ts-3003e-demo", "en").displayName).toBe("CPR Device");
   });
 
   test("keeps unsupported Bluetooth names visually generic", () => {

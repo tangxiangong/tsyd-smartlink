@@ -22,7 +22,7 @@ const HELLO_ACK_FIRMWARE_MINOR_OFFSET: usize = 1;
 const HELLO_ACK_FIRMWARE_PATCH_OFFSET: usize = 2;
 const HELLO_ACK_PRODUCT_NUMBER_LEN_OFFSET: usize = 3;
 const HELLO_ACK_PRODUCT_NUMBER_OFFSET: usize = 4;
-const HELLO_ACK_PRODUCT_NUMBER_MAX_LEN: usize = 15;
+const HELLO_ACK_PRODUCT_NUMBER_MAX_LEN: usize = 16;
 
 const STREAM_SAMPLE_PAYLOAD_LEN: usize = 14;
 const STREAM_DEPTH_OFFSET: usize = 0;
@@ -1021,8 +1021,8 @@ mod tests {
     #[test]
     fn decodes_device_info_with_optional_factory_number() {
         let payload = [
-            1, 2, 3, 15, b'T', b'S', b'-', b'3', b'0', b'0', b'2', b'0', b'1', b'2', b'3', b'4',
-            b'5', b'6', b'7',
+            1, 2, 3, 16, b'T', b'S', b'-', b'3', b'0', b'0', b'3', b'E', b'0', b'1', b'2', b'3',
+            b'4', b'5', b'6', b'7',
         ];
 
         let info = HelloAckPayload::decode(CPR_PROFILE_ID, &payload).unwrap();
@@ -1030,9 +1030,9 @@ mod tests {
         assert_eq!(info.firmware(), "1.2.3");
         assert_eq!(
             info.product_number_value.as_deref(),
-            Some("TS-300201234567")
+            Some("TS-3003E01234567")
         );
-        assert_eq!(info.product_number().as_deref(), Some("TS-300201234567"));
+        assert_eq!(info.product_number().as_deref(), Some("TS-3003E01234567"));
 
         let unnumbered = [1, 2, 3, 0];
         assert_eq!(

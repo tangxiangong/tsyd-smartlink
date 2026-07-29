@@ -7,13 +7,13 @@ export type DevicePresentation = {
   displayName: string;
 };
 
-const cprNamePrefix = "TS-3002";
+export const CPR_MODEL_NAME = "TS-3003E";
 
 export function identifyDevice(
   advertisedName: string,
   locale: Locale,
 ): DevicePresentation {
-  if (advertisedName.trim().toUpperCase().startsWith(cprNamePrefix)) {
+  if (advertisedName.trim().toUpperCase().startsWith(CPR_MODEL_NAME)) {
     return {
       type: "cpr",
       displayName: locale === "zh-CN" ? "心肺复苏机" : "CPR Device",

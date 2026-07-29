@@ -151,7 +151,7 @@ export function decodeHelloAckPayload(payload: ArrayLike<number>): HelloAckPaylo
   const bytes = toBytes(payload);
   if (bytes.length < 4) invalid();
   const productNumberLength = bytes[3];
-  if (productNumberLength > 15 || bytes.length !== 4 + productNumberLength) invalid();
+  if (productNumberLength > 16 || bytes.length !== 4 + productNumberLength) invalid();
 
   let productNumber: string | null = null;
   if (productNumberLength > 0) {
