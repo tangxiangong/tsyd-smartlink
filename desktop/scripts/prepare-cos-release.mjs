@@ -28,7 +28,7 @@ function updateAssetName(url) {
 }
 
 export function rewriteUpdaterManifest(manifest, options) {
-  const { releaseTag, bucket, region, availableAssets } = options;
+  const { releaseTag, bucket, region, availableAssets, releaseNotes } = options;
   const versionMatch = RELEASE_TAG_PATTERN.exec(releaseTag);
   if (!versionMatch) {
     throw new Error(`RELEASE_TAG must use the vX.Y.Z format, received: ${releaseTag}`);
@@ -40,6 +40,10 @@ export function rewriteUpdaterManifest(manifest, options) {
   }
   if (!manifest.platforms || typeof manifest.platforms !== "object") {
     throw new Error("latest.json does not contain a platforms object");
+  }
+  const notes = releaseNotes?.trim();
+  if (!notes) {
+    throw new Error("GitHub Release notes must not be empty");
   }
 
   const platformKeys = Object.keys(manifest.platforms);
@@ -62,7 +66,12 @@ export function rewriteUpdaterManifest(manifest, options) {
         if (!availableAssets.has(assetName)) {
           throw new Error(`Referenced updater asset is missing: ${assetName}`);
         }
+        const signatureAssetName = `${assetName}.sig`;
+        if (!availableAssets.has(signatureAssetName)) {
+          throw new Error(`Updater signature asset is missing: ${signatureAssetName}`);
+        }
         referencedAssets.add(assetName);
+        referencedAssets.add(signatureAssetName);
         const encodedAssetName = encodeURIComponent(assetName);
         return [
           platform,
@@ -77,7 +86,7 @@ export function rewriteUpdaterManifest(manifest, options) {
   );
 
   return {
-    manifest: { ...manifest, platforms },
+    manifest: { ...manifest, notes, platforms },
     referencedAssets,
   };
 }
@@ -91,11 +100,16 @@ async function main() {
   const assetNames = await readdir(inputDirectory);
   const latestPath = path.join(inputDirectory, "latest.json");
   const latest = JSON.parse(await readFile(latestPath, "utf8"));
+  const releaseNotes = await readFile(
+    path.join(inputDirectory, "release-notes.md"),
+    "utf8",
+  );
   const { manifest, referencedAssets } = rewriteUpdaterManifest(latest, {
     releaseTag,
     bucket,
     region,
     availableAssets: new Set(assetNames),
+    releaseNotes,
   });
 
   const versionDirectory = path.join(outputDirectory, "releases", releaseTag);

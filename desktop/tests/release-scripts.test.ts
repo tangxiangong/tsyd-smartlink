@@ -75,15 +75,25 @@ describe("rewriteUpdaterManifest", () => {
       },
     ]));
     const assets = new Set(
-      Object.keys(platforms).map((platform) => `${platform}.zip`),
+      Object.keys(platforms).flatMap((platform) => [
+        `${platform}.zip`,
+        `${platform}.zip.sig`,
+      ]),
     );
 
     const result = rewriteUpdaterManifest(
       { version: "1.2.3", notes: "Release notes", platforms },
-      { releaseTag, bucket, region, availableAssets: assets },
+      {
+        releaseTag,
+        bucket,
+        region,
+        availableAssets: assets,
+        releaseNotes: "Published release notes",
+      },
     );
 
     expect(result.referencedAssets).toEqual(assets);
+    expect(result.manifest.notes).toBe("Published release notes");
     expect(result.manifest.platforms["windows-x86_64-nsis"].url).toBe(
       `https://${bucket}.cos.${region}.myqcloud.com/` +
         "smartlink/releases/v1.2.3/windows-x86_64-nsis.zip",
@@ -108,12 +118,21 @@ describe("rewriteUpdaterManifest", () => {
       },
     ]));
     const assets = new Set(
-      Object.keys(platforms).map((platform) => `${platform}.zip`),
+      Object.keys(platforms).flatMap((platform) => [
+        `${platform}.zip`,
+        `${platform}.zip.sig`,
+      ]),
     );
 
     const result = rewriteUpdaterManifest(
       { version: "1.2.3", platforms },
-      { releaseTag, bucket, region, availableAssets: assets },
+      {
+        releaseTag,
+        bucket,
+        region,
+        availableAssets: assets,
+        releaseNotes: "Release notes",
+      },
     );
 
     expect(Object.keys(result.manifest.platforms)).toEqual([
@@ -123,8 +142,11 @@ describe("rewriteUpdaterManifest", () => {
     ]);
     expect(result.referencedAssets).toEqual(new Set([
       "windows-x86_64-nsis.zip",
+      "windows-x86_64-nsis.zip.sig",
       "darwin-x86_64-app.zip",
+      "darwin-x86_64-app.zip.sig",
       "darwin-aarch64-app.zip",
+      "darwin-aarch64-app.zip.sig",
     ]));
   });
 
@@ -144,8 +166,49 @@ describe("rewriteUpdaterManifest", () => {
         bucket,
         region,
         availableAssets: new Set(["windows.zip"]),
+        releaseNotes: "Release notes",
       },
     )).toThrow("darwin-x86_64");
+  });
+
+  test("requires release notes and detached signatures", () => {
+    const manifest = {
+      version: "1.2.3",
+      platforms: {
+        "windows-x86_64": {
+          signature: "windows-signature",
+          url: "https://example.test/windows.exe",
+        },
+        "darwin-x86_64": {
+          signature: "macos-x64-signature",
+          url: "https://example.test/macos-x64.tar.gz",
+        },
+        "darwin-aarch64": {
+          signature: "macos-arm64-signature",
+          url: "https://example.test/macos-arm64.tar.gz",
+        },
+      },
+    };
+    const assets = new Set([
+      "windows.exe",
+      "macos-x64.tar.gz",
+      "macos-arm64.tar.gz",
+    ]);
+
+    expect(() => rewriteUpdaterManifest(manifest, {
+      releaseTag,
+      bucket,
+      region,
+      availableAssets: assets,
+      releaseNotes: "",
+    })).toThrow("Release notes");
+    expect(() => rewriteUpdaterManifest(manifest, {
+      releaseTag,
+      bucket,
+      region,
+      availableAssets: assets,
+      releaseNotes: "Release notes",
+    })).toThrow("windows.exe.sig");
   });
 });
 
@@ -227,7 +290,9 @@ describe("cleanupKeys", () => {
     }, releaseTag)).toEqual([
       "smartlink/stable/latest.json",
       "smartlink/releases/v1.2.3/windows.exe",
+      "smartlink/releases/v1.2.3/windows.exe.sig",
       "smartlink/releases/v1.2.3/linux.AppImage",
+      "smartlink/releases/v1.2.3/linux.AppImage.sig",
     ]);
   });
 });

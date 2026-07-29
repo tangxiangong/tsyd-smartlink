@@ -32,7 +32,9 @@ export function cleanupKeys(manifest, releaseTag) {
     if (!entry || typeof entry !== "object" || typeof entry.url !== "string") {
       throw new Error("latest.json contains an invalid updater entry");
     }
-    keys.add(`smartlink/releases/${releaseTag}/${assetName(entry.url)}`);
+    const updaterAssetName = assetName(entry.url);
+    keys.add(`smartlink/releases/${releaseTag}/${updaterAssetName}`);
+    keys.add(`smartlink/releases/${releaseTag}/${updaterAssetName}.sig`);
   }
   return [...keys];
 }

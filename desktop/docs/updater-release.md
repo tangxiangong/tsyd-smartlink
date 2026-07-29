@@ -26,12 +26,14 @@ CI 会使用以下对象路径：
 ```text
 smartlink/
 ├── releases/vX.Y.Z/<signed updater artifact>
+├── releases/vX.Y.Z/<signed updater artifact>.sig
 └── stable/latest.json
 ```
 
 CI 通过全球加速域名上传，并在网络中断时重试整个更新对象。带版本号的更新包
-会先上传并检查公开可读，`stable/latest.json` 最后上传。这样客户端不会读到
-尚未完整上传的版本。
+和独立 `.sig` 会先上传并检查公开可读，`stable/latest.json` 最后上传。清单的
+`notes` 来自 GitHub Release 正文，且清单内仍保留 Tauri updater 验证所需的内嵌
+签名。这样客户端不会读到尚未完整上传或缺少发布信息的版本。
 
 ## GitHub Actions 配置
 

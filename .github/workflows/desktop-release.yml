@@ -140,7 +140,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: gh release download "$RELEASE_TAG" --dir desktop/release-assets
+        run: |
+          gh release download "$RELEASE_TAG" --dir desktop/release-assets
+          gh release view "$RELEASE_TAG" --json body --jq .body \
+            > desktop/release-assets/release-notes.md
 
       - name: Prepare COS updater release
         working-directory: desktop

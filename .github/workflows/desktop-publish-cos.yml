@@ -42,7 +42,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ inputs.release_tag }}
-        run: gh release download "$RELEASE_TAG" --dir desktop/release-assets
+        run: |
+          gh release download "$RELEASE_TAG" --dir desktop/release-assets
+          gh release view "$RELEASE_TAG" --json body --jq .body \
+            > desktop/release-assets/release-notes.md
 
       - name: Reset existing Tencent COS release
         if: ${{ inputs.reset_existing }}
