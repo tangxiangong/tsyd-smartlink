@@ -7,7 +7,6 @@ import { rewriteUpdaterManifest } from "../scripts/prepare-cos-release.mjs";
 import {
   createCosClientOptions,
   createUploadParameters,
-  regionalFallbackError,
   retryableUploadError,
   runConcurrent,
 } from "../scripts/publish-cos-release.mjs";
@@ -169,61 +168,29 @@ describe("retryableUploadError", () => {
 });
 
 describe("COS upload configuration", () => {
-  test("prefers global acceleration and can fall back to the regional endpoint", () => {
+  test("uses global acceleration without requiring multipart CAM actions", () => {
     expect(createCosClientOptions("secret-id", "secret-key")).toEqual({
       SecretId: "secret-id",
       SecretKey: "secret-key",
       UseAccelerate: true,
       ChunkRetryTimes: 5,
       FileParallelLimit: 1,
-      ChunkParallelLimit: 2,
-      ChunkSize: 1024 * 1024,
-      SliceSize: 1024 * 1024,
-    });
-    expect(createCosClientOptions("secret-id", "secret-key", false)).toEqual({
-      SecretId: "secret-id",
-      SecretKey: "secret-key",
-      UseAccelerate: false,
-      ChunkRetryTimes: 5,
-      FileParallelLimit: 1,
-      ChunkParallelLimit: 2,
-      ChunkSize: 1024 * 1024,
-      SliceSize: 1024 * 1024,
     });
 
     expect(createUploadParameters(
       { Bucket: bucket, Region: region },
-      "/tmp/TSYD-SmartLink_v1.2.3_x64.app.tar.gz",
       "smartlink/releases/v1.2.3/TSYD-SmartLink_v1.2.3_x64.app.tar.gz",
       "public, max-age=31536000, immutable",
+      5_592_924,
     )).toEqual({
       Bucket: bucket,
       Region: region,
       Key: "smartlink/releases/v1.2.3/TSYD-SmartLink_v1.2.3_x64.app.tar.gz",
       ACL: "public-read",
-      FilePath: "/tmp/TSYD-SmartLink_v1.2.3_x64.app.tar.gz",
-      SliceSize: 1024 * 1024,
+      ContentLength: 5_592_924,
       ContentType: "application/gzip",
       CacheControl: "public, max-age=31536000, immutable",
     });
-  });
-
-  test("falls back only for acceleration access and transport failures", () => {
-    expect(regionalFallbackError({
-      statusCode: 403,
-      code: "AccessDenied",
-      message: "Access Denied.",
-    })).toBe(true);
-    expect(regionalFallbackError({
-      statusCode: 400,
-      code: "RequestTimeout",
-      message: "User network is too slow.",
-    })).toBe(true);
-    expect(regionalFallbackError({
-      statusCode: 400,
-      code: "InvalidArgument",
-      message: "Invalid upload parameters.",
-    })).toBe(false);
   });
 });
 

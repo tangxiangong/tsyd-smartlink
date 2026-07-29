@@ -6,10 +6,9 @@
 ## 腾讯云 COS
 
 1. 存储桶使用 `tsyd-1302963684`，地域为广州 `ap-guangzhou`。
-2. 建议在存储桶的「域名与传输管理 → 全球加速」中开启全球加速。CI 优先使用
-   `tsyd-1302963684.cos.accelerate.myqcloud.com` 就近接入腾讯云网络；如果加速
-   端点未启用、拒绝访问或持续出现网络错误，会自动回退广州区域端点。桌面客户端
-   始终使用广州默认域名下载。
+2. 在存储桶的「域名与传输管理 → 全球加速」中开启全球加速。CI 上传使用
+   `tsyd-1302963684.cos.accelerate.myqcloud.com` 就近接入腾讯云网络，
+   桌面客户端仍使用广州默认域名下载。
 3. 存储桶可以保持「私有读写」，但必须将 `smartlink/` 文件夹单独设为
    「公有读、私有写」。桌面客户端匿名读取该目录内的更新文件，
    CI 使用密钥写入，并在上传时为每个更新对象显式设置 `public-read`；
@@ -17,15 +16,8 @@
 4. 创建专用 CAM 子用户和 API 密钥，不使用主账号密钥。子用户对该存储桶下的
    `smartlink/*` 对象需要以下权限：
 
-   - `cos:HeadObject`
    - `cos:PutObject`
    - `cos:PutObjectACL`
-   - `cos:InitiateMultipartUpload`
-   - `cos:ListMultipartUploads`
-   - `cos:ListParts`
-   - `cos:UploadPart`
-   - `cos:CompleteMultipartUpload`
-   - `cos:AbortMultipartUpload`
 
    若要运行手动重置重发工作流，还需要 `cos:DeleteObject` 权限。
 
@@ -37,10 +29,9 @@ smartlink/
 └── stable/latest.json
 ```
 
-CI 优先通过全球加速域名上传，并在加速端点不可用时回退广州区域域名。大于
-1 MiB 的文件使用分片上传，单个文件同时上传两个分片，并由 COS SDK 缓存
-UploadId 以便失败后续传。带版本号的更新包会先上传并检查公开可读，
-`stable/latest.json` 最后上传。这样客户端不会读到尚未完整上传的版本。
+CI 通过全球加速域名上传，并在网络中断时重试整个更新对象。带版本号的更新包
+会先上传并检查公开可读，`stable/latest.json` 最后上传。这样客户端不会读到
+尚未完整上传的版本。
 
 ## GitHub Actions 配置
 
@@ -73,10 +64,10 @@ UploadId 以便失败后续传。带版本号的更新包会先上传并检查�
 
 若五个平台已构建成功、仅 COS 上传因网络中断失败，可手动运行
 `desktop-publish-cos` 工作流并填写现有 Release tag。该工作流会复用签名资产，
-默认跳过已公开对象并按大小从大到小依次上传 Windows/macOS 更新包，每个文件内部
-使用两个分片并发，不会重新构建或删除 GitHub Release 安装包。仅在需要彻底重置
-同一版本时启用 `reset_existing`；该选项会先精确删除该版本的 COS 更新对象和
-稳定版清单，并要求 `cos:DeleteObject` 权限。
+默认跳过已公开对象并按大小从大到小依次上传 Windows/macOS 更新包，不会重新构建
+或删除 GitHub Release 安装包。仅在需要彻底重置同一版本时启用 `reset_existing`；
+该选项会先精确删除该版本的 COS 更新对象和稳定版清单，并要求
+`cos:DeleteObject` 权限。
 
 不要用同一个 tag 覆盖已经发布的版本。修复或回滚都应发布一个更高的新版本，
 例如从 `v1.2.3` 发布 `v1.2.4`。

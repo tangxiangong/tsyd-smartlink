@@ -1,3 +1,4 @@
+import { createReadStream } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -5,8 +6,6 @@ import COS from "cos-nodejs-sdk-v5";
 
 const MAX_UPLOAD_ATTEMPTS = 4;
 const MAX_CONCURRENT_UPLOADS = 1;
-const MULTIPART_CHUNK_SIZE = 1024 * 1024;
-const MULTIPART_CHUNK_CONCURRENCY = 2;
 
 function requiredEnvironment(name) {
   const value = process.env[name]?.trim();
@@ -23,36 +22,32 @@ function contentType(filename) {
   return "application/octet-stream";
 }
 
-function advancedUpload(cos, parameters) {
+function putObject(cos, parameters) {
   return new Promise((resolve, reject) => {
-    cos.uploadFile(parameters, (error, data) => {
+    cos.putObject(parameters, (error, data) => {
       if (error) reject(error);
       else resolve(data);
     });
   });
 }
 
-export function createCosClientOptions(secretId, secretKey, useAccelerate = true) {
+export function createCosClientOptions(secretId, secretKey) {
   return {
     SecretId: secretId,
     SecretKey: secretKey,
-    UseAccelerate: useAccelerate,
+    UseAccelerate: true,
     ChunkRetryTimes: 5,
     FileParallelLimit: MAX_CONCURRENT_UPLOADS,
-    ChunkParallelLimit: MULTIPART_CHUNK_CONCURRENCY,
-    ChunkSize: MULTIPART_CHUNK_SIZE,
-    SliceSize: MULTIPART_CHUNK_SIZE,
   };
 }
 
-export function createUploadParameters(common, filePath, key, cacheControl) {
+export function createUploadParameters(common, key, cacheControl, contentLength) {
   return {
     ...common,
     Key: key,
     ACL: "public-read",
-    FilePath: filePath,
-    SliceSize: MULTIPART_CHUNK_SIZE,
-    ContentType: contentType(filePath),
+    ContentLength: contentLength,
+    ContentType: contentType(key),
     CacheControl: cacheControl,
   };
 }
@@ -72,56 +67,31 @@ export function retryableUploadError(error) {
   );
 }
 
-export function regionalFallbackError(error) {
-  const statusCode = Number(error?.statusCode ?? error?.status);
-  const code = String(error?.code ?? error?.Code ?? "");
-  return (
-    retryableUploadError(error) ||
-    (statusCode === 403 &&
-      (code === "AccessDenied" || /access denied/i.test(errorMessage(error))))
-  );
-}
-
 function errorMessage(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function uploadFile(clients, common, filePath, key, cacheControl) {
+async function uploadFile(cos, common, filePath, key, cacheControl) {
   const metadata = await stat(filePath);
-  for (let clientIndex = 0; clientIndex < clients.length; clientIndex += 1) {
-    const { client, label } = clients[clientIndex];
-    let lastError;
-    for (let attempt = 1; attempt <= MAX_UPLOAD_ATTEMPTS; attempt += 1) {
-      try {
-        await advancedUpload(
-          client,
-          createUploadParameters(common, filePath, key, cacheControl),
-        );
-        console.log(`Uploaded ${key} via ${label} (${metadata.size} bytes)`);
-        return;
-      } catch (error) {
-        lastError = error;
-        if (attempt === MAX_UPLOAD_ATTEMPTS || !retryableUploadError(error)) {
-          break;
-        }
-        const delayMs = attempt * 5_000;
-        console.warn(
-          `Upload attempt ${attempt}/${MAX_UPLOAD_ATTEMPTS} failed for ${key} ` +
-            `via ${label}: ${errorMessage(error)}; retrying in ${delayMs / 1_000}s`,
-        );
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
+  for (let attempt = 1; attempt <= MAX_UPLOAD_ATTEMPTS; attempt += 1) {
+    try {
+      await putObject(cos, {
+        ...createUploadParameters(common, key, cacheControl, metadata.size),
+        Body: createReadStream(filePath),
+      });
+      console.log(`Uploaded ${key} (${metadata.size} bytes)`);
+      return;
+    } catch (error) {
+      if (attempt === MAX_UPLOAD_ATTEMPTS || !retryableUploadError(error)) {
+        throw error;
       }
-    }
-
-    const hasFallback = clientIndex + 1 < clients.length;
-    if (hasFallback && regionalFallbackError(lastError)) {
+      const delayMs = attempt * 5_000;
       console.warn(
-        `Upload via ${label} failed for ${key}: ${errorMessage(lastError)}; ` +
-          `falling back to ${clients[clientIndex + 1].label}`,
+        `Upload attempt ${attempt}/${MAX_UPLOAD_ATTEMPTS} failed for ${key}: ` +
+          `${errorMessage(error)}; retrying in ${delayMs / 1_000}s`,
       );
-      continue;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
-    throw lastError;
   }
 }
 
@@ -174,16 +144,7 @@ async function main() {
   const latestPath = path.join(releaseDirectory, "stable", "latest.json");
   const baseUrl = `https://${bucket}.cos.${region}.myqcloud.com`;
   const common = { Bucket: bucket, Region: region };
-  const clients = [
-    {
-      label: "global acceleration",
-      client: new COS(createCosClientOptions(secretId, secretKey)),
-    },
-    {
-      label: "Guangzhou regional endpoint",
-      client: new COS(createCosClientOptions(secretId, secretKey, false)),
-    },
-  ];
+  const cos = new COS(createCosClientOptions(secretId, secretKey));
 
   const assetNames = await readdir(versionDirectory);
   if (assetNames.length === 0) throw new Error("No updater artifacts to publish");
@@ -203,7 +164,7 @@ async function main() {
       return;
     }
     await uploadFile(
-      clients,
+      cos,
       common,
       path.join(versionDirectory, assetName),
       key,
@@ -214,7 +175,7 @@ async function main() {
 
   JSON.parse(await readFile(latestPath, "utf8"));
   const latestKey = "smartlink/stable/latest.json";
-  await uploadFile(clients, common, latestPath, latestKey, "no-cache, max-age=60");
+  await uploadFile(cos, common, latestPath, latestKey, "no-cache, max-age=60");
   await assertPubliclyReadable(`${baseUrl}/${latestKey}`);
   console.log(`Published updater manifest: ${baseUrl}/${latestKey}`);
 }
