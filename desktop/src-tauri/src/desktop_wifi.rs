@@ -1,4 +1,10 @@
-use std::{collections::HashMap, net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    io::{self, ErrorKind},
+    net::SocketAddr,
+    sync::Arc,
+    time::Duration,
+};
 
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::JoinHandle;
@@ -259,7 +265,7 @@ impl DesktopWifiSession {
         )
         .await
         .map_err(|_| "WiFi 连接超时".to_string())?
-        .map_err(|error| format!("无法连接 WiFi 设备：{error}"))?;
+        .map_err(|error| wifi_connect_error(&error))?;
         stream
             .set_nodelay(true)
             .map_err(|error| format!("无法配置 WiFi TCP：{error}"))?;
@@ -478,6 +484,16 @@ fn endpoint(request: &WifiConnectRequest) -> Result<String, String> {
         return Err("WiFi 端口无效".to_string());
     }
     Ok(format!("{host}:{}", request.port))
+}
+
+fn wifi_connect_error(error: &io::Error) -> String {
+    match error.kind() {
+        ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable => {
+            "电脑无法访问设备，请关闭路由器的访客网络或 AP/客户端隔离".to_string()
+        }
+        ErrorKind::ConnectionRefused => "设备 WiFi 服务尚未就绪，请稍后重试".to_string(),
+        _ => "无法连接 WiFi 设备，请确认电脑和设备位于同一局域网".to_string(),
+    }
 }
 
 fn spawn_reader(
@@ -799,4 +815,29 @@ fn emit_connection_state(
         },
     )
     .map_err(|error| format!("无法发送 WiFi 连接事件：{error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ErrorKind, io, wifi_connect_error};
+
+    #[test]
+    fn wifi_connect_error_explains_client_isolation_when_host_is_unreachable() {
+        let error = io::Error::from(ErrorKind::HostUnreachable);
+
+        assert_eq!(
+            wifi_connect_error(&error),
+            "电脑无法访问设备，请关闭路由器的访客网络或 AP/客户端隔离"
+        );
+    }
+
+    #[test]
+    fn wifi_connect_error_hides_raw_operating_system_details() {
+        let error = io::Error::other("Host is down (os error 64)");
+
+        assert_eq!(
+            wifi_connect_error(&error),
+            "无法连接 WiFi 设备，请确认电脑和设备位于同一局域网"
+        );
+    }
 }

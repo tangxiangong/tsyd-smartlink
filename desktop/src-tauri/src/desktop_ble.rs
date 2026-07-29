@@ -21,7 +21,9 @@ use crate::cpr_protocol::{
     LogEventPayload, LogLevel, StatusPayload, StoredLogPayload, StreamSamplePayload,
     TargetsPayload,
 };
-use crate::device_protocol::{DeviceFrame, DeviceFrameEvent, DeviceFrameStreamDecoder};
+use crate::device_protocol::{
+    DeviceFrame, DeviceFrameEvent, DeviceFrameStreamDecoder, MIN_FRAME_LEN,
+};
 use crate::host_wifi;
 use crate::trusted_devices::TrustedDeviceRecord;
 
@@ -36,7 +38,8 @@ const PAIRING_PIN_LEN: usize = 6;
 const WIFI_OPERATION_TIMEOUT: Duration = Duration::from_secs(35);
 const WIFI_SSID_MAX_LEN: usize = 20;
 const WIFI_PASSWORD_MAX_LEN: usize = 32;
-const WIFI_CREDENTIAL_CHUNK_LEN: usize = 11;
+const BLE_TRANSPARENT_WRITE_MAX_LEN: usize = 20;
+const WIFI_CREDENTIAL_CHUNK_LEN: usize = BLE_TRANSPARENT_WRITE_MAX_LEN - MIN_FRAME_LEN - 1;
 const HISTORY_LOG_LIMIT_MAX: usize = 200;
 
 const DEVICE_NAME_PREFIXES: [&str; 3] = ["通盛易达-", "TSYD-", "TS-"];
@@ -1090,13 +1093,11 @@ impl DesktopBleSession {
             (peripheral, characteristic, write_type)
         };
 
-        let encoded = frame.encode();
-        for chunk in encoded.chunks(20) {
-            peripheral
-                .write(&characteristic, chunk, write_type)
-                .await
-                .map_err(|error| format!("无法写入蓝牙命令：{error}"))?;
-        }
+        let encoded = encode_ble_write(frame)?;
+        peripheral
+            .write(&characteristic, &encoded, write_type)
+            .await
+            .map_err(|error| format!("无法写入蓝牙命令：{error}"))?;
         Ok(())
     }
 
@@ -1213,7 +1214,10 @@ fn parse_wifi_provision_result(payload: &[u8]) -> Result<BleWifiProvisionResultD
     }
     let error_code = u16::from_le_bytes([payload[1], payload[2]]);
     if payload[0] != 0 {
-        return Err(format!("设备连接 WiFi 失败：0x{error_code:04X}"));
+        return Err(format!(
+            "设备连接 WiFi 失败：{}",
+            wifi_provision_error_message(error_code)
+        ));
     }
     let host = format!(
         "{}.{}.{}.{}",
@@ -1227,6 +1231,26 @@ fn parse_wifi_provision_result(payload: &[u8]) -> Result<BleWifiProvisionResultD
         return Err("设备返回的 WiFi 服务端口无效".to_string());
     }
     Ok(BleWifiProvisionResultDto { host, port })
+}
+
+fn wifi_provision_error_message(error_code: u16) -> &'static str {
+    match error_code {
+        45 => "WiFi 名称或密码不正确",
+        64 => "设备 WiFi 模组尚未就绪",
+        65 => "设备 WiFi 工作模式不支持接入网络",
+        66 | 0x0106 => "WiFi 关联失败，请确认热点密码或热点兼容性",
+        67 => "设备已连接 WiFi，但未获取到网络地址",
+        68 => "设备无法识别目标 WiFi 的加密方式",
+        69 => "设备未扫描到目标 WiFi，请确认热点已开启 2.4 GHz 或兼容模式",
+        70 => "设备启动 WiFi 扫描失败",
+        0x0101 => "设备 WiFi 模组发送数据失败",
+        0x0102 => "设备 WiFi 模组接收数据失败",
+        0x0103 => "设备无法生成 WiFi 连接指令",
+        0x0104 => "设备 WiFi 模组响应无效",
+        0x0105 => "等待设备 WiFi 模组响应超时",
+        0x0107 => "WiFi 连接操作已被新的设置替换",
+        _ => "设备 WiFi 模组报告连接失败",
+    }
 }
 
 #[tauri::command]
@@ -1394,6 +1418,18 @@ fn scan_advertisement_id(event: &CentralEvent) -> Option<&PeripheralId> {
         | CentralEvent::RssiUpdate { .. }
         | CentralEvent::StateUpdate(_) => None,
     }
+}
+
+fn encode_ble_write(frame: &DeviceFrame) -> Result<Vec<u8>, String> {
+    let encoded = frame.encode();
+    if encoded.len() > BLE_TRANSPARENT_WRITE_MAX_LEN {
+        return Err(format!(
+            "蓝牙命令帧长度 {} 字节，超过单次透明传输上限 {} 字节",
+            encoded.len(),
+            BLE_TRANSPARENT_WRITE_MAX_LEN
+        ));
+    }
+    Ok(encoded)
 }
 
 fn discover_transparent_characteristics(
@@ -1872,6 +1908,53 @@ mod tests {
         );
         assert!(parse_wifi_provision_result(&[0, 0, 0, 0, 0, 0, 0, 0xA0, 0x46]).is_err());
         assert!(parse_wifi_provision_result(&[1, 6, 1, 0, 0, 0, 0, 0xA0, 0x46]).is_err());
+    }
+
+    #[test]
+    fn wifi_provision_result_explains_missing_target_network() {
+        let error = parse_wifi_provision_result(&[1, 69, 0, 0, 0, 0, 0, 0, 0]).unwrap_err();
+
+        assert_eq!(
+            error,
+            "设备连接 WiFi 失败：设备未扫描到目标 WiFi，请确认热点已开启 2.4 GHz 或兼容模式"
+        );
+    }
+
+    #[test]
+    fn wifi_provision_result_explains_association_failure() {
+        let error = parse_wifi_provision_result(&[1, 66, 0, 0, 0, 0, 0, 0, 0]).unwrap_err();
+
+        assert_eq!(
+            error,
+            "设备连接 WiFi 失败：WiFi 关联失败，请确认热点密码或热点兼容性"
+        );
+    }
+
+    #[test]
+    fn wifi_provision_result_hides_unknown_raw_error_code() {
+        let error = parse_wifi_provision_result(&[1, 0xEF, 0xBE, 0, 0, 0, 0, 0, 0]).unwrap_err();
+
+        assert_eq!(error, "设备连接 WiFi 失败：设备 WiFi 模组报告连接失败");
+    }
+
+    #[test]
+    fn wifi_credential_chunk_fits_one_ble_transparent_write() {
+        let payload = [0; WIFI_CREDENTIAL_CHUNK_LEN + 1];
+        let frame = CprFrame::new(FrameType::WifiProvisionChunk, 1, &payload).unwrap();
+
+        let encoded = encode_ble_write(&frame.to_device_frame()).unwrap();
+
+        assert_eq!(encoded.len(), BLE_TRANSPARENT_WRITE_MAX_LEN);
+    }
+
+    #[test]
+    fn encode_ble_write_rejects_frame_requiring_transport_fragmentation() {
+        let payload = [0; BLE_TRANSPARENT_WRITE_MAX_LEN - MIN_FRAME_LEN + 1];
+        let frame = CprFrame::new(FrameType::WifiProvisionChunk, 1, &payload).unwrap();
+
+        let error = encode_ble_write(&frame.to_device_frame()).unwrap_err();
+
+        assert!(error.contains("超过单次透明传输上限"));
     }
 
     #[test]

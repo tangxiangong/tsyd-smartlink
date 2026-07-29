@@ -7,6 +7,12 @@ use zeroize::Zeroizing;
 #[cfg(target_os = "macos")]
 use objc2_core_location::{CLAuthorizationStatus, CLLocationManager};
 
+#[cfg(target_os = "macos")]
+const MACOS_LOCATION_AUTH_POLL_INTERVAL: std::time::Duration =
+    std::time::Duration::from_millis(500);
+#[cfg(target_os = "macos")]
+const MACOS_LOCATION_AUTH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CurrentWifiNetworkDto {
@@ -46,17 +52,16 @@ async fn ensure_wifi_info_access(_app: &AppHandle) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-async fn ensure_wifi_info_access(app: &AppHandle) -> Result<(), String> {
-    if ssid::get_ssid().is_some_and(|ssid| !ssid.trim().is_empty()) {
-        return Ok(());
-    }
-
+async fn macos_location_authorization_status(
+    app: &AppHandle,
+    request_if_undetermined: bool,
+) -> Result<CLAuthorizationStatus, String> {
     let (status_tx, status_rx) = tokio::sync::oneshot::channel();
     app.run_on_main_thread(move || {
         // CoreLocation authorization must be requested from the application main thread.
         let manager = unsafe { CLLocationManager::new() };
         let status = unsafe { manager.authorizationStatus() };
-        if status == CLAuthorizationStatus::NotDetermined {
+        if request_if_undetermined && status == CLAuthorizationStatus::NotDetermined {
             unsafe { manager.requestWhenInUseAuthorization() };
             // CoreLocation requires the manager to stay alive while the system prompt is open.
             std::mem::forget(manager);
@@ -65,25 +70,40 @@ async fn ensure_wifi_info_access(app: &AppHandle) -> Result<(), String> {
     })
     .map_err(|error| format!("无法请求 macOS 定位权限：{error}"))?;
 
-    let status = status_rx
+    status_rx
         .await
-        .map_err(|_| "macOS 定位权限请求未完成".to_string())?;
-    if status == CLAuthorizationStatus::Denied || status == CLAuthorizationStatus::Restricted {
-        return Err(macos_location_settings_hint(&app.package_info().name));
-    }
-    if status == CLAuthorizationStatus::AuthorizedAlways
-        || status == CLAuthorizationStatus::AuthorizedWhenInUse
-    {
+        .map_err(|_| "macOS 定位权限请求未完成".to_string())
+}
+
+#[cfg(target_os = "macos")]
+async fn ensure_wifi_info_access(app: &AppHandle) -> Result<(), String> {
+    if ssid::get_ssid().is_some_and(|ssid| !ssid.trim().is_empty()) {
         return Ok(());
     }
 
-    for _ in 0..20 {
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let app_name = &app.package_info().name;
+    let mut status = macos_location_authorization_status(app, true).await?;
+    let deadline = tokio::time::Instant::now() + MACOS_LOCATION_AUTH_TIMEOUT;
+
+    loop {
+        if status == CLAuthorizationStatus::Denied || status == CLAuthorizationStatus::Restricted {
+            return Err(macos_location_settings_hint(app_name));
+        }
+        if status == CLAuthorizationStatus::AuthorizedAlways
+            || status == CLAuthorizationStatus::AuthorizedWhenInUse
+        {
+            return Ok(());
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(macos_location_waiting_hint(app_name));
+        }
+
+        tokio::time::sleep(MACOS_LOCATION_AUTH_POLL_INTERVAL).await;
         if ssid::get_ssid().is_some_and(|ssid| !ssid.trim().is_empty()) {
             return Ok(());
         }
+        status = macos_location_authorization_status(app, false).await?;
     }
-    Err("等待 macOS 定位权限授权超时".to_string())
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -126,6 +146,14 @@ fn current_ssid(app_name: &str) -> Result<String, String> {
 #[cfg(target_os = "macos")]
 fn macos_location_settings_hint(app_name: &str) -> String {
     format!("请在“系统设置 → 隐私与安全性 → 定位服务”中允许“{app_name}”")
+}
+
+#[cfg(target_os = "macos")]
+fn macos_location_waiting_hint(app_name: &str) -> String {
+    format!(
+        "macOS 定位权限仍在等待确认；请在系统授权窗口中选择“允许”，或{}",
+        macos_location_settings_hint(app_name)
+    )
 }
 
 #[cfg(target_os = "macos")]
@@ -296,6 +324,15 @@ mod tests {
         assert_eq!(
             super::macos_location_settings_hint("TSYD SmartLink"),
             "请在“系统设置 → 隐私与安全性 → 定位服务”中允许“TSYD SmartLink”"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_location_waiting_hint_explains_both_recovery_paths() {
+        assert_eq!(
+            super::macos_location_waiting_hint("TSYD SmartLink"),
+            "macOS 定位权限仍在等待确认；请在系统授权窗口中选择“允许”，或请在“系统设置 → 隐私与安全性 → 定位服务”中允许“TSYD SmartLink”"
         );
     }
 

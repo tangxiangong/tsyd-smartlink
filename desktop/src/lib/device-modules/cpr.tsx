@@ -9,7 +9,7 @@ import { useI18n } from "$lib/i18n-react";
 import { buildTelemetryTrendPoint } from "$lib/telemetry";
 import { describeCprFault } from "$lib/cpr-faults";
 import type { Locale } from "$lib/i18n";
-import type { MachineLog, RealtimeMetric, RealtimeState, TrendPoint } from "$lib/types";
+import type { BleStatusEvent, MachineLog, RealtimeMetric, RealtimeState, TrendPoint } from "$lib/types";
 import type { DeviceEvent, DeviceModule, DeviceModuleUpdate, DeviceModuleViewProps, DeviceSummary } from "$lib/device-kernel/types";
 
 type CprModuleState = {
@@ -189,6 +189,10 @@ function formatValue(value: number | null, fractionDigits = 1) {
   return value.toFixed(fractionDigits).replace(/\.0+$/, "").replace(/(\.\d*[1-9])0+$/, "$1");
 }
 
+export function shouldShowCprComparison(state: BleStatusEvent["state"] | null | undefined) {
+  return state === "running" || state === "paused";
+}
+
 function CprView({
   profile,
   state: rawState,
@@ -231,6 +235,7 @@ function CprView({
       }
     })();
     const runState = status?.state ?? "idle";
+    const showComparison = shouldShowCprComparison(runState);
     const fault = runState === "fault" ? describeCprFault(status?.faultCode ?? 0, t) : null;
     return {
       runState,
@@ -252,9 +257,9 @@ function CprView({
               : t("realtime.idleBattery", { percent: status.batteryPercent }),
       fault,
       metrics: [
-        metric("depth", t("realtime.depth"), state.sample?.depthMm ?? null, "mm", target(state.targets?.targetDepthMm, "mm")),
-        metric("rate", t("realtime.rate"), state.sample?.rateBpm ?? null, "bpm", target(state.targets?.targetRateBpm, "bpm")),
-        metric("tidalVolume", t("realtime.tidalVolume"), state.sample?.tidalVolumeMl ?? null, "mL", target(state.targets?.targetTidalVolumeMl, "mL", 0)),
+        metric("depth", t("realtime.depth"), state.sample?.depthMm ?? null, "mm", showComparison ? target(state.targets?.targetDepthMm, "mm") : undefined),
+        metric("rate", t("realtime.rate"), state.sample?.rateBpm ?? null, "bpm", showComparison ? target(state.targets?.targetRateBpm, "bpm") : undefined),
+        metric("tidalVolume", t("realtime.tidalVolume"), state.sample?.tidalVolumeMl ?? null, "mL", showComparison ? target(state.targets?.targetTidalVolumeMl, "mL", 0) : undefined),
       ],
     };
   }, [state, t]);

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { reduceCprState } from "../src/lib/device-modules/cpr";
+import { reduceCprState, shouldShowCprComparison } from "../src/lib/device-modules/cpr";
 import type { BleStatusEvent, BleStreamSampleEvent, MachineLog, TrendPoint } from "../src/lib/types";
 
 type CprStateSnapshot = {
@@ -33,6 +33,13 @@ function status(state: BleStatusEvent["state"]): BleStatusEvent {
 }
 
 describe("reduceCprState", () => {
+  test("shows target-versus-actual comparison only while CPR is active", () => {
+    expect(shouldShowCprComparison("idle")).toBeFalse();
+    expect(shouldShowCprComparison("fault")).toBeFalse();
+    expect(shouldShowCprComparison("running")).toBeTrue();
+    expect(shouldShowCprComparison("paused")).toBeTrue();
+  });
+
   test("does not display or chart samples while the device is faulted", () => {
     const faulted = reduceCprState(null, { type: "status", payload: status("fault"), receivedAt: new Date(2026, 6, 21, 16, 0, 0) });
     const afterSample = reduceCprState(faulted.state, { type: "sample", payload: sample, receivedAt: new Date(2026, 6, 21, 16, 0, 1) });
