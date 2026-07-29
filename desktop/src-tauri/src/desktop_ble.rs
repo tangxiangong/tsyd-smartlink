@@ -1,9 +1,14 @@
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use btleplug::api::{
-    Central, CharPropFlags, Characteristic, Manager as _, Peripheral as _, ScanFilter, WriteType,
+    Central, CentralEvent, CharPropFlags, Characteristic, Manager as _, Peripheral as _,
+    ScanFilter, WriteType,
 };
-use btleplug::platform::{Adapter, Manager, Peripheral};
+use btleplug::platform::{Adapter, Manager, Peripheral, PeripheralId};
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
@@ -363,29 +368,56 @@ impl Default for DesktopBleSession {
 
 impl DesktopBleSession {
     pub async fn scan(&self, app: AppHandle) -> Result<Vec<BleDeviceDto>, String> {
+        let _operation = self.lifecycle.lock().await;
         #[cfg(debug_assertions)]
         eprintln!("[desktop-ble] scan started");
         self.remember_app(app.clone()).await;
 
-        let adapter = self.adapter().await?;
+        // CoreBluetooth keeps previously discovered peripherals for the lifetime of an adapter.
+        // A scanner must start from a fresh adapter so an offline trusted device cannot be replayed
+        // as a result of the current scan.
+        let manager = Manager::new()
+            .await
+            .map_err(|error| format!("无法初始化蓝牙管理器：{error}"))?;
+        let adapters = manager
+            .adapters()
+            .await
+            .map_err(|error| format!("无法枚举蓝牙适配器：{error}"))?;
+        let adapter = adapters
+            .into_iter()
+            .next()
+            .ok_or_else(|| "未找到可用的蓝牙适配器".to_string())?;
+        let mut events = adapter
+            .events()
+            .await
+            .map_err(|error| format!("无法监听蓝牙扫描结果：{error}"))?;
         adapter
             .start_scan(ScanFilter::default())
             .await
             .map_err(|error| format!("无法开始蓝牙扫描：{error}"))?;
 
-        tokio::time::sleep(SCAN_DURATION).await;
-
-        let peripherals = adapter
-            .peripherals()
-            .await
-            .map_err(|error| format!("无法读取蓝牙扫描结果：{error}"));
+        let deadline = tokio::time::Instant::now() + SCAN_DURATION;
+        let mut discovered_ids = HashSet::new();
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            match timeout(remaining, events.next()).await {
+                Ok(Some(event)) => {
+                    if let Some(id) = scan_advertisement_id(&event) {
+                        discovered_ids.insert(id.clone());
+                    }
+                }
+                Ok(None) | Err(_) => break,
+            }
+        }
         let _ = adapter.stop_scan().await;
-        let peripherals = peripherals?;
 
         #[cfg(debug_assertions)]
         eprintln!(
             "[desktop-ble] scan returned {} peripheral(s)",
-            peripherals.len()
+            discovered_ids.len()
         );
 
         let trusted_devices = crate::trusted_device_store(&app)?.load()?.devices;
@@ -395,7 +427,11 @@ impl DesktopBleSession {
             .map(|record| record.peripheral_id.as_str());
 
         let mut devices = Vec::new();
-        for peripheral in peripherals {
+        for peripheral_id in discovered_ids {
+            let peripheral = match adapter.peripheral(&peripheral_id).await {
+                Ok(peripheral) => peripheral,
+                Err(_) => continue,
+            };
             let properties = match peripheral.properties().await {
                 Ok(Some(properties)) => properties,
                 Ok(None) | Err(_) => continue,
@@ -422,23 +458,6 @@ impl DesktopBleSession {
                 rssi: properties.rssi,
                 last_connected: last_connected_id == Some(peripheral_id.as_str()),
                 trusted: trusted_record.is_some_and(|record| record.trusted),
-            });
-        }
-
-        for record in trusted_devices.iter().filter(|record| record.trusted) {
-            if devices
-                .iter()
-                .any(|device| device.peripheral_id == record.peripheral_id)
-            {
-                continue;
-            }
-            devices.push(BleDeviceDto {
-                peripheral_id: record.peripheral_id.clone(),
-                advertised_name: record.advertised_name.clone(),
-                alias: Some(record.alias.clone()),
-                rssi: None,
-                last_connected: last_connected_id == Some(record.peripheral_id.as_str()),
-                trusted: true,
             });
         }
 
@@ -1349,6 +1368,20 @@ async fn find_peripheral_by_id(
         .find(|peripheral| peripheral.id().to_string() == peripheral_id))
 }
 
+fn scan_advertisement_id(event: &CentralEvent) -> Option<&PeripheralId> {
+    match event {
+        CentralEvent::DeviceDiscovered(id) | CentralEvent::DeviceUpdated(id) => Some(id),
+        CentralEvent::DeviceConnected(_)
+        | CentralEvent::DeviceDisconnected(_)
+        | CentralEvent::DeviceServicesModified(_)
+        | CentralEvent::ManufacturerDataAdvertisement { .. }
+        | CentralEvent::ServiceDataAdvertisement { .. }
+        | CentralEvent::ServicesAdvertisement { .. }
+        | CentralEvent::RssiUpdate { .. }
+        | CentralEvent::StateUpdate(_) => None,
+    }
+}
+
 fn discover_transparent_characteristics(
     peripheral: &Peripheral,
 ) -> Result<(Characteristic, Characteristic, WriteType), String> {
@@ -1723,6 +1756,22 @@ mod tests {
     #[test]
     fn allowed_device_name_rejects_unrelated_names() {
         assert!(!allowed_device_name("CPR"));
+    }
+
+    #[test]
+    fn scan_advertisement_id_accepts_device_updates_from_current_scan() {
+        let id = Uuid::nil().into();
+        let event = CentralEvent::DeviceUpdated(id);
+
+        assert!(scan_advertisement_id(&event).is_some());
+    }
+
+    #[test]
+    fn scan_advertisement_id_rejects_connection_cache_events() {
+        let id = Uuid::nil().into();
+        let event = CentralEvent::DeviceConnected(id);
+
+        assert!(scan_advertisement_id(&event).is_none());
     }
 
     #[test]
