@@ -123,6 +123,7 @@ fn current_ssid(app_name: &str) -> Result<String, String> {
     })
 }
 
+#[cfg(target_os = "macos")]
 fn macos_location_settings_hint(app_name: &str) -> String {
     format!("请在“系统设置 → 隐私与安全性 → 定位服务”中允许“{app_name}”")
 }
@@ -158,6 +159,7 @@ fn command_output(command: &mut Command, action: &str) -> Result<Output, String>
         .map_err(|error| format!("{action}失败：{error}"))
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn stdout_text(output: Output, action: &str) -> Result<String, String> {
     if !output.status.success() {
         return Err(format!("{action}失败"));
@@ -288,6 +290,7 @@ fn platform_wifi_password(_ssid: &str) -> Result<Zeroizing<String>, String> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "macos")]
     #[test]
     fn macos_location_hint_uses_the_registered_app_name() {
         assert_eq!(
