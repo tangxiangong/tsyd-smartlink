@@ -17,6 +17,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_updater::UpdaterExt;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,6 +64,14 @@ struct ExportLogsResult {
     record_count: usize,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LatestReleaseInfo {
+    version: String,
+    notes: Option<String>,
+    published_at: Option<String>,
+}
+
 pub fn trusted_device_store(
     app: &AppHandle,
 ) -> Result<trusted_devices::TrustedDeviceStore, String> {
@@ -72,6 +81,29 @@ pub fn trusted_device_store(
         .map_err(|error| format!("无法定位蓝牙绑定记录目录：{error}"))?
         .join("trusted-devices.json");
     Ok(trusted_devices::TrustedDeviceStore::new(path))
+}
+
+#[tauri::command]
+async fn latest_release_info(app: AppHandle) -> Result<LatestReleaseInfo, String> {
+    let update = app
+        .updater_builder()
+        .version_comparator(|_, _| true)
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|error| format!("无法创建更新检查器：{error}"))?
+        .check()
+        .await
+        .map_err(|error| format!("无法读取最新版信息：{error}"))?
+        .ok_or_else(|| "更新服务未返回最新版信息".to_string())?;
+
+    Ok(LatestReleaseInfo {
+        version: update.version,
+        notes: update
+            .body
+            .map(|notes| notes.trim().to_string())
+            .filter(|notes| !notes.is_empty()),
+        published_at: update.date.map(|date| date.to_string()),
+    })
 }
 
 #[tauri::command]
@@ -192,6 +224,7 @@ pub fn run() {
         .manage(desktop_ble::DesktopBleState::default())
         .manage(desktop_wifi::DesktopWifiState::default())
         .invoke_handler(tauri::generate_handler![
+            latest_release_info,
             export_machine_logs,
             desktop_ble::ble_scan,
             desktop_ble::ble_trusted_devices,

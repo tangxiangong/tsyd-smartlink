@@ -29,6 +29,55 @@ const companyContact = {
 const toolbarButton = "btn btn-ghost btn-sm btn-square size-9 min-h-9";
 const toolbarIcon = "size-5";
 
+function ReleaseNotesPanel({
+  emptyText,
+  notes,
+  title,
+  version,
+}: {
+  emptyText: string;
+  notes: string | null;
+  title: string;
+  version: string;
+}) {
+  const lines = (notes || emptyText).split("\n");
+  return (
+    <section className="mt-4 overflow-hidden rounded-box border border-base-300 bg-base-200/45">
+      <header className="flex items-center justify-between gap-3 border-b border-base-300 bg-base-100/70 px-4 py-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+            <AppIcon name="update" className="size-4" />
+          </span>
+          <h3 className="m-0 truncate text-sm font-extrabold">{title}</h3>
+        </div>
+        <span className="badge badge-sm badge-outline shrink-0 font-bold tabular-nums">
+          v{version}
+        </span>
+      </header>
+      <div className="max-h-56 overflow-y-auto px-4 py-3 text-sm leading-6 text-base-content/75">
+        {lines.map((line, index) => {
+          if (line.startsWith("## ")) {
+            return <h4 key={index} className="mb-1 mt-3 first:mt-0 text-sm font-extrabold text-base-content">{line.slice(3)}</h4>;
+          }
+          if (line.startsWith("- ")) {
+            return (
+              <p key={index} className="m-0 flex gap-2 py-0.5">
+                <span aria-hidden="true" className="mt-[0.62rem] size-1.5 shrink-0 rounded-full bg-primary/70" />
+                <span>{line.slice(2)}</span>
+              </p>
+            );
+          }
+          if (/^https?:\/\//.test(line)) {
+            return <a key={index} className="link link-primary break-all font-semibold" href={line} target="_blank" rel="noreferrer">{line}</a>;
+          }
+          if (!line) return <div key={index} className="h-2" />;
+          return <p key={index} className="m-0">{line}</p>;
+        })}
+      </div>
+    </section>
+  );
+}
+
 export default function StatusBar({ sessions, themeMode, onThemeChange, onNavigate }: Props) {
   const { locale, setLocale, t } = useI18n();
   const [version, setVersion] = useState<string | null>(null);
@@ -121,14 +170,12 @@ export default function StatusBar({ sessions, themeMode, onThemeChange, onNaviga
                   </span>
                 </div>
 
-                {updater.result.notes && (
-                  <section className="mt-4">
-                    <h3 className="m-0 text-sm font-extrabold">{t("update.releaseNotes")}</h3>
-                    <p className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap rounded-box bg-base-200 p-3 text-sm leading-6 text-base-content/75">
-                      {updater.result.notes}
-                    </p>
-                  </section>
-                )}
+                <ReleaseNotesPanel
+                  emptyText={t("update.noReleaseNotes")}
+                  notes={updater.result.notes}
+                  title={t("update.releaseNotes")}
+                  version={updater.result.latestVersion}
+                />
 
                 {updater.downloading && (
                   <div className="mt-5">
@@ -170,9 +217,21 @@ export default function StatusBar({ sessions, themeMode, onThemeChange, onNaviga
                 </div>
               </div>
             ) : (
-              <div className="mt-8 text-center">
-                <strong className="block text-lg">{t("update.latest")}</strong>
-                <span className="mt-1 block text-sm tabular-nums text-base-content/50">v{version ?? "—"}</span>
+              <div className="mt-5">
+                <div className="rounded-box bg-success/8 p-4 text-center">
+                  <strong className="block text-lg">{t("update.latest")}</strong>
+                  <span className="mt-1 block text-sm tabular-nums text-base-content/50">
+                    v{updater.result?.latestVersion ?? version ?? "—"}
+                  </span>
+                </div>
+                {updater.result && (
+                  <ReleaseNotesPanel
+                    emptyText={t("update.noReleaseNotes")}
+                    notes={updater.result.notes}
+                    title={t("update.releaseNotes")}
+                    version={updater.result.latestVersion}
+                  />
+                )}
               </div>
             )}
           </div>

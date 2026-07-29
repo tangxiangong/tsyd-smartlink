@@ -20,6 +20,14 @@ export type AppUpdaterState = {
   result: UpdateCheckResult | null;
 };
 
+export function shouldOpenUpdateDialog(
+  currentOpen: boolean,
+  manual: boolean,
+  updateAvailable: boolean,
+) {
+  return currentOpen || manual || updateAvailable;
+}
+
 export function useAppUpdater(version: string | null) {
   const [state, setState] = useState<AppUpdaterState>({
     checking: false,
@@ -62,7 +70,7 @@ export function useAppUpdater(version: string | null) {
         ...current,
         checking: false,
         failed: false,
-        open: manual || result.updateAvailable,
+        open: shouldOpenUpdateDialog(current.open, manual, result.updateAvailable),
         result,
       }));
     } catch {
