@@ -26,6 +26,9 @@ const companyContact = {
   email: "tsydmed@126.com",
 } as const;
 
+const toolbarButton = "btn btn-ghost btn-sm btn-square size-9 min-h-9";
+const toolbarIcon = "size-5";
+
 export default function StatusBar({ sessions, themeMode, onThemeChange, onNavigate }: Props) {
   const { locale, setLocale, t } = useI18n();
   const [version, setVersion] = useState<string | null>(null);
@@ -60,7 +63,7 @@ export default function StatusBar({ sessions, themeMode, onThemeChange, onNaviga
           {alarms > 0 && <span className={statusBadge("danger")}>{t("status.activeAlarms", { count: alarms })}</span>}
 
           <details ref={themeMenuRef} className="dropdown dropdown-end">
-            <summary className="btn btn-ghost btn-sm btn-square" title={t("toolbar.theme")} aria-label={t("toolbar.theme")} onClick={() => languageMenuRef.current?.removeAttribute("open")}><AppIcon name={themeIcon} className="size-5" /></summary>
+            <summary className={toolbarButton} title={t("toolbar.theme")} aria-label={t("toolbar.theme")} onClick={() => languageMenuRef.current?.removeAttribute("open")}><AppIcon name={themeIcon} className={toolbarIcon} /></summary>
             <ul className="menu dropdown-content z-40 mt-2 w-36 rounded-box border border-base-300 bg-base-100 p-1.5 shadow-lg">
               {themeOptions.map((option) => (
                 <li key={option.value}><button className={themeMode === option.value ? "menu-active" : ""} type="button" onClick={() => { onThemeChange(option.value); themeMenuRef.current?.removeAttribute("open"); }}><AppIcon name={option.icon} className="size-4" />{t(option.label)}</button></li>
@@ -69,15 +72,15 @@ export default function StatusBar({ sessions, themeMode, onThemeChange, onNaviga
           </details>
 
           <details ref={languageMenuRef} className="dropdown dropdown-end">
-            <summary className="btn btn-ghost btn-sm min-w-9 px-2 text-xs font-black" title={t("toolbar.language")} aria-label={t("toolbar.language")} onClick={() => themeMenuRef.current?.removeAttribute("open")}>{locale === "zh-CN" ? "中" : "EN"}</summary>
+            <summary className={toolbarButton} title={t("toolbar.language")} aria-label={t("toolbar.language")} onClick={() => themeMenuRef.current?.removeAttribute("open")}><AppIcon name="language" className={toolbarIcon} /></summary>
             <ul className="menu dropdown-content z-40 mt-2 w-36 rounded-box border border-base-300 bg-base-100 p-1.5 shadow-lg">
               <li><button className={locale === "zh-CN" ? "menu-active" : ""} type="button" onClick={() => { setLocale("zh-CN"); languageMenuRef.current?.removeAttribute("open"); }}>简体中文</button></li>
               <li><button className={locale === "en" ? "menu-active" : ""} type="button" onClick={() => { setLocale("en"); languageMenuRef.current?.removeAttribute("open"); }}>English</button></li>
             </ul>
           </details>
 
-          <button className="btn btn-ghost btn-sm btn-square" type="button" title={t("toolbar.checkUpdates")} aria-label={t("toolbar.checkUpdates")} onClick={checkUpdate}><AppIcon name="refresh" className="size-5" /></button>
-          <button className="btn btn-ghost btn-sm btn-square" type="button" title={t("toolbar.about")} aria-label={t("toolbar.about")} onClick={() => { themeMenuRef.current?.removeAttribute("open"); languageMenuRef.current?.removeAttribute("open"); setAboutOpen(true); }}><AppIcon name="info" className="size-5" /></button>
+          <button className={toolbarButton} type="button" title={t("toolbar.checkUpdates")} aria-label={t("toolbar.checkUpdates")} onClick={checkUpdate}><AppIcon name="update" className={toolbarIcon} /></button>
+          <button className={toolbarButton} type="button" title={t("toolbar.about")} aria-label={t("toolbar.about")} onClick={() => { themeMenuRef.current?.removeAttribute("open"); languageMenuRef.current?.removeAttribute("open"); setAboutOpen(true); }}><AppIcon name="info" className={toolbarIcon} /></button>
         </div>
       </header>
 

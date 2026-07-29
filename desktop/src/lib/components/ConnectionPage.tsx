@@ -7,9 +7,11 @@ import type {
   BleDevice,
   ConnectionKind,
   CurrentWifiNetwork,
-  SignalStrength,
 } from "$lib/types";
+import { identifyDevice } from "$lib/device-identification";
 import AppIcon from "./AppIcon";
+import DeviceTypeIcon from "./DeviceTypeIcon";
+import SignalIndicator from "./SignalIndicator";
 
 type Props = {
   initialPairingDevice?: BleDevice | null;
@@ -37,22 +39,8 @@ type Props = {
   onClose: () => void;
 };
 
-function rssiSignal(rssi?: number): SignalStrength | "unknown" {
-  if (rssi === undefined) return "unknown";
-  if (rssi >= -65) return "strong";
-  if (rssi >= -80) return "medium";
-  return "weak";
-}
-
-function signalClass(signal: ReturnType<typeof rssiSignal>) {
-  if (signal === "strong") return "badge-success";
-  if (signal === "medium") return "badge-warning";
-  if (signal === "weak") return "badge-error";
-  return "badge-ghost";
-}
-
 export default function ConnectionPage(props: Props) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [pairingPinDraft, setPairingPinDraft] = useState("");
   const [pendingDevice, setPendingDevice] = useState<BleDevice | null>(
     props.initialPairingDevice ?? null,
@@ -204,7 +192,7 @@ export default function ConnectionPage(props: Props) {
         ) : (
           <div className="grid gap-2 sm:grid-cols-2">
             {props.devices.map((device) => {
-              const signal = rssiSignal(device.rssi);
+              const presentation = identifyDevice(device.advertisedName, locale);
               return (
                 <div
                   key={device.peripheralId}
@@ -216,13 +204,13 @@ export default function ConnectionPage(props: Props) {
                     disabled={isBusy || wifiUnavailable}
                     onClick={() => void selectDevice(device)}
                   >
-                    <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
-                      <AppIcon name="device" className="size-5" />
+                    <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+                      <DeviceTypeIcon type={presentation.type} />
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="flex min-w-0 items-center gap-2">
                         <strong className="block truncate text-sm">
-                          {device.alias ?? device.advertisedName}
+                          {presentation.displayName}
                         </strong>
                         {device.trusted && (
                           <span className="badge badge-success badge-soft badge-xs shrink-0">
@@ -234,9 +222,7 @@ export default function ConnectionPage(props: Props) {
                         {device.advertisedName}
                       </span>
                     </span>
-                    <span className={`badge badge-soft badge-sm ${signalClass(signal)}`}>
-                      {device.rssi ?? "--"}
-                    </span>
+                    <SignalIndicator rssi={device.rssi} />
                   </button>
                   {device.trusted && (
                     <button
@@ -247,7 +233,7 @@ export default function ConnectionPage(props: Props) {
                       title={t("device.forget")}
                       onClick={() => props.onRequestForget(device)}
                     >
-                      <AppIcon name="trash" className="size-4" />
+                      <AppIcon name="trash" className="size-5" />
                     </button>
                   )}
                 </div>
