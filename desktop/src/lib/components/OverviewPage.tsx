@@ -1,14 +1,16 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { BleConnectAttemptResult } from "$lib/ble-client";
 import { deviceRegistry, type DeviceSession } from "$lib/device-kernel";
 import { useI18n } from "$lib/i18n-react";
-import type { BleDevice, ConnectionKind, CurrentWifiNetwork } from "$lib/types";
+import { buildTrustedDeviceAvailability } from "$lib/trusted-device-status";
+import type { BleDevice, ConnectionKind, CurrentWifiNetwork, TrustedBleDevice } from "$lib/types";
 import { statusBadge } from "$lib/ui";
 import AppIcon from "./AppIcon";
 import ConnectionPage from "./ConnectionPage";
 
 type Props = {
   sessions: DeviceSession[];
+  trustedDevices: TrustedBleDevice[];
   connectionKind: ConnectionKind;
   devices: BleDevice[];
   currentWifiNetwork: CurrentWifiNetwork | null;
@@ -41,18 +43,61 @@ export default function OverviewPage(props: Props) {
   const [forgetCandidate, setForgetCandidate] = useState<ForgetCandidate | null>(null);
   const [isForgetting, setIsForgetting] = useState(false);
   const [forgetError, setForgetError] = useState("");
+  const [quickConnectingId, setQuickConnectingId] = useState<string | null>(null);
+  const [initialPairingDevice, setInitialPairingDevice] = useState<BleDevice | null>(null);
   const online = props.sessions.filter((session) => session.connectionState === "connected");
+  const trustedDeviceAvailability = useMemo(() => {
+    const connectedSessions = new Map<string, string>();
+    for (const session of online) {
+      if (session.profile.trustedDeviceId) {
+        connectedSessions.set(
+          session.profile.trustedDeviceId,
+          session.profile.sessionId,
+        );
+      }
+    }
+    return buildTrustedDeviceAvailability(
+      props.trustedDevices,
+      props.devices,
+      connectedSessions,
+    );
+  }, [online, props.devices, props.trustedDevices]);
   const running = online.filter((session) => session.summary.runState === "running").length;
   const alarms = online.reduce((count, session) => count + session.summary.alarmCount, 0);
 
   function openConnectionPage() {
     props.onConnectionFlowReset();
+    setInitialPairingDevice(null);
     setAdding(true);
   }
 
   function closeConnectionPage() {
     props.onConnectionFlowReset();
+    setInitialPairingDevice(null);
     setAdding(false);
+  }
+
+  function formatLastConnected(value: string) {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return value;
+    return new Intl.DateTimeFormat(locale, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(date);
+  }
+
+  async function quickConnect(device: BleDevice, alias: string) {
+    setQuickConnectingId(device.peripheralId);
+    try {
+      const result = await props.onConnectBluetooth(device, alias);
+      if (result === "pairing-required") {
+        props.onKindChange("bluetooth");
+        setInitialPairingDevice(device);
+        setAdding(true);
+      }
+    } finally {
+      setQuickConnectingId(null);
+    }
   }
 
   return (
@@ -78,69 +123,237 @@ export default function OverviewPage(props: Props) {
         ))}
       </div>
 
-      {props.sessions.length === 0 ? (
-        <button className="group grid min-h-72 place-items-center rounded-2xl border border-dashed border-base-300 bg-base-100 text-base-content/45 transition-colors hover:border-primary/40 hover:text-primary" type="button" onClick={openConnectionPage}>
-          <span className="grid justify-items-center gap-3">
-            <span className="grid size-16 place-items-center rounded-2xl bg-base-200 group-hover:bg-primary/10">
+      {props.connectionError && !adding && (
+        <div className="alert alert-error text-sm font-semibold" role="alert">
+          {props.connectionError}
+        </div>
+      )}
+
+      <section className="overflow-hidden rounded-2xl border border-base-300 bg-base-100 shadow-sm">
+        <header className="flex items-center justify-between gap-4 border-b border-base-300 px-4 py-3.5 sm:px-5">
+          <div>
+            <h2 className="m-0 text-base font-extrabold">
+              {t("overview.trustedDevices")}
+            </h2>
+            <p className="m-0 mt-1 text-xs font-semibold text-base-content/45">
+              {t("overview.trustedDevicesDescription")}
+            </p>
+          </div>
+          <button
+            className="btn btn-ghost btn-sm gap-2"
+            type="button"
+            disabled={props.isRefreshing || props.isConnecting}
+            onClick={props.onRefresh}
+          >
+            {props.isRefreshing ? (
+              <span className="loading loading-spinner loading-xs" />
+            ) : (
+              <AppIcon name="refresh" className="size-4" />
+            )}
+            {t("overview.refreshPresence")}
+          </button>
+        </header>
+
+        {trustedDeviceAvailability.length === 0 ? (
+          <div className="grid min-h-36 place-items-center px-4 py-8 text-center text-base-content/40">
+            <span className="grid justify-items-center gap-3">
               <AppIcon name="devices" className="size-8" />
+              <strong className="text-sm">{t("overview.noTrustedDevices")}</strong>
+              <button
+                className="btn btn-primary btn-sm gap-2"
+                type="button"
+                onClick={openConnectionPage}
+              >
+                <AppIcon name="plus" className="size-4" />
+                {t("overview.addDevice")}
+              </button>
             </span>
-            <strong className="text-sm">{t("overview.emptyTitle")}</strong>
-          </span>
-        </button>
-      ) : (
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {props.sessions.map((session) => {
-            const module = deviceRegistry.byId(session.moduleId);
-            const modelName = module?.displayName(session.profile, locale) ?? t("device.unknownModel");
-            const trustedDeviceId = session.profile.trustedDeviceId;
-            return (
-              <article key={session.profile.sessionId} className="rounded-2xl border border-base-300 bg-base-100 p-4 shadow-sm transition-[transform,border-color,box-shadow] hover:-translate-y-0.5 hover:border-primary/35 hover:shadow-md">
-                <div className="flex items-start gap-3">
-                  <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
-                    <AppIcon name="device" className="size-6" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-start justify-between gap-2">
-                      <h2 className="m-0 truncate text-base font-extrabold">{session.profile.alias}</h2>
-                      <span className={statusBadge(stateTones[session.summary.runState])}>{t(`device.state.${session.summary.runState}` as never)}</span>
+          </div>
+        ) : (
+          <div className="grid gap-3 p-3 sm:grid-cols-2 sm:p-4 xl:grid-cols-3">
+            {trustedDeviceAvailability.map((item) => {
+              const { trustedDevice, scannedDevice, sessionId, presence } = item;
+              const isQuickConnecting =
+                quickConnectingId === trustedDevice.peripheralId;
+              const presenceTone =
+                presence === "connected"
+                  ? "badge-success"
+                  : presence === "online"
+                    ? "badge-info"
+                    : "badge-ghost";
+              return (
+                <article
+                  key={trustedDevice.peripheralId}
+                  className={`group relative overflow-hidden rounded-xl border p-4 transition-[border-color,box-shadow,transform] ${
+                    presence === "offline"
+                      ? "border-base-300 bg-base-200/35"
+                      : "border-primary/25 bg-base-100 hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-md"
+                  }`}
+                >
+                  <span
+                    className={`absolute inset-y-0 left-0 w-1 ${
+                      presence === "connected"
+                        ? "bg-success"
+                        : presence === "online"
+                          ? "bg-info"
+                          : "bg-base-300"
+                    }`}
+                  />
+                  <div className="flex items-start gap-3">
+                    <span
+                      className={`grid size-11 shrink-0 place-items-center rounded-xl ${
+                        presence === "offline"
+                          ? "bg-base-300/60 text-base-content/35"
+                          : "bg-primary/10 text-primary"
+                      }`}
+                    >
+                      <AppIcon name="device" className="size-5" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex min-w-0 items-center justify-between gap-2">
+                        <h3 className="m-0 truncate text-sm font-extrabold">
+                          {trustedDevice.alias}
+                        </h3>
+                        <span className={`badge badge-soft badge-sm shrink-0 ${presenceTone}`}>
+                          {t(`overview.presence.${presence}` as never)}
+                        </span>
+                      </div>
+                      <p className="m-0 mt-1 truncate text-xs font-semibold text-base-content/45">
+                        {trustedDevice.advertisedName}
+                      </p>
                     </div>
-                    <p className="m-0 mt-1 truncate text-xs font-semibold text-base-content/45">{modelName}</p>
                   </div>
-                </div>
-                <div className="mt-4 flex items-center justify-between gap-2 border-t border-base-200 pt-3">
-                  <span className="truncate text-xs font-semibold text-base-content/40">{session.profile.transport === "wifi" ? "WiFi" : t("status.bluetooth")}</span>
-                  <div className="flex items-center gap-1">
-                    <button className="btn btn-ghost btn-sm btn-square" type="button" aria-label={t("device.disconnect")} onClick={() => props.onDisconnect(session.profile.sessionId)}><AppIcon name="unplug" className="size-4" /></button>
-                    {trustedDeviceId && (
+                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-base-300/70 pt-3">
+                    <span className="min-w-0 truncate text-xs font-semibold text-base-content/40">
+                      {scannedDevice?.rssi !== undefined
+                        ? `RSSI ${scannedDevice.rssi} dBm`
+                        : t("overview.lastConnected", {
+                            time: formatLastConnected(trustedDevice.lastConnectedAt),
+                          })}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1">
                       <button
                         className="btn btn-ghost btn-sm btn-square text-error hover:bg-error/10"
                         type="button"
+                        disabled={props.isConnecting}
                         aria-label={t("device.forget")}
+                        title={t("device.forget")}
                         onClick={() => {
                           setForgetError("");
                           setForgetCandidate({
-                            trustedDeviceId,
-                            alias: session.profile.alias,
+                            trustedDeviceId: trustedDevice.peripheralId,
+                            alias: trustedDevice.alias,
                             reopenDevices: false,
                           });
                         }}
                       >
                         <AppIcon name="trash" className="size-4" />
                       </button>
-                    )}
-                    <button className="btn btn-primary btn-sm btn-square" type="button" aria-label={t("device.open")} onClick={() => props.onOpenSession(session.profile.sessionId)}><AppIcon name="arrow" className="size-4" /></button>
+                      {presence === "connected" && sessionId ? (
+                        <button
+                          className="btn btn-primary btn-sm gap-1.5"
+                          type="button"
+                          onClick={() => props.onOpenSession(sessionId)}
+                        >
+                          {t("device.open")}
+                          <AppIcon name="arrow" className="size-3.5" />
+                        </button>
+                      ) : (
+                        <button
+                          className={`btn btn-sm gap-1.5 ${
+                            presence === "online" ? "btn-primary" : "btn-ghost"
+                          }`}
+                          type="button"
+                          disabled={
+                            presence !== "online" ||
+                            !scannedDevice ||
+                            props.isConnecting
+                          }
+                          onClick={() => {
+                            if (scannedDevice) {
+                              void quickConnect(scannedDevice, trustedDevice.alias);
+                            }
+                          }}
+                        >
+                          {isQuickConnecting && (
+                            <span className="loading loading-spinner loading-xs" />
+                          )}
+                          {isQuickConnecting
+                            ? t("overview.connecting")
+                            : presence === "online"
+                              ? t("overview.quickConnect")
+                              : t("overview.presence.offline")}
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              </article>
-            );
-          })}
-        </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {props.sessions.length > 0 && (
+        <section className="grid gap-3">
+          <h2 className="m-0 text-base font-extrabold">
+            {t("overview.activeConnections")}
+          </h2>
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {props.sessions.map((session) => {
+              const module = deviceRegistry.byId(session.moduleId);
+              const modelName = module?.displayName(session.profile, locale) ?? t("device.unknownModel");
+              const trustedDeviceId = session.profile.trustedDeviceId;
+              return (
+                <article key={session.profile.sessionId} className="rounded-2xl border border-base-300 bg-base-100 p-4 shadow-sm transition-[transform,border-color,box-shadow] hover:-translate-y-0.5 hover:border-primary/35 hover:shadow-md">
+                  <div className="flex items-start gap-3">
+                    <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+                      <AppIcon name="device" className="size-6" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-start justify-between gap-2">
+                        <h2 className="m-0 truncate text-base font-extrabold">{session.profile.alias}</h2>
+                        <span className={statusBadge(stateTones[session.summary.runState])}>{t(`device.state.${session.summary.runState}` as never)}</span>
+                      </div>
+                      <p className="m-0 mt-1 truncate text-xs font-semibold text-base-content/45">{modelName}</p>
+                    </div>
+                  </div>
+                  <div className="mt-4 flex items-center justify-between gap-2 border-t border-base-200 pt-3">
+                    <span className="truncate text-xs font-semibold text-base-content/40">{session.profile.transport === "wifi" ? "WiFi" : t("status.bluetooth")}</span>
+                    <div className="flex items-center gap-1">
+                      <button className="btn btn-ghost btn-sm btn-square" type="button" aria-label={t("device.disconnect")} onClick={() => props.onDisconnect(session.profile.sessionId)}><AppIcon name="unplug" className="size-4" /></button>
+                      {trustedDeviceId && (
+                        <button
+                          className="btn btn-ghost btn-sm btn-square text-error hover:bg-error/10"
+                          type="button"
+                          aria-label={t("device.forget")}
+                          onClick={() => {
+                            setForgetError("");
+                            setForgetCandidate({
+                              trustedDeviceId,
+                              alias: session.profile.alias,
+                              reopenDevices: false,
+                            });
+                          }}
+                        >
+                          <AppIcon name="trash" className="size-4" />
+                        </button>
+                      )}
+                      <button className="btn btn-primary btn-sm btn-square" type="button" aria-label={t("device.open")} onClick={() => props.onOpenSession(session.profile.sessionId)}><AppIcon name="arrow" className="size-4" /></button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {adding && (
         <dialog className="modal modal-open">
           <div className="modal-box max-h-[88dvh] max-w-3xl overflow-y-auto p-0">
             <ConnectionPage
+              initialPairingDevice={initialPairingDevice}
               connectionKind={props.connectionKind}
               devices={props.devices}
               currentWifiNetwork={props.currentWifiNetwork}

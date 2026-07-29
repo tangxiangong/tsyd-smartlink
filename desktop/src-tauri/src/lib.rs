@@ -177,6 +177,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             export_machine_logs,
             desktop_ble::ble_scan,
+            desktop_ble::ble_trusted_devices,
             desktop_ble::ble_connect,
             desktop_ble::ble_disconnect,
             desktop_ble::ble_forget,

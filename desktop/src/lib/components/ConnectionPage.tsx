@@ -12,6 +12,7 @@ import type {
 import AppIcon from "./AppIcon";
 
 type Props = {
+  initialPairingDevice?: BleDevice | null;
   connectionKind: ConnectionKind;
   devices: BleDevice[];
   currentWifiNetwork: CurrentWifiNetwork | null;
@@ -53,7 +54,9 @@ function signalClass(signal: ReturnType<typeof rssiSignal>) {
 export default function ConnectionPage(props: Props) {
   const { t } = useI18n();
   const [pairingPinDraft, setPairingPinDraft] = useState("");
-  const [pendingDevice, setPendingDevice] = useState<BleDevice | null>(null);
+  const [pendingDevice, setPendingDevice] = useState<BleDevice | null>(
+    props.initialPairingDevice ?? null,
+  );
   const isBusy = props.isConnecting || props.isWifiProvisioning;
   const wifiUnavailable =
     props.connectionKind === "wifi" &&

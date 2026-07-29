@@ -12,6 +12,7 @@ import type {
   BleWifiProvisionResult,
   CurrentWifiNetwork,
   HistoricalLogRecord,
+  TrustedBleDevice,
 } from "./types";
 
 export type BleConnectInput = {
@@ -43,6 +44,10 @@ export function normalizeBleConnectError(error: unknown): unknown {
 
 export function scanBleDevices(): Promise<BleDevice[]> {
   return invoke<BleDevice[]>("ble_scan");
+}
+
+export function loadTrustedBleDevices(): Promise<TrustedBleDevice[]> {
+  return invoke<TrustedBleDevice[]>("ble_trusted_devices");
 }
 
 export async function connectBleDevice(input: BleConnectInput): Promise<BleConnectedDevice> {

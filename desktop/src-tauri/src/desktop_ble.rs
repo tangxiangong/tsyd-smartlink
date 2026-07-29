@@ -1231,6 +1231,13 @@ pub async fn ble_scan(
 }
 
 #[tauri::command]
+pub fn ble_trusted_devices(
+    app: AppHandle,
+) -> Result<Vec<crate::trusted_devices::TrustedDeviceRecord>, String> {
+    crate::trusted_device_store(&app)?.list_trusted()
+}
+
+#[tauri::command]
 pub async fn ble_connect(
     app: AppHandle,
     state: State<'_, DesktopBleState>,

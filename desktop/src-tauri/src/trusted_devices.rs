@@ -40,6 +40,17 @@ impl TrustedDeviceStore {
         serde_json::from_str(&raw).map_err(|error| format!("无法解析蓝牙绑定记录：{error}"))
     }
 
+    pub fn list_trusted(&self) -> Result<Vec<TrustedDeviceRecord>, String> {
+        let mut devices: Vec<_> = self
+            .load()?
+            .devices
+            .into_iter()
+            .filter(|device| device.trusted)
+            .collect();
+        devices.sort_by(|left, right| right.last_connected_at.cmp(&left.last_connected_at));
+        Ok(devices)
+    }
+
     pub fn upsert(&self, record: TrustedDeviceRecord) -> Result<TrustedDevicesFile, String> {
         let mut file = self.load()?;
         if let Some(existing) = file
@@ -211,6 +222,26 @@ mod tests {
         let saved = store.upsert(replacement.clone()).unwrap();
 
         assert_eq!(saved.devices, vec![replacement]);
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn list_trusted_returns_only_trusted_devices_in_recent_order() {
+        let dir = test_dir("list-trusted");
+        let path = dir.join("trusted-devices.json");
+        let store = TrustedDeviceStore::new(path);
+        let older = sample_record("peripheral-1", "急诊室 1 号机");
+        let mut newer = sample_record("peripheral-2", "ICU 2 号机");
+        newer.last_connected_at = "2026-06-13T15:30:00+08:00".to_string();
+        let mut untrusted = sample_record("peripheral-3", "未信任设备");
+        untrusted.trusted = false;
+
+        store.upsert(older.clone()).unwrap();
+        store.upsert(newer.clone()).unwrap();
+        store.upsert(untrusted).unwrap();
+
+        assert_eq!(store.list_trusted().unwrap(), vec![newer, older]);
 
         std::fs::remove_dir_all(dir).ok();
     }

@@ -16,6 +16,7 @@ import {
   listenBleStatus,
   listenBleStreamSample,
   listenBleTargets,
+  loadTrustedBleDevices,
   loadBleHistory,
   provisionCurrentWifiOverBle,
   scanBleDevices,
@@ -30,7 +31,7 @@ import { forgetTrustedDeviceConnections } from "$lib/forget-device";
 import { historicalLogToMachineLog } from "$lib/historical-logs";
 import { resolveLocalizedText, type LocalizedText } from "$lib/i18n";
 import { useI18n } from "$lib/i18n-react";
-import type { BleDevice, ConnectionKind, CurrentWifiNetwork, PageKey, ThemeMode } from "$lib/types";
+import type { BleDevice, ConnectionKind, CurrentWifiNetwork, PageKey, ThemeMode, TrustedBleDevice } from "$lib/types";
 
 function upsertSession(sessions: DeviceSession[], session: DeviceSession) {
   const index = sessions.findIndex((item) => item.profile.sessionId === session.profile.sessionId);
@@ -47,6 +48,7 @@ export default function App() {
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [selectedKind, setSelectedKind] = useState<ConnectionKind>("bluetooth");
   const [bluetoothDevices, setBluetoothDevices] = useState<BleDevice[]>([]);
+  const [trustedDevices, setTrustedDevices] = useState<TrustedBleDevice[]>([]);
   const [currentWifiNetwork, setCurrentWifiNetwork] = useState<CurrentWifiNetwork | null>(null);
   const [isWifiNetworkLoading, setIsWifiNetworkLoading] = useState(false);
   const [isWifiProvisioning, setIsWifiProvisioning] = useState(false);
@@ -86,6 +88,10 @@ export default function App() {
   useEffect(() => {
     if (selectedKind === "wifi") void refreshCurrentWifiNetwork();
   }, [selectedKind]);
+
+  useEffect(() => {
+    void refresh();
+  }, []);
 
   function dispatch(sessionId: string, event: DeviceEvent) {
     setSessions((current) => current.map((session) => session.profile.sessionId === sessionId ? reduceDeviceSession(session, event, deviceRegistry) : session));
@@ -175,8 +181,14 @@ export default function App() {
     bluetoothScanRequestIdRef.current = requestId;
     setIsRefreshing(true);
     try {
+      const trustedDevicesRequest = loadTrustedBleDevices().then((devices) => {
+        if (requestId === bluetoothScanRequestIdRef.current) {
+          setTrustedDevices(devices);
+        }
+      });
       const [devices] = await Promise.all([
         scanBleDevices(),
+        trustedDevicesRequest,
         selectedKindRef.current === "wifi"
           ? refreshCurrentWifiNetwork(feedbackGeneration)
           : Promise.resolve(),
@@ -302,14 +314,25 @@ export default function App() {
     let connectedPeripheralId: string | null = null;
     let endpoint: Awaited<ReturnType<typeof provisionCurrentWifiOverBle>> | null = null;
     try {
+      const lastConnectedAt = new Date().toISOString();
       const connected = await connectBleDevice({
         peripheralId: target.peripheralId,
         alias,
         advertisedName: target.advertisedName,
-        lastConnectedAt: new Date().toISOString(),
+        lastConnectedAt,
         pairingPin,
       });
       connectedPeripheralId = connected.peripheralId;
+      setTrustedDevices((current) => [
+        {
+          peripheralId: connected.peripheralId,
+          advertisedName: connected.advertisedName,
+          alias: connected.alias,
+          lastConnectedAt,
+          trusted: true,
+        },
+        ...current.filter((device) => device.peripheralId !== connected.peripheralId),
+      ]);
       endpoint = await provisionCurrentWifiOverBle(connected.peripheralId);
       try {
         await disconnectBleDevice(connected.peripheralId);
@@ -362,11 +385,12 @@ export default function App() {
     connectingRef.current = true;
     setIsConnecting(true);
     try {
+      const lastConnectedAt = new Date().toISOString();
       const { connected, status } = await establishBleTelemetrySession({
         peripheralId: target.peripheralId,
         alias,
         advertisedName: target.advertisedName,
-        lastConnectedAt: new Date().toISOString(),
+        lastConnectedAt,
         pairingPin,
       });
       const profile: DeviceProfile = {
@@ -388,6 +412,16 @@ export default function App() {
       );
       setSessions((current) => upsertSession(current, session));
       setBluetoothDevices((current) => current.map((device) => device.peripheralId === connected.peripheralId ? { ...device, alias: connected.alias, lastConnected: true, trusted: true } : device));
+      setTrustedDevices((current) => [
+        {
+          peripheralId: connected.peripheralId,
+          advertisedName: connected.advertisedName,
+          alias: connected.alias,
+          lastConnectedAt,
+          trusted: true,
+        },
+        ...current.filter((device) => device.peripheralId !== connected.peripheralId),
+      ]);
       setActiveSessionId(profile.sessionId);
       setActivePage("device");
       void loadBleHistory(connected.peripheralId)
@@ -426,6 +460,7 @@ export default function App() {
       else await disconnectWifiDevice(session.profile.address);
       setSessions((current) => current.filter((item) => item.profile.sessionId !== sessionId));
       if (activeSessionId === sessionId) setActiveSessionId(null);
+      void refresh();
     } catch (error) {
       dispatchConnectionFeedback({
         type: "report",
@@ -455,6 +490,9 @@ export default function App() {
           : device,
       ),
     );
+    setTrustedDevices((current) =>
+      current.filter((device) => device.peripheralId !== trustedDeviceId),
+    );
     if (relatedSessions.some((item) => item.profile.sessionId === activeSessionId)) {
       setActiveSessionId(null);
     }
@@ -473,6 +511,7 @@ export default function App() {
             {activePage === "overview" ? (
               <OverviewPage
                 sessions={sessions}
+                trustedDevices={trustedDevices}
                 connectionKind={selectedKind}
                 devices={bluetoothDevices}
                 currentWifiNetwork={currentWifiNetwork}
