@@ -24,14 +24,15 @@ const HELLO_ACK_PRODUCT_NUMBER_LEN_OFFSET: usize = 3;
 const HELLO_ACK_PRODUCT_NUMBER_OFFSET: usize = 4;
 const HELLO_ACK_PRODUCT_NUMBER_MAX_LEN: usize = 15;
 
-const STREAM_SAMPLE_PAYLOAD_LEN: usize = 12;
+const STREAM_SAMPLE_PAYLOAD_LEN: usize = 14;
 const STREAM_DEPTH_OFFSET: usize = 0;
 const STREAM_RATE_OFFSET: usize = 2;
 const STREAM_TIDAL_VOLUME_OFFSET: usize = 4;
 const STREAM_ETCO2_OFFSET: usize = 6;
-const STREAM_SPO2_OFFSET: usize = 8;
-const STREAM_PULSE_RATE_OFFSET: usize = 9;
-const STREAM_FLAGS_OFFSET: usize = 11;
+const STREAM_RESPIRATION_RATE_OFFSET: usize = 8;
+const STREAM_SPO2_OFFSET: usize = 10;
+const STREAM_PULSE_RATE_OFFSET: usize = 11;
+const STREAM_FLAGS_OFFSET: usize = 13;
 const OPTIONAL_U16_INVALID: u16 = 0xFFFF;
 const SUPPORTED_STATUS_FAULT_CODES: &[u16] = &[0x0000, 0x0101, 0x0601];
 const STREAM_DEPTH_VALID_BIT: u8 = 0;
@@ -40,6 +41,7 @@ const STREAM_TIDAL_VOLUME_VALID_BIT: u8 = 2;
 const STREAM_ETCO2_VALID_BIT: u8 = 3;
 const STREAM_SPO2_VALID_BIT: u8 = 4;
 const STREAM_PULSE_RATE_VALID_BIT: u8 = 5;
+const STREAM_RESPIRATION_RATE_VALID_BIT: u8 = 6;
 
 const TARGETS_PAYLOAD_LEN: usize = 6;
 const TARGETS_DEPTH_OFFSET: usize = 0;
@@ -410,6 +412,7 @@ pub struct StreamSamplePayload {
     pub rate_bpm: Option<f32>,
     pub tidal_volume_ml: Option<u16>,
     pub etco2_mmhg: Option<f32>,
+    pub respiration_rate_bpm: Option<u16>,
     pub spo2_percent: Option<u8>,
     pub pulse_rate_bpm: Option<u16>,
     pub flags: u8,
@@ -443,6 +446,11 @@ impl StreamSamplePayload {
                 read_u16_le(payload, STREAM_ETCO2_OFFSET),
                 flags,
                 STREAM_ETCO2_VALID_BIT,
+            ),
+            respiration_rate_bpm: value_if_valid(
+                read_u16_le(payload, STREAM_RESPIRATION_RATE_OFFSET),
+                flags,
+                STREAM_RESPIRATION_RATE_VALID_BIT,
             ),
             spo2_percent: u8_if_valid(payload[STREAM_SPO2_OFFSET], flags, STREAM_SPO2_VALID_BIT),
             pulse_rate_bpm: value_if_valid(
@@ -928,7 +936,7 @@ mod tests {
     #[test]
     fn decodes_stream_sample_payload_with_validity_flags() {
         let payload = [
-            0x31, 0x01, 0x38, 0x04, 0xF4, 0x01, 0x63, 0x01, 98, 0x4B, 0x00, 0x3B,
+            0x31, 0x01, 0x38, 0x04, 0xF4, 0x01, 123, 0, 18, 0, 98, 0x4B, 0x00, 0x7B,
         ];
 
         let sample = StreamSamplePayload::decode(&payload).unwrap();
@@ -936,10 +944,11 @@ mod tests {
         assert_eq!(sample.depth_mm, Some(30.5));
         assert_eq!(sample.rate_bpm, Some(108.0));
         assert_eq!(sample.tidal_volume_ml, None);
-        assert_eq!(sample.etco2_mmhg, Some(35.5));
+        assert_eq!(sample.etco2_mmhg, Some(12.3));
+        assert_eq!(sample.respiration_rate_bpm, Some(18));
         assert_eq!(sample.spo2_percent, Some(98));
         assert_eq!(sample.pulse_rate_bpm, Some(75));
-        assert_eq!(sample.flags, 0x3B);
+        assert_eq!(sample.flags, 0x7B);
     }
 
     #[test]

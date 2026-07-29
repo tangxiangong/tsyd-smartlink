@@ -5,6 +5,7 @@ import { plainBadge, surface } from "$lib/ui";
 type Props = {
   transport: ConnectionKind;
   etco2Mmhg: number | null;
+  respirationRateBpm: number | null;
   spo2Percent: number | null;
   pulseRateBpm: number | null;
 };
@@ -17,11 +18,14 @@ function formatReading(value: number | null) {
 export default function AuxiliarySensorPanel({
   transport,
   etco2Mmhg,
+  respirationRateBpm,
   spo2Percent,
   pulseRateBpm,
 }: Props) {
   const { t } = useI18n();
   const hasEtco2 = etco2Mmhg !== null && Number.isFinite(etco2Mmhg);
+  const hasRespirationRate = respirationRateBpm !== null && Number.isFinite(respirationRateBpm);
+  const hasCo2Reading = hasEtco2 || hasRespirationRate;
   const hasSpo2 = spo2Percent !== null && Number.isFinite(spo2Percent);
   const hasPulseRate = pulseRateBpm !== null && Number.isFinite(pulseRateBpm);
   const hasPulseOx = hasSpo2 || hasPulseRate;
@@ -43,17 +47,30 @@ export default function AuxiliarySensorPanel({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <strong className="text-sm font-extrabold">{t("sensor.etco2Sensor")}</strong>
-              <span className={`${plainBadge(hasEtco2 ? "ok" : "muted")} badge-sm`}>
-                {hasEtco2 ? t("sensor.receiving") : t("sensor.waiting")}
+              <span className={`${plainBadge(hasCo2Reading ? "ok" : "muted")} badge-sm`}>
+                {hasCo2Reading ? t("sensor.receiving") : t("sensor.waiting")}
               </span>
             </div>
-            <div className="mt-3 flex items-end gap-2">
-              <strong className="text-3xl font-extrabold leading-none tabular-nums">
-                {formatReading(etco2Mmhg)}
-              </strong>
-              <span className="pb-0.5 text-xs font-bold text-base-content/50">mmHg</span>
+            <div className="mt-3 grid grid-cols-2 gap-3">
+              <div>
+                <strong className="text-2xl font-extrabold leading-none tabular-nums">
+                  {formatReading(etco2Mmhg)}
+                </strong>
+                <span className="ml-1 text-xs font-bold text-base-content/50">mmHg</span>
+                <span className="mt-1 block text-xs font-semibold text-base-content/50">EtCO₂</span>
+              </div>
+              <div>
+                <strong className="text-2xl font-extrabold leading-none tabular-nums">
+                  {formatReading(respirationRateBpm)}
+                </strong>
+                <span className="ml-1 text-xs font-bold text-base-content/50">
+                  {t("sensor.respirationRateUnit")}
+                </span>
+                <span className="mt-1 block text-xs font-semibold text-base-content/50">
+                  {t("sensor.respirationRate")}
+                </span>
+              </div>
             </div>
-            <span className="mt-2 block text-xs font-semibold text-base-content/50">EtCO₂</span>
           </div>
         </article>
 

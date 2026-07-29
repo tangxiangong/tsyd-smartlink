@@ -14,6 +14,7 @@ type Props = {
   recentLogs: MachineLog[];
   transport: ConnectionKind;
   etco2Mmhg: number | null;
+  respirationRateBpm: number | null;
   spo2Percent: number | null;
   pulseRateBpm: number | null;
 };
@@ -36,6 +37,7 @@ export default function RealtimePage({
   recentLogs,
   transport,
   etco2Mmhg,
+  respirationRateBpm,
   spo2Percent,
   pulseRateBpm,
 }: Props) {
@@ -255,6 +257,7 @@ export default function RealtimePage({
       <AuxiliarySensorPanel
         transport={transport}
         etco2Mmhg={etco2Mmhg}
+        respirationRateBpm={respirationRateBpm}
         spo2Percent={spo2Percent}
         pulseRateBpm={pulseRateBpm}
       />

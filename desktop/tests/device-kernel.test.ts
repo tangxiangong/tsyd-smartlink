@@ -58,6 +58,7 @@ describe("device session", () => {
         rateBpm: null,
         tidalVolumeMl: null,
         etco2Mmhg: null,
+        respirationRateBpm: null,
         spo2Percent: null,
         pulseRateBpm: null,
         flags: 0,

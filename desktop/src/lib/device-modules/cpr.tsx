@@ -80,6 +80,7 @@ export function reduceCprState(value: unknown, event: DeviceEvent): DeviceModule
     const continuingRun = state.status?.state === "running" && event.payload.state === "running";
     const hasSensorReading = state.sample !== null && [
       state.sample.etco2Mmhg,
+      state.sample.respirationRateBpm,
       state.sample.spo2Percent,
       state.sample.pulseRateBpm,
     ].some((reading) => reading != null && Number.isFinite(reading));
@@ -116,6 +117,7 @@ export function reduceCprState(value: unknown, event: DeviceEvent): DeviceModule
         };
     const hasSensorReading = [
       normalizedSample.etco2Mmhg,
+      normalizedSample.respirationRateBpm,
       normalizedSample.spo2Percent,
       normalizedSample.pulseRateBpm,
     ].some((value) => value != null && Number.isFinite(value));
@@ -286,6 +288,7 @@ function CprView({ profile, state: rawState }: DeviceModuleViewProps) {
           recentLogs={state.liveLogs}
           transport={profile.transport}
           etco2Mmhg={state.sample?.etco2Mmhg ?? null}
+          respirationRateBpm={state.sample?.respirationRateBpm ?? null}
           spo2Percent={state.sample?.spo2Percent ?? null}
           pulseRateBpm={state.sample?.pulseRateBpm ?? null}
         />

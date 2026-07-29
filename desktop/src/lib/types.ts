@@ -98,6 +98,7 @@ export interface BleStreamSampleEvent {
   rateBpm: number | null;
   tidalVolumeMl: number | null;
   etco2Mmhg: number | null;
+  respirationRateBpm: number | null;
   spo2Percent: number | null;
   pulseRateBpm: number | null;
   flags: number;

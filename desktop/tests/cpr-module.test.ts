@@ -15,6 +15,7 @@ const sample: BleStreamSampleEvent = {
   rateBpm: 100,
   tidalVolumeMl: 500,
   etco2Mmhg: null,
+  respirationRateBpm: null,
   spo2Percent: null,
   pulseRateBpm: null,
   flags: 0x0006,
@@ -53,11 +54,11 @@ describe("reduceCprState", () => {
     expect(state.points).toHaveLength(1);
   });
 
-  test("keeps EtCO2 available in standby without exposing compression values", () => {
+  test("keeps CO2 sensor readings available in standby without exposing compression values", () => {
     const idle = reduceCprState(null, { type: "status", payload: status("idle"), receivedAt: new Date(2026, 6, 21, 16, 0, 0) });
     const afterSample = reduceCprState(idle.state, {
       type: "sample",
-      payload: { ...sample, etco2Mmhg: 36, flags: 0x0F },
+      payload: { ...sample, etco2Mmhg: 36, respirationRateBpm: 18, flags: 0x4F },
       receivedAt: new Date(2026, 6, 21, 16, 0, 1),
     });
     const state = afterSample.state as CprStateSnapshot;
@@ -66,6 +67,7 @@ describe("reduceCprState", () => {
     expect(state.sample?.rateBpm).toBeNull();
     expect(state.sample?.tidalVolumeMl).toBeNull();
     expect(state.sample?.etco2Mmhg).toBe(36);
+    expect(state.sample?.respirationRateBpm).toBe(18);
   });
 
   test("keeps verified stored history out of live connection alerts", () => {
