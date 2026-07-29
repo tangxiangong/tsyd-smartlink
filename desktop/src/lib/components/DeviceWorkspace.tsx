@@ -5,9 +5,10 @@ import AppIcon from "./AppIcon";
 type Props = {
   session: DeviceSession | null;
   onOpenDevices: () => void;
+  onDisconnect: (sessionId: string) => void;
 };
 
-export default function DeviceWorkspace({ session, onOpenDevices }: Props) {
+export default function DeviceWorkspace({ session, onOpenDevices, onDisconnect }: Props) {
   const { locale, t } = useI18n();
 
   if (!session) {
@@ -41,5 +42,12 @@ export default function DeviceWorkspace({ session, onOpenDevices }: Props) {
   }
 
   const View = module.View;
-  return <View profile={session.profile} state={session.moduleState} key={`${session.profile.sessionId}-${locale}`} />;
+  return (
+    <View
+      profile={session.profile}
+      state={session.moduleState}
+      onDisconnect={() => onDisconnect(session.profile.sessionId)}
+      key={`${session.profile.sessionId}-${locale}`}
+    />
+  );
 }

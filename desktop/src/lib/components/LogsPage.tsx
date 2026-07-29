@@ -170,7 +170,7 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
         path: selectedPath,
       });
 
-      await exportMachineLogs(selectedPath, filteredLogs);
+      await exportMachineLogs(selectedPath, filteredLogs, locale);
     } catch (error) {
       setExportError(error instanceof Error ? error.message : String(error));
       setIsExporting(false);

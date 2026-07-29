@@ -21,6 +21,11 @@ describe("historicalLogToMachineLog", () => {
       date: "2026-07-23",
       level: "WARN",
       integrity: "已校验",
+      deviceEvent: {
+        code: 0x0301,
+        arg0: 24,
+        arg1: 0,
+      },
     });
   });
 });

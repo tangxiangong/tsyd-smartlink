@@ -35,6 +35,7 @@ struct ExportLogRecord {
 struct ExportLogsRequest {
     path: String,
     logs: Vec<ExportLogRecord>,
+    locale: String,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -85,12 +86,17 @@ fn export_machine_logs(
     let file = File::create(&path).map_err(|error| format!("无法创建导出文件：{error}"))?;
     let mut writer = BufWriter::new(file);
 
+    let header = if request.locale == "en" {
+        "\u{feff}Date,Time,Level,Module,Event,Summary,Verification\n"
+    } else {
+        "\u{feff}日期,时间,级别,模块,事件,说明,校验状态\n"
+    };
     writer
-        .write_all("\u{feff}日期,时间,级别,模块,事件,说明,校验状态\n".as_bytes())
+        .write_all(header.as_bytes())
         .map_err(|error| format!("无法写入导出表头：{error}"))?;
 
     for (index, log) in request.logs.iter().enumerate() {
-        let line = csv_record_line(log)?;
+        let line = csv_record_line(log, &request.locale)?;
 
         writer
             .write_all(line.as_bytes())
@@ -145,13 +151,24 @@ fn csv_cell(value: &str) -> String {
     format!("\"{escaped}\"")
 }
 
-fn csv_record_line(log: &ExportLogRecord) -> Result<String, String> {
-    let level = match log.level.as_str() {
-        "INFO" => "信息",
-        "WARN" => "警告",
-        "ERROR" => "故障",
-        "DEBUG" => "调试",
+fn csv_record_line(log: &ExportLogRecord, locale: &str) -> Result<String, String> {
+    let english = locale == "en";
+    let level = match (english, log.level.as_str()) {
+        (true, "INFO") => "Info",
+        (true, "WARN") => "Warning",
+        (true, "ERROR") => "Fault",
+        (true, "DEBUG") => "Debug",
+        (false, "INFO") => "信息",
+        (false, "WARN") => "警告",
+        (false, "ERROR") => "故障",
+        (false, "DEBUG") => "调试",
         _ => return Err("日志级别缺少可读适配，已取消导出".into()),
+    };
+    let integrity = match (english, log.integrity.as_str()) {
+        (true, "已校验") => "Verified",
+        (true, "未校验") => "Unverified",
+        (true, "需复核") => "Review Required",
+        _ => log.integrity.as_str(),
     };
     Ok([
         log.date.as_str(),
@@ -160,7 +177,7 @@ fn csv_record_line(log: &ExportLogRecord) -> Result<String, String> {
         log.module.as_str(),
         log.event.as_str(),
         log.summary.as_str(),
-        log.integrity.as_str(),
+        integrity,
     ]
     .map(csv_cell)
     .join(","))
@@ -217,8 +234,26 @@ mod tests {
         };
 
         assert_eq!(
-            csv_record_line(&log).unwrap(),
+            csv_record_line(&log, "zh-CN").unwrap(),
             "\"2026-06-09\",\"12:08:31.120\",\"信息\",\"按压控制\",\"周期记录\",\"深度 \"\"38mm\"\"，运行稳定\",\"已校验\""
+        );
+    }
+
+    #[test]
+    fn csv_record_line_uses_english_log_facades() {
+        let log = ExportLogRecord {
+            date: "2026-06-09".to_string(),
+            time: "12:08:31.120".to_string(),
+            level: "WARN".to_string(),
+            module: "Battery Management".to_string(),
+            event: "Low Battery".to_string(),
+            summary: "Battery 1 remaining charge: 24%".to_string(),
+            integrity: "已校验".to_string(),
+        };
+
+        assert_eq!(
+            csv_record_line(&log, "en").unwrap(),
+            "\"2026-06-09\",\"12:08:31.120\",\"Warning\",\"Battery Management\",\"Low Battery\",\"Battery 1 remaining charge: 24%\",\"Verified\""
         );
     }
 
@@ -234,6 +269,6 @@ mod tests {
             integrity: "已校验".to_string(),
         };
 
-        assert!(csv_record_line(&log).is_err());
+        assert!(csv_record_line(&log, "zh-CN").is_err());
     }
 }

@@ -459,7 +459,10 @@ export default function App() {
       if (session.profile.transport === "bluetooth") await disconnectBleDevice(session.profile.address);
       else await disconnectWifiDevice(session.profile.address);
       setSessions((current) => current.filter((item) => item.profile.sessionId !== sessionId));
-      if (activeSessionId === sessionId) setActiveSessionId(null);
+      if (activeSessionId === sessionId) {
+        setActiveSessionId(null);
+        setActivePage("overview");
+      }
       void refresh();
     } catch (error) {
       dispatchConnectionFeedback({
@@ -530,7 +533,11 @@ export default function App() {
                 onForgetTrustedDevice={forgetTrustedDevice}
               />
             ) : (
-              <DeviceWorkspace session={activeSession} onOpenDevices={() => setActivePage("overview")} />
+              <DeviceWorkspace
+                session={activeSession}
+                onOpenDevices={() => setActivePage("overview")}
+                onDisconnect={(sessionId) => void disconnectSession(sessionId)}
+              />
             )}
           </div>
         </main>

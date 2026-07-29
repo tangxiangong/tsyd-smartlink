@@ -197,6 +197,11 @@ export interface MachineLog {
   event: string;
   summary: string;
   integrity: LogIntegrity;
+  deviceEvent?: {
+    code: number;
+    arg0: number;
+    arg1: number;
+  };
 }
 
 export interface SettingsState {

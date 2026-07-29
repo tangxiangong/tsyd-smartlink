@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { Locale } from "./i18n";
 import type { MachineLog } from "./types";
 
 export type ExportPhase = "preparing" | "writing" | "finished";
@@ -16,11 +17,12 @@ export type ExportLogsResult = {
   recordCount: number;
 };
 
-export async function exportMachineLogs(path: string, logs: MachineLog[]): Promise<ExportLogsResult> {
+export async function exportMachineLogs(path: string, logs: MachineLog[], locale: Locale): Promise<ExportLogsResult> {
   return await invoke("export_machine_logs", {
     request: {
       path,
-      logs
+      logs,
+      locale,
     }
   });
 }

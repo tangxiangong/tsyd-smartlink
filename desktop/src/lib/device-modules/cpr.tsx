@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
 import RealtimePage from "$lib/components/RealtimePage";
 import LogsPage from "$lib/components/LogsPage";
+import AppIcon from "$lib/components/AppIcon";
 import BatteryIndicator from "$lib/components/BatteryIndicator";
 import DeviceVersionInfo from "$lib/components/DeviceVersionInfo";
+import { localizeCprLog } from "$lib/cpr-log-i18n";
 import { useI18n } from "$lib/i18n-react";
 import { buildTelemetryTrendPoint } from "$lib/telemetry";
 import { describeCprFault } from "$lib/cpr-faults";
@@ -169,6 +171,11 @@ export function reduceCprState(value: unknown, event: DeviceEvent): DeviceModule
         event: log.eventName,
         summary: log.summary,
         integrity: "需复核" as const,
+        deviceEvent: {
+          code: log.code,
+          arg0: log.arg0,
+          arg1: log.arg1,
+        },
       },
       ...state.liveLogs,
     ].slice(0, 200),
@@ -182,10 +189,18 @@ function formatValue(value: number | null, fractionDigits = 1) {
   return value.toFixed(fractionDigits).replace(/\.0+$/, "").replace(/(\.\d*[1-9])0+$/, "$1");
 }
 
-function CprView({ profile, state: rawState }: DeviceModuleViewProps) {
-  const { t } = useI18n();
+function CprView({ profile, state: rawState, onDisconnect }: DeviceModuleViewProps) {
+  const { locale, t } = useI18n();
   const [activeTab, setActiveTab] = useState<"monitor" | "logs">("monitor");
   const state = isCprState(rawState) ? rawState : initialState();
+  const localizedLiveLogs = useMemo(
+    () => state.liveLogs.map((log) => localizeCprLog(log, locale)),
+    [locale, state.liveLogs],
+  );
+  const localizedLogs = useMemo(
+    () => combinedLogs(state).map((log) => localizeCprLog(log, locale)),
+    [locale, state],
+  );
   const realtime = useMemo<RealtimeState>(() => {
     const status = state.status;
     const target = (value: number | null | undefined, unit: string, digits = 1) =>
@@ -277,6 +292,14 @@ function CprView({ profile, state: rawState }: DeviceModuleViewProps) {
                 {t("device.logsTab")}
               </button>
             </div>
+            <button
+              className="btn btn-ghost min-h-10 gap-2 px-3 font-bold text-error hover:bg-error/10"
+              type="button"
+              onClick={onDisconnect}
+            >
+              <AppIcon name="disconnect" className="size-5" />
+              <span>{t("device.disconnect")}</span>
+            </button>
           </div>
         </div>
       </header>
@@ -285,7 +308,7 @@ function CprView({ profile, state: rawState }: DeviceModuleViewProps) {
         <RealtimePage
           realtime={realtime}
           points={state.points}
-          recentLogs={state.liveLogs}
+          recentLogs={localizedLiveLogs}
           transport={profile.transport}
           etco2Mmhg={state.sample?.etco2Mmhg ?? null}
           respirationRateBpm={state.sample?.respirationRateBpm ?? null}
@@ -293,7 +316,7 @@ function CprView({ profile, state: rawState }: DeviceModuleViewProps) {
           pulseRateBpm={state.sample?.pulseRateBpm ?? null}
         />
       </div>
-      {activeTab === "logs" && <LogsPage logs={combinedLogs(state)} />}
+      {activeTab === "logs" && <LogsPage logs={localizedLogs} />}
     </div>
   );
 }

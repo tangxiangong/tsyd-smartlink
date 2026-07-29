@@ -1,0 +1,81 @@
+import { describe, expect, test } from "bun:test";
+import {
+  describeCprLog,
+  localizeCprLog,
+  SUPPORTED_CPR_LOG_CODES,
+} from "../src/lib/cpr-log-i18n";
+import type { MachineLog } from "../src/lib/types";
+
+describe("CPR log localization", () => {
+  test("provides a complete English facade for every supported device event", () => {
+    expect(SUPPORTED_CPR_LOG_CODES).toHaveLength(35);
+
+    for (const code of SUPPORTED_CPR_LOG_CODES) {
+      const description = describeCprLog(code, 0x2a01, 0x6404, "en");
+      expect(description.module).not.toMatch(/\p{Script=Han}/u);
+      expect(description.event).not.toMatch(/\p{Script=Han}/u);
+      expect(description.summary).not.toMatch(/\p{Script=Han}/u);
+    }
+  });
+
+  test("rebuilds variable event text in the selected locale", () => {
+    expect(describeCprLog(0x0301, 0x1801, 0, "zh-CN")).toEqual({
+      module: "电池管理",
+      event: "低电量",
+      summary: "1号电池剩余电量 24%",
+    });
+    expect(describeCprLog(0x0301, 0x1801, 0, "en")).toEqual({
+      module: "Battery Management",
+      event: "Low Battery",
+      summary: "Battery 1 remaining charge: 24%",
+    });
+  });
+
+  test("relocalizes an existing realtime or historical record after a language change", () => {
+    const log: MachineLog = {
+      id: "stored-20260723-17",
+      date: "2026-07-23",
+      time: "10:00:00",
+      level: "WARN",
+      module: "电池管理",
+      event: "低电量",
+      summary: "1号电池剩余电量 24%",
+      integrity: "已校验",
+      deviceEvent: { code: 0x0301, arg0: 0x1801, arg1: 0 },
+    };
+
+    expect(localizeCprLog(log, "en")).toMatchObject({
+      module: "Battery Management",
+      event: "Low Battery",
+      summary: "Battery 1 remaining charge: 24%",
+    });
+  });
+
+  test("keeps the history list renderable when a record cannot be localized", () => {
+    const supported: MachineLog = {
+      id: "stored-supported",
+      date: "2026-07-23",
+      time: "10:00:00",
+      level: "WARN",
+      module: "电池管理",
+      event: "低电量",
+      summary: "1号电池剩余电量 24%",
+      integrity: "已校验",
+      deviceEvent: { code: 0x0301, arg0: 0x1801, arg1: 0 },
+    };
+    const unsupported: MachineLog = {
+      ...supported,
+      id: "stored-unsupported",
+      module: "系统",
+      event: "既有历史事件",
+      summary: "后端已解析的可读历史记录",
+      deviceEvent: { code: 0x0607, arg0: 0, arg1: 0 },
+    };
+
+    const localized = [supported, unsupported].map((log) => localizeCprLog(log, "en"));
+
+    expect(localized).toHaveLength(2);
+    expect(localized[0]?.module).toBe("Battery Management");
+    expect(localized[1]).toEqual(unsupported);
+  });
+});

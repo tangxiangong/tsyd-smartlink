@@ -29,5 +29,10 @@ export function historicalLogToMachineLog(log: HistoricalLogRecord): MachineLog 
     event: log.eventName,
     summary: log.summary,
     integrity: "已校验",
+    deviceEvent: {
+      code: log.code,
+      arg0: log.arg0,
+      arg1: log.arg1,
+    },
   };
 }

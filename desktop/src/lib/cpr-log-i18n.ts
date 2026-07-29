@@ -1,0 +1,145 @@
+import type { Locale } from "./i18n";
+import type { MachineLog } from "./types";
+
+export const SUPPORTED_CPR_LOG_CODES = [
+  0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109, 0x010a, 0x010b,
+  0x0201, 0x0202, 0x0203,
+  0x0301, 0x0302, 0x0303,
+  0x0401, 0x0402, 0x0403,
+  0x0501,
+  0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x0606, 0x0608,
+  0x0701, 0x0702, 0x0703, 0x0704, 0x0705, 0x0706, 0x0707,
+] as const;
+
+const supportedCprLogCodes = new Set<number>(SUPPORTED_CPR_LOG_CODES);
+
+type CprLogDescription = {
+  module: string;
+  event: string;
+  summary: string;
+};
+
+function moduleLabel(code: number, locale: Locale): string {
+  const labels = locale === "en"
+    ? ["", "Compression Control", "Ventilation Control", "Battery Management", "CO2 Monitoring", "Wireless Communication", "System", "Wired Handle"]
+    : ["", "按压控制", "通气控制", "电池管理", "CO2监测", "无线通信", "系统", "有线手柄"];
+  const label = labels[(code >> 8) & 0xff];
+  if (!label) throw new Error(`Unsupported CPR log module for code ${code}`);
+  return label;
+}
+
+function eventLabel(code: number, locale: Locale): string {
+  const english = locale === "en";
+  switch (code) {
+    case 0x0101: return english ? "Compression Hardware Fault" : "按压硬件故障";
+    case 0x0102: return english ? "Invalid Compression Parameters" : "按压参数异常";
+    case 0x0103: return english ? "Compression Setting Changed" : "按压参数变更";
+    case 0x0104: return english ? "Compression Cycle Record" : "按压周期记录";
+    case 0x0105: return english ? "Compression Mode Changed" : "按压模式变更";
+    case 0x0106: return english ? "Compression-Ventilation Coordination" : "按压通气联动";
+    case 0x0107: return english ? "Compression Stopped" : "按压停止";
+    case 0x0108: return english ? "Compression Sensor Ready" : "按压传感器就绪";
+    case 0x0109: return english ? "Compression Homing" : "按压归位";
+    case 0x010a: return english ? "Motor Communication" : "电机通信";
+    case 0x010b: return english ? "Compression Sensor Fault" : "按压传感器异常";
+    case 0x0201: return english ? "Ventilation Hardware Fault" : "通气硬件故障";
+    case 0x0202: return english ? "Ventilation Setting Changed" : "通气参数变更";
+    case 0x0203: return english ? "Ventilation Output Record" : "通气输出记录";
+    case 0x0301: return english ? "Low Battery" : "低电量";
+    case 0x0302: return english ? "Battery Hot-Swap" : "电池热插拔";
+    case 0x0303: return english ? "Charging State" : "充电状态";
+    case 0x0401: return english ? "CO2 Hardware Fault" : "CO2硬件故障";
+    case 0x0402: return english ? "CO2 Sample" : "CO2采样";
+    case 0x0403: return english ? "CO2 State Changed" : "CO2状态变更";
+    case 0x0501: return english ? "Wireless Link State" : "无线链路状态";
+    case 0x0601: return english ? "Initialization Complete" : "初始化完成";
+    case 0x0602: return english ? "Power-On" : "开机";
+    case 0x0603: return english ? "System Hardware Fault" : "系统硬件故障";
+    case 0x0604: return english ? "Slave Communication Ready" : "从控通信就绪";
+    case 0x0605: return english ? "Slave Communication Fault" : "从控通信故障";
+    case 0x0606: return english ? "Operator Action" : "用户操作";
+    case 0x0608: return english ? "Operator Interface Fault" : "操作界面故障";
+    case 0x0701: return english ? "Handle Hot-Swap" : "手柄热插拔";
+    case 0x0702: return english ? "Handle Power Changed" : "手柄电源变更";
+    case 0x0703: return english ? "Handle Settings" : "手柄参数设置";
+    case 0x0704: return english ? "Handle Start" : "手柄启动";
+    case 0x0705: return english ? "Handle Stop" : "手柄停止";
+    case 0x0706: return english ? "Handle Shutdown" : "手柄关机";
+    case 0x0707: return english ? "Handle Communication Fault" : "手柄通信异常";
+    default: throw new Error(`Unsupported CPR log event code ${code}`);
+  }
+}
+
+function eventSummary(code: number, arg0: number, arg1: number, locale: Locale): string {
+  const english = locale === "en";
+  const first = arg0 & 0xff;
+  const second = (arg0 >> 8) & 0xff;
+  const third = arg1 & 0xff;
+  const fourth = (arg1 >> 8) & 0xff;
+
+  switch (code) {
+    case 0x0101: return english ? `Compression mechanism fault: target depth ${second} mm, actual depth ${third} mm` : `按压机构异常：目标深度 ${second} mm，实际深度 ${third} mm`;
+    case 0x0102: return english ? `Invalid compression parameters: target depth ${second} mm, actual depth ${third} mm` : `按压参数异常：目标深度 ${second} mm，实际深度 ${third} mm`;
+    case 0x0103: return english ? `Compression depth changed from ${second} mm to ${third} mm` : `按压深度已由 ${second} mm 调整为 ${third} mm`;
+    case 0x0104: return english ? `Compression cycle: target ${first} mm, actual ${second} mm; target rate ${third} bpm, actual ${fourth} bpm` : `本次按压：目标 ${first} mm，实际 ${second} mm；目标频率 ${third} bpm，实际 ${fourth} bpm`;
+    case 0x0105: return english ? "Operating mode changed" : "工作模式已切换";
+    case 0x0106: return english ? "Compression-ventilation coordination state changed" : "按压与通气的联动状态发生变化";
+    case 0x0107: return english ? "Compression stopped" : "按压已停止";
+    case 0x0108: return english ? "Optical sensor communication restored" : "光耦传感器通信已恢复";
+    case 0x0109: return english ? "Compression homing state changed" : "按压归位状态发生变化";
+    case 0x010a:
+      if (arg1 > 0) return english ? "Motor communication fault. Check the motor connection and response" : "按压电机通信异常，请检查电机连接和响应";
+      return english ? "Motor communication is normal" : "按压电机通信正常";
+    case 0x010b: return english ? "Optical sensor data is abnormal. Check each channel" : "光耦传感器数据异常，请检查各通道状态";
+    case 0x0201: return english ? "Ventilation mechanism reported a fault. Check the fan, valve, and connections" : "通气机构报告故障，请检查风扇、阀门和连接";
+    case 0x0202: return english ? `Ventilation settings updated: tidal volume ${arg0} mL` : `通气设置已更新，设定潮气量 ${arg0} mL`;
+    case 0x0203: return english ? `Ventilation output: set ${arg0} mL, estimated output ${arg1} mL` : `通气输出：设定 ${arg0} mL，估算输出 ${arg1} mL`;
+    case 0x0301: return english ? `Battery ${first} remaining charge: ${second}%` : `${first}号电池剩余电量 ${second}%`;
+    case 0x0302: return english ? `Battery ${first} connection state changed; remaining charge ${second}%` : `${first}号电池连接状态发生变化，剩余电量 ${second}%`;
+    case 0x0303: return english ? `Battery ${first} charging state changed; remaining charge ${second}%` : `${first}号电池充电状态发生变化，剩余电量 ${second}%`;
+    case 0x0401: return english ? "CO2 sensor reported a fault" : "二氧化碳传感器报告故障";
+    case 0x0402: return english ? "New CO2 monitoring data received" : "二氧化碳监测收到新数据";
+    case 0x0403: return english ? "CO2 monitoring state changed" : "二氧化碳监测状态发生变化";
+    case 0x0501: return english ? "Wireless connection state changed" : "无线连接状态发生变化";
+    case 0x0601:
+      if (arg0 > 0) return english ? `System initialization completed in ${arg0} ms` : `系统初始化完成，用时 ${arg0} ms`;
+      return english ? "System initialization completed" : "系统初始化已完成";
+    case 0x0602: return english ? "Device powered on" : "设备已开机";
+    case 0x0603: return english ? "The hardware self-check detected a fault" : "系统硬件自检发现故障";
+    case 0x0604:
+      if (arg1 > 0) return english ? `Master-slave communication established; self-check completed in ${arg1} ms` : `主控与从控通信已建立，自检用时 ${arg1} ms`;
+      return english ? "Master-slave communication established" : "主控与从控通信已建立";
+    case 0x0605: return english ? "Slave controller communication fault. Check the connection" : "从控通信异常，请检查连接";
+    case 0x0606: return english ? "The operator performed a device action" : "操作员执行了一项设备操作";
+    case 0x0608: return english ? "Operator interface action failed. Retry or check the display connection" : "操作界面执行失败，请重试或检查屏幕连接";
+    case 0x0701:
+      if (first === 0) return english ? "Wired handle disconnected" : "手柄已拔出";
+      return english ? "Wired handle connected" : "手柄已接入";
+    case 0x0702:
+      if (first === 0) return english ? "Wired handle power turned off" : "手柄电源已关闭";
+      return english ? "Wired handle power turned on" : "手柄电源已开启";
+    case 0x0703: return english ? `Wired handle settings updated: rate ${arg1} bpm` : `手柄已更新设置，频率 ${arg1} bpm`;
+    case 0x0704: return english ? "Wired handle start command received" : "已收到手柄启动操作";
+    case 0x0705: return english ? "Wired handle stop command received" : "已收到手柄停止操作";
+    case 0x0706: return english ? "Wired handle shutdown command received" : "已收到手柄关机操作";
+    case 0x0707: return english ? "Wired handle communication fault. Check the connection" : "手柄通信异常，请检查连接";
+    default: throw new Error(`Unsupported CPR log event code ${code}`);
+  }
+}
+
+export function describeCprLog(code: number, arg0: number, arg1: number, locale: Locale): CprLogDescription {
+  return {
+    module: moduleLabel(code, locale),
+    event: eventLabel(code, locale),
+    summary: eventSummary(code, arg0, arg1, locale),
+  };
+}
+
+export function localizeCprLog(log: MachineLog, locale: Locale): MachineLog {
+  if (!log.deviceEvent) return log;
+  if (!supportedCprLogCodes.has(log.deviceEvent.code)) return log;
+  return {
+    ...log,
+    ...describeCprLog(log.deviceEvent.code, log.deviceEvent.arg0, log.deviceEvent.arg1, locale),
+  };
+}
