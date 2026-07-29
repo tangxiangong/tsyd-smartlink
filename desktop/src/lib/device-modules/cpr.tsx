@@ -189,7 +189,12 @@ function formatValue(value: number | null, fractionDigits = 1) {
   return value.toFixed(fractionDigits).replace(/\.0+$/, "").replace(/(\.\d*[1-9])0+$/, "$1");
 }
 
-function CprView({ profile, state: rawState, onDisconnect }: DeviceModuleViewProps) {
+function CprView({
+  profile,
+  state: rawState,
+  onDisconnect,
+  disconnecting,
+}: DeviceModuleViewProps) {
   const { locale, t } = useI18n();
   const [activeTab, setActiveTab] = useState<"monitor" | "logs">("monitor");
   const state = isCprState(rawState) ? rawState : initialState();
@@ -295,10 +300,13 @@ function CprView({ profile, state: rawState, onDisconnect }: DeviceModuleViewPro
             <button
               className="btn btn-ghost min-h-10 gap-2 px-3 font-bold text-error hover:bg-error/10"
               type="button"
+              disabled={disconnecting}
               onClick={onDisconnect}
             >
-              <AppIcon name="disconnect" className="size-5" />
-              <span>{t("device.disconnect")}</span>
+              {disconnecting
+                ? <span className="loading loading-spinner loading-sm" />
+                : <AppIcon name="disconnect" className="size-5" />}
+              <span>{t(disconnecting ? "device.disconnecting" : "device.disconnect")}</span>
             </button>
           </div>
         </div>

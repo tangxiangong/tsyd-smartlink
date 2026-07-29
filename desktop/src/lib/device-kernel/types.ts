@@ -41,6 +41,7 @@ export type DeviceModuleViewProps = {
   profile: DeviceProfile;
   state: unknown;
   onDisconnect: () => void;
+  disconnecting: boolean;
 };
 
 export type DeviceModuleUpdate = {

@@ -54,6 +54,7 @@ export default function App() {
   const [isWifiProvisioning, setIsWifiProvisioning] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
+  const [disconnectingSessionId, setDisconnectingSessionId] = useState<string | null>(null);
   const [connectionFeedback, dispatchConnectionFeedback] = useReducer(
     reduceConnectionFeedback,
     initialConnectionFeedback,
@@ -453,8 +454,11 @@ export default function App() {
   }
 
   async function disconnectSession(sessionId: string) {
+    if (disconnectingSessionId) return;
     const session = sessions.find((item) => item.profile.sessionId === sessionId);
     if (!session) return;
+    const feedbackGeneration = resetConnectionFeedback();
+    setDisconnectingSessionId(sessionId);
     try {
       if (session.profile.transport === "bluetooth") await disconnectBleDevice(session.profile.address);
       else await disconnectWifiDevice(session.profile.address);
@@ -465,12 +469,14 @@ export default function App() {
       }
       void refresh();
     } catch (error) {
-      dispatchConnectionFeedback({
-        type: "report",
-        generation: connectionFeedbackGenerationRef.current,
-        source: "session",
-        message: error instanceof Error ? error.message : String(error),
+      reportConnectionError(feedbackGeneration, {
+        key: "device.disconnectFailed",
+        values: {
+          message: error instanceof Error ? error.message : String(error),
+        },
       });
+    } finally {
+      setDisconnectingSessionId((current) => current === sessionId ? null : current);
     }
   }
 
@@ -530,6 +536,7 @@ export default function App() {
                 onRefresh={() => void refresh()}
                 onOpenSession={openSession}
                 onDisconnect={(sessionId) => void disconnectSession(sessionId)}
+                disconnectingSessionId={disconnectingSessionId}
                 onForgetTrustedDevice={forgetTrustedDevice}
               />
             ) : (
@@ -537,6 +544,8 @@ export default function App() {
                 session={activeSession}
                 onOpenDevices={() => setActivePage("overview")}
                 onDisconnect={(sessionId) => void disconnectSession(sessionId)}
+                disconnecting={activeSessionId === disconnectingSessionId}
+                disconnectError={connectionFeedback.message ? resolveLocalizedText(locale, connectionFeedback.message) : ""}
               />
             )}
           </div>

@@ -35,6 +35,20 @@ describe("i18n", () => {
     expect(translate("en", "about.phone")).toBe("Phone");
   });
 
+  test("distinguishes connected devices from discoverable trusted devices", () => {
+    expect(translate("zh-CN", "status.deviceOnline", { count: 1 })).toBe("1 台已连接");
+    expect(translate("zh-CN", "overview.presence.connected")).toBe("已连接");
+    expect(translate("zh-CN", "overview.presence.online")).toBe("可连接");
+    expect(translate("en", "overview.presence.online")).toBe("Available");
+  });
+
+  test("reports disconnect progress and failures in the selected language", () => {
+    expect(translate("zh-CN", "device.disconnecting")).toBe("正在断开…");
+    expect(translate("en", "device.disconnectFailed", { message: "timeout" })).toBe(
+      "Unable to disconnect device: timeout",
+    );
+  });
+
   test("resolves app-owned localized messages at render time while preserving raw messages", () => {
     const appOwnedMessage = { key: "logs.exportNoRecords" } as const;
 

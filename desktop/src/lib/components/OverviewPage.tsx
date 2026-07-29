@@ -29,6 +29,7 @@ type Props = {
   onRefresh: () => void;
   onOpenSession: (sessionId: string) => void;
   onDisconnect: (sessionId: string) => void;
+  disconnectingSessionId: string | null;
   onForgetTrustedDevice: (trustedDeviceId: string) => Promise<void>;
 };
 
@@ -321,6 +322,7 @@ export default function OverviewPage(props: Props) {
                 locale,
               );
               const trustedDeviceId = session.profile.trustedDeviceId;
+              const disconnecting = props.disconnectingSessionId === session.profile.sessionId;
               return (
                 <article key={session.profile.sessionId} className="rounded-2xl border border-base-300 bg-base-100 p-4 shadow-sm transition-[transform,border-color,box-shadow] hover:-translate-y-0.5 hover:border-primary/35 hover:shadow-md">
                   <div className="flex items-start gap-3">
@@ -338,7 +340,17 @@ export default function OverviewPage(props: Props) {
                   <div className="mt-4 flex items-center justify-between gap-2 border-t border-base-200 pt-3">
                     <span className="truncate text-xs font-semibold text-base-content/40">{session.profile.transport === "wifi" ? "WiFi" : t("status.bluetooth")}</span>
                     <div className="flex items-center gap-1">
-                      <button className="btn btn-ghost btn-sm btn-square" type="button" aria-label={t("device.disconnect")} onClick={() => props.onDisconnect(session.profile.sessionId)}><AppIcon name="disconnect" className="size-5" /></button>
+                      <button
+                        className="btn btn-ghost btn-sm btn-square"
+                        type="button"
+                        aria-label={t(disconnecting ? "device.disconnecting" : "device.disconnect")}
+                        disabled={disconnecting}
+                        onClick={() => props.onDisconnect(session.profile.sessionId)}
+                      >
+                        {disconnecting
+                          ? <span className="loading loading-spinner loading-sm" />
+                          : <AppIcon name="disconnect" className="size-5" />}
+                      </button>
                       {trustedDeviceId && (
                         <button
                           className="btn btn-ghost btn-sm btn-square text-error hover:bg-error/10"

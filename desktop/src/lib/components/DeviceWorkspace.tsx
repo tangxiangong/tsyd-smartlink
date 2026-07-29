@@ -6,9 +6,17 @@ type Props = {
   session: DeviceSession | null;
   onOpenDevices: () => void;
   onDisconnect: (sessionId: string) => void;
+  disconnecting: boolean;
+  disconnectError: string;
 };
 
-export default function DeviceWorkspace({ session, onOpenDevices, onDisconnect }: Props) {
+export default function DeviceWorkspace({
+  session,
+  onOpenDevices,
+  onDisconnect,
+  disconnecting,
+  disconnectError,
+}: Props) {
   const { locale, t } = useI18n();
 
   if (!session) {
@@ -43,11 +51,19 @@ export default function DeviceWorkspace({ session, onOpenDevices, onDisconnect }
 
   const View = module.View;
   return (
-    <View
-      profile={session.profile}
-      state={session.moduleState}
-      onDisconnect={() => onDisconnect(session.profile.sessionId)}
-      key={`${session.profile.sessionId}-${locale}`}
-    />
+    <div className="grid gap-3">
+      {disconnectError && (
+        <div className="alert alert-error text-sm font-semibold" role="alert">
+          {disconnectError}
+        </div>
+      )}
+      <View
+        profile={session.profile}
+        state={session.moduleState}
+        onDisconnect={() => onDisconnect(session.profile.sessionId)}
+        disconnecting={disconnecting}
+        key={`${session.profile.sessionId}-${locale}`}
+      />
+    </div>
   );
 }
