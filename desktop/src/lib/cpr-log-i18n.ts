@@ -28,7 +28,7 @@ function moduleLabel(code: number, locale: Locale): string {
   return label;
 }
 
-function eventLabel(code: number, locale: Locale): string {
+function eventLabel(code: number, arg0: number, arg1: number, locale: Locale): string {
   const english = locale === "en";
   switch (code) {
     case 0x0101: return english ? "Compression Hardware Fault" : "按压硬件故障";
@@ -54,7 +54,7 @@ function eventLabel(code: number, locale: Locale): string {
     case 0x0501: return english ? "Wireless Link State" : "无线链路状态";
     case 0x0601: return english ? "Initialization Complete" : "初始化完成";
     case 0x0602: return english ? "Power-On" : "开机";
-    case 0x0603: return english ? "System Hardware Fault" : "系统硬件故障";
+    case 0x0603: return systemHardwareFaultEventLabel(arg0, arg1, english);
     case 0x0604: return english ? "Slave Communication Ready" : "从控通信就绪";
     case 0x0605: return english ? "Slave Communication Fault" : "从控通信故障";
     case 0x0606: return english ? "Operator Action" : "用户操作";
@@ -67,6 +67,81 @@ function eventLabel(code: number, locale: Locale): string {
     case 0x0706: return english ? "Handle Shutdown" : "手柄关机";
     case 0x0707: return english ? "Handle Communication Fault" : "手柄通信异常";
     default: throw new Error(`Unsupported CPR log event code ${code}`);
+  }
+}
+
+function systemHardwareFaultEventLabel(arg0: number, arg1: number, english: boolean): string {
+  const labels: Record<number, [string, string]> = {
+    0xe001: ["系统异常处理故障", "System Exception Handler Fault"],
+    0xe101: ["处理器不可屏蔽中断", "Processor Non-Maskable Interrupt"],
+    0xe102: ["处理器硬故障", "Processor Hard Fault"],
+    0xe103: ["处理器内存故障", "Processor Memory Fault"],
+    0xe104: ["处理器总线故障", "Processor Bus Fault"],
+    0xe105: ["处理器用法故障", "Processor Usage Fault"],
+    0xe201: ["任务栈溢出", "Task Stack Overflow"],
+    0xe202: ["系统内存不足", "System Out of Memory"],
+    0xe203: ["系统配置故障", "System Configuration Fault"],
+    0xe204: ["任务看门狗超时", "Task Watchdog Timeout"],
+  };
+  const resetLabel = labels[arg0];
+  if (resetLabel) return resetLabel[english ? 1 : 0];
+
+  const selfCheckLabels: Record<number, [string, string]> = {
+    1: ["按压电机自检故障", "Compression Motor Self-Check Fault"],
+    2: ["光耦传感器自检故障", "Optical Sensor Self-Check Fault"],
+    3: ["LED板自检故障", "LED Board Self-Check Fault"],
+    4: ["通气风扇自检故障", "Ventilation Fan Self-Check Fault"],
+    5: ["从控板通信自检故障", "Slave Controller Communication Self-Check Fault"],
+  };
+  const selfCheckLabel = selfCheckLabels[arg1 & 0xff];
+  if (selfCheckLabel) return selfCheckLabel[english ? 1 : 0];
+  return english ? "System Hardware Fault" : "系统硬件故障";
+}
+
+function watchdogTimeoutSummary(taskMask: number, english: boolean): string {
+  const taskLabels: Array<[number, string, string]> = [
+    [1 << 0, "按压控制", "compression control"],
+    [1 << 1, "光耦采集", "optical sensing"],
+    [1 << 2, "操作界面", "operator interface"],
+    [1 << 3, "电池管理", "battery management"],
+    [1 << 4, "从控通信", "slave communication"],
+    [1 << 5, "日志存储", "log storage"],
+    [1 << 6, "调试通信", "debug communication"],
+  ];
+  const tasks = taskLabels
+    .filter(([bit]) => (taskMask & bit) !== 0)
+    .map(([, zh, en]) => english ? en : zh);
+  if (tasks.length === 0) {
+    return english
+      ? "The system reset after a task watchdog timeout; the timed-out task was not recorded"
+      : "系统因任务看门狗超时复位，未记录超时任务";
+  }
+  return english
+    ? `The system reset after a task watchdog timeout. Timed-out tasks: ${tasks.join(", ")}`
+    : `系统因任务看门狗超时复位，超时任务：${tasks.join("、")}`;
+}
+
+function systemHardwareFaultSummary(arg0: number, arg1: number, english: boolean): string {
+  switch (arg0) {
+    case 0xe001: return english ? "The system entered its exception handler and reset" : "系统进入异常处理并复位";
+    case 0xe101: return english ? "The processor encountered a non-maskable interrupt and reset" : "处理器发生不可屏蔽中断并复位";
+    case 0xe102: return english ? "The processor encountered a hard fault and reset" : "处理器发生硬故障并复位";
+    case 0xe103: return english ? "The processor encountered a memory management fault and reset" : "处理器发生内存管理故障并复位";
+    case 0xe104: return english ? "The processor encountered a bus fault and reset" : "处理器发生总线故障并复位";
+    case 0xe105: return english ? "The processor encountered a usage fault and reset" : "处理器发生用法故障并复位";
+    case 0xe201: return english ? "A FreeRTOS task stack overflowed and the system reset" : "FreeRTOS 任务栈溢出，系统已复位";
+    case 0xe202: return english ? "FreeRTOS dynamic memory allocation failed and the system reset" : "FreeRTOS 动态内存分配失败，系统已复位";
+    case 0xe203: return english ? "A system configuration assertion failed and the system reset" : "系统配置断言失败，系统已复位";
+    case 0xe204: return watchdogTimeoutSummary(arg1, english);
+  }
+
+  switch (arg1 & 0xff) {
+    case 1: return english ? "Compression motor self-check failed. Check motor power and communication" : "按压电机自检失败，请检查电机供电和通信连接";
+    case 2: return english ? "Optical sensor self-check failed. Check sensor board power and communication" : "光耦传感器自检失败，请检查传感器板供电和通信连接";
+    case 3: return english ? "LED board self-check failed. Check LED board power and communication" : "LED板自检失败，请检查LED板供电和通信连接";
+    case 4: return english ? "Ventilation fan self-check failed. Check fan power and control connections" : "通气风扇自检失败，请检查风扇供电和控制连接";
+    case 5: return english ? "Slave controller SPI communication self-check failed. Check slave controller power and the SPI connection" : "从控板 SPI 通信自检失败，请检查从控板供电和 SPI 连接";
+    default: return english ? "System hardware fault; the affected peripheral was not recorded" : "系统硬件故障，记录未包含具体外设归因";
   }
 }
 
@@ -105,7 +180,7 @@ function eventSummary(code: number, arg0: number, arg1: number, locale: Locale):
       if (arg0 > 0) return english ? `System initialization completed in ${arg0} ms` : `系统初始化完成，用时 ${arg0} ms`;
       return english ? "System initialization completed" : "系统初始化已完成";
     case 0x0602: return english ? "Device powered on" : "设备已开机";
-    case 0x0603: return english ? "The hardware self-check detected a fault" : "系统硬件自检发现故障";
+    case 0x0603: return systemHardwareFaultSummary(arg0, arg1, english);
     case 0x0604:
       if (arg1 > 0) return english ? `Master-slave communication established; self-check completed in ${arg1} ms` : `主控与从控通信已建立，自检用时 ${arg1} ms`;
       return english ? "Master-slave communication established" : "主控与从控通信已建立";
@@ -130,7 +205,7 @@ function eventSummary(code: number, arg0: number, arg1: number, locale: Locale):
 export function describeCprLog(code: number, arg0: number, arg1: number, locale: Locale): CprLogDescription {
   return {
     module: moduleLabel(code, locale),
-    event: eventLabel(code, locale),
+    event: eventLabel(code, arg0, arg1, locale),
     summary: eventSummary(code, arg0, arg1, locale),
   };
 }

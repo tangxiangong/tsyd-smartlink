@@ -543,7 +543,7 @@ impl LogEventPayload {
     }
 
     pub fn event_label(&self) -> &'static str {
-        log_event_label(self.code)
+        log_event_label(self.code, self.arg0, self.arg1)
     }
 
     pub fn summary(&self) -> String {
@@ -651,7 +651,7 @@ impl StoredLogPayload {
     }
 
     pub fn event_label(&self) -> &'static str {
-        log_event_label(self.code)
+        log_event_label(self.code, self.arg0, self.arg1)
     }
 
     pub fn summary(&self) -> String {
@@ -700,7 +700,7 @@ fn log_event_summary(code: u16, arg0: u16, arg1: u16) -> String {
         0x0601 if arg0 > 0 => format!("系统初始化完成，用时 {} ms", arg0),
         0x0601 => "系统初始化已完成".into(),
         0x0602 => "设备已开机".into(),
-        0x0603 => "系统硬件自检发现故障".into(),
+        0x0603 => system_hardware_fault_summary(arg0, arg1),
         0x0604 if arg1 > 0 => {
             format!("主控与从控通信已建立，自检用时 {} ms", arg1)
         }
@@ -734,7 +734,7 @@ fn log_module_label(module: u8) -> &'static str {
     }
 }
 
-fn log_event_label(code: u16) -> &'static str {
+fn log_event_label(code: u16, arg0: u16, arg1: u16) -> &'static str {
     match code {
         0x0101 => "按压硬件故障",
         0x0102 => "按压参数异常",
@@ -759,7 +759,7 @@ fn log_event_label(code: u16) -> &'static str {
         0x0501 => "无线链路状态",
         0x0601 => "初始化完成",
         0x0602 => "开机",
-        0x0603 => "系统硬件故障",
+        0x0603 => system_hardware_fault_event_label(arg0, arg1),
         0x0604 => "从控通信就绪",
         0x0605 => "从控通信故障",
         0x0606 => "用户操作",
@@ -772,6 +772,73 @@ fn log_event_label(code: u16) -> &'static str {
         0x0706 => "手柄关机",
         0x0707 => "手柄通信异常",
         _ => unreachable!("日志事件在解码时已经过目录校验"),
+    }
+}
+
+fn system_hardware_fault_event_label(arg0: u16, arg1: u16) -> &'static str {
+    match arg0 {
+        0xE001 => "系统异常处理故障",
+        0xE101 => "处理器不可屏蔽中断",
+        0xE102 => "处理器硬故障",
+        0xE103 => "处理器内存故障",
+        0xE104 => "处理器总线故障",
+        0xE105 => "处理器用法故障",
+        0xE201 => "任务栈溢出",
+        0xE202 => "系统内存不足",
+        0xE203 => "系统配置故障",
+        0xE204 => "任务看门狗超时",
+        _ => match (arg1 & 0x00FF) as u8 {
+            1 => "按压电机自检故障",
+            2 => "光耦传感器自检故障",
+            3 => "LED板自检故障",
+            4 => "通气风扇自检故障",
+            5 => "从控板通信自检故障",
+            _ => "系统硬件故障",
+        },
+    }
+}
+
+fn system_hardware_fault_summary(arg0: u16, arg1: u16) -> String {
+    match arg0 {
+        0xE001 => "系统进入异常处理并复位".into(),
+        0xE101 => "处理器发生不可屏蔽中断并复位".into(),
+        0xE102 => "处理器发生硬故障并复位".into(),
+        0xE103 => "处理器发生内存管理故障并复位".into(),
+        0xE104 => "处理器发生总线故障并复位".into(),
+        0xE105 => "处理器发生用法故障并复位".into(),
+        0xE201 => "FreeRTOS 任务栈溢出，系统已复位".into(),
+        0xE202 => "FreeRTOS 动态内存分配失败，系统已复位".into(),
+        0xE203 => "系统配置断言失败，系统已复位".into(),
+        0xE204 => watchdog_timeout_summary(arg1),
+        _ => match (arg1 & 0x00FF) as u8 {
+            1 => "按压电机自检失败，请检查电机供电和通信连接".into(),
+            2 => "光耦传感器自检失败，请检查传感器板供电和通信连接".into(),
+            3 => "LED板自检失败，请检查LED板供电和通信连接".into(),
+            4 => "通气风扇自检失败，请检查风扇供电和控制连接".into(),
+            5 => "从控板 SPI 通信自检失败，请检查从控板供电和 SPI 连接".into(),
+            _ => "系统硬件故障，记录未包含具体外设归因".into(),
+        },
+    }
+}
+
+fn watchdog_timeout_summary(task_mask: u16) -> String {
+    const TASKS: &[(u16, &str)] = &[
+        (1 << 0, "按压控制"),
+        (1 << 1, "光耦采集"),
+        (1 << 2, "操作界面"),
+        (1 << 3, "电池管理"),
+        (1 << 4, "从控通信"),
+        (1 << 5, "日志存储"),
+        (1 << 6, "调试通信"),
+    ];
+    let tasks = TASKS
+        .iter()
+        .filter_map(|(bit, label)| (task_mask & bit != 0).then_some(*label))
+        .collect::<Vec<_>>();
+    if tasks.is_empty() {
+        "系统因任务看门狗超时复位，未记录超时任务".into()
+    } else {
+        format!("系统因任务看门狗超时复位，超时任务：{}", tasks.join("、"))
     }
 }
 
@@ -1033,7 +1100,7 @@ mod tests {
         assert_eq!(SUPPORTED_LOG_EVENT_CODES.len(), 35);
 
         for &code in SUPPORTED_LOG_EVENT_CODES {
-            let label = log_event_label(code);
+            let label = log_event_label(code, 0, 0);
             let summary = log_event_summary(code, 0, 0);
 
             assert!(!label.is_empty(), "event 0x{code:04X} has no label");
@@ -1093,5 +1160,29 @@ mod tests {
         assert_eq!(log.level, LogLevel::Info);
         assert_eq!(log.event_label(), "从控通信就绪");
         assert_eq!(log.summary(), "主控与从控通信已建立，自检用时 4 ms");
+    }
+
+    #[test]
+    fn system_hardware_fault_identifies_the_failed_peripheral() {
+        let payload = [2, 6, 0x03, 0x06, 0x20, 0x03, 0x05, 0x03];
+        let log = LogEventPayload::decode(&payload).unwrap();
+
+        assert_eq!(log.event_label(), "从控板通信自检故障");
+        assert_eq!(
+            log.summary(),
+            "从控板 SPI 通信自检失败，请检查从控板供电和 SPI 连接"
+        );
+    }
+
+    #[test]
+    fn system_reset_fault_is_not_misidentified_as_a_peripheral() {
+        let payload = [2, 6, 0x03, 0x06, 0x04, 0xE2, 0x11, 0x00];
+        let log = LogEventPayload::decode(&payload).unwrap();
+
+        assert_eq!(log.event_label(), "任务看门狗超时");
+        assert_eq!(
+            log.summary(),
+            "系统因任务看门狗超时复位，超时任务：按压控制、从控通信"
+        );
     }
 }

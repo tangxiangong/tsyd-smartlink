@@ -31,6 +31,27 @@ describe("CPR log localization", () => {
     });
   });
 
+  test("identifies the peripheral that failed the hardware self-check", () => {
+    expect(describeCprLog(0x0603, 0x0320, 0x0305, "zh-CN")).toEqual({
+      module: "系统",
+      event: "从控板通信自检故障",
+      summary: "从控板 SPI 通信自检失败，请检查从控板供电和 SPI 连接",
+    });
+    expect(describeCprLog(0x0603, 0x0320, 0x0305, "en")).toEqual({
+      module: "System",
+      event: "Slave Controller Communication Self-Check Fault",
+      summary: "Slave controller SPI communication self-check failed. Check slave controller power and the SPI connection",
+    });
+  });
+
+  test("keeps reset faults distinct from peripheral self-check failures", () => {
+    expect(describeCprLog(0x0603, 0xe204, 0x0011, "zh-CN")).toEqual({
+      module: "系统",
+      event: "任务看门狗超时",
+      summary: "系统因任务看门狗超时复位，超时任务：按压控制、从控通信",
+    });
+  });
+
   test("relocalizes an existing realtime or historical record after a language change", () => {
     const log: MachineLog = {
       id: "stored-20260723-17",
