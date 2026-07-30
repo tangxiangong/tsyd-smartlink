@@ -9,6 +9,10 @@ import type {
   CurrentWifiNetwork,
 } from "$lib/types";
 import { identifyDevice } from "$lib/device-identification";
+import {
+  isWifiProvisionMethodImplemented,
+  type WifiProvisionMethod,
+} from "$lib/wifi-provisioning";
 import AppIcon from "./AppIcon";
 import DeviceTypeIcon from "./DeviceTypeIcon";
 import SignalIndicator from "./SignalIndicator";
@@ -42,14 +46,16 @@ type Props = {
 export default function ConnectionPage(props: Props) {
   const { locale, t } = useI18n();
   const [pairingPinDraft, setPairingPinDraft] = useState("");
+  const [wifiProvisionMethod, setWifiProvisionMethod] =
+    useState<WifiProvisionMethod>("ble");
   const [pendingDevice, setPendingDevice] = useState<BleDevice | null>(
     props.initialPairingDevice ?? null,
   );
   const isBusy = props.isConnecting || props.isWifiProvisioning;
   const wifiUnavailable =
     props.connectionKind === "wifi" &&
-    !props.currentWifiNetwork &&
-    !props.isWifiNetworkLoading;
+    (!isWifiProvisionMethodImplemented(wifiProvisionMethod) ||
+      (!props.currentWifiNetwork && !props.isWifiNetworkLoading));
 
   function connector() {
     return props.connectionKind === "wifi"
@@ -142,24 +148,87 @@ export default function ConnectionPage(props: Props) {
 
       <div className="grid gap-4 p-5">
         {props.connectionKind === "wifi" && (
-          <article className="flex items-center gap-3 rounded-xl border border-primary/25 bg-primary/[0.04] p-4">
-            <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary/12 text-primary">
-              <AppIcon name="wifi" className="size-5" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <span className="block text-xs font-bold text-base-content/50">
-                {t("connection.currentWifi")}
+          <>
+            <section
+              className="grid gap-2"
+              aria-labelledby="wifi-provision-method-title"
+            >
+              <div>
+                <h3
+                  id="wifi-provision-method-title"
+                  className="m-0 text-sm font-extrabold"
+                >
+                  {t("connection.wifiProvisionMethod")}
+                </h3>
+                <p className="m-0 mt-1 text-xs text-base-content/45">
+                  {t("connection.wifiProvisionMethodDescription")}
+                </p>
+              </div>
+              <div className="grid grid-cols-3 gap-2" role="radiogroup">
+                {(
+                  [
+                    {
+                      id: "ble",
+                      label: t("connection.wifiProvisionBle"),
+                      detail: t("connection.wifiProvisionBleDescription"),
+                    },
+                    {
+                      id: "softap",
+                      label: t("connection.wifiProvisionSoftAp"),
+                      detail: t("connection.wifiProvisionPending"),
+                    },
+                    {
+                      id: "smartconfig",
+                      label: t("connection.wifiProvisionSmartConfig"),
+                      detail: t("connection.wifiProvisionPending"),
+                    },
+                  ] as const
+                ).map((method) => {
+                  const implemented = isWifiProvisionMethodImplemented(method.id);
+                  const selected = wifiProvisionMethod === method.id;
+                  return (
+                    <button
+                      key={method.id}
+                      className={`grid min-w-0 gap-1 rounded-xl border p-3 text-left transition-colors ${
+                        selected
+                          ? "border-primary bg-primary/[0.06] text-primary"
+                          : "border-base-300 bg-base-100 text-base-content/65"
+                      } disabled:cursor-not-allowed disabled:opacity-45`}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      disabled={isBusy || !implemented}
+                      onClick={() => setWifiProvisionMethod(method.id)}
+                    >
+                      <strong className="truncate text-sm">{method.label}</strong>
+                      <span className="text-[11px] leading-4 text-base-content/45">
+                        {method.detail}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            <article className="flex items-center gap-3 rounded-xl border border-primary/25 bg-primary/[0.04] p-4">
+              <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary/12 text-primary">
+                <AppIcon name="wifi" className="size-5" />
               </span>
-              <strong className="mt-0.5 block truncate text-base">
-                {props.isWifiNetworkLoading
-                  ? t("connection.currentWifiDetecting")
-                  : props.currentWifiNetwork?.ssid ?? t("connection.currentWifiUnavailable")}
-              </strong>
-              <p className="m-0 mt-1 text-xs text-base-content/50">
-                {t("connection.currentWifiDescription")}
-              </p>
-            </div>
-          </article>
+              <div className="min-w-0 flex-1">
+                <span className="block text-xs font-bold text-base-content/50">
+                  {t("connection.currentWifi")}
+                </span>
+                <strong className="mt-0.5 block truncate text-base">
+                  {props.isWifiNetworkLoading
+                    ? t("connection.currentWifiDetecting")
+                    : props.currentWifiNetwork?.ssid ?? t("connection.currentWifiUnavailable")}
+                </strong>
+                <p className="m-0 mt-1 text-xs text-base-content/50">
+                  {t("connection.currentWifiDescription")}
+                </p>
+              </div>
+            </article>
+          </>
         )}
 
         <div className="flex items-center justify-between gap-3">
