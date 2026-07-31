@@ -29,3 +29,15 @@ export function reduceDeviceSession(session: DeviceSession, event: DeviceEvent, 
   const update = module.reduce(session.moduleState, event);
   return { ...session, moduleState: update.state, summary: update.summary };
 }
+
+export function refreshDeviceSession(
+  session: DeviceSession,
+  receivedAt: Date,
+  registry: DeviceRegistry,
+): DeviceSession {
+  const module = registry.byId(session.moduleId);
+  if (!module?.refresh) return session;
+  const update = module.refresh(session.moduleState, receivedAt);
+  if (update.state === session.moduleState) return session;
+  return { ...session, moduleState: update.state, summary: update.summary };
+}

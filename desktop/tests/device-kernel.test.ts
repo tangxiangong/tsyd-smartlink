@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { DeviceRegistry } from "../src/lib/device-kernel/registry";
-import { createDeviceSession, reduceDeviceSession } from "../src/lib/device-kernel/session";
+import {
+  createDeviceSession,
+  reduceDeviceSession,
+  refreshDeviceSession,
+} from "../src/lib/device-kernel/session";
 import type { DeviceModule, DeviceProfile } from "../src/lib/device-kernel/types";
 
 const profile: DeviceProfile = {
@@ -66,5 +70,18 @@ describe("device session", () => {
     }, registry);
 
     expect(updated.moduleState).toEqual({ samples: 1 });
+  });
+
+  test("does not route freshness refreshes through a module event reducer", () => {
+    const registry = new DeviceRegistry([moduleFor(0x22)]);
+    const session = createDeviceSession(profile, registry);
+
+    const refreshed = refreshDeviceSession(
+      session,
+      new Date("2026-07-18T12:00:10Z"),
+      registry,
+    );
+
+    expect(refreshed).toBe(session);
   });
 });

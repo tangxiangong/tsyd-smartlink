@@ -23,6 +23,8 @@ import {
 import { encodeWifiEnvelope, WifiEnvelopeParser } from "../protocol/wifi-envelope";
 import type { DeviceProfile, HistoricalLogRecord } from "../services/types";
 import { emitTransportEvent } from "./transport-events";
+import { takeWifiRequestSequence } from "./wifi-request-sequence";
+import { matchWifiPendingResponse } from "./wifi-response-matcher";
 
 interface TcpSocket {
   connect(options: { address: string; port: number; timeout?: number }): void;
@@ -185,10 +187,14 @@ function dispatchFrame(session: WifiSession, generic: DeviceFrame): void {
   if (generic.profileId !== CPR_PROFILE_ID) return;
   const frame = createCprFrame(generic.opcode as FrameTypeValue, generic.seq, generic.payload);
   for (const pending of [...session.pending]) {
-    if (pending.seq !== frame.seq) continue;
-    if (frame.frameType === FrameType.Error) {
+    const responseMatch = matchWifiPendingResponse(
+      pending.seq,
+      pending.expected,
+      frame,
+    );
+    if (responseMatch === "error") {
       settlePending(session, pending, new Error("设备返回 WiFi 错误帧"));
-    } else if (pending.expected.includes(frame.frameType)) {
+    } else if (responseMatch === "expected") {
       settlePending(session, pending, frame);
     }
   }
@@ -287,10 +293,9 @@ function requireSession(endpoint: string): WifiSession {
 }
 
 function nextSeq(session: WifiSession): number {
-  const seq = session.seq;
-  session.seq = (session.seq + 1) & 0xff;
-  if (session.seq === 0) session.seq = 1;
-  return seq;
+  const sequence = takeWifiRequestSequence(session.seq);
+  session.seq = sequence.next;
+  return sequence.seq;
 }
 
 function toError(error: unknown): Error {

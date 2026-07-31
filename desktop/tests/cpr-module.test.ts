@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { reduceCprState, shouldShowCprComparison } from "../src/lib/device-modules/cpr";
+import {
+  CPR_WIFI_SAMPLE_STALE_AFTER_MS,
+  refreshCprState,
+  reduceCprState,
+  shouldShowCprComparison,
+} from "../src/lib/device-modules/cpr";
 import type { BleStatusEvent, BleStreamSampleEvent, MachineLog, TrendPoint } from "../src/lib/types";
 
 type CprStateSnapshot = {
@@ -75,6 +80,59 @@ describe("reduceCprState", () => {
     expect(state.sample?.tidalVolumeMl).toBeNull();
     expect(state.sample?.etco2Mmhg).toBe(36);
     expect(state.sample?.respirationRateBpm).toBe(18);
+  });
+
+  test("clears stale WiFi auxiliary readings even when no further status arrives", () => {
+    const receivedAt = new Date(2026, 6, 21, 16, 0, 1);
+    const idle = reduceCprState(null, {
+      type: "status",
+      payload: { ...status("idle"), sessionId: "wifi:192.168.4.1:18080" },
+      receivedAt: new Date(receivedAt.getTime() - 1_000),
+    });
+    const sampled = reduceCprState(idle.state, {
+      type: "sample",
+      payload: {
+        ...sample,
+        sessionId: "wifi:192.168.4.1:18080",
+        etco2Mmhg: 0,
+        respirationRateBpm: 0,
+        spo2Percent: 98,
+        pulseRateBpm: 72,
+      },
+      receivedAt,
+    });
+
+    const stillFresh = refreshCprState(
+      sampled.state,
+      new Date(receivedAt.getTime() + CPR_WIFI_SAMPLE_STALE_AFTER_MS),
+    );
+    expect((stillFresh.state as CprStateSnapshot).sample?.etco2Mmhg).toBe(0);
+
+    const expired = refreshCprState(
+      stillFresh.state,
+      new Date(receivedAt.getTime() + CPR_WIFI_SAMPLE_STALE_AFTER_MS + 1),
+    );
+    expect((expired.state as CprStateSnapshot).sample).toBeNull();
+  });
+
+  test("does not apply the WiFi freshness watchdog to Bluetooth samples", () => {
+    const receivedAt = new Date(2026, 6, 21, 16, 0, 1);
+    const idle = reduceCprState(null, {
+      type: "status",
+      payload: status("idle"),
+      receivedAt: new Date(receivedAt.getTime() - 1_000),
+    });
+    const sampled = reduceCprState(idle.state, {
+      type: "sample",
+      payload: { ...sample, etco2Mmhg: 36, respirationRateBpm: 18 },
+      receivedAt,
+    });
+    const afterTick = refreshCprState(
+      sampled.state,
+      new Date(receivedAt.getTime() + 60_000),
+    );
+
+    expect((afterTick.state as CprStateSnapshot).sample?.etco2Mmhg).toBe(36);
   });
 
   test("keeps verified stored history out of live connection alerts", () => {

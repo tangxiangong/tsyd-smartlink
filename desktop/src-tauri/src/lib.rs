@@ -3,9 +3,15 @@ mod desktop_ble;
 mod desktop_wifi;
 pub mod device_protocol;
 mod host_wifi;
+mod network_interfaces;
+mod setup_code;
+mod smartconfig_onboarding;
+mod softap_onboarding;
 mod trusted_credentials;
 pub mod trusted_devices;
 pub mod wifi_envelope;
+mod wifi_onboarding;
+mod wifi_provisioning;
 
 use std::{
     fs::File,
@@ -217,12 +223,24 @@ fn csv_record_line(log: &ExportLogRecord, locale: &str) -> Result<String, String
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(desktop_ble::DesktopBleState::default())
         .manage(desktop_wifi::DesktopWifiState::default())
+        .manage(wifi_onboarding::WifiOnboardingState::default())
+        .manage(wifi_provisioning::WifiProvisioningState::default())
+        .setup(|app| {
+            let app_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let state = app_handle.state::<wifi_provisioning::WifiProvisioningState>();
+                if let Err(error) = wifi_provisioning::cleanup_stale_profiles_once(&state).await {
+                    eprintln!("Unable to clean stale SoftAP profiles: {error}");
+                }
+            });
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             latest_release_info,
             export_machine_logs,
@@ -245,9 +263,32 @@ pub fn run() {
             desktop_wifi::wifi_get_status,
             desktop_wifi::wifi_load_history,
             host_wifi::current_wifi_network,
+            wifi_onboarding::wifi_onboarding_capabilities,
+            softap_onboarding::wifi_onboarding_softap_scan,
+            wifi_onboarding::wifi_onboarding_start,
+            wifi_onboarding::wifi_onboarding_cancel,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::ExitRequested { api, .. } = event {
+            let state = app_handle.state::<wifi_provisioning::WifiProvisioningState>();
+            if state.begin_exit_cleanup() {
+                api.prevent_exit();
+                let app_handle = app_handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    let restore_result = {
+                        let state = app_handle.state::<wifi_provisioning::WifiProvisioningState>();
+                        wifi_provisioning::restore_on_exit(&state).await
+                    };
+                    if let Err(error) = restore_result {
+                        eprintln!("Unable to restore WiFi before exit: {error}");
+                    }
+                    app_handle.exit(0);
+                });
+            }
+        }
+    });
 }
 
 #[cfg(test)]

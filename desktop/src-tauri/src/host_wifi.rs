@@ -26,11 +26,9 @@ pub(crate) struct WifiCredentials {
 
 #[tauri::command]
 pub async fn current_wifi_network(app: AppHandle) -> Result<CurrentWifiNetworkDto, String> {
-    ensure_wifi_info_access(&app).await?;
-    let app_name = app.package_info().name.clone();
-    tokio::task::spawn_blocking(move || current_ssid(&app_name))
-        .await
-        .map_err(|error| format!("读取当前 WiFi 任务失败：{error}"))?
+    current_wifi_ssid_optional(&app)
+        .await?
+        .ok_or_else(|| "未检测到电脑当前连接的 WiFi".to_string())
         .map(|ssid| CurrentWifiNetworkDto { ssid })
 }
 
@@ -46,8 +44,16 @@ pub(crate) async fn current_wifi_credentials(app: &AppHandle) -> Result<WifiCred
     .map_err(|error| format!("读取当前 WiFi 凭据任务失败：{error}"))?
 }
 
+pub(crate) async fn current_wifi_ssid_optional(app: &AppHandle) -> Result<Option<String>, String> {
+    ensure_wifi_info_access(app).await?;
+    let app_name = app.package_info().name.clone();
+    tokio::task::spawn_blocking(move || current_ssid_optional(&app_name))
+        .await
+        .map_err(|error| format!("读取当前 WiFi 任务失败：{error}"))?
+}
+
 #[cfg(not(target_os = "macos"))]
-async fn ensure_wifi_info_access(_app: &AppHandle) -> Result<(), String> {
+pub(crate) async fn ensure_wifi_info_access(_app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
@@ -76,7 +82,7 @@ async fn macos_location_authorization_status(
 }
 
 #[cfg(target_os = "macos")]
-async fn ensure_wifi_info_access(app: &AppHandle) -> Result<(), String> {
+pub(crate) async fn ensure_wifi_info_access(app: &AppHandle) -> Result<(), String> {
     if ssid::get_ssid().is_some_and(|ssid| !ssid.trim().is_empty()) {
         return Ok(());
     }
@@ -108,15 +114,23 @@ async fn ensure_wifi_info_access(app: &AppHandle) -> Result<(), String> {
 
 #[cfg(not(target_os = "macos"))]
 fn current_ssid(_app_name: &str) -> Result<String, String> {
-    ssid::get_ssid()
-        .filter(|ssid| !ssid.trim().is_empty())
-        .ok_or_else(|| "未检测到电脑当前连接的 WiFi".to_string())
+    current_ssid_optional(_app_name)?.ok_or_else(|| "未检测到电脑当前连接的 WiFi".to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn current_ssid_optional(_app_name: &str) -> Result<Option<String>, String> {
+    Ok(ssid::get_ssid().filter(|ssid| !ssid.trim().is_empty()))
 }
 
 #[cfg(target_os = "macos")]
 fn current_ssid(app_name: &str) -> Result<String, String> {
+    current_ssid_optional(app_name)?.ok_or_else(|| "未检测到电脑当前连接的 WiFi".to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn current_ssid_optional(app_name: &str) -> Result<Option<String>, String> {
     if let Some(ssid) = ssid::get_ssid().filter(|ssid| !ssid.trim().is_empty()) {
-        return Ok(ssid);
+        return Ok(Some(ssid));
     }
 
     let interfaces = stdout_text(
@@ -135,12 +149,16 @@ fn current_ssid(app_name: &str) -> Result<String, String> {
         )?,
         "读取当前 WiFi",
     )?;
-    macos_wifi_ssid(&network).ok_or_else(|| {
-        format!(
-            "无法读取当前 WiFi 名称，{}",
-            macos_location_settings_hint(app_name)
-        )
-    })
+    if let Some(ssid) = macos_wifi_ssid(&network) {
+        return Ok(Some(ssid));
+    }
+    if network.contains("not associated") || network.contains("not connected") {
+        return Ok(None);
+    }
+    Err(format!(
+        "无法读取当前 WiFi 名称，{}",
+        macos_location_settings_hint(app_name)
+    ))
 }
 
 #[cfg(target_os = "macos")]

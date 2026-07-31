@@ -6,6 +6,10 @@ import { useI18n } from "$lib/i18n-react";
 import { buildTrustedDeviceAvailability } from "$lib/trusted-device-status";
 import type { BleDevice, ConnectionKind, CurrentWifiNetwork, TrustedBleDevice } from "$lib/types";
 import { statusBadge } from "$lib/ui";
+import type {
+  WifiOnboardingEndpoint,
+  WifiOnboardingStartResult,
+} from "$lib/wifi-onboarding-client";
 import AppIcon from "./AppIcon";
 import ConnectionPage from "./ConnectionPage";
 import DeviceTypeIcon from "./DeviceTypeIcon";
@@ -25,6 +29,11 @@ type Props = {
   onConnectionFlowReset: () => void;
   onKindChange: (kind: ConnectionKind) => void;
   onConnectWifiDevice: (device: BleDevice, alias: string, pairingPin?: string) => BleConnectAttemptResult | Promise<BleConnectAttemptResult>;
+  onConnectWifiOnboarding: (
+    endpoint: WifiOnboardingEndpoint,
+    result: WifiOnboardingStartResult,
+    isCancelled: () => boolean,
+  ) => boolean | Promise<boolean>;
   onConnectBluetooth: (device: BleDevice, alias: string, pairingPin?: string) => BleConnectAttemptResult | Promise<BleConnectAttemptResult>;
   onRefresh: () => void;
   onOpenSession: (sessionId: string) => void;
@@ -49,6 +58,7 @@ export default function OverviewPage(props: Props) {
   const [forgetError, setForgetError] = useState("");
   const [quickConnectingId, setQuickConnectingId] = useState<string | null>(null);
   const [initialPairingDevice, setInitialPairingDevice] = useState<BleDevice | null>(null);
+  const [wifiOnboardingBusy, setWifiOnboardingBusy] = useState(false);
   const online = props.sessions.filter((session) => session.connectionState === "connected");
   const trustedDeviceAvailability = useMemo(() => {
     const connectedSessions = new Map<string, string>();
@@ -391,8 +401,11 @@ export default function OverviewPage(props: Props) {
               isRefreshing={props.isRefreshing}
               isConnecting={props.isConnecting}
               connectionError={props.connectionError}
+              onConnectionFlowReset={props.onConnectionFlowReset}
+              onControllerBusyChange={setWifiOnboardingBusy}
               onKindChange={props.onKindChange}
               onConnectWifiDevice={props.onConnectWifiDevice}
+              onConnectWifiOnboarding={props.onConnectWifiOnboarding}
               onConnectBluetooth={props.onConnectBluetooth}
               onRequestForget={(device) => {
                 closeConnectionPage();
@@ -404,14 +417,10 @@ export default function OverviewPage(props: Props) {
                 });
               }}
               onRefresh={props.onRefresh}
-              onClose={() => {
-                if (!props.isConnecting && !props.isWifiProvisioning) {
-                  closeConnectionPage();
-                }
-              }}
+              onClose={closeConnectionPage}
             />
           </div>
-          <button className="modal-backdrop cursor-default" type="button" disabled={props.isConnecting || props.isWifiProvisioning} aria-label={t("connection.close")} onClick={closeConnectionPage} />
+          <button className="modal-backdrop cursor-default" type="button" disabled={props.isConnecting || props.isWifiProvisioning || wifiOnboardingBusy} aria-label={t("connection.close")} onClick={closeConnectionPage} />
         </dialog>
       )}
 

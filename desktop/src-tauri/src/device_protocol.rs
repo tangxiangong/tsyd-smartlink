@@ -1,11 +1,12 @@
 use serde::Serialize;
+use zeroize::Zeroize;
 
 pub const MAGIC: [u8; 2] = [0xAA, 0x56];
 pub const VERSION_MAJOR: u8 = 1;
 pub const VERSION_MINOR: u8 = 0;
 pub const CORE_PROFILE_ID: u16 = 0;
-pub const MAX_PAYLOAD_LEN: usize = 28;
-pub const MAX_FRAME_LEN: usize = 40;
+pub const MAX_PAYLOAD_LEN: usize = 32;
+pub const MAX_FRAME_LEN: usize = 44;
 pub const MIN_FRAME_LEN: usize = 12;
 
 const VERSION_MAJOR_INDEX: usize = 2;
@@ -94,6 +95,10 @@ impl DeviceFrame {
 
     pub fn payload(&self) -> &[u8] {
         &self.payload
+    }
+
+    pub fn zeroize_payload(&mut self) {
+        self.payload.zeroize();
     }
 
     pub fn encode(&self) -> Vec<u8> {
@@ -251,6 +256,15 @@ mod tests {
             let frame = DeviceFrame::new(7, 3, 1, payload).unwrap();
             assert_eq!(decode_frame(&frame.encode()).unwrap().payload(), payload);
         }
+    }
+
+    #[test]
+    fn previous_28_byte_frames_keep_the_same_wire_length() {
+        let payload = [0xA5; 28];
+        let encoded = DeviceFrame::new(7, 3, 1, &payload).unwrap().encode();
+
+        assert_eq!(encoded.len(), 40);
+        assert_eq!(decode_frame(&encoded).unwrap().payload(), payload);
     }
 
     #[test]

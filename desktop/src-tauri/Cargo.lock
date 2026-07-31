@@ -4808,11 +4808,16 @@ name = "tsyd-smartlink-desktop"
 version = "0.1.1"
 dependencies = [
  "btleplug",
+ "crc32fast",
  "futures",
+ "hmac",
  "keyring",
  "objc2-core-location",
+ "objc2-core-wlan",
+ "objc2-foundation 0.3.2",
  "serde",
  "serde_json",
+ "sha2",
  "ssid",
  "tauri",
  "tauri-build",
@@ -4822,6 +4827,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "uuid",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

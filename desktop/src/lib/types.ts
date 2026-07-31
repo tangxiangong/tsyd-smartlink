@@ -74,7 +74,7 @@ export interface BleConnectionStateEvent {
 }
 
 export interface WifiConnectionStateEvent {
-  state: 'connecting' | 'connected' | 'disconnected' | 'error';
+  state: 'connecting' | 'connected' | 'disconnected' | 'warning' | 'error';
   endpoint: string | null;
   message: string | null;
 }

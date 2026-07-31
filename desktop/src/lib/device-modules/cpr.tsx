@@ -15,11 +15,15 @@ import type { DeviceEvent, DeviceModule, DeviceModuleUpdate, DeviceModuleViewPro
 type CprModuleState = {
   status: Extract<DeviceEvent, { type: "status" }>["payload"] | null;
   sample: Extract<DeviceEvent, { type: "sample" }>["payload"] | null;
+  lastSampleAtMs: number | null;
   targets: Extract<DeviceEvent, { type: "targets" }>["payload"] | null;
   points: TrendPoint[];
   liveLogs: MachineLog[];
   storedLogs: MachineLog[];
+  lastSync: string;
 };
+
+export const CPR_WIFI_SAMPLE_STALE_AFTER_MS = 2_000;
 
 function pad(value: number) {
   return String(value).padStart(2, "0");
@@ -42,7 +46,16 @@ function nowTime(date: Date) {
 }
 
 function initialState(): CprModuleState {
-  return { status: null, sample: null, targets: null, points: [], liveLogs: [], storedLogs: [] };
+  return {
+    status: null,
+    sample: null,
+    lastSampleAtMs: null,
+    targets: null,
+    points: [],
+    liveLogs: [],
+    storedLogs: [],
+    lastSync: "--",
+  };
 }
 
 function isCprState(value: unknown): value is CprModuleState {
@@ -53,15 +66,25 @@ function isCprState(value: unknown): value is CprModuleState {
     && "storedLogs" in value;
 }
 
-function summary(state: CprModuleState, receivedAt?: Date): DeviceSummary {
+function summary(state: CprModuleState): DeviceSummary {
   const hasStatusFault = state.status?.state === "fault";
   const liveAlarmCount = state.liveLogs.filter((log) => log.level === "WARN" || log.level === "ERROR").length;
   return {
     runState: state.status?.state ?? "unknown",
     batteryPercent: state.status?.batteryPercent ?? null,
     alarmCount: liveAlarmCount + (hasStatusFault ? 1 : 0),
-    lastSync: receivedAt ? nowTime(receivedAt) : "--",
+    lastSync: state.lastSync ?? "--",
   };
+}
+
+function isWifiSampleStale(
+  state: CprModuleState,
+  sessionId: string,
+  receivedAt: Date,
+) {
+  return sessionId.startsWith("wifi:")
+    && state.lastSampleAtMs != null
+    && receivedAt.getTime() - state.lastSampleAtMs > CPR_WIFI_SAMPLE_STALE_AFTER_MS;
 }
 
 function combinedLogs(state: CprModuleState): MachineLog[] {
@@ -79,16 +102,19 @@ export function reduceCprState(value: unknown, event: DeviceEvent): DeviceModule
   const state = isCprState(value) ? value : initialState();
 
   if (event.type === "status") {
+    const currentSample = isWifiSampleStale(state, event.payload.sessionId, event.receivedAt)
+      ? null
+      : state.sample;
     const continuingRun = state.status?.state === "running" && event.payload.state === "running";
-    const hasSensorReading = state.sample !== null && [
-      state.sample.etco2Mmhg,
-      state.sample.respirationRateBpm,
-      state.sample.spo2Percent,
-      state.sample.pulseRateBpm,
+    const hasSensorReading = currentSample !== null && [
+      currentSample.etco2Mmhg,
+      currentSample.respirationRateBpm,
+      currentSample.spo2Percent,
+      currentSample.pulseRateBpm,
     ].some((reading) => reading != null && Number.isFinite(reading));
-    const sensorOnlySample = hasSensorReading && state.sample !== null
+    const sensorOnlySample = hasSensorReading && currentSample !== null
       ? {
-          ...state.sample,
+          ...currentSample,
           depthMm: null,
           rateBpm: null,
           tidalVolumeMl: null,
@@ -97,14 +123,15 @@ export function reduceCprState(value: unknown, event: DeviceEvent): DeviceModule
     const next = {
       ...state,
       status: event.payload,
-      sample: continuingRun ? state.sample : sensorOnlySample,
+      sample: continuingRun ? currentSample : sensorOnlySample,
+      lastSync: nowTime(event.receivedAt),
     };
-    return { state: next, summary: summary(next, event.receivedAt) };
+    return { state: next, summary: summary(next) };
   }
 
   if (event.type === "targets") {
-    const next = { ...state, targets: event.payload };
-    return { state: next, summary: summary(next, event.receivedAt) };
+    const next = { ...state, targets: event.payload, lastSync: nowTime(event.receivedAt) };
+    return { state: next, summary: summary(next) };
   }
 
   if (event.type === "sample") {
@@ -133,6 +160,7 @@ export function reduceCprState(value: unknown, event: DeviceEvent): DeviceModule
     const next = {
       ...state,
       sample: running || hasSensorReading ? normalizedSample : null,
+      lastSampleAtMs: event.receivedAt.getTime(),
       points: hasActualReading ? [
         ...state.points.slice(-59),
         buildTelemetryTrendPoint({
@@ -142,8 +170,9 @@ export function reduceCprState(value: unknown, event: DeviceEvent): DeviceModule
           previous: state.points[state.points.length - 1],
         }),
       ] : state.points,
+      lastSync: nowTime(event.receivedAt),
     };
-    return { state: next, summary: summary(next, event.receivedAt) };
+    return { state: next, summary: summary(next) };
   }
 
   if (event.type === "history") {
@@ -154,8 +183,9 @@ export function reduceCprState(value: unknown, event: DeviceEvent): DeviceModule
         ...event.payload.filter((log) => !existingIds.has(log.id)),
         ...state.storedLogs,
       ].slice(0, 50),
+      lastSync: nowTime(event.receivedAt),
     };
-    return { state: next, summary: summary(next, event.receivedAt) };
+    return { state: next, summary: summary(next) };
   }
 
   const log = event.payload;
@@ -179,8 +209,23 @@ export function reduceCprState(value: unknown, event: DeviceEvent): DeviceModule
       },
       ...state.liveLogs,
     ].slice(0, 200),
+    lastSync: nowTime(event.receivedAt),
   };
-  return { state: next, summary: summary(next, event.receivedAt) };
+  return { state: next, summary: summary(next) };
+}
+
+export function refreshCprState(value: unknown, receivedAt: Date): DeviceModuleUpdate {
+  const state = isCprState(value) ? value : initialState();
+  if (state.sample === null
+    || !isWifiSampleStale(
+      state,
+      state.sample.sessionId,
+      receivedAt,
+    )) {
+    return { state, summary: summary(state) };
+  }
+  const next = { ...state, sample: null };
+  return { state: next, summary: summary(next) };
 }
 
 function formatValue(value: number | null, fractionDigits = 1) {
@@ -343,6 +388,7 @@ export const cprDeviceModule: DeviceModule = {
     return { state, summary: summary(state) };
   },
   reduce: reduceCprState,
+  refresh: refreshCprState,
   logs: (state) => isCprState(state) ? combinedLogs(state) : [],
   View: CprView,
 };

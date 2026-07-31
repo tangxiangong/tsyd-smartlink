@@ -59,6 +59,7 @@ export interface DeviceModule {
   displayName(profile: DeviceProfile, locale: Locale): string;
   createInitialState(): DeviceModuleUpdate;
   reduce(state: unknown, event: DeviceEvent): DeviceModuleUpdate;
+  refresh?(state: unknown, receivedAt: Date): DeviceModuleUpdate;
   logs(state: unknown): MachineLog[];
   readonly View: ComponentType<DeviceModuleViewProps>;
 }
