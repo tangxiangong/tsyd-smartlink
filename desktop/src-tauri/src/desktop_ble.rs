@@ -1180,12 +1180,8 @@ fn validate_wifi_credentials(ssid: &[u8], password: &[u8]) -> Result<(), String>
             "WiFi 密码不能超过 {WIFI_PASSWORD_MAX_LEN} 个 UTF-8 字节"
         ));
     }
-    if ssid.contains(&b'\r')
-        || ssid.contains(&b'\n')
-        || password.contains(&b'\r')
-        || password.contains(&b'\n')
-    {
-        return Err("WiFi 名称和密码不能包含换行符".to_string());
+    if ssid.iter().chain(password).any(u8::is_ascii_control) {
+        return Err("WiFi 名称和密码不能包含控制字符".to_string());
     }
     Ok(())
 }
@@ -1903,6 +1899,13 @@ mod tests {
         assert_eq!(networks[0].channel, 6);
         assert_eq!(networks[1].ssid, "Lab");
         assert_eq!(networks[1].security, 0);
+    }
+
+    #[test]
+    fn wifi_credentials_reject_at_control_bytes() {
+        assert!(validate_wifi_credentials(b"Office", b"secret").is_ok());
+        assert!(validate_wifi_credentials(b"Office\tGuest", b"secret").is_err());
+        assert!(validate_wifi_credentials(b"Office", b"sec\0ret").is_err());
     }
 
     #[test]
