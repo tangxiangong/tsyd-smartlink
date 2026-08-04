@@ -256,7 +256,7 @@ impl DesktopBleState {
         Ok(connected)
     }
 
-    async fn disconnect(&self, peripheral_id: &str) -> Result<(), String> {
+    pub(crate) async fn disconnect(&self, peripheral_id: &str) -> Result<(), String> {
         let session = self.sessions.lock().await.get(peripheral_id).cloned();
         if let Some(session) = session {
             session.disconnect().await?;
@@ -345,6 +345,20 @@ impl DesktopBleState {
             .cloned()
             .ok_or_else(|| "蓝牙设备会话不存在".to_string())?;
         session.wifi_provision(ssid, password).await
+    }
+
+    pub(crate) async fn wifi_provision_current(
+        &self,
+        app: &AppHandle,
+        peripheral_id: &str,
+    ) -> Result<BleWifiProvisionResultDto, String> {
+        let credentials = host_wifi::current_wifi_credentials(app).await?;
+        self.wifi_provision_credentials(
+            peripheral_id,
+            &credentials.ssid,
+            credentials.password.as_str(),
+        )
+        .await
     }
 }
 
@@ -856,7 +870,7 @@ impl DesktopBleSession {
         let _lifecycle = self.lifecycle.lock().await;
         let seq = self.next_seq().await;
         let frame = CprFrame::new(FrameType::WifiScanRequest, seq, &[])
-            .map_err(|error| format!("无法创建 WiFi 扫描帧：{error:?}"))?;
+            .map_err(|_| "无法创建 WiFi 扫描请求".to_string())?;
         let mut responses = self.responses.subscribe();
         self.write_frame(&frame).await?;
 
@@ -871,8 +885,7 @@ impl DesktopBleSession {
                     return Err("设备返回的 WiFi 扫描结果长度无效".to_string());
                 }
                 if chunk[0] != 0 {
-                    let error_code = u16::from_le_bytes([chunk[1], chunk[2]]);
-                    return Err(format!("设备 WiFi 扫描失败：0x{error_code:04X}"));
+                    return Err("设备 WiFi 扫描失败，请重试".to_string());
                 }
 
                 let total_len = usize::from(chunk[1]);
@@ -935,7 +948,7 @@ impl DesktopBleSession {
 
         let seq = self.next_seq().await;
         let frame = CprFrame::new(FrameType::WifiProvisionCommit, seq, &[])
-            .map_err(|error| format!("无法创建 WiFi 配网提交帧：{error:?}"))?;
+            .map_err(|_| "无法创建 WiFi 配网提交请求".to_string())?;
         let mut responses = self.responses.subscribe();
         self.write_frame(&frame).await?;
         let response = timeout(
@@ -1338,13 +1351,8 @@ pub async fn ble_wifi_provision_current(
     state: State<'_, DesktopBleState>,
     request: BleSessionRequest,
 ) -> Result<BleWifiProvisionResultDto, String> {
-    let credentials = host_wifi::current_wifi_credentials(&app).await?;
     state
-        .wifi_provision_credentials(
-            &request.peripheral_id,
-            &credentials.ssid,
-            credentials.password.as_str(),
-        )
+        .wifi_provision_current(&app, &request.peripheral_id)
         .await
 }
 

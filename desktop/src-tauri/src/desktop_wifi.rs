@@ -20,11 +20,10 @@ use zeroize::Zeroizing;
 use crate::{
     cpr_protocol::{
         CPR_PROFILE_ID, CprFrame, CprMode, DeviceRunState, FrameType, HelloAckPayload,
-        LogDayPayload, LogEventPayload, LogLevel, SetupAuthChallengePayload, StatusPayload,
-        StoredLogPayload, StreamSamplePayload, TargetsPayload,
+        LogDayPayload, LogEventPayload, LogLevel, StatusPayload, StoredLogPayload,
+        StreamSamplePayload, TargetsPayload,
     },
     device_protocol::{DeviceFrame, DeviceFrameEvent},
-    setup_code::SetupCode,
     wifi_envelope::{WifiEnvelopeParser, encode_wifi_envelope},
 };
 
@@ -164,30 +163,6 @@ impl Default for DesktopWifiState {
     }
 }
 
-pub(crate) enum SetupAuthConnectError {
-    Connection(String),
-    SetupCodeInvalid,
-    SetupCodeLocked,
-    Protocol,
-}
-
-impl SetupAuthConnectError {
-    fn into_message(self) -> String {
-        match self {
-            Self::Connection(message) => message,
-            Self::SetupCodeInvalid => "设备配网码认证失败".to_string(),
-            Self::SetupCodeLocked => "设备配网码认证已锁定".to_string(),
-            Self::Protocol => "设备配网认证响应无效".to_string(),
-        }
-    }
-}
-
-impl From<String> for SetupAuthConnectError {
-    fn from(message: String) -> Self {
-        Self::Connection(message)
-    }
-}
-
 impl DesktopWifiState {
     async fn connect(
         &self,
@@ -214,55 +189,48 @@ impl DesktopWifiState {
         }
 
         let session = Arc::new(DesktopWifiSession::default());
-        let connected = match session.connect(app, request, None).await {
-            Ok((connected, None)) => connected,
-            Ok((_connected, Some(_))) => return Err("WiFi 连接状态无效".to_string()),
+        let connected = match session.connect(app, request).await {
+            Ok(connected) => connected,
             Err(error) => {
                 // The session is not inserted into `sessions` until the handshake
                 // succeeds, so it must tear down its reader task and socket here.
                 let _ = session.disconnect_inner().await;
-                return Err(error.into_message());
+                return Err(error);
             }
         };
         self.sessions.lock().await.insert(endpoint, session);
         Ok(connected)
     }
 
-    pub(crate) async fn connect_smartconfig(
+    pub(crate) async fn connect_onboarding(
         &self,
         app: AppHandle,
         request: WifiConnectRequest,
-        setup_code: &SetupCode,
-    ) -> Result<(WifiConnectedDto, u32), SetupAuthConnectError> {
-        let endpoint = endpoint(&request).map_err(SetupAuthConnectError::Connection)?;
+    ) -> Result<WifiConnectedDto, String> {
+        let endpoint = endpoint(&request)?;
         self.pending_onboarding_handoffs
             .lock()
             .await
             .remove(&endpoint);
         let previous = self.sessions.lock().await.remove(&endpoint);
         if let Some(previous) = previous {
-            previous
-                .disconnect(app.clone())
-                .await
-                .map_err(SetupAuthConnectError::Connection)?;
+            previous.disconnect(app.clone()).await?;
         }
 
         let session = Arc::new(DesktopWifiSession::default());
-        let (connected, device_session_id) =
-            match session.connect(app, request, Some(setup_code)).await {
-                Ok((connected, Some(device_session_id))) => (connected, device_session_id),
-                Ok((_connected, None)) => return Err(SetupAuthConnectError::Protocol),
-                Err(error) => {
-                    let _ = session.disconnect_inner().await;
-                    return Err(error);
-                }
-            };
+        let connected = match session.connect(app, request).await {
+            Ok(connected) => connected,
+            Err(error) => {
+                let _ = session.disconnect_inner().await;
+                return Err(error);
+            }
+        };
         self.sessions.lock().await.insert(endpoint.clone(), session);
         self.pending_onboarding_handoffs
             .lock()
             .await
             .insert(endpoint, connected.clone());
-        Ok((connected, device_session_id))
+        Ok(connected)
     }
 
     pub(crate) async fn disconnect(&self, app: AppHandle, endpoint: &str) -> Result<(), String> {
@@ -352,25 +320,24 @@ impl DesktopWifiSession {
         &self,
         app: AppHandle,
         request: WifiConnectRequest,
-        setup_code: Option<&SetupCode>,
-    ) -> Result<(WifiConnectedDto, Option<u32>), SetupAuthConnectError> {
-        let endpoint = endpoint(&request).map_err(SetupAuthConnectError::Connection)?;
+    ) -> Result<WifiConnectedDto, String> {
+        let endpoint = endpoint(&request)?;
         emit_connection_state(&app, "connecting", Some(&endpoint), None)?;
         let _ = self.disconnect_inner().await;
 
-        let addr: SocketAddr = endpoint.parse().map_err(|error| {
-            SetupAuthConnectError::Connection(format!("WiFi 地址无效：{error}"))
-        })?;
+        let addr: SocketAddr = endpoint
+            .parse()
+            .map_err(|error| format!("WiFi 地址无效：{error}"))?;
         let stream = timeout(
             Duration::from_millis(TCP_CONNECT_TIMEOUT_MS),
             TcpStream::connect(addr),
         )
         .await
-        .map_err(|_| SetupAuthConnectError::Connection("WiFi 连接超时".to_string()))?
-        .map_err(|error| SetupAuthConnectError::Connection(wifi_connect_error(&error)))?;
-        stream.set_nodelay(true).map_err(|error| {
-            SetupAuthConnectError::Connection(format!("无法配置 WiFi TCP：{error}"))
-        })?;
+        .map_err(|_| "WiFi 连接超时".to_string())?
+        .map_err(|error| wifi_connect_error(&error))?;
+        stream
+            .set_nodelay(true)
+            .map_err(|error| format!("无法配置 WiFi TCP：{error}"))?;
 
         let (reader, writer) = stream.into_split();
         let writer = Arc::new(Mutex::new(writer));
@@ -391,55 +358,12 @@ impl DesktopWifiSession {
             inner.seq = REQUEST_SEQ_MIN;
         }
 
-        let device_session_id = if let Some(setup_code) = setup_code {
-            Some(self.authenticate_setup(setup_code).await?)
-        } else {
-            None
-        };
         let mut responses = self.responses.subscribe();
         let hello = self.write_command(FrameType::Hello).await?;
         let frame = wait_for_response(&mut responses, hello.seq(), &[FrameType::HelloAck]).await?;
         let connected = connected_dto_from_hello_ack(&endpoint, &frame)?;
         emit_connection_state(&app, "connected", Some(&endpoint), None)?;
-        Ok((connected, device_session_id))
-    }
-
-    async fn authenticate_setup(
-        &self,
-        setup_code: &SetupCode,
-    ) -> Result<u32, SetupAuthConnectError> {
-        let challenge = self
-            .request(
-                FrameType::SetupAuthBegin,
-                &[],
-                &[FrameType::SetupAuthChallenge],
-            )
-            .await
-            .map_err(SetupAuthConnectError::Connection)?;
-        let challenge = SetupAuthChallengePayload::decode(challenge.payload())
-            .map_err(|_| SetupAuthConnectError::Protocol)?;
-        let proof = setup_code
-            .compute_proof(
-                challenge.session_id,
-                &challenge.nonce,
-                &challenge.sta_mac,
-                3,
-            )
-            .map_err(|_| SetupAuthConnectError::SetupCodeInvalid)?;
-        let result = self
-            .request(
-                FrameType::SetupAuthProof,
-                proof.as_slice(),
-                &[FrameType::SetupAuthResult],
-            )
-            .await
-            .map_err(SetupAuthConnectError::Connection)?;
-        match result.payload() {
-            [0] => Ok(challenge.session_id),
-            [1] => Err(SetupAuthConnectError::SetupCodeInvalid),
-            [2] => Err(SetupAuthConnectError::SetupCodeLocked),
-            _ => Err(SetupAuthConnectError::Protocol),
-        }
+        Ok(connected)
     }
 
     async fn is_connected(&self, endpoint: &str) -> bool {
@@ -498,7 +422,7 @@ impl DesktopWifiSession {
         };
 
         let mut frame = CprFrame::new(frame_type, seq, payload)
-            .map_err(|error| format!("无法构造 WiFi 帧：{error:?}"))?;
+            .map_err(|_| "无法创建 WiFi 请求".to_string())?;
         if let Err(error) = write_encoded_frame(&writer, frame.to_device_frame()).await {
             frame.zeroize_payload();
             return Err(error);
@@ -525,7 +449,7 @@ impl DesktopWifiSession {
             .request(FrameType::GetStatus, &[], &[FrameType::Status])
             .await?;
         let status = StatusPayload::decode(response.payload())
-            .map_err(|error| format!("无法解码 WiFi 状态响应：{error:?}"))?;
+            .map_err(|_| "设备状态响应格式不正确".to_string())?;
         Ok(status_event(endpoint, status))
     }
 
@@ -545,7 +469,7 @@ impl DesktopWifiSession {
                 )
                 .await?;
             let day = LogDayPayload::decode(response.payload())
-                .map_err(|error| format!("无法解码 WiFi 日志日期响应：{error:?}"))?;
+                .map_err(|_| "设备日志日期响应格式不正确".to_string())?;
             total_days = day.total_days;
             if !day.valid {
                 break;
@@ -566,7 +490,7 @@ impl DesktopWifiSession {
                     )
                     .await?;
                 let record = StoredLogPayload::decode(response.payload())
-                    .map_err(|error| format!("无法解码 WiFi 历史日志响应：{error:?}"))?;
+                    .map_err(|_| "设备历史日志响应格式不正确".to_string())?;
                 logs.push(historical_log(day.date_yyyymmdd, record_index, record));
             }
             day_index = day_index.saturating_add(1);
@@ -685,34 +609,34 @@ fn spawn_reader(
                                             .await;
                                     }
                                     Err(crate::cpr_protocol::ProtocolError::BadProfile) => {}
-                                    Err(error) => {
+                                    Err(_) => {
                                         let _ = emit_connection_state(
                                             &app,
                                             "warning",
                                             Some(&endpoint),
-                                            Some(&format!("无法解析 CPR WiFi 数据：{error:?}")),
+                                            Some("设备发送了无法识别的 WiFi 数据"),
                                         );
                                     }
                                 }
                             }
-                            Err(error) => {
+                            Err(_) => {
                                 let _ = emit_connection_state(
                                     &app,
                                     "warning",
                                     Some(&endpoint),
-                                    Some(&format!("无法解析 WiFi 数据：{error:?}")),
+                                    Some("收到的 WiFi 数据已损坏"),
                                 );
                             }
                         }
                     }
                 }
-                Err(error) => {
+                Err(_) => {
                     clear_wifi_connection(&inner, &endpoint).await;
                     let _ = emit_connection_state(
                         &app,
                         "error",
                         Some(&endpoint),
-                        Some(&format!("WiFi 连接已中断：{error}")),
+                        Some("WiFi 连接已中断，请重新连接设备"),
                     );
                     return;
                 }
@@ -731,7 +655,7 @@ async fn write_encoded_frame(
     let result = writer
         .write_all(envelope.as_slice())
         .await
-        .map_err(|error| format!("无法发送 WiFi 帧：{error}"));
+        .map_err(|_| "无法向设备发送 WiFi 数据".to_string());
     frame.zeroize_payload();
     result
 }
@@ -746,7 +670,7 @@ async fn wait_for_response(
             match responses.recv().await {
                 Ok(frame) if frame.profile_id() == CPR_PROFILE_ID && frame.seq() == seq => {
                     let frame = CprFrame::try_from(&frame)
-                        .map_err(|error| format!("无法解码 WiFi CPR 响应：{error:?}"))?;
+                        .map_err(|_| "设备返回了无法识别的 WiFi 响应".to_string())?;
                     if expected.contains(&frame.frame_type()) {
                         return Ok(frame);
                     }
@@ -777,12 +701,12 @@ async fn emit_decoded_frame(
             Ok(status) => {
                 let _ = app.emit("ble-status", status_event(endpoint, status));
             }
-            Err(error) => {
+            Err(_) => {
                 let _ = emit_connection_state(
                     app,
                     "warning",
                     Some(endpoint),
-                    Some(&format!("无法解码 WiFi 状态帧：{error:?}")),
+                    Some("设备状态数据格式不正确"),
                 );
             }
         },
@@ -790,12 +714,12 @@ async fn emit_decoded_frame(
             Ok(sample) => {
                 let _ = app.emit("ble-stream-sample", stream_sample_event(endpoint, sample));
             }
-            Err(error) => {
+            Err(_) => {
                 let _ = emit_connection_state(
                     app,
                     "warning",
                     Some(endpoint),
-                    Some(&format!("无法解码 WiFi 实时数据帧：{error:?}")),
+                    Some("设备实时数据格式不正确"),
                 );
             }
         },
@@ -803,12 +727,12 @@ async fn emit_decoded_frame(
             Ok(targets) => {
                 let _ = app.emit("ble-targets", targets_event(endpoint, targets));
             }
-            Err(error) => {
+            Err(_) => {
                 let _ = emit_connection_state(
                     app,
                     "warning",
                     Some(endpoint),
-                    Some(&format!("无法解码 WiFi 目标帧：{error:?}")),
+                    Some("设备目标参数格式不正确"),
                 );
             }
         },
@@ -819,12 +743,12 @@ async fn emit_decoded_frame(
                     let _ = write_encoded_frame(writer, ack.to_device_frame()).await;
                 }
             }
-            Err(error) => {
+            Err(_) => {
                 let _ = emit_connection_state(
                     app,
                     "warning",
                     Some(endpoint),
-                    Some(&format!("无法解码 WiFi 日志帧：{error:?}")),
+                    Some("设备日志数据格式不正确"),
                 );
             }
         },
@@ -846,7 +770,7 @@ fn connected_dto_from_hello_ack(
     frame: &CprFrame,
 ) -> Result<WifiConnectedDto, String> {
     if frame.frame_type() != FrameType::HelloAck {
-        return Err(format!("WiFi 握手收到意外响应：{:?}", frame.frame_type()));
+        return Err("WiFi 握手收到无法识别的设备响应".to_string());
     }
 
     let info = HelloAckPayload::decode(frame.profile_id(), frame.payload())

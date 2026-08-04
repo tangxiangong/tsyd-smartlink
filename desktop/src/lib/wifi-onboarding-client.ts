@@ -8,6 +8,7 @@ export type WifiOnboardingPhase =
   | "waitingForUserInput"
   | "provisioning"
   | "waitingForDeviceNetwork"
+  | "waitingForNetworkRestore"
   | "connectingTelemetry"
   | "connected"
   | "cancelling"
@@ -16,9 +17,9 @@ export type WifiOnboardingPhase =
 export type WifiOnboardingUnavailableReasonCode =
   | "bluetoothAdapterUnavailable"
   | "wifiAdapterUnavailable"
+  | "networkManagerUnavailable"
   | "noActiveIpv4Interface"
-  | "softApRouteConflict"
-  | "smartconfigUnverified";
+  | "softApRouteConflict";
 
 export type WifiOnboardingErrorCode =
   | "cancelFailed"
@@ -26,8 +27,9 @@ export type WifiOnboardingErrorCode =
   | "broadcastIsolated"
   | "deviceNotReceived"
   | "wifiCredentialsRejected"
+  | "hostWifiCredentialsUnavailable"
+  | "bssidUnavailable"
   | "deviceNetworkUnreachable"
-  | "setupCodeInvalid"
   | "networkRestoreFailed"
   | "methodUnavailable"
   | "operationBusy"
@@ -38,7 +40,6 @@ export type WifiOnboardingErrorField =
   | "method"
   | "targetSsid"
   | "targetPassword"
-  | "setupCode"
   | "softApDevice"
   | "bssid"
   | "interface"
@@ -71,7 +72,7 @@ export type WifiOnboardingSoftApDevice = {
   id: string;
   ssid: string;
   displayName: string;
-  staMacSuffix: string;
+  productSuffix: string;
   rssi: number;
 };
 
@@ -82,9 +83,18 @@ export type WifiOnboardingEndpoint = {
 
 export type WifiOnboardingStartResult = {
   generation: number;
-  method: "softap" | "smartconfig";
+  method: WifiOnboardingMethod;
   endpoint: WifiOnboardingEndpoint;
-  deviceSessionId: number;
+  deviceSessionId: number | null;
+  deviceDisplayName: string;
+  sourcePeripheralId: string | null;
+  networkRecovery: "notRequired" | "restored" | "manualRequired";
+};
+
+export type WifiOnboardingBleStartRequest = {
+  generation: number;
+  method: "ble";
+  peripheralId: string;
   deviceDisplayName: string;
 };
 
@@ -92,12 +102,12 @@ type WifiOnboardingStartBase = {
   generation: number;
   targetSsid: string;
   targetPassword: string;
-  setupCode: string;
+  targetOpenNetwork?: boolean;
 };
 
 export type WifiOnboardingSoftApStartRequest = WifiOnboardingStartBase & {
   method: "softap";
-  softApDeviceId: string;
+  productSuffix: string;
 };
 
 export type WifiOnboardingSmartConfigStartRequest =
@@ -109,10 +119,12 @@ export type WifiOnboardingSmartConfigStartRequest =
   };
 
 export type WifiOnboardingStartRequest =
+  | WifiOnboardingBleStartRequest
   | WifiOnboardingSoftApStartRequest
   | WifiOnboardingSmartConfigStartRequest;
 
 export type WifiOnboardingStartInput =
+  | Omit<WifiOnboardingBleStartRequest, "generation">
   | Omit<WifiOnboardingSoftApStartRequest, "generation">
   | Omit<WifiOnboardingSmartConfigStartRequest, "generation">;
 
@@ -150,6 +162,8 @@ export type WifiOnboardingClient = {
   start(
     request: WifiOnboardingStartRequest,
   ): Promise<WifiOnboardingStartResult>;
+  finalize(request: WifiOnboardingGenerationRequest): Promise<void>;
+  restoreNetwork(request: WifiOnboardingGenerationRequest): Promise<void>;
   cancel(request: WifiOnboardingGenerationRequest): Promise<void>;
 };
 
@@ -164,8 +178,9 @@ const errorCodes = new Set<WifiOnboardingErrorCode>([
   "broadcastIsolated",
   "deviceNotReceived",
   "wifiCredentialsRejected",
+  "hostWifiCredentialsUnavailable",
+  "bssidUnavailable",
   "deviceNetworkUnreachable",
-  "setupCodeInvalid",
   "networkRestoreFailed",
   "methodUnavailable",
   "operationBusy",
@@ -177,7 +192,6 @@ const errorFields = new Set<WifiOnboardingErrorField>([
   "method",
   "targetSsid",
   "targetPassword",
-  "setupCode",
   "softApDevice",
   "bssid",
   "interface",
@@ -251,6 +265,20 @@ export function createWifiOnboardingClient(
         "wifi_onboarding_start",
         request,
         "internal",
+      ),
+    finalize: (request) =>
+      invokeNormalized(
+        invokeCommand,
+        "wifi_onboarding_finalize",
+        request,
+        "internal",
+      ),
+    restoreNetwork: (request) =>
+      invokeNormalized(
+        invokeCommand,
+        "wifi_onboarding_restore_network",
+        request,
+        "networkRestoreFailed",
       ),
     cancel: (request) =>
       invokeNormalized(

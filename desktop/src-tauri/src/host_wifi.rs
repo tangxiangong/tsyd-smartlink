@@ -52,6 +52,17 @@ pub(crate) async fn current_wifi_ssid_optional(app: &AppHandle) -> Result<Option
         .map_err(|error| format!("读取当前 WiFi 任务失败：{error}"))?
 }
 
+pub(crate) async fn current_wifi_bssid(
+    app: &AppHandle,
+    expected_ssid: &str,
+) -> Result<String, String> {
+    ensure_wifi_info_access(app).await?;
+    let expected_ssid = expected_ssid.to_owned();
+    tokio::task::spawn_blocking(move || platform_current_bssid(&expected_ssid))
+        .await
+        .map_err(|error| format!("读取当前 WiFi 接入点任务失败：{error}"))?
+}
+
 #[cfg(not(target_os = "macos"))]
 pub(crate) async fn ensure_wifi_info_access(_app: &AppHandle) -> Result<(), String> {
     Ok(())
@@ -112,14 +123,25 @@ pub(crate) async fn ensure_wifi_info_access(app: &AppHandle) -> Result<(), Strin
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn current_ssid(_app_name: &str) -> Result<String, String> {
     current_ssid_optional(_app_name)?.ok_or_else(|| "未检测到电脑当前连接的 WiFi".to_string())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn current_ssid_optional(_app_name: &str) -> Result<Option<String>, String> {
     Ok(ssid::get_ssid().filter(|ssid| !ssid.trim().is_empty()))
+}
+
+#[cfg(target_os = "linux")]
+fn current_ssid(_app_name: &str) -> Result<String, String> {
+    current_ssid_optional(_app_name)?
+        .ok_or_else(|| "NetworkManager 未检测到电脑当前连接的 WiFi".to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn current_ssid_optional(_app_name: &str) -> Result<Option<String>, String> {
+    crate::network_manager::current_wifi().map(|network| network.map(|network| network.ssid))
 }
 
 #[cfg(target_os = "macos")]
@@ -159,6 +181,24 @@ fn current_ssid_optional(app_name: &str) -> Result<Option<String>, String> {
         "无法读取当前 WiFi 名称，{}",
         macos_location_settings_hint(app_name)
     ))
+}
+
+#[cfg(target_os = "macos")]
+fn platform_current_bssid(expected_ssid: &str) -> Result<String, String> {
+    use objc2_core_wlan::CWWiFiClient;
+
+    let client = unsafe { CWWiFiClient::sharedWiFiClient() };
+    let interface =
+        unsafe { client.interface() }.ok_or_else(|| "macOS 未找到 WiFi 网络接口".to_string())?;
+    let current_ssid = unsafe { interface.ssid() }
+        .ok_or_else(|| "macOS 未检测到电脑当前连接的 WiFi".to_string())?
+        .to_string();
+    if current_ssid != expected_ssid {
+        return Err("目标 WiFi 不是电脑当前连接的网络，请在高级设置中输入 BSSID".to_string());
+    }
+    unsafe { interface.bssid() }
+        .map(|bssid| bssid.to_string())
+        .ok_or_else(|| "macOS 无法读取当前 WiFi 的 BSSID，请检查定位权限".to_string())
 }
 
 #[cfg(target_os = "macos")]
@@ -235,38 +275,234 @@ fn platform_wifi_password(ssid: &str) -> Result<Zeroizing<String>, String> {
 
 #[cfg(target_os = "windows")]
 fn platform_wifi_password(ssid: &str) -> Result<Zeroizing<String>, String> {
-    use std::fs;
-
-    let directory =
-        tempfile::tempdir().map_err(|error| format!("无法创建临时 WiFi 配置目录：{error}"))?;
-    let output = command_output(
-        Command::new("netsh").args([
-            "wlan",
-            "export",
-            "profile",
-            &format!("name={ssid}"),
-            &format!("folder={}", directory.path().display()),
-            "key=clear",
-        ]),
-        "读取 Windows WLAN 配置",
-    )?;
-    if !output.status.success() {
-        return Err("Windows 未允许读取当前 WiFi 凭据".to_string());
-    }
-    let profile_path = fs::read_dir(directory.path())
-        .map_err(|error| format!("无法读取临时 WiFi 配置目录：{error}"))?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .find(|path| path.extension().is_some_and(|extension| extension == "xml"))
-        .ok_or_else(|| "Windows 未返回当前 WiFi 配置".to_string())?;
-    let profile = fs::read_to_string(profile_path)
-        .map_err(|error| format!("无法读取 Windows WiFi 配置：{error}"))?;
-    let password = xml_value(&profile, "keyMaterial")
-        .ok_or_else(|| "当前 WiFi 配置中没有可共享的凭据".to_string())?;
-    Ok(Zeroizing::new(password.to_string()))
+    windows_wifi_password(ssid)
 }
 
 #[cfg(target_os = "windows")]
+fn windows_wifi_password(expected_ssid: &str) -> Result<Zeroizing<String>, String> {
+    use std::{ffi::c_void, mem, ptr, slice};
+    use windows_sys::Win32::{
+        Foundation::HANDLE,
+        NetworkManagement::WiFi::{
+            WLAN_API_VERSION_2_0, WLAN_CONNECTION_ATTRIBUTES, WLAN_INTERFACE_INFO_LIST,
+            WLAN_PROFILE_GET_PLAINTEXT_KEY, WlanCloseHandle, WlanEnumInterfaces, WlanFreeMemory,
+            WlanGetProfile, WlanOpenHandle, WlanQueryInterface, wlan_interface_state_connected,
+            wlan_intf_opcode_current_connection,
+        },
+    };
+    use zeroize::Zeroize;
+
+    struct Handle(HANDLE);
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            unsafe { WlanCloseHandle(self.0, ptr::null()) };
+        }
+    }
+    struct WlanMemory(*mut c_void);
+    impl Drop for WlanMemory {
+        fn drop(&mut self) {
+            unsafe { WlanFreeMemory(self.0) };
+        }
+    }
+
+    let mut negotiated = 0;
+    let mut raw_handle = ptr::null_mut();
+    let code = unsafe {
+        WlanOpenHandle(
+            WLAN_API_VERSION_2_0,
+            ptr::null(),
+            &mut negotiated,
+            &mut raw_handle,
+        )
+    };
+    if code != 0 {
+        return Err(format!("打开 Windows WiFi 服务失败（Windows 错误 {code}）"));
+    }
+    let handle = Handle(raw_handle);
+    let mut raw_interfaces = ptr::null_mut::<WLAN_INTERFACE_INFO_LIST>();
+    let code = unsafe { WlanEnumInterfaces(handle.0, ptr::null(), &mut raw_interfaces) };
+    if code != 0 {
+        return Err(format!("枚举 Windows WiFi 接口失败（Windows 错误 {code}）"));
+    }
+    let interfaces_memory = WlanMemory(raw_interfaces.cast());
+    let interfaces = unsafe { &*raw_interfaces };
+    let interfaces = unsafe {
+        slice::from_raw_parts(
+            interfaces.InterfaceInfo.as_ptr(),
+            interfaces.dwNumberOfItems as usize,
+        )
+    };
+
+    for interface in interfaces {
+        if interface.isState != wlan_interface_state_connected {
+            continue;
+        }
+        let mut attributes_size = 0;
+        let mut raw_attributes = ptr::null_mut();
+        let code = unsafe {
+            WlanQueryInterface(
+                handle.0,
+                &interface.InterfaceGuid,
+                wlan_intf_opcode_current_connection,
+                ptr::null(),
+                &mut attributes_size,
+                &mut raw_attributes,
+                ptr::null_mut(),
+            )
+        };
+        if code != 0 || (attributes_size as usize) < mem::size_of::<WLAN_CONNECTION_ATTRIBUTES>() {
+            continue;
+        }
+        let attributes_memory = WlanMemory(raw_attributes);
+        let attributes = unsafe { &*raw_attributes.cast::<WLAN_CONNECTION_ATTRIBUTES>() };
+        let ssid_length = attributes.wlanAssociationAttributes.dot11Ssid.uSSIDLength as usize;
+        let current_ssid = std::str::from_utf8(
+            &attributes.wlanAssociationAttributes.dot11Ssid.ucSSID[..ssid_length],
+        )
+        .ok();
+        if current_ssid != Some(expected_ssid) {
+            continue;
+        }
+        let profile_name = attributes.strProfileName;
+        drop(attributes_memory);
+
+        let mut raw_profile = ptr::null_mut::<u16>();
+        let mut flags = WLAN_PROFILE_GET_PLAINTEXT_KEY;
+        let mut access = 0;
+        let code = unsafe {
+            WlanGetProfile(
+                handle.0,
+                &interface.InterfaceGuid,
+                profile_name.as_ptr(),
+                ptr::null(),
+                &mut raw_profile,
+                &mut flags,
+                &mut access,
+            )
+        };
+        if code != 0 {
+            return Err("Windows 未允许读取当前 WiFi 凭据，请改为手工输入".to_string());
+        }
+        let profile_memory = WlanMemory(raw_profile.cast());
+        let mut length = 0usize;
+        while unsafe { *raw_profile.add(length) } != 0 {
+            length += 1;
+        }
+        let mut profile = Zeroizing::new(String::from_utf16_lossy(unsafe {
+            slice::from_raw_parts(raw_profile, length)
+        }));
+        let password = xml_unescape(
+            xml_value(&profile, "keyMaterial")
+                .ok_or_else(|| "当前 WiFi 配置中没有可共享的凭据，请改为手工输入".to_string())?,
+        );
+        profile.zeroize();
+        unsafe { slice::from_raw_parts_mut(raw_profile, length) }.fill(0);
+        drop(profile_memory);
+        drop(interfaces_memory);
+        return Ok(password);
+    }
+    Err("Windows 未找到当前 WiFi 的系统配置，请改为手工输入".to_string())
+}
+
+#[cfg(target_os = "windows")]
+fn platform_current_bssid(expected_ssid: &str) -> Result<String, String> {
+    windows_current_bssid(expected_ssid)
+}
+
+#[cfg(target_os = "windows")]
+fn windows_current_bssid(expected_ssid: &str) -> Result<String, String> {
+    use std::{ffi::c_void, mem, ptr, slice};
+    use windows_sys::Win32::{
+        Foundation::HANDLE,
+        NetworkManagement::WiFi::{
+            WLAN_API_VERSION_2_0, WLAN_CONNECTION_ATTRIBUTES, WLAN_INTERFACE_INFO_LIST,
+            WlanCloseHandle, WlanEnumInterfaces, WlanFreeMemory, WlanOpenHandle,
+            WlanQueryInterface, wlan_interface_state_connected,
+            wlan_intf_opcode_current_connection,
+        },
+    };
+
+    struct Handle(HANDLE);
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            unsafe { WlanCloseHandle(self.0, ptr::null()) };
+        }
+    }
+    struct WlanMemory(*mut c_void);
+    impl Drop for WlanMemory {
+        fn drop(&mut self) {
+            unsafe { WlanFreeMemory(self.0) };
+        }
+    }
+
+    let mut negotiated = 0;
+    let mut raw_handle = ptr::null_mut();
+    let code = unsafe {
+        WlanOpenHandle(
+            WLAN_API_VERSION_2_0,
+            ptr::null(),
+            &mut negotiated,
+            &mut raw_handle,
+        )
+    };
+    if code != 0 {
+        return Err(format!("打开 Windows WiFi 服务失败（Windows 错误 {code}）"));
+    }
+    let handle = Handle(raw_handle);
+    let mut raw_interfaces = ptr::null_mut::<WLAN_INTERFACE_INFO_LIST>();
+    let code = unsafe { WlanEnumInterfaces(handle.0, ptr::null(), &mut raw_interfaces) };
+    if code != 0 {
+        return Err(format!("枚举 Windows WiFi 接口失败（Windows 错误 {code}）"));
+    }
+    let _interfaces_memory = WlanMemory(raw_interfaces.cast());
+    let interfaces = unsafe { &*raw_interfaces };
+    let interfaces = unsafe {
+        slice::from_raw_parts(
+            interfaces.InterfaceInfo.as_ptr(),
+            interfaces.dwNumberOfItems as usize,
+        )
+    };
+
+    for interface in interfaces {
+        if interface.isState != wlan_interface_state_connected {
+            continue;
+        }
+        let mut attributes_size = 0;
+        let mut raw_attributes = ptr::null_mut();
+        let code = unsafe {
+            WlanQueryInterface(
+                handle.0,
+                &interface.InterfaceGuid,
+                wlan_intf_opcode_current_connection,
+                ptr::null(),
+                &mut attributes_size,
+                &mut raw_attributes,
+                ptr::null_mut(),
+            )
+        };
+        if code != 0 || (attributes_size as usize) < mem::size_of::<WLAN_CONNECTION_ATTRIBUTES>() {
+            continue;
+        }
+        let _attributes_memory = WlanMemory(raw_attributes);
+        let attributes = unsafe { &*raw_attributes.cast::<WLAN_CONNECTION_ATTRIBUTES>() };
+        let association = &attributes.wlanAssociationAttributes;
+        let ssid_length = association.dot11Ssid.uSSIDLength as usize;
+        if std::str::from_utf8(&association.dot11Ssid.ucSSID[..ssid_length]).ok()
+            != Some(expected_ssid)
+        {
+            continue;
+        }
+        return Ok(association
+            .dot11Bssid
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect::<Vec<_>>()
+            .join(":"));
+    }
+    Err("目标 WiFi 不是电脑当前连接的网络，请在高级设置中输入 BSSID".to_string())
+}
+
+#[cfg(any(target_os = "windows", test))]
 fn xml_value<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
     let start_tag = format!("<{tag}>");
     let end_tag = format!("</{tag}>");
@@ -275,58 +511,38 @@ fn xml_value<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
     Some(&xml[start..end])
 }
 
-#[cfg(target_os = "linux")]
-fn platform_wifi_password(_ssid: &str) -> Result<Zeroizing<String>, String> {
-    let devices = stdout_text(
-        command_output(
-            Command::new("nmcli").args([
-                "-t",
-                "--escape",
-                "no",
-                "-f",
-                "DEVICE,TYPE,STATE",
-                "device",
-            ]),
-            "读取 Linux 网络设备",
-        )?,
-        "读取 Linux 网络设备",
-    )?;
-    let device = devices
-        .lines()
-        .filter_map(parse_connected_wifi_device)
-        .next()
-        .ok_or_else(|| "NetworkManager 未找到当前 WiFi 设备".to_string())?;
-    let connection = stdout_text(
-        command_output(
-            Command::new("nmcli").args(["-g", "GENERAL.CONNECTION", "device", "show", device]),
-            "读取 Linux WiFi 连接",
-        )?,
-        "读取 Linux WiFi 连接",
-    )?;
-    let password = stdout_text(
-        command_output(
-            Command::new("nmcli").args([
-                "--show-secrets",
-                "-g",
-                "802-11-wireless-security.psk",
-                "connection",
-                "show",
-                &connection,
-            ]),
-            "请求 NetworkManager 凭据",
-        )?,
-        "读取当前 WiFi 凭据",
-    )?;
-    Ok(Zeroizing::new(password))
+#[cfg(any(target_os = "windows", test))]
+fn xml_unescape(mut value: &str) -> Zeroizing<String> {
+    let mut decoded = Zeroizing::new(String::with_capacity(value.len()));
+    while !value.is_empty() {
+        let replacement = [
+            ("&amp;", '&'),
+            ("&lt;", '<'),
+            ("&gt;", '>'),
+            ("&quot;", '"'),
+            ("&apos;", '\''),
+        ]
+        .into_iter()
+        .find(|(entity, _)| value.starts_with(entity));
+        if let Some((entity, character)) = replacement {
+            decoded.push(character);
+            value = &value[entity.len()..];
+        } else if let Some(character) = value.chars().next() {
+            decoded.push(character);
+            value = &value[character.len_utf8()..];
+        }
+    }
+    decoded
 }
 
 #[cfg(target_os = "linux")]
-fn parse_connected_wifi_device(line: &str) -> Option<&str> {
-    let mut parts = line.splitn(3, ':');
-    let device = parts.next()?;
-    let kind = parts.next()?;
-    let state = parts.next()?;
-    (kind == "wifi" && state == "connected").then_some(device)
+fn platform_wifi_password(ssid: &str) -> Result<Zeroizing<String>, String> {
+    crate::network_manager::current_password(ssid)
+}
+
+#[cfg(target_os = "linux")]
+fn platform_current_bssid(expected_ssid: &str) -> Result<String, String> {
+    crate::network_manager::current_bssid(expected_ssid)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
@@ -334,8 +550,21 @@ fn platform_wifi_password(_ssid: &str) -> Result<Zeroizing<String>, String> {
     Err("当前平台暂不支持自动共享 WiFi 凭据".to_string())
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+fn platform_current_bssid(_expected_ssid: &str) -> Result<String, String> {
+    Err("当前平台暂不支持自动读取 WiFi BSSID".to_string())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn windows_profile_parser_decodes_password_entities_in_memory() {
+        let profile =
+            "<sharedKey><keyMaterial>A&amp;B&lt;C&gt;&quot;&apos;</keyMaterial></sharedKey>";
+        let encoded = super::xml_value(profile, "keyMaterial").unwrap();
+        assert_eq!(super::xml_unescape(encoded).as_str(), "A&B<C>\"'");
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_location_hint_uses_the_registered_app_name() {

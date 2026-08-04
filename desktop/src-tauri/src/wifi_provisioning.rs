@@ -1,6 +1,6 @@
+#[cfg(target_os = "macos")]
+use std::process::{Command, Output, Stdio};
 use std::{
-    io::Write,
-    process::{Command, Output, Stdio},
     sync::{
         Mutex as StdMutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -8,44 +8,15 @@ use std::{
     time::Duration,
 };
 
-use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, State};
+use tauri::AppHandle;
 use tokio::sync::Mutex;
 use zeroize::Zeroizing;
 
 use crate::host_wifi;
 
-const PRODUCT_SSID_PREFIX: &str = "TS-3003E";
-const PRODUCT_SSID_SUFFIX_LEN: usize = 8;
-const SOFTAP_HOST: &str = "192.168.240.1";
-const DESKTOP_TCP_PORT: u16 = 18080;
 const NETWORK_CHANGE_TIMEOUT: Duration = Duration::from_secs(20);
 const NETWORK_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(25);
-
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct SoftApNetworkDto {
-    pub ssid: String,
-    pub rssi: i32,
-    pub ambiguous: bool,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-#[allow(dead_code)]
-pub struct SoftApJoinRequest {
-    pub ssid: String,
-    pub pairing_pin: String,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WifiProvisionEndpointDto {
-    pub host: String,
-    pub port: u16,
-    pub ssid: String,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NetworkSnapshot {
@@ -58,6 +29,12 @@ struct RestoreNetwork {
     original: Option<NetworkSnapshot>,
     softap_ssid: String,
     temporary_profile_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NetworkExpectation<'a> {
+    ExactSsid(&'a str),
+    ConnectedOutsideSoftap(&'a str),
 }
 
 #[derive(Default)]
@@ -122,43 +99,12 @@ impl WifiProvisioningState {
     }
 }
 
-#[tauri::command]
-#[allow(dead_code)]
-pub async fn wifi_softap_scan(
-    app: AppHandle,
-    state: State<'_, WifiProvisioningState>,
-) -> Result<Vec<SoftApNetworkDto>, String> {
-    cleanup_stale_profiles_once(&state).await?;
-    let _operation = state
-        .operation
-        .try_lock()
-        .map_err(|_| "另一个 WiFi 切换操作正在执行".to_string())?;
-    host_wifi::ensure_wifi_info_access(&app).await?;
-    tokio::task::spawn_blocking(platform_scan_softaps)
-        .await
-        .map_err(|_| "设备热点扫描任务异常结束".to_string())?
-}
-
-#[tauri::command]
-#[allow(dead_code)]
-pub async fn wifi_softap_join(
-    app: AppHandle,
-    state: State<'_, WifiProvisioningState>,
-    request: SoftApJoinRequest,
-) -> Result<WifiProvisionEndpointDto, String> {
-    let ssid = validate_softap_ssid(&request.ssid)?;
-    let pairing_pin = validate_pairing_pin(&request.pairing_pin)?;
-    let password = Zeroizing::new(format!("TSYD{pairing_pin}"));
-    join_softap_with_password(&app, &state, ssid, password, true).await
-}
-
 pub(crate) async fn join_softap_with_password(
     app: &AppHandle,
     state: &WifiProvisioningState,
     ssid: String,
     password: Zeroizing<String>,
-    confirm_with_legacy_scan: bool,
-) -> Result<WifiProvisionEndpointDto, String> {
+) -> Result<(), String> {
     cleanup_stale_profiles_once(state).await?;
     let _operation = state
         .operation
@@ -180,19 +126,11 @@ pub(crate) async fn join_softap_with_password(
     }
     ensure_current(state, generation)?;
 
-    if confirm_with_legacy_scan {
-        let scanned = tokio::task::spawn_blocking(platform_scan_softaps)
-            .await
-            .map_err(|_| "设备热点确认扫描任务异常结束".to_string())??;
-        ensure_softap_not_ambiguous(&scanned, &ssid)?;
-    }
-    ensure_current(state, generation)?;
-
     if let Some(restore) = state.restore_network()? {
         if restore.softap_ssid == ssid
             && current.as_ref().is_some_and(|network| network.ssid == ssid)
         {
-            return Ok(softap_endpoint(ssid));
+            return Ok(());
         }
         return Err("请先断开当前设备热点并恢复原网络".to_string());
     }
@@ -203,7 +141,7 @@ pub(crate) async fn join_softap_with_password(
             softap_ssid: ssid.clone(),
             temporary_profile_id: None,
         }))?;
-        return Ok(softap_endpoint(ssid));
+        return Ok(());
     }
 
     let restore = RestoreNetwork {
@@ -234,7 +172,12 @@ pub(crate) async fn join_softap_with_password(
         let restore = state.restore_network()?.unwrap_or(restore);
         return Err(restore_after_failure(state, &restore, error).await);
     }
-    if let Err(error) = wait_for_network(Some(&ssid), Some((state, generation))).await {
+    if let Err(error) = wait_for_network(
+        NetworkExpectation::ExactSsid(&ssid),
+        Some((state, generation)),
+    )
+    .await
+    {
         let restore = state.restore_network()?.unwrap_or(restore);
         return Err(restore_after_failure(state, &restore, error).await);
     }
@@ -243,7 +186,7 @@ pub(crate) async fn join_softap_with_password(
         return Err(restore_after_failure(state, &restore, error).await);
     }
 
-    Ok(softap_endpoint(ssid))
+    Ok(())
 }
 
 pub(crate) fn cancel_platform_operation(state: &WifiProvisioningState) {
@@ -262,22 +205,6 @@ pub(crate) async fn restore_onboarding_network(
 ) -> Result<(), String> {
     let _operation = state.operation.lock().await;
     restore_saved_network(state).await
-}
-
-#[tauri::command]
-#[allow(dead_code)]
-pub async fn wifi_provision_cancel(state: State<'_, WifiProvisioningState>) -> Result<(), String> {
-    state.cancel();
-    let _operation = state.operation.lock().await;
-    restore_saved_network(&state).await
-}
-
-#[tauri::command]
-#[allow(dead_code)]
-pub async fn wifi_provision_restore(state: State<'_, WifiProvisioningState>) -> Result<(), String> {
-    state.cancel();
-    let _operation = state.operation.lock().await;
-    restore_saved_network(&state).await
 }
 
 pub async fn restore_on_exit(state: &WifiProvisioningState) -> Result<(), String> {
@@ -301,14 +228,6 @@ pub async fn cleanup_stale_profiles_once(state: &WifiProvisioningState) -> Resul
     Ok(())
 }
 
-fn softap_endpoint(ssid: String) -> WifiProvisionEndpointDto {
-    WifiProvisionEndpointDto {
-        host: SOFTAP_HOST.to_string(),
-        port: DESKTOP_TCP_PORT,
-        ssid,
-    }
-}
-
 async fn current_network_snapshot() -> Result<Option<NetworkSnapshot>, String> {
     tokio::task::spawn_blocking(platform_current_network_snapshot)
         .await
@@ -316,7 +235,7 @@ async fn current_network_snapshot() -> Result<Option<NetworkSnapshot>, String> {
 }
 
 async fn wait_for_network(
-    expected_ssid: Option<&str>,
+    expectation: NetworkExpectation<'_>,
     cancellation: Option<(&WifiProvisioningState, u64)>,
 ) -> Result<(), String> {
     let deadline = tokio::time::Instant::now() + NETWORK_CHANGE_TIMEOUT;
@@ -325,22 +244,34 @@ async fn wait_for_network(
             ensure_current(state, generation)?;
         }
         let current = current_network_snapshot().await?;
-        let matches = match expected_ssid {
-            Some(expected) => current
-                .as_ref()
-                .is_some_and(|network| network.ssid == expected),
-            None => current.is_none(),
-        };
-        if matches {
+        if network_matches_expectation(current.as_ref(), expectation) {
             return Ok(());
         }
         if tokio::time::Instant::now() >= deadline {
-            return Err(match expected_ssid {
-                Some(expected) => format!("电脑未能切换到 WiFi 网络“{expected}”"),
-                None => "电脑未能断开设备热点".to_string(),
+            return Err(match expectation {
+                NetworkExpectation::ExactSsid(expected) => {
+                    format!("电脑未能切换到 WiFi 网络“{expected}”")
+                }
+                NetworkExpectation::ConnectedOutsideSoftap(_) => {
+                    "电脑未能恢复到可用 WiFi 网络".to_string()
+                }
             });
         }
         tokio::time::sleep(NETWORK_POLL_INTERVAL).await;
+    }
+}
+
+fn network_matches_expectation(
+    current: Option<&NetworkSnapshot>,
+    expectation: NetworkExpectation<'_>,
+) -> bool {
+    match expectation {
+        NetworkExpectation::ExactSsid(expected) => {
+            current.is_some_and(|network| network.ssid == expected)
+        }
+        NetworkExpectation::ConnectedOutsideSoftap(softap_ssid) => {
+            current.is_some_and(|network| network.ssid != softap_ssid)
+        }
     }
 }
 
@@ -380,116 +311,26 @@ async fn restore_network(restore: &RestoreNetwork) -> Result<(), String> {
     tokio::task::spawn_blocking(move || platform_restore_network(&restore_for_platform))
         .await
         .map_err(|_| "恢复原 WiFi 网络的任务异常结束".to_string())??;
-    wait_for_network(
-        restore
-            .original
-            .as_ref()
-            .map(|network| network.ssid.as_str()),
-        None,
-    )
-    .await?;
+    let expectation = match restore.original.as_ref() {
+        Some(original) => NetworkExpectation::ExactSsid(&original.ssid),
+        None => NetworkExpectation::ConnectedOutsideSoftap(&restore.softap_ssid),
+    };
+    wait_for_network(expectation, None).await?;
     let restore_for_cleanup = restore.clone();
     tokio::task::spawn_blocking(move || platform_forget_softap(&restore_for_cleanup))
         .await
         .map_err(|_| "清理设备热点配置的任务异常结束".to_string())?
 }
 
-fn validate_softap_ssid(value: &str) -> Result<String, String> {
-    let value = value.trim();
-    let valid = value == PRODUCT_SSID_PREFIX
-        || value
-            .strip_prefix(PRODUCT_SSID_PREFIX)
-            .is_some_and(|suffix| {
-                suffix.len() == PRODUCT_SSID_SUFFIX_LEN
-                    && suffix.bytes().all(|byte| byte.is_ascii_digit())
-            });
-    valid
-        .then(|| value.to_string())
-        .ok_or_else(|| "设备热点名称必须是 TS-3003E，或 TS-3003E 加 8 位数字".to_string())
-}
-
-#[allow(dead_code)]
-fn validate_pairing_pin(value: &str) -> Result<&str, String> {
-    (value.len() == 6 && value.bytes().all(|byte| byte.is_ascii_digit()))
-        .then_some(value)
-        .ok_or_else(|| "设备配对码必须是 6 位数字".to_string())
-}
-
-fn is_product_softap_ssid(ssid: &str) -> bool {
-    validate_softap_ssid(ssid).is_ok()
-}
-
-fn ensure_softap_not_ambiguous(networks: &[SoftApNetworkDto], ssid: &str) -> Result<(), String> {
-    networks
-        .iter()
-        .all(|network| network.ssid != ssid || !network.ambiguous)
-        .then_some(())
-        .ok_or_else(|| "检测到多个同名设备热点；请只保留一台目标设备处于热点模式".to_string())
-}
-
-fn normalize_softaps(
-    networks: impl IntoIterator<Item = SoftApNetworkDto>,
-) -> Vec<SoftApNetworkDto> {
-    let mut networks = networks
-        .into_iter()
-        .filter(|network| is_product_softap_ssid(&network.ssid))
-        .collect::<Vec<_>>();
-    networks.sort_by(|left, right| {
-        left.ssid
-            .cmp(&right.ssid)
-            .then_with(|| right.rssi.cmp(&left.rssi))
-    });
-    let mut normalized: Vec<SoftApNetworkDto> = Vec::with_capacity(networks.len());
-    for network in networks {
-        if let Some(existing) = normalized
-            .last_mut()
-            .filter(|existing| existing.ssid == network.ssid)
-        {
-            existing.ambiguous = true;
-            existing.rssi = existing.rssi.max(network.rssi);
-        } else {
-            normalized.push(network);
-        }
-    }
-    let mut networks = normalized;
-    networks.sort_by(|left, right| {
-        right
-            .rssi
-            .cmp(&left.rssi)
-            .then_with(|| left.ssid.cmp(&right.ssid))
-    });
-    networks
-}
-
+#[cfg(target_os = "macos")]
 fn command_output(command: &mut Command, action: &str) -> Result<Output, String> {
-    command_output_with_input(command, None, action)
-}
-
-fn command_output_with_input(
-    command: &mut Command,
-    input: Option<&[u8]>,
-    action: &str,
-) -> Result<Output, String> {
     command
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = command
         .spawn()
         .map_err(|error| format!("{action}失败：{error}"))?;
-    if let Some(input) = input {
-        let mut stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| format!("{action}无法写入安全输入"))?;
-        stdin
-            .write_all(input)
-            .map_err(|error| format!("{action}无法写入安全输入：{error}"))?;
-    }
     let deadline = std::time::Instant::now() + COMMAND_TIMEOUT;
     loop {
         match child
@@ -511,19 +352,13 @@ fn command_output_with_input(
     }
 }
 
+#[cfg(target_os = "macos")]
 fn require_command_success(output: Output, action: &str) -> Result<Output, String> {
     output
         .status
         .success()
         .then_some(output)
         .ok_or_else(|| format!("{action}失败"))
-}
-
-#[cfg(target_os = "linux")]
-fn stdout_text(output: Output, action: &str) -> Result<String, String> {
-    String::from_utf8(require_command_success(output, action)?.stdout)
-        .map(|value| value.trim().to_string())
-        .map_err(|_| format!("{action}返回了无效文本"))
 }
 
 #[cfg(target_os = "macos")]
@@ -543,24 +378,6 @@ fn platform_current_network_snapshot() -> Result<Option<NetworkSnapshot>, String
             ssid,
         }
     }))
-}
-
-#[cfg(target_os = "macos")]
-fn platform_scan_softaps() -> Result<Vec<SoftApNetworkDto>, String> {
-    use objc2_core_wlan::CWWiFiClient;
-
-    let client = unsafe { CWWiFiClient::sharedWiFiClient() };
-    let interface =
-        unsafe { client.interface() }.ok_or_else(|| "macOS 未找到 WiFi 网络接口".to_string())?;
-    let networks = unsafe { interface.scanForNetworksWithSSID_error(None) }
-        .map_err(|error| format!("macOS WiFi 扫描失败：{error}"))?;
-    Ok(normalize_softaps(networks.iter().filter_map(|network| {
-        Some(SoftApNetworkDto {
-            ssid: unsafe { network.ssid() }?.to_string(),
-            rssi: unsafe { network.rssiValue() } as i32,
-            ambiguous: false,
-        })
-    })))
 }
 
 #[cfg(target_os = "macos")]
@@ -586,13 +403,7 @@ fn platform_join_softap(ssid: &str, password: &str) -> Result<Option<String>, St
 
 #[cfg(target_os = "macos")]
 fn platform_restore_network(restore: &RestoreNetwork) -> Result<(), String> {
-    use objc2_core_wlan::CWWiFiClient;
-
-    let client = unsafe { CWWiFiClient::sharedWiFiClient() };
-    let interface =
-        unsafe { client.interface() }.ok_or_else(|| "macOS 未找到 WiFi 网络接口".to_string())?;
     let Some(original) = restore.original.as_ref() else {
-        unsafe { interface.disassociate() };
         return Ok(());
     };
     require_command_success(
@@ -627,17 +438,16 @@ mod windows_wlan {
         Foundation::HANDLE,
         NetworkManagement::WiFi::{
             WLAN_API_VERSION_2_0, WLAN_AVAILABLE_NETWORK_LIST, WLAN_CONNECTION_ATTRIBUTES,
-            WLAN_CONNECTION_PARAMETERS, WLAN_INTERFACE_INFO, WLAN_INTERFACE_INFO_LIST,
-            WlanCloseHandle, WlanConnect, WlanDisconnect, WlanEnumInterfaces, WlanFreeMemory,
-            WlanGetAvailableNetworkList, WlanOpenHandle, WlanQueryInterface, WlanScan,
-            dot11_BSS_type_any, wlan_connection_mode_profile,
+            WLAN_CONNECTION_PARAMETERS, WLAN_INTERFACE_INFO, WlanCloseHandle, WlanConnect,
+            WlanDisconnect, WlanEnumInterfaces, WlanFreeMemory, WlanGetAvailableNetworkList,
+            WlanOpenHandle, WlanQueryInterface, dot11_BSS_type_any, wlan_connection_mode_profile,
             wlan_connection_mode_temporary_profile, wlan_interface_state_connected,
             wlan_intf_opcode_current_connection,
         },
     };
     use zeroize::{Zeroize, Zeroizing};
 
-    use super::{NetworkSnapshot, SoftApNetworkDto, normalize_softaps, windows_wifi_profile};
+    use super::{NetworkSnapshot, windows_wifi_profile};
 
     const ERROR_SUCCESS: u32 = 0;
     const PROFILE_ID_SEPARATOR: char = '\u{1f}';
@@ -780,81 +590,6 @@ mod windows_wlan {
         Ok(None)
     }
 
-    pub(super) fn scan() -> Result<Vec<SoftApNetworkDto>, String> {
-        let handle = open()?;
-        let interfaces = interfaces(&handle)?;
-        if interfaces.is_empty() {
-            return Err("Windows 未找到 WiFi 网络接口".to_string());
-        }
-        let mut scan_started = 0usize;
-        let mut last_scan_error = None;
-        for interface in &interfaces {
-            let code = unsafe {
-                WlanScan(
-                    handle.0,
-                    &interface.InterfaceGuid,
-                    ptr::null(),
-                    ptr::null(),
-                    ptr::null(),
-                )
-            };
-            if code == ERROR_SUCCESS {
-                scan_started += 1;
-            } else {
-                last_scan_error = Some(code);
-            }
-        }
-        if scan_started == 0 {
-            return Err(format!(
-                "启动 Windows WiFi 扫描失败（Windows 错误 {}）",
-                last_scan_error.unwrap_or_default()
-            ));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(1500));
-
-        let mut networks = Vec::new();
-        let mut list_success = 0usize;
-        let mut last_list_error = None;
-        for interface in interfaces {
-            let mut list = ptr::null_mut::<WLAN_AVAILABLE_NETWORK_LIST>();
-            let code = unsafe {
-                WlanGetAvailableNetworkList(
-                    handle.0,
-                    &interface.InterfaceGuid,
-                    0,
-                    ptr::null(),
-                    &mut list,
-                )
-            };
-            if code != ERROR_SUCCESS {
-                last_list_error = Some(code);
-                continue;
-            }
-            list_success += 1;
-            let memory = WlanMemory(list.cast());
-            let list = unsafe { &*list };
-            for network in unsafe {
-                slice::from_raw_parts(list.Network.as_ptr(), list.dwNumberOfItems as usize)
-            } {
-                if let Some(ssid) = ssid(&network.dot11Ssid) {
-                    networks.push(SoftApNetworkDto {
-                        ssid,
-                        rssi: (network.wlanSignalQuality.min(100) as i32 / 2) - 100,
-                        ambiguous: network.uNumberOfBssids > 1,
-                    });
-                }
-            }
-            drop(memory);
-        }
-        if list_success == 0 {
-            return Err(format!(
-                "读取 Windows WiFi 扫描结果失败（Windows 错误 {}）",
-                last_list_error.unwrap_or_default()
-            ));
-        }
-        Ok(normalize_softaps(networks))
-    }
-
     fn interface_has_ssid(
         handle: &Handle,
         interface: &WLAN_INTERFACE_INFO,
@@ -907,27 +642,9 @@ mod windows_wlan {
     pub(super) fn join_softap(ssid: &str, password: &str) -> Result<Option<String>, String> {
         let handle = open()?;
         let interfaces = interfaces(&handle)?;
-        let mut interface = None;
-        let mut successful_queries = 0usize;
-        let mut last_error = None;
-        for candidate in &interfaces {
-            match interface_has_ssid(&handle, candidate, ssid) {
-                Ok(true) => {
-                    interface = Some(candidate);
-                    break;
-                }
-                Ok(false) => successful_queries += 1,
-                Err(error) => last_error = Some(error),
-            }
-        }
-        let interface = match interface {
-            Some(interface) => interface,
-            None if successful_queries == 0 => {
-                return Err(last_error
-                    .unwrap_or_else(|| "Windows 未能读取任何 WiFi 接口的扫描结果".to_string()));
-            }
-            None => return Err(format!("没有扫描到设备热点“{ssid}”")),
-        };
+        let interface = interfaces
+            .first()
+            .ok_or_else(|| "Windows 未找到 WiFi 接口".to_string())?;
         let profile_name = format!("TSYD SmartLink SoftAP {}", uuid::Uuid::new_v4());
         let mut profile = windows_wifi_profile(&profile_name, ssid, password);
         let profile_wide = Zeroizing::new(wide(&profile));
@@ -980,11 +697,6 @@ fn platform_current_network_snapshot() -> Result<Option<NetworkSnapshot>, String
 }
 
 #[cfg(target_os = "windows")]
-fn platform_scan_softaps() -> Result<Vec<SoftApNetworkDto>, String> {
-    windows_wlan::scan()
-}
-
-#[cfg(target_os = "windows")]
 fn platform_join_softap(ssid: &str, password: &str) -> Result<Option<String>, String> {
     windows_wlan::join_softap(ssid, password)
 }
@@ -1010,7 +722,7 @@ fn platform_cleanup_stale_profiles() -> Result<(), String> {
 fn windows_wifi_profile(profile_name: &str, ssid: &str, password: &str) -> Zeroizing<String> {
     let escaped_password = Zeroizing::new(xml_escape(password));
     Zeroizing::new(format!(
-        "<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>{}</name><SSIDConfig><SSID><name>{}</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>manual</connectionMode><MSM><security><authEncryption><authentication>WPA2PSK</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption><sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>{}</keyMaterial></sharedKey></security></MSM></WLANProfile>",
+        "<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>{}</name><SSIDConfig><SSID><name>{}</name></SSID><nonBroadcast>true</nonBroadcast></SSIDConfig><connectionType>ESS</connectionType><connectionMode>manual</connectionMode><MSM><security><authEncryption><authentication>WPA2PSK</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption><sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>{}</keyMaterial></sharedKey></security></MSM></WLANProfile>",
         xml_escape(profile_name),
         xml_escape(ssid),
         escaped_password.as_str(),
@@ -1028,156 +740,30 @@ fn xml_escape(value: &str) -> String {
 }
 
 #[cfg(target_os = "linux")]
-fn linux_connected_wifi_device() -> Result<Option<String>, String> {
-    let devices = stdout_text(
-        command_output(
-            Command::new("nmcli").args([
-                "-t",
-                "--escape",
-                "no",
-                "-f",
-                "DEVICE,TYPE,STATE",
-                "device",
-                "status",
-            ]),
-            "读取 Linux WiFi 接口",
-        )?,
-        "读取 Linux WiFi 接口",
-    )?;
-    Ok(devices.lines().find_map(|line| {
-        let mut fields = line.rsplitn(3, ':');
-        let state = fields.next()?;
-        let kind = fields.next()?;
-        let device = fields.next()?;
-        (kind == "wifi" && state == "connected").then(|| device.to_string())
-    }))
-}
-
-#[cfg(target_os = "linux")]
 fn platform_current_network_snapshot() -> Result<Option<NetworkSnapshot>, String> {
-    let ssid = ssid::get_ssid().filter(|value| !value.trim().is_empty());
-    let Some(ssid) = ssid else {
-        return Ok(None);
-    };
-    let device = linux_connected_wifi_device()?
-        .ok_or_else(|| "Linux 未找到已连接的 WiFi 接口".to_string())?;
-    let restore_id = stdout_text(
-        command_output(
-            Command::new("nmcli").args(["-g", "GENERAL.CON-UUID", "device", "show", &device]),
-            "读取 Linux WiFi 系统配置",
-        )?,
-        "读取 Linux WiFi 系统配置",
-    )?;
-    if restore_id.is_empty() || restore_id == "--" {
-        return Err("Linux 当前 WiFi 没有可恢复的系统配置".to_string());
-    }
-    Ok(Some(NetworkSnapshot { ssid, restore_id }))
-}
-
-#[cfg(target_os = "linux")]
-fn platform_scan_softaps() -> Result<Vec<SoftApNetworkDto>, String> {
-    let text = stdout_text(
-        command_output(
-            Command::new("nmcli").args([
-                "-t",
-                "--escape",
-                "yes",
-                "-f",
-                "SSID,SIGNAL",
-                "device",
-                "wifi",
-                "list",
-                "--rescan",
-                "yes",
-            ]),
-            "扫描 Linux WiFi 网络",
-        )?,
-        "扫描 Linux WiFi 网络",
-    )?;
-    Ok(normalize_softaps(text.lines().filter_map(|line| {
-        let (ssid, signal) = line.rsplit_once(':')?;
-        Some(SoftApNetworkDto {
-            ssid: ssid.replace("\\:", ":").replace("\\\\", "\\"),
-            rssi: signal.parse::<i32>().ok()? / 2 - 100,
-            ambiguous: false,
+    crate::network_manager::current_wifi().map(|network| {
+        network.map(|network| NetworkSnapshot {
+            ssid: network.ssid,
+            restore_id: network.profile_path,
         })
-    })))
+    })
 }
 
 #[cfg(target_os = "linux")]
 fn platform_join_softap(ssid: &str, password: &str) -> Result<Option<String>, String> {
     let connection_name = format!("TSYD SmartLink SoftAP {}", uuid::Uuid::new_v4());
-    let mut password_input = Zeroizing::new(password.as_bytes().to_vec());
-    password_input.push(b'\n');
-    let connect = require_command_success(
-        command_output_with_input(
-            Command::new("nmcli").args([
-                "--ask",
-                "device",
-                "wifi",
-                "connect",
-                ssid,
-                "name",
-                &connection_name,
-                "private",
-                "yes",
-            ]),
-            Some(&password_input),
-            "加入 Linux 设备热点",
-        )?,
-        "加入 Linux 设备热点",
-    );
-    if let Err(error) = connect {
-        let _ = command_output(
-            Command::new("nmcli").args(["connection", "delete", "id", &connection_name]),
-            "清理 Linux 设备热点配置",
-        );
-        return Err(error);
-    }
-    let connection_id = stdout_text(
-        command_output(
-            Command::new("nmcli").args([
-                "-g",
-                "connection.uuid",
-                "connection",
-                "show",
-                &connection_name,
-            ]),
-            "读取 Linux 设备热点配置",
-        )?,
-        "读取 Linux 设备热点配置",
-    )?;
-    if connection_id.is_empty() {
-        let _ = command_output(
-            Command::new("nmcli").args(["connection", "delete", "id", &connection_name]),
-            "清理 Linux 设备热点配置",
-        );
-        return Err("Linux 设备热点配置没有 UUID".to_string());
-    }
-    Ok(Some(connection_id))
+    crate::network_manager::join_softap(ssid, password, &connection_name).map(Some)
 }
 
 #[cfg(target_os = "linux")]
 fn platform_restore_network(restore: &RestoreNetwork) -> Result<(), String> {
-    let output = if let Some(original) = restore.original.as_ref() {
-        command_output(
-            Command::new("nmcli").args(["connection", "up", "uuid", &original.restore_id]),
-            "恢复 Linux 原 WiFi 网络",
-        )?
+    if let Some(original) = restore.original.as_ref() {
+        crate::network_manager::activate_profile(&original.restore_id)
     } else if let Some(profile_id) = restore.temporary_profile_id.as_ref() {
-        command_output(
-            Command::new("nmcli").args(["connection", "down", "uuid", profile_id]),
-            "断开 Linux 设备热点",
-        )?
-    } else if let Some(device) = linux_connected_wifi_device()? {
-        command_output(
-            Command::new("nmcli").args(["device", "disconnect", &device]),
-            "断开 Linux 设备热点",
-        )?
+        crate::network_manager::deactivate_profile(profile_id)
     } else {
-        return Ok(());
-    };
-    require_command_success(output, "恢复 Linux 原 WiFi 网络").map(|_| ())
+        Ok(())
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -1185,61 +771,17 @@ fn platform_forget_softap(restore: &RestoreNetwork) -> Result<(), String> {
     let Some(profile_id) = restore.temporary_profile_id.as_ref() else {
         return Ok(());
     };
-    require_command_success(
-        command_output(
-            Command::new("nmcli").args(["connection", "delete", "uuid", profile_id]),
-            "清理 Linux 设备热点配置",
-        )?,
-        "清理 Linux 设备热点配置",
-    )
-    .map(|_| ())
+    crate::network_manager::delete_profile(profile_id)
 }
 
 #[cfg(target_os = "linux")]
 fn platform_cleanup_stale_profiles() -> Result<(), String> {
-    const PROFILE_PREFIX: &str = "TSYD SmartLink SoftAP ";
-
-    let profiles = stdout_text(
-        command_output(
-            Command::new("nmcli").args([
-                "-t",
-                "--escape",
-                "no",
-                "-f",
-                "UUID,NAME",
-                "connection",
-                "show",
-            ]),
-            "读取 Linux WiFi 配置",
-        )?,
-        "读取 Linux WiFi 配置",
-    )?;
-    for line in profiles.lines() {
-        let Some((profile_id, profile_name)) = line.split_once(':') else {
-            continue;
-        };
-        if !profile_name.starts_with(PROFILE_PREFIX) {
-            continue;
-        }
-        require_command_success(
-            command_output(
-                Command::new("nmcli").args(["connection", "delete", "uuid", profile_id]),
-                "清理过期 Linux 设备热点配置",
-            )?,
-            "清理过期 Linux 设备热点配置",
-        )?;
-    }
-    Ok(())
+    crate::network_manager::cleanup_profiles("TSYD SmartLink SoftAP ")
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 fn platform_current_network_snapshot() -> Result<Option<NetworkSnapshot>, String> {
     Err("当前平台暂不支持读取 WiFi 恢复信息".to_string())
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-fn platform_scan_softaps() -> Result<Vec<SoftApNetworkDto>, String> {
-    Err("当前平台暂不支持扫描设备热点".to_string())
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
@@ -1267,100 +809,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn validates_exact_product_softap_and_derives_fixed_endpoint() {
-        assert_eq!(validate_softap_ssid("TS-3003E").unwrap(), "TS-3003E");
-        assert_eq!(
-            validate_softap_ssid(" TS-3003E00000001 ").unwrap(),
-            "TS-3003E00000001"
-        );
-        for invalid in [
-            "ts-3003e00000001",
-            "TS-3003E0000000A",
-            "TS-3003E000000001",
-            "TS-3003E0000-001",
-            "TSYD-2939-DIAG",
-        ] {
-            assert!(validate_softap_ssid(invalid).is_err(), "{invalid}");
-        }
-        assert!(validate_pairing_pin("123456").is_ok());
-        assert!(validate_pairing_pin("12345A").is_err());
-
-        let endpoint = softap_endpoint("TS-3003E00000001".to_string());
-        assert_eq!(endpoint.host, SOFTAP_HOST);
-        assert_eq!(endpoint.port, DESKTOP_TCP_PORT);
-        assert_eq!(endpoint.ssid, "TS-3003E00000001");
-    }
-
-    #[test]
-    fn normalizes_scanned_product_hotspots() {
-        let result = normalize_softaps([
-            SoftApNetworkDto {
-                ssid: "Office".to_string(),
-                rssi: -20,
-                ambiguous: false,
-            },
-            SoftApNetworkDto {
-                ssid: "TS-3003E00000001".to_string(),
-                rssi: -70,
-                ambiguous: false,
-            },
-            SoftApNetworkDto {
-                ssid: "TS-3003E00000001".to_string(),
-                rssi: -45,
-                ambiguous: false,
-            },
-            SoftApNetworkDto {
-                ssid: "TS-3003E00000002".to_string(),
-                rssi: -60,
-                ambiguous: false,
-            },
-            SoftApNetworkDto {
-                ssid: "TS-3003E0000000A".to_string(),
-                rssi: -10,
-                ambiguous: false,
-            },
-            SoftApNetworkDto {
-                ssid: "TS-3003E".to_string(),
-                rssi: -65,
-                ambiguous: false,
-            },
-            SoftApNetworkDto {
-                ssid: "TS-3003E".to_string(),
-                rssi: -50,
-                ambiguous: false,
-            },
-        ]);
-        assert_eq!(
-            result,
-            [
-                SoftApNetworkDto {
-                    ssid: "TS-3003E00000001".to_string(),
-                    rssi: -45,
-                    ambiguous: true,
-                },
-                SoftApNetworkDto {
-                    ssid: "TS-3003E".to_string(),
-                    rssi: -50,
-                    ambiguous: true,
-                },
-                SoftApNetworkDto {
-                    ssid: "TS-3003E00000002".to_string(),
-                    rssi: -60,
-                    ambiguous: false,
-                },
-            ]
-        );
-        assert!(ensure_softap_not_ambiguous(&result, "TS-3003E00000002").is_ok());
-        assert!(ensure_softap_not_ambiguous(&result, "TS-3003E").is_err());
-    }
-
-    #[test]
     fn cancellation_invalidates_the_active_generation() {
         let state = WifiProvisioningState::default();
         let generation = state.begin();
         assert!(state.is_current(generation));
         state.cancel();
         assert!(!state.is_current(generation));
+    }
+
+    #[test]
+    fn restore_without_saved_origin_requires_another_connected_network() {
+        let softap = NetworkSnapshot {
+            ssid: "TSYD-ABCDEF-SETUP".to_string(),
+            restore_id: "en0".to_string(),
+        };
+        let normal = NetworkSnapshot {
+            ssid: "Office WiFi".to_string(),
+            restore_id: "en0".to_string(),
+        };
+        let expectation = NetworkExpectation::ConnectedOutsideSoftap("TSYD-ABCDEF-SETUP");
+
+        assert!(!network_matches_expectation(None, expectation));
+        assert!(!network_matches_expectation(Some(&softap), expectation));
+        assert!(network_matches_expectation(Some(&normal), expectation));
+    }
+
+    #[test]
+    fn exact_network_expectation_does_not_accept_an_unrelated_connection() {
+        let current = NetworkSnapshot {
+            ssid: "Office WiFi".to_string(),
+            restore_id: "en0".to_string(),
+        };
+
+        assert!(network_matches_expectation(
+            Some(&current),
+            NetworkExpectation::ExactSsid("Office WiFi")
+        ));
+        assert!(!network_matches_expectation(
+            Some(&current),
+            NetworkExpectation::ExactSsid("Guest WiFi")
+        ));
     }
 
     #[test]

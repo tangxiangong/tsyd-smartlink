@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { BleConnectAttemptResult } from "$lib/ble-client";
+import { disconnectBleDevice } from "$lib/ble-client";
 import { identifyDevice } from "$lib/device-identification";
 import { useI18n } from "$lib/i18n-react";
 import type {
@@ -87,11 +88,12 @@ export default function ConnectionPage(props: Props) {
   const [onboarding, setOnboarding] =
     useState<WifiOnboardingControllerState>(controller.snapshot());
   const [pairingPinDraft, setPairingPinDraft] = useState("");
-  const [setupCodeDraft, setSetupCodeDraft] = useState("");
+  const [productSuffixDraft, setProductSuffixDraft] = useState("");
   const [targetSsidDraft, setTargetSsidDraft] = useState(
     props.currentWifiNetwork?.ssid ?? "",
   );
   const [targetPasswordDraft, setTargetPasswordDraft] = useState("");
+  const [targetOpenNetwork, setTargetOpenNetwork] = useState(false);
   const [bssidDraft, setBssidDraft] = useState("");
   const [interfaceIdDraft, setInterfaceIdDraft] = useState("");
   const [timeoutSecondsDraft, setTimeoutSecondsDraft] = useState("120");
@@ -129,9 +131,7 @@ export default function ConnectionPage(props: Props) {
       return;
     }
     preparedRef.current = true;
-    void controller.prepare().then((ready) => {
-      if (ready) void controller.scanSoftAp();
-    });
+    void controller.prepare();
   }, [controller, props.connectionKind]);
 
   const controllerBusy = isControllerBusy(onboarding);
@@ -190,10 +190,12 @@ export default function ConnectionPage(props: Props) {
         return t("connection.wifiOnboardingDeviceNotReceived");
       case "wifiCredentialsRejected":
         return t("connection.wifiOnboardingCredentialsRejected");
+      case "hostWifiCredentialsUnavailable":
+        return t("connection.wifiOnboardingHostCredentialsUnavailable");
+      case "bssidUnavailable":
+        return t("connection.wifiOnboardingBssidUnavailable");
       case "deviceNetworkUnreachable":
         return t("connection.wifiOnboardingDeviceUnreachable");
-      case "setupCodeInvalid":
-        return t("connection.wifiOnboardingSetupCodeInvalid");
       case "networkRestoreFailed":
         return t("connection.wifiOnboardingRestoreFailed");
       case "methodUnavailable":
@@ -216,12 +218,12 @@ export default function ConnectionPage(props: Props) {
         return t("connection.wifiCapabilityBluetoothUnavailable");
       case "wifiAdapterUnavailable":
         return t("connection.wifiCapabilityWifiUnavailable");
+      case "networkManagerUnavailable":
+        return t("connection.wifiCapabilityNetworkManagerUnavailable");
       case "noActiveIpv4Interface":
         return t("connection.wifiCapabilityInterfaceUnavailable");
       case "softApRouteConflict":
         return t("connection.wifiCapabilityRouteConflict");
-      case "smartconfigUnverified":
-        return t("connection.wifiCapabilitySmartConfigUnverified");
       default:
         return "";
     }
@@ -239,6 +241,8 @@ export default function ConnectionPage(props: Props) {
         return t("connection.wifiOnboardingPreparing");
       case "waitingForDeviceNetwork":
         return t("connection.wifiOnboardingWaitingForNetwork");
+      case "waitingForNetworkRestore":
+        return t("connection.wifiOnboardingWaitingForRestore");
       case "connectingTelemetry":
         return t("connection.wifiOnboardingConnecting");
       case "cancelling":
@@ -259,7 +263,6 @@ export default function ConnectionPage(props: Props) {
   function openPairingDialog(device: BleDevice) {
     setPendingDevice(device);
     setPairingPinDraft("");
-    setSetupCodeDraft("");
   }
 
   async function selectDevice(device: BleDevice) {
@@ -267,6 +270,11 @@ export default function ConnectionPage(props: Props) {
       props.connectionKind === "wifi" &&
       wifiProvisionMethod === "softap"
     ) {
+      const softApDevice = onboarding.softApDevices.find(
+        (candidate) => candidate.id === device.peripheralId,
+      );
+      if (!softApDevice) return;
+      setProductSuffixDraft(softApDevice.productSuffix);
       openPairingDialog(device);
       return;
     }
@@ -284,7 +292,6 @@ export default function ConnectionPage(props: Props) {
     if (isBusy) return;
     setPendingDevice(null);
     setPairingPinDraft("");
-    setSetupCodeDraft("");
   }
 
   async function connectTelemetry(
@@ -308,27 +315,34 @@ export default function ConnectionPage(props: Props) {
       props.connectionKind === "wifi" &&
       wifiProvisionMethod === "softap"
     ) {
-      if (
-        targetSsidDraft.trim().length === 0 ||
-        setupCodeDraft.trim().length === 0
-      ) {
-        return;
-      }
-      const result = await controller.start(
-        {
-          method: "softap",
-          softApDeviceId: pendingDevice.peripheralId,
-          targetSsid: targetSsidDraft.trim(),
-          targetPassword: targetPasswordDraft,
-          setupCode: setupCodeDraft.trim(),
-        },
-        connectTelemetry,
-      );
+      const result = await startSoftAp();
       if (result) closePairingDialog();
       return;
     }
     if (!/^\d{6}$/.test(pairingPinDraft)) return;
     const alias = pendingDevice.alias ?? pendingDevice.advertisedName;
+    if (
+      props.connectionKind === "wifi" &&
+      wifiProvisionMethod === "ble"
+    ) {
+      const connected = await controller.startBle(
+        {
+          method: "ble",
+          peripheralId: pendingDevice.peripheralId,
+          deviceDisplayName: alias,
+        },
+        () =>
+          props.onConnectWifiDevice(
+            pendingDevice,
+            alias,
+            pairingPinDraft,
+          ),
+        connectTelemetry,
+        disconnectBleDevice,
+      );
+      if (connected) closePairingDialog();
+      return;
+    }
     const result = await connector()(
       pendingDevice,
       alias,
@@ -339,8 +353,7 @@ export default function ConnectionPage(props: Props) {
 
   async function startSmartConfig() {
     if (
-      targetSsidDraft.trim().length === 0 ||
-      setupCodeDraft.trim().length === 0 ||
+      targetSsidDraft.length === 0 ||
       smartConfigTimeoutSeconds === null
     ) {
       return;
@@ -348,12 +361,31 @@ export default function ConnectionPage(props: Props) {
     await controller.start(
       {
         method: "smartconfig",
-        targetSsid: targetSsidDraft.trim(),
-        targetPassword: targetPasswordDraft,
-        setupCode: setupCodeDraft.trim(),
+        targetSsid: targetSsidDraft,
+        targetPassword: targetOpenNetwork ? "" : targetPasswordDraft,
+        targetOpenNetwork,
         bssid: bssidDraft.trim() || undefined,
         interfaceId: interfaceIdDraft || undefined,
         timeoutSeconds: smartConfigTimeoutSeconds,
+      },
+      connectTelemetry,
+    );
+  }
+
+  async function startSoftAp() {
+    if (
+      !/^\d{8}$/.test(productSuffixDraft) ||
+      targetSsidDraft.length === 0
+    ) {
+      return null;
+    }
+    return controller.start(
+      {
+        method: "softap",
+        productSuffix: productSuffixDraft,
+        targetSsid: targetSsidDraft,
+        targetPassword: targetOpenNetwork ? "" : targetPasswordDraft,
+        targetOpenNetwork,
       },
       connectTelemetry,
     );
@@ -368,13 +400,15 @@ export default function ConnectionPage(props: Props) {
   ) {
     props.onConnectionFlowReset();
     const selected = await controller.selectMethod(method);
-    if (selected && method === "softap") {
-      await controller.scanSoftAp();
-    }
+    void selected;
   }
 
   async function cancelOnboarding() {
     await controller.cancel();
+  }
+
+  async function restoreOnboardingNetwork() {
+    await controller.restoreNetwork(connectTelemetry);
   }
 
   async function closeConnectionPage() {
@@ -430,6 +464,26 @@ export default function ConnectionPage(props: Props) {
           {connectionError}
         </div>
       )}
+      {onboarding.phase === "waitingForNetworkRestore" && (
+        <div className="alert alert-warning mx-5 mt-4 items-start text-sm">
+          <AppIcon name="wifi" className="mt-0.5 size-5 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <strong className="block font-extrabold">
+              {t("connection.wifiNetworkRestoreRequired")}
+            </strong>
+            <span className="mt-1 block text-xs opacity-70">
+              {t("connection.wifiNetworkRestoreRequiredDescription")}
+            </span>
+          </div>
+          <button
+            className="btn btn-sm"
+            type="button"
+            onClick={() => void restoreOnboardingNetwork()}
+          >
+            {t("connection.wifiNetworkRestoreRetry")}
+          </button>
+        </div>
+      )}
       {isBusy && (
         <div
           className="alert alert-info mx-5 mt-4 gap-3 text-sm font-semibold"
@@ -438,8 +492,7 @@ export default function ConnectionPage(props: Props) {
         >
           <span className="loading loading-spinner loading-sm shrink-0" />
           {progressText()}
-          {props.connectionKind === "wifi" &&
-            wifiProvisionMethod !== "ble" && (
+          {props.connectionKind === "wifi" && (
               <button
                 className="btn btn-ghost btn-sm ml-auto"
                 type="button"
@@ -562,8 +615,8 @@ export default function ConnectionPage(props: Props) {
         )}
 
         {(props.connectionKind === "bluetooth" ||
-          wifiProvisionMethod === "ble" ||
-          wifiProvisionMethod === "softap") && (
+          (props.connectionKind === "wifi" &&
+            wifiProvisionMethod === "ble")) && (
           <>
             <div className="flex items-center justify-between gap-3">
               <div>
@@ -670,6 +723,97 @@ export default function ConnectionPage(props: Props) {
         )}
 
         {props.connectionKind === "wifi" &&
+          wifiProvisionMethod === "softap" && (
+            <section className="grid gap-3 rounded-xl border border-base-300 bg-base-100 p-4">
+              <div>
+                <h3 className="m-0 text-sm font-extrabold">
+                  {t("connection.wifiSoftApTitle")}
+                </h3>
+                <p className="m-0 mt-1 text-xs text-base-content/45">
+                  {t("connection.wifiSoftApInstruction")}
+                </p>
+              </div>
+              <label className="grid gap-1.5">
+                <span className="text-xs font-bold text-base-content/55">
+                  {t("connection.wifiProductSuffix")}
+                </span>
+                <input
+                  className={inputBase}
+                  value={productSuffixDraft}
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={8}
+                  placeholder="12345678"
+                  disabled={isBusy}
+                  onChange={(event) =>
+                    setProductSuffixDraft(
+                      event.target.value.replace(/\D/g, "").slice(0, 8),
+                    )
+                  }
+                />
+                <span className="text-[11px] leading-4 text-base-content/45">
+                  {t("connection.wifiProductSuffixHelp")}
+                </span>
+              </label>
+              <label className="grid gap-1.5">
+                <span className="text-xs font-bold text-base-content/55">
+                  {t("connection.wifiTargetSsid")}
+                </span>
+                <input
+                  className={inputBase}
+                  value={targetSsidDraft}
+                  maxLength={20}
+                  autoComplete="off"
+                  disabled={isBusy}
+                  onChange={(event) => setTargetSsidDraft(event.target.value)}
+                />
+              </label>
+              <label className="grid gap-1.5">
+                <span className="text-xs font-bold text-base-content/55">
+                  {t("connection.wifiTargetPassword")}
+                </span>
+                <input
+                  className={inputBase}
+                  value={targetPasswordDraft}
+                  type="password"
+                  maxLength={32}
+                  autoComplete="current-password"
+                  disabled={isBusy || targetOpenNetwork}
+                  onChange={(event) => setTargetPasswordDraft(event.target.value)}
+                />
+                <span className="text-[11px] leading-4 text-base-content/45">
+                  {t("connection.wifiTargetPasswordHelp")}
+                </span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-base-300 bg-base-200/35 px-3 py-2.5">
+                <input
+                  className="checkbox checkbox-sm checkbox-primary"
+                  type="checkbox"
+                  checked={targetOpenNetwork}
+                  disabled={isBusy}
+                  onChange={(event) => setTargetOpenNetwork(event.target.checked)}
+                />
+                <span className="text-xs font-bold text-base-content/65">
+                  {t("connection.wifiOpenNetwork")}
+                </span>
+              </label>
+              <button
+                className="btn btn-primary justify-self-end"
+                type="button"
+                disabled={
+                  isBusy ||
+                  methodCapability?.available === false ||
+                  !/^\d{8}$/.test(productSuffixDraft) ||
+                  targetSsidDraft.length === 0
+                }
+                onClick={() => void startSoftAp()}
+              >
+                {t("connection.wifiSoftApConnect")}
+              </button>
+            </section>
+          )}
+
+        {props.connectionKind === "wifi" &&
           wifiProvisionMethod === "smartconfig" && (
             <section className="grid gap-3 rounded-xl border border-base-300 bg-base-100 p-4">
               <div>
@@ -683,11 +827,11 @@ export default function ConnectionPage(props: Props) {
               <WifiCredentialFields
                 targetSsid={targetSsidDraft}
                 targetPassword={targetPasswordDraft}
-                setupCode={setupCodeDraft}
+                targetOpenNetwork={targetOpenNetwork}
                 disabled={isBusy}
                 onTargetSsidChange={setTargetSsidDraft}
                 onTargetPasswordChange={setTargetPasswordDraft}
-                onSetupCodeChange={setSetupCodeDraft}
+                onTargetOpenNetworkChange={setTargetOpenNetwork}
               />
               <details className="rounded-xl border border-base-300 bg-base-200/35">
                 <summary className="cursor-pointer px-4 py-3 text-xs font-bold text-base-content/60">
@@ -764,8 +908,7 @@ export default function ConnectionPage(props: Props) {
                 disabled={
                   isBusy ||
                   methodCapability?.available === false ||
-                  targetSsidDraft.trim().length === 0 ||
-                  setupCodeDraft.trim().length === 0 ||
+                  targetSsidDraft.length === 0 ||
                   smartConfigTimeoutSeconds === null
                 }
                 onClick={() => void startSmartConfig()}
@@ -840,11 +983,11 @@ export default function ConnectionPage(props: Props) {
                 <WifiCredentialFields
                   targetSsid={targetSsidDraft}
                   targetPassword={targetPasswordDraft}
-                  setupCode={setupCodeDraft}
+                  targetOpenNetwork={targetOpenNetwork}
                   disabled={isBusy}
                   onTargetSsidChange={setTargetSsidDraft}
                   onTargetPasswordChange={setTargetPasswordDraft}
-                  onSetupCodeChange={setSetupCodeDraft}
+                  onTargetOpenNetworkChange={setTargetOpenNetwork}
                 />
               ) : (
                 <label className="grid gap-1.5">
@@ -890,8 +1033,7 @@ export default function ConnectionPage(props: Props) {
                     isBusy ||
                     (props.connectionKind === "wifi" &&
                     wifiProvisionMethod === "softap"
-                      ? targetSsidDraft.trim().length === 0 ||
-                        setupCodeDraft.trim().length === 0
+                      ? targetSsidDraft.length === 0
                       : !/^\d{6}$/.test(pairingPinDraft))
                   }
                 >
@@ -923,19 +1065,19 @@ export default function ConnectionPage(props: Props) {
   function WifiCredentialFields({
     targetSsid,
     targetPassword,
-    setupCode,
+    targetOpenNetwork,
     disabled,
     onTargetSsidChange,
     onTargetPasswordChange,
-    onSetupCodeChange,
+    onTargetOpenNetworkChange,
   }: {
     targetSsid: string;
     targetPassword: string;
-    setupCode: string;
+    targetOpenNetwork: boolean;
     disabled: boolean;
     onTargetSsidChange: (value: string) => void;
     onTargetPasswordChange: (value: string) => void;
-    onSetupCodeChange: (value: string) => void;
+    onTargetOpenNetworkChange: (value: boolean) => void;
   }) {
     return (
       <>
@@ -964,31 +1106,25 @@ export default function ConnectionPage(props: Props) {
             type="password"
             maxLength={32}
             autoComplete="current-password"
-            disabled={disabled}
+            disabled={disabled || targetOpenNetwork}
             onChange={(event) =>
               onTargetPasswordChange(event.target.value)
             }
           />
-        </label>
-        <label className="grid gap-1.5">
-          <span className="text-xs font-bold text-base-content/55">
-            {t("connection.wifiSetupCode")}
-          </span>
-          <input
-            className={inputBase}
-            value={setupCode}
-            maxLength={54}
-            autoCapitalize="characters"
-            autoComplete="off"
-            spellCheck={false}
-            disabled={disabled}
-            placeholder="TSYD1-…"
-            onChange={(event) =>
-              onSetupCodeChange(event.target.value.toUpperCase())
-            }
-          />
           <span className="text-[11px] leading-4 text-base-content/45">
-            {t("connection.wifiSetupCodeHelp")}
+            {t("connection.wifiTargetPasswordHelp")}
+          </span>
+        </label>
+        <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-base-300 bg-base-200/35 px-3 py-2.5">
+          <input
+            className="checkbox checkbox-sm checkbox-primary"
+            type="checkbox"
+            checked={targetOpenNetwork}
+            disabled={disabled}
+            onChange={(event) => onTargetOpenNetworkChange(event.target.checked)}
+          />
+          <span className="text-xs font-bold text-base-content/65">
+            {t("connection.wifiOpenNetwork")}
           </span>
         </label>
       </>

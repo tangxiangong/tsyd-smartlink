@@ -23,10 +23,9 @@ describe("wifi onboarding client", () => {
     await client.start({
       generation: 4,
       method: "softap",
-      softApDeviceId: "setup-aabbcc",
+      productSuffix: "12345678",
       targetSsid: "Clinic-2G",
       targetPassword: "synthetic-password",
-      setupCode: "SYNTHETIC-SETUP-CODE",
     });
     await client.cancel({ generation: 4 });
 
@@ -45,10 +44,9 @@ describe("wifi onboarding client", () => {
           request: {
             generation: 4,
             method: "softap",
-            softApDeviceId: "setup-aabbcc",
+            productSuffix: "12345678",
             targetSsid: "Clinic-2G",
             targetPassword: "synthetic-password",
-            setupCode: "SYNTHETIC-SETUP-CODE",
           },
         },
       },
@@ -61,8 +59,8 @@ describe("wifi onboarding client", () => {
 
   test("keeps backend failures structured and never exposes raw system text", () => {
     const structured = normalizeWifiOnboardingError({
-      code: "setupCodeInvalid",
-      field: "setupCode",
+      code: "wifiCredentialsRejected",
+      field: "targetPassword",
       retryable: false,
       message: "raw secret-bearing backend message",
     });
@@ -77,9 +75,9 @@ describe("wifi onboarding client", () => {
       field: structured.field,
       retryable: structured.retryable,
     }).toEqual({
-      message: "setupCodeInvalid",
-      code: "setupCodeInvalid",
-      field: "setupCode",
+      message: "wifiCredentialsRejected",
+      code: "wifiCredentialsRejected",
+      field: "targetPassword",
       retryable: false,
     });
     expect(unknown.message).toBe("internal");

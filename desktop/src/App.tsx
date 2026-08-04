@@ -18,7 +18,6 @@ import {
   listenBleTargets,
   loadTrustedBleDevices,
   loadBleHistory,
-  provisionCurrentWifiOverBle,
   scanBleDevices,
 } from "$lib/ble-client";
 import {
@@ -456,9 +455,7 @@ export default function App() {
     const feedbackGeneration = resetConnectionFeedback();
     connectingRef.current = true;
     setIsConnecting(true);
-    setIsWifiProvisioning(true);
     let connectedPeripheralId: string | null = null;
-    let endpoint: Awaited<ReturnType<typeof provisionCurrentWifiOverBle>> | null = null;
     try {
       const lastConnectedAt = new Date().toISOString();
       const connected = await connectBleDevice({
@@ -479,13 +476,6 @@ export default function App() {
         },
         ...current.filter((device) => device.peripheralId !== connected.peripheralId),
       ]);
-      endpoint = await provisionCurrentWifiOverBle(connected.peripheralId);
-      try {
-        await disconnectBleDevice(connected.peripheralId);
-      } catch {
-        // The device may close BLE itself while switching to WiFi.
-      }
-      connectedPeripheralId = null;
       setBluetoothDevices((current) =>
         current.map((device) =>
           device.peripheralId === connected.peripheralId
@@ -493,6 +483,8 @@ export default function App() {
             : device,
         ),
       );
+      connectedPeripheralId = null;
+      return "connected" as const;
     } catch (error) {
       if (connectedPeripheralId) {
         try {
@@ -513,16 +505,7 @@ export default function App() {
     } finally {
       connectingRef.current = false;
       setIsConnecting(false);
-      setIsWifiProvisioning(false);
     }
-
-    if (!endpoint) return "failed" as const;
-    const connected = await connectWifi(endpoint.host, endpoint.port, true, {
-      peripheralId: target.peripheralId,
-      advertisedName: target.advertisedName,
-      alias,
-    });
-    return connected ? "connected" as const : "failed" as const;
   }
 
   async function connectOnboardedWifi(
@@ -530,11 +513,16 @@ export default function App() {
     result: WifiOnboardingStartResult,
     isCancelled: () => boolean,
   ) {
+    const trustedDevice = result.sourcePeripheralId
+      ? bluetoothDevices.find(
+          (device) => device.peripheralId === result.sourcePeripheralId,
+        )
+      : undefined;
     return connectWifi(
       endpoint.host,
       endpoint.port,
       true,
-      undefined,
+      trustedDevice,
       {
         displayName: result.deviceDisplayName,
         isCancelled,

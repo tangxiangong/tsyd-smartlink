@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { WifiOnboardingController } from "../src/lib/wifi-onboarding-controller";
+import {
+  WifiOnboardingController,
+  wifiOnboardingUsesSessionTimeout,
+} from "../src/lib/wifi-onboarding-controller";
 import type {
   WifiOnboardingCapabilities,
   WifiOnboardingClient,
@@ -19,7 +22,7 @@ function capabilities(
           ? "bluetoothAdapterUnavailable" as const
           : id === "softap"
             ? "wifiAdapterUnavailable" as const
-            : "smartconfigUnverified" as const
+            : "noActiveIpv4Interface" as const
         : null,
   });
   return {
@@ -45,16 +48,24 @@ function capabilities(
   };
 }
 
+test("only BLE has the global 120-second session timeout", () => {
+  expect(wifiOnboardingUsesSessionTimeout("softap")).toBe(false);
+  expect(wifiOnboardingUsesSessionTimeout("ble")).toBe(true);
+  expect(wifiOnboardingUsesSessionTimeout("smartconfig")).toBe(false);
+});
+
 function result(
   generation: number,
-  method: "softap" | "smartconfig" = "softap",
+  method: WifiOnboardingMethod = "softap",
 ): WifiOnboardingStartResult {
   return {
     generation,
     method,
     endpoint: { host: "192.168.1.44", port: 18080 },
-    deviceSessionId: 9,
+    deviceSessionId: method === "ble" ? null : 9,
     deviceDisplayName: "TSYD Device",
+    sourcePeripheralId: method === "ble" ? "ble-device" : null,
+    networkRecovery: method === "softap" ? "restored" : "notRequired",
   };
 }
 
@@ -63,6 +74,8 @@ function createClient(overrides: Partial<WifiOnboardingClient> = {}) {
     capabilities: [] as number[],
     scans: [] as number[],
     starts: [] as number[],
+    finalizes: [] as number[],
+    restores: [] as number[],
     cancels: [] as number[],
   };
   const client: WifiOnboardingClient = {
@@ -77,6 +90,12 @@ function createClient(overrides: Partial<WifiOnboardingClient> = {}) {
     start: async (request) => {
       calls.starts.push(request.generation);
       return result(request.generation, request.method);
+    },
+    finalize: async ({ generation }) => {
+      calls.finalizes.push(generation);
+    },
+    restoreNetwork: async ({ generation }) => {
+      calls.restores.push(generation);
     },
     cancel: async ({ generation }) => {
       calls.cancels.push(generation);
@@ -128,8 +147,8 @@ describe("WifiOnboardingController", () => {
     const { client, calls } = createClient({
       start: async () => {
         throw {
-          code: "setupCodeInvalid",
-          field: "setupCode",
+          code: "wifiCredentialsRejected",
+          field: "targetPassword",
           retryable: true,
         };
       },
@@ -138,12 +157,11 @@ describe("WifiOnboardingController", () => {
     await controller.prepare();
     await controller.start({
       method: "softap",
-      softApDeviceId: "setup-aabbcc",
+      productSuffix: "12345678",
       targetSsid: "Clinic-2G",
       targetPassword: "synthetic-password",
-      setupCode: "SYNTHETIC-SETUP-CODE",
     });
-    expect(controller.snapshot().error?.code).toBe("setupCodeInvalid");
+    expect(controller.snapshot().error?.code).toBe("wifiCredentialsRejected");
 
     expect(await controller.selectMethod("smartconfig")).toBe(true);
     expect(calls.cancels).toEqual([1]);
@@ -172,10 +190,9 @@ describe("WifiOnboardingController", () => {
     await controller.prepare();
     const start = controller.start({
       method: "softap",
-      softApDeviceId: "setup-aabbcc",
+      productSuffix: "12345678",
       targetSsid: "Clinic-2G",
       targetPassword: "synthetic-password",
-      setupCode: "SYNTHETIC-SETUP-CODE",
     });
     const cancel = controller.cancel();
 
@@ -223,13 +240,21 @@ describe("WifiOnboardingController", () => {
     const observed: number[] = [];
 
     expect(
-      await controller.startBle(async (generation) => {
-        observed.push(generation);
-        return "connected";
-      }),
+      await controller.startBle(
+        {
+          method: "ble",
+          peripheralId: "ble-device",
+          deviceDisplayName: "TSYD Device",
+        },
+        async (generation) => {
+          observed.push(generation);
+          return "connected";
+        },
+      ),
     ).toBe(true);
     expect(observed).toEqual([3]);
-    expect(calls.starts).toEqual([]);
+    expect(calls.starts).toEqual([3]);
+    expect(calls.finalizes).toEqual([3]);
     expect(controller.snapshot().phase).toBe("connected");
   });
 
@@ -240,7 +265,14 @@ describe("WifiOnboardingController", () => {
     await controller.selectMethod("ble");
 
     expect(
-      await controller.startBle(async () => "pairing-required"),
+      await controller.startBle(
+        {
+          method: "ble",
+          peripheralId: "ble-device",
+          deviceDisplayName: "TSYD Device",
+        },
+        async () => "pairing-required",
+      ),
     ).toBe(false);
     expect(calls.starts).toEqual([]);
     expect(controller.snapshot()).toMatchObject({
@@ -249,8 +281,39 @@ describe("WifiOnboardingController", () => {
     });
   });
 
-  test("connects telemetry only after onboarding returns the current generation", async () => {
+  test("rolls back a BLE connection that completes after cancellation", async () => {
+    let finishConnect: ((result: "connected") => void) | undefined;
     const { client } = createClient();
+    const controller = new WifiOnboardingController(client);
+    await controller.prepare();
+    await controller.selectMethod("ble");
+    const rolledBack: string[] = [];
+
+    const start = controller.startBle(
+      {
+        method: "ble",
+        peripheralId: "ble-device",
+        deviceDisplayName: "TSYD Device",
+      },
+      () =>
+        new Promise((resolve) => {
+          finishConnect = resolve;
+        }),
+      undefined,
+      async (peripheralId) => {
+        rolledBack.push(peripheralId);
+      },
+    );
+    const cancel = controller.cancel();
+    finishConnect?.("connected");
+
+    expect(await start).toBe(false);
+    expect(rolledBack).toEqual(["ble-device"]);
+    expect(await cancel).toBe(true);
+  });
+
+  test("connects telemetry only after onboarding returns the current generation", async () => {
+    const { client, calls } = createClient();
     const controller = new WifiOnboardingController(client);
     await controller.prepare();
     const phases: string[] = [];
@@ -259,10 +322,9 @@ describe("WifiOnboardingController", () => {
     const onboarding = await controller.start(
       {
         method: "softap",
-        softApDeviceId: "setup-aabbcc",
+        productSuffix: "12345678",
         targetSsid: "Clinic-2G",
         targetPassword: "synthetic-password",
-        setupCode: "SYNTHETIC-SETUP-CODE",
       },
       async (endpoint) => {
         expect(endpoint).toEqual({ host: "192.168.1.44", port: 18080 });
@@ -272,7 +334,121 @@ describe("WifiOnboardingController", () => {
     expect(onboarding).toEqual(result(1));
     expect(phases).toContain("provisioning");
     expect(phases).toContain("connectingTelemetry");
+    expect(calls.finalizes).toEqual([1]);
     expect(controller.snapshot().phase).toBe("connected");
+  });
+
+  test("cleans a failed telemetry handoff and retries with a new generation", async () => {
+    const { client, calls } = createClient();
+    const controller = new WifiOnboardingController(client);
+    await controller.prepare();
+
+    expect(
+      await controller.start(
+        {
+          method: "softap",
+          productSuffix: "12345678",
+          targetSsid: "Clinic-2G",
+          targetPassword: "synthetic-password",
+        },
+        async () => {
+          throw { code: "deviceNetworkUnreachable", retryable: true };
+        },
+      ),
+    ).toBeNull();
+    expect(calls.cancels).toEqual([1]);
+    expect(calls.finalizes).toEqual([]);
+    expect(controller.snapshot()).toMatchObject({
+      generation: 1,
+      phase: "failed",
+      error: { code: "deviceNetworkUnreachable" },
+    });
+
+    expect(await controller.retry()).toBe(true);
+    expect(controller.snapshot()).toMatchObject({
+      generation: 2,
+      phase: "waitingForUserInput",
+    });
+  });
+
+  test("keeps a SoftAP endpoint while host network restoration needs a retry", async () => {
+    const manualResult: WifiOnboardingStartResult = {
+      ...result(1),
+      networkRecovery: "manualRequired",
+    };
+    const order: string[] = [];
+    const { client, calls } = createClient({
+      start: async () => manualResult,
+      restoreNetwork: async ({ generation }) => {
+        calls.restores.push(generation);
+        order.push("restore");
+      },
+      finalize: async ({ generation }) => {
+        calls.finalizes.push(generation);
+        order.push("finalize");
+      },
+    });
+    const controller = new WifiOnboardingController(client);
+    await controller.prepare();
+
+    expect(
+      await controller.start({
+        method: "softap",
+        productSuffix: "12345678",
+        targetSsid: "Clinic-2G",
+        targetPassword: "synthetic-password",
+      }),
+    ).toEqual(manualResult);
+    expect(controller.snapshot()).toMatchObject({
+      phase: "waitingForNetworkRestore",
+      pendingResult: manualResult,
+    });
+    expect(calls.finalizes).toEqual([]);
+
+    expect(
+      await controller.restoreNetwork(async (endpoint) => {
+        order.push(`telemetry:${endpoint.host}`);
+      }),
+    ).toBe(true);
+    expect(order).toEqual([
+      "restore",
+      "telemetry:192.168.1.44",
+      "finalize",
+    ]);
+    expect(controller.snapshot()).toMatchObject({
+      phase: "connected",
+      pendingResult: null,
+    });
+  });
+
+  test("restores the host network after an early onboarding failure before allowing retry", async () => {
+    const { client, calls } = createClient({
+      start: async () => {
+        throw { code: "networkRestoreFailed", retryable: true };
+      },
+    });
+    const controller = new WifiOnboardingController(client);
+    await controller.prepare();
+
+    expect(
+      await controller.start({
+        method: "softap",
+        productSuffix: "12345678",
+        targetSsid: "Clinic-2G",
+        targetPassword: "synthetic-password",
+      }),
+    ).toBeNull();
+    expect(controller.snapshot()).toMatchObject({
+      phase: "waitingForNetworkRestore",
+      pendingResult: null,
+      error: { code: "networkRestoreFailed" },
+    });
+
+    expect(await controller.restoreNetwork()).toBe(true);
+    expect(calls.restores).toEqual([1]);
+    expect(controller.snapshot().phase).toBe("failed");
+    expect(await controller.retry()).toBe(true);
+    expect(controller.snapshot().phase).toBe("waitingForUserInput");
   });
 
   test("invalidates the telemetry connector when cancellation starts", async () => {
@@ -284,10 +460,9 @@ describe("WifiOnboardingController", () => {
     const start = controller.start(
       {
         method: "softap",
-        softApDeviceId: "device",
+        productSuffix: "12345678",
         targetSsid: "Clinic-2G",
         targetPassword: "secret",
-        setupCode: "TSYD1-TEST",
       },
       async (_endpoint, _result, isCancelled) => {
         cancelled = isCancelled;
@@ -318,10 +493,9 @@ describe("WifiOnboardingController", () => {
     expect(
       await controller.start({
         method: "softap",
-        softApDeviceId: "setup-aabbcc",
+        productSuffix: "12345678",
         targetSsid: "Clinic-2G",
         targetPassword: "synthetic-password",
-        setupCode: "SYNTHETIC-SETUP-CODE",
       }),
     ).toBeNull();
     expect(calls.starts).toEqual([]);
@@ -385,7 +559,7 @@ describe("WifiOnboardingController", () => {
     });
     expect(await controller.retry()).toBe(true);
     expect(controller.snapshot()).toMatchObject({
-      generation: 1,
+      generation: 2,
       phase: "waitingForUserInput",
       error: null,
     });
@@ -397,10 +571,9 @@ describe("WifiOnboardingController", () => {
     await controller.prepare();
     const start = controller.start({
       method: "softap",
-      softApDeviceId: "setup-aabbcc",
+      productSuffix: "12345678",
       targetSsid: "Clinic-2G",
       targetPassword: "synthetic-password",
-      setupCode: "SYNTHETIC-SETUP-CODE",
     });
 
     expect(controller.reportPhase(1, "waitingForDeviceNetwork")).toBe(true);
@@ -424,10 +597,9 @@ describe("WifiOnboardingController", () => {
     expect(
       await controller.start({
         method: "softap",
-        softApDeviceId: "setup-aabbcc",
+        productSuffix: "12345678",
         targetSsid: "Clinic-2G",
         targetPassword: "synthetic-password",
-        setupCode: "SYNTHETIC-SETUP-CODE",
       }),
     ).toBeNull();
     expect(calls.starts).toEqual([]);

@@ -1,8 +1,4 @@
-//! SoftAP discovery for the per-device STA-MAC onboarding identity.
-//!
-//! Product numbers are intentionally absent from this module. A setup hotspot
-//! is identified only by `TSYD-<STA MAC suffix>-SETUP`; the complete STA MAC is
-//! verified later against the independently supplied device setup code.
+//! SoftAP onboarding for the per-device product-number identity.
 
 #[cfg(target_os = "linux")]
 use std::process::{Command, Output, Stdio};
@@ -16,12 +12,12 @@ use tauri::{AppHandle, State};
 
 use crate::{
     host_wifi, network_interfaces,
-    setup_code::SetupCode,
+    softap_identity::SoftApIdentity,
     wifi_onboarding::{
         OnboardingTcpSession, WifiOnboardingErrorCode, WifiOnboardingErrorDto,
         WifiOnboardingErrorField, WifiOnboardingGenerationRequest, WifiOnboardingMethod,
-        WifiOnboardingPhase, WifiOnboardingStartResultDto, WifiOnboardingState,
-        device_display_name,
+        WifiOnboardingNetworkRecovery, WifiOnboardingPhase, WifiOnboardingStartResultDto,
+        WifiOnboardingState,
     },
     wifi_provisioning,
 };
@@ -29,7 +25,6 @@ use crate::{
 const SOFTAP_ADDRESS: std::net::Ipv4Addr = std::net::Ipv4Addr::new(192, 168, 240, 1);
 const DEVICE_TCP_PORT: u16 = 18_080;
 const SOFTAP_TCP_WAIT: Duration = Duration::from_secs(20);
-const DEVICE_NETWORK_WAIT: Duration = Duration::from_secs(40);
 const SOFTAP_SCAN_TIMEOUT: Duration = Duration::from_secs(15);
 static PLATFORM_SCAN_ACTIVE: AtomicBool = AtomicBool::new(false);
 
@@ -67,16 +62,15 @@ pub struct SoftApCandidateDto {
     pub id: String,
     pub ssid: String,
     pub display_name: String,
-    pub sta_mac_suffix: String,
+    pub product_suffix: String,
     pub rssi: i32,
 }
 
 pub(crate) struct SoftApOnboardingRequest<'a> {
     pub generation: u64,
-    pub soft_ap_device_id: &'a str,
+    pub product_suffix: &'a str,
     pub target_ssid: &'a str,
     pub target_password: &'a str,
-    pub setup_code: &'a str,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,34 +105,31 @@ pub async fn wifi_onboarding_softap_scan(
     })
     .await;
     let networks = match scan_result {
-        Err(_) => {
-            return Err(WifiOnboardingErrorDto::new(
-                WifiOnboardingErrorCode::TimedOut,
-                Some(WifiOnboardingErrorField::Timeout),
-                true,
-            ));
+        Err(_) => Err(WifiOnboardingErrorDto::new(
+            WifiOnboardingErrorCode::TimedOut,
+            Some(WifiOnboardingErrorField::Timeout),
+            true,
+        )),
+        Ok(Err(SoftApScanFailure::Busy)) => Err(WifiOnboardingErrorDto::new(
+            WifiOnboardingErrorCode::OperationBusy,
+            Some(WifiOnboardingErrorField::Method),
+            true,
+        )),
+        Ok(Err(SoftApScanFailure::Cancelled)) => Err(WifiOnboardingErrorDto::cancelled()),
+        Ok(Err(SoftApScanFailure::Interface)) => Err(WifiOnboardingErrorDto::new(
+            WifiOnboardingErrorCode::InterfaceUnavailable,
+            Some(WifiOnboardingErrorField::Interface),
+            true,
+        )),
+        Ok(Err(SoftApScanFailure::Internal)) => Err(WifiOnboardingErrorDto::internal()),
+        Ok(Ok(networks)) => Ok(networks),
+    };
+    let networks = match networks {
+        Ok(networks) => networks,
+        Err(error) => {
+            let _ = state.finish(request.generation);
+            return Err(error);
         }
-        Ok(Err(SoftApScanFailure::Busy)) => {
-            return Err(WifiOnboardingErrorDto::new(
-                WifiOnboardingErrorCode::OperationBusy,
-                Some(WifiOnboardingErrorField::Method),
-                true,
-            ));
-        }
-        Ok(Err(SoftApScanFailure::Cancelled)) => {
-            return Err(WifiOnboardingErrorDto::cancelled());
-        }
-        Ok(Err(SoftApScanFailure::Interface)) => {
-            return Err(WifiOnboardingErrorDto::new(
-                WifiOnboardingErrorCode::InterfaceUnavailable,
-                Some(WifiOnboardingErrorField::Interface),
-                true,
-            ));
-        }
-        Ok(Err(SoftApScanFailure::Internal)) => {
-            return Err(WifiOnboardingErrorDto::internal());
-        }
-        Ok(Ok(networks)) => networks,
     };
     state.ensure_current(request.generation)?;
     state.set_phase(request.generation, WifiOnboardingPhase::WaitingForUserInput)?;
@@ -153,10 +144,9 @@ pub async fn run_softap_onboarding(
 ) -> Result<WifiOnboardingStartResultDto, WifiOnboardingErrorDto> {
     let SoftApOnboardingRequest {
         generation,
-        soft_ap_device_id,
+        product_suffix,
         target_ssid,
         target_password,
-        setup_code,
     } = request;
     if PLATFORM_SCAN_ACTIVE.load(Ordering::Acquire) {
         return Err(WifiOnboardingErrorDto::new(
@@ -177,21 +167,15 @@ pub async fn run_softap_onboarding(
             false,
         ));
     }
-    let softap_ssid = softap_ssid_from_device_id(soft_ap_device_id)?;
-    let setup_code = SetupCode::parse(setup_code).map_err(|_| {
+    let identity = SoftApIdentity::derive(product_suffix).map_err(|_| {
         WifiOnboardingErrorDto::new(
-            WifiOnboardingErrorCode::SetupCodeInvalid,
-            Some(WifiOnboardingErrorField::SetupCode),
+            WifiOnboardingErrorCode::DeviceNotReceived,
+            Some(WifiOnboardingErrorField::SoftApDevice),
             true,
         )
     })?;
-    if !setup_code.matches_softap_ssid(&softap_ssid) {
-        return Err(WifiOnboardingErrorDto::new(
-            WifiOnboardingErrorCode::SetupCodeInvalid,
-            Some(WifiOnboardingErrorField::SoftApDevice),
-            true,
-        ));
-    }
+    let softap_ssid = identity.ssid.clone();
+    let device_display_name = identity.display_name();
     host_wifi::ensure_wifi_info_access(app).await.map_err(|_| {
         WifiOnboardingErrorDto::new(
             WifiOnboardingErrorCode::InterfaceUnavailable,
@@ -199,17 +183,14 @@ pub async fn run_softap_onboarding(
             true,
         )
     })?;
-    ensure_softap_visible(&softap_ssid).await?;
     ensure_no_softap_route_conflict(app, &softap_ssid).await?;
     onboarding_state.ensure_current(generation)?;
 
-    let psk = setup_code.derive_softap_psk();
     wifi_provisioning::join_softap_with_password(
         app,
         platform_state,
         softap_ssid.clone(),
-        psk,
-        false,
+        identity.psk,
     )
     .await
     .map_err(|_| {
@@ -236,26 +217,21 @@ pub async fn run_softap_onboarding(
     {
         Ok(session) => session,
         Err(error) => {
-            return Err(restore_after_softap_failure(platform_state, error).await);
+            return Err(error);
         }
     };
     let device_session_id = match session
-        .authenticate_setup(
-            onboarding_state,
-            generation,
-            &setup_code,
-            WifiOnboardingMethod::Softap,
-        )
+        .begin_softap_session(onboarding_state, generation)
         .await
     {
         Ok(session_id) => session_id,
         Err(error) => {
-            return Err(restore_after_softap_failure(platform_state, error).await);
+            return Err(error);
         }
     };
     if let Err(error) = onboarding_state.set_device_session(generation, device_session_id) {
         let _ = session.send_cancel(device_session_id, 1).await;
-        return Err(restore_after_softap_failure(platform_state, error).await);
+        return Err(error);
     }
 
     let endpoint = match session
@@ -270,81 +246,33 @@ pub async fn run_softap_onboarding(
     {
         Ok(endpoint) => endpoint,
         Err(error) => {
-            let _ = session.send_cancel(device_session_id, 2).await;
-            return Err(restore_after_softap_failure(platform_state, error).await);
+            if onboarding_state.ensure_current(generation).is_err() {
+                let _ = session.send_cancel(device_session_id, 1).await;
+            }
+            return Err(error);
         }
     };
     drop(session);
 
-    wifi_provisioning::restore_onboarding_network(platform_state)
+    let network_recovery = if wifi_provisioning::restore_onboarding_network(platform_state)
         .await
-        .map_err(|_| {
-            WifiOnboardingErrorDto::new(WifiOnboardingErrorCode::NetworkRestoreFailed, None, true)
-        })?;
-    onboarding_state.set_phase(generation, WifiOnboardingPhase::WaitingForDeviceNetwork)?;
-    let endpoint_address = endpoint
-        .host
-        .parse()
-        .map_err(|_| WifiOnboardingErrorDto::internal())?;
-    drop(
-        OnboardingTcpSession::connect(
-            endpoint_address,
-            endpoint.port,
-            onboarding_state,
-            generation,
-            DEVICE_NETWORK_WAIT,
-        )
-        .await?,
-    );
-    onboarding_state.set_phase(generation, WifiOnboardingPhase::ConnectingTelemetry)?;
+        .is_ok()
+    {
+        onboarding_state.set_phase(generation, WifiOnboardingPhase::ConnectingTelemetry)?;
+        WifiOnboardingNetworkRecovery::Restored
+    } else {
+        onboarding_state.set_phase(generation, WifiOnboardingPhase::WaitingForNetworkRestore)?;
+        WifiOnboardingNetworkRecovery::ManualRequired
+    };
     Ok(WifiOnboardingStartResultDto {
         generation,
         method: WifiOnboardingMethod::Softap,
         endpoint,
-        device_session_id,
-        device_display_name: device_display_name(setup_code.sta_mac()),
+        device_session_id: Some(device_session_id),
+        device_display_name,
+        source_peripheral_id: None,
+        network_recovery,
     })
-}
-
-fn softap_ssid_from_device_id(device_id: &str) -> Result<String, WifiOnboardingErrorDto> {
-    let suffix = device_id.strip_prefix("setup-").ok_or_else(|| {
-        WifiOnboardingErrorDto::new(
-            WifiOnboardingErrorCode::DeviceNotReceived,
-            Some(WifiOnboardingErrorField::SoftApDevice),
-            true,
-        )
-    })?;
-    if suffix.len() != 6 || !suffix.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(WifiOnboardingErrorDto::new(
-            WifiOnboardingErrorCode::DeviceNotReceived,
-            Some(WifiOnboardingErrorField::SoftApDevice),
-            true,
-        ));
-    }
-    Ok(format!("TSYD-{}-SETUP", suffix.to_ascii_uppercase()))
-}
-
-async fn ensure_softap_visible(ssid: &str) -> Result<(), WifiOnboardingErrorDto> {
-    let expected = ssid.to_string();
-    let count = tokio::task::spawn_blocking(move || {
-        platform_scan_softaps().map(|networks| {
-            networks
-                .into_iter()
-                .filter(|network| network.ssid == expected)
-                .count()
-        })
-    })
-    .await
-    .map_err(|_| WifiOnboardingErrorDto::internal())?
-    .map_err(|_| WifiOnboardingErrorDto::internal())?;
-    if count != 1 {
-        return Err(WifiOnboardingErrorDto::new(
-            WifiOnboardingErrorCode::DeviceNotReceived,
-            Some(WifiOnboardingErrorField::SoftApDevice),
-            true,
-        ));
-    }
-    Ok(())
 }
 
 async fn ensure_no_softap_route_conflict(
@@ -389,48 +317,12 @@ async fn ensure_no_softap_route_conflict(
     Ok(())
 }
 
-async fn restore_after_softap_failure(
-    platform_state: &wifi_provisioning::WifiProvisioningState,
-    primary: WifiOnboardingErrorDto,
-) -> WifiOnboardingErrorDto {
-    if wifi_provisioning::restore_onboarding_network(platform_state)
-        .await
-        .is_err()
-    {
-        WifiOnboardingErrorDto::new(WifiOnboardingErrorCode::NetworkRestoreFailed, None, true)
-    } else {
-        primary
-    }
-}
-
-pub fn parse_softap_sta_mac_suffix(ssid: &str) -> Option<[u8; 3]> {
-    let suffix = ssid
-        .strip_prefix("TSYD-")?
-        .strip_suffix("-SETUP")?
-        .as_bytes();
-    if suffix.len() != 6 || !suffix.iter().all(u8::is_ascii_hexdigit) {
+pub fn parse_softap_product_suffix(ssid: &str) -> Option<&str> {
+    let suffix = ssid.strip_prefix("TSYD-")?.strip_suffix("-SETUP")?;
+    if suffix.len() != 8 || !suffix.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
-    let mut result = [0; 3];
-    for (index, pair) in suffix.chunks_exact(2).enumerate() {
-        result[index] = (hex_value(pair[0])? << 4) | hex_value(pair[1])?;
-    }
-    Some(result)
-}
-
-#[cfg(test)]
-fn setup_code_matches_softap(sta_mac: [u8; 6], softap_ssid: &str) -> bool {
-    parse_softap_sta_mac_suffix(softap_ssid)
-        .is_some_and(|suffix| suffix == sta_mac[sta_mac.len() - suffix.len()..])
-}
-
-fn hex_value(value: u8) -> Option<u8> {
-    match value {
-        b'0'..=b'9' => Some(value - b'0'),
-        b'a'..=b'f' => Some(value - b'a' + 10),
-        b'A'..=b'F' => Some(value - b'A' + 10),
-        _ => None,
-    }
+    Some(suffix)
 }
 
 fn normalize_softaps(
@@ -439,16 +331,12 @@ fn normalize_softaps(
     let mut networks = networks
         .into_iter()
         .filter_map(|network| {
-            let suffix = parse_softap_sta_mac_suffix(&network.ssid)?;
-            let suffix_text = suffix
-                .iter()
-                .map(|byte| format!("{byte:02X}"))
-                .collect::<String>();
+            let suffix_text = parse_softap_product_suffix(&network.ssid)?.to_owned();
             Some(SoftApCandidateDto {
-                id: format!("setup-{}", suffix_text.to_ascii_lowercase()),
+                id: format!("setup-{suffix_text}"),
                 ssid: network.ssid,
-                display_name: format!("TSYD 设备 {suffix_text}"),
-                sta_mac_suffix: suffix_text,
+                display_name: format!("TS-3003E{suffix_text}"),
+                product_suffix: suffix_text,
                 rssi: network.rssi,
             })
         })
@@ -540,34 +428,15 @@ fn platform_scan_softaps() -> Result<Vec<ScannedNetwork>, String> {
 
 #[cfg(target_os = "linux")]
 fn platform_scan_softaps() -> Result<Vec<ScannedNetwork>, String> {
-    let text = stdout_text(
-        command_output(
-            Command::new("nmcli").args([
-                "-t",
-                "--escape",
-                "yes",
-                "-f",
-                "SSID,SIGNAL",
-                "device",
-                "wifi",
-                "list",
-                "--rescan",
-                "yes",
-            ]),
-            "扫描 Linux WiFi 网络",
-        )?,
-        "扫描 Linux WiFi 网络",
-    )?;
-    Ok(text
-        .lines()
-        .filter_map(|line| {
-            let (ssid, signal) = line.rsplit_once(':')?;
-            Some(ScannedNetwork {
-                ssid: ssid.replace("\\:", ":").replace("\\\\", "\\"),
-                rssi: signal.parse::<i32>().ok()? / 2 - 100,
+    crate::network_manager::scan().map(|networks| {
+        networks
+            .into_iter()
+            .map(|network| ScannedNetwork {
+                ssid: network.ssid,
+                rssi: network.rssi,
             })
-        })
-        .collect())
+            .collect()
+    })
 }
 
 #[cfg(target_os = "windows")]
@@ -735,32 +604,24 @@ mod tests {
     }
 
     #[test]
-    fn parser_accepts_only_sta_mac_setup_ssids() {
+    fn parser_accepts_only_product_number_setup_ssids() {
         assert_eq!(
-            parse_softap_sta_mac_suffix("TSYD-A1b2C3-SETUP"),
-            Some([0xA1, 0xB2, 0xC3])
+            parse_softap_product_suffix("TSYD-12345678-SETUP"),
+            Some("12345678")
         );
-        assert!(parse_softap_sta_mac_suffix("TS-3003E00000001").is_none());
-        assert!(parse_softap_sta_mac_suffix("TSYD-A1B2C3").is_none());
+        assert!(parse_softap_product_suffix("TSYD-A1B2C3-SETUP").is_none());
+        assert!(parse_softap_product_suffix("TSYD-12345678").is_none());
     }
 
     #[test]
-    fn setup_code_mac_must_match_the_selected_softap() {
-        assert!(setup_code_matches_softap(
-            [0x02, 0x11, 0x22, 0xA1, 0xB2, 0xC3],
-            "TSYD-A1B2C3-SETUP"
-        ));
-    }
-
-    #[test]
-    fn normalization_rejects_duplicate_sta_mac_hotspots() {
+    fn normalization_rejects_duplicate_product_hotspots() {
         let networks = normalize_softaps([
             ScannedNetwork {
-                ssid: "TSYD-A1B2C3-SETUP".to_string(),
+                ssid: "TSYD-12345678-SETUP".to_string(),
                 rssi: -70,
             },
             ScannedNetwork {
-                ssid: "TSYD-A1B2C3-SETUP".to_string(),
+                ssid: "TSYD-12345678-SETUP".to_string(),
                 rssi: -45,
             },
         ]);
@@ -769,19 +630,19 @@ mod tests {
     }
 
     #[test]
-    fn normalization_exposes_only_the_sta_mac_identity() {
+    fn normalization_exposes_only_the_product_identity() {
         let networks = normalize_softaps([ScannedNetwork {
-            ssid: "TSYD-A1B2C3-SETUP".to_string(),
+            ssid: "TSYD-12345678-SETUP".to_string(),
             rssi: -45,
         }]);
 
         assert_eq!(
             networks,
             [SoftApCandidateDto {
-                id: "setup-a1b2c3".to_string(),
-                ssid: "TSYD-A1B2C3-SETUP".to_string(),
-                display_name: "TSYD 设备 A1B2C3".to_string(),
-                sta_mac_suffix: "A1B2C3".to_string(),
+                id: "setup-12345678".to_string(),
+                ssid: "TSYD-12345678-SETUP".to_string(),
+                display_name: "TS-3003E12345678".to_string(),
+                product_suffix: "12345678".to_string(),
                 rssi: -45,
             }]
         );

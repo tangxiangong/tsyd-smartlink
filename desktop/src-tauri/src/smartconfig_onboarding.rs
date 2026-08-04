@@ -1,15 +1,10 @@
-//! SmartConfig UDP scheduling, ACK validation, and post-provisioning setup
-//! authentication.
-//!
-//! The checkout has no 2939 sender golden vector or ACK capture. Production
-//! code therefore cannot construct a dialect yet. The generic scheduling and
-//! validation framework remains testable with explicitly synthetic fixtures,
-//! without inventing a packet format or importing an unrelated vendor dialect.
+//! Ai-WB2-2939 SmartConfig (ESP-Touch V1) encoding, UDP scheduling, ACK
+//! validation, and post-provisioning telemetry handoff.
 
 use std::{
     future::Future,
     io,
-    net::{Ipv4Addr, SocketAddrV4},
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4},
     pin::Pin,
     time::Duration,
 };
@@ -22,16 +17,16 @@ use tokio::{
     net::UdpSocket,
     time::{Instant, timeout},
 };
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
-    desktop_wifi::{DesktopWifiState, SetupAuthConnectError, WifiConnectRequest},
+    desktop_wifi::{DesktopWifiState, WifiConnectRequest},
+    host_wifi,
     network_interfaces::{self, Ipv4Interface},
-    setup_code::SetupCode,
     wifi_onboarding::{
         WifiOnboardingErrorCode, WifiOnboardingErrorDto, WifiOnboardingErrorField,
-        WifiOnboardingMethod, WifiOnboardingPhase, WifiOnboardingStartResultDto,
-        WifiOnboardingState, device_display_name,
+        WifiOnboardingMethod, WifiOnboardingNetworkRecovery, WifiOnboardingPhase,
+        WifiOnboardingStartResultDto, WifiOnboardingState, device_display_name,
     },
 };
 
@@ -41,43 +36,33 @@ const MIN_TIMEOUT_SECONDS: u16 = 10;
 const MAX_TIMEOUT_SECONDS: u16 = 120;
 const TCP_WAIT: Duration = Duration::from_secs(30);
 const DATAGRAM_INTERVAL: Duration = Duration::from_millis(8);
+const GUIDE_DURATION: Duration = Duration::from_secs(2);
+const DATA_DURATION: Duration = Duration::from_secs(4);
 const ACK_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_ACK_PACKET_LEN: usize = 512;
 const SSID_MAX_LEN: usize = 20;
 const PASSWORD_MAX_LEN: usize = 32;
+const ESPTOUCH_SEND_PORT: u16 = 7001;
+const ESPTOUCH_ACK_PORT: u16 = 18_266;
+const ESPTOUCH_ACK_LENGTH: usize = 11;
+const ESPTOUCH_EXTRA_LEN: u16 = 40;
+const ESPTOUCH_EXTRA_HEAD_LEN: usize = 5;
+const ESPTOUCH_GUIDE_LENGTHS: [u16; 4] = [515, 514, 513, 512];
+const ESPTOUCH_DATA_GROUP_LEN: usize = 3;
+const MAX_DATAGRAM_LEN: usize = ESPTOUCH_GUIDE_LENGTHS[0] as usize;
 
 pub(crate) struct SmartConfigOnboardingRequest<'a> {
     pub generation: u64,
     pub target_ssid: &'a str,
     pub target_password: &'a str,
-    pub setup_code: &'a str,
     pub bssid: Option<&'a str>,
     pub interface_id: Option<&'a str>,
     pub timeout_seconds: Option<u16>,
 }
 
-struct SmartConfigDatagram {
-    bytes: Zeroizing<Vec<u8>>,
-}
-
-impl SmartConfigDatagram {
-    #[cfg(test)]
-    fn new(bytes: Vec<u8>) -> Result<Self, SmartConfigError> {
-        if bytes.is_empty() {
-            return Err(SmartConfigError::EmptyDatagram);
-        }
-        Ok(Self {
-            bytes: Zeroizing::new(bytes),
-        })
-    }
-
-    fn as_bytes(&self) -> &[u8] {
-        self.bytes.as_slice()
-    }
-}
-
 struct SmartConfigProgram {
-    datagrams: Vec<SmartConfigDatagram>,
+    guide_lengths: [u16; 4],
+    data_lengths: Zeroizing<Vec<u16>>,
     send_port: u16,
     ack_layout: SmartConfigAckLayout,
 }
@@ -87,14 +72,126 @@ trait SmartConfigDialect: Send + Sync {
         &self,
         target_ssid: &[u8],
         password: &[u8],
-        bssid: Option<[u8; 6]>,
+        bssid: [u8; 6],
+        sender_ipv4: Ipv4Addr,
     ) -> Result<SmartConfigProgram, SmartConfigError>;
 }
 
-fn validated_2939_dialect() -> Option<&'static dyn SmartConfigDialect> {
-    // A production dialect may only be installed after the repository contains
-    // a captured 2939 guide/data golden vector and matching ACK definition.
-    None
+struct EspTouchV1;
+
+static ESPTOUCH_V1: EspTouchV1 = EspTouchV1;
+
+fn validated_2939_dialect() -> &'static dyn SmartConfigDialect {
+    &ESPTOUCH_V1
+}
+
+impl SmartConfigDialect for EspTouchV1 {
+    fn encode(
+        &self,
+        target_ssid: &[u8],
+        password: &[u8],
+        bssid: [u8; 6],
+        sender_ipv4: Ipv4Addr,
+    ) -> Result<SmartConfigProgram, SmartConfigError> {
+        validate_credentials(target_ssid, password)?;
+        validate_sta_mac(bssid)?;
+        validate_sta_ipv4(sender_ipv4)?;
+
+        let total_len = ESPTOUCH_EXTRA_HEAD_LEN
+            .checked_add(sender_ipv4.octets().len())
+            .and_then(|length| length.checked_add(password.len()))
+            .and_then(|length| length.checked_add(target_ssid.len()))
+            .and_then(|length| u8::try_from(length).ok())
+            .ok_or(SmartConfigError::CredentialsInvalid)?;
+        let password_len =
+            u8::try_from(password.len()).map_err(|_| SmartConfigError::CredentialsInvalid)?;
+        if usize::from(total_len) + bssid.len() - 1 > 127 {
+            return Err(SmartConfigError::CredentialsInvalid);
+        }
+        let mut total_xor = total_len ^ password_len ^ crc8_maxim(target_ssid) ^ crc8_maxim(&bssid);
+        let mut data_codes = vec![
+            (total_len, 0_u8),
+            (password_len, 1),
+            (crc8_maxim(target_ssid), 2),
+            (crc8_maxim(&bssid), 3),
+        ];
+
+        for (offset, value) in sender_ipv4.octets().into_iter().enumerate() {
+            total_xor ^= value;
+            data_codes.push((
+                value,
+                u8::try_from(ESPTOUCH_EXTRA_HEAD_LEN + offset)
+                    .map_err(|_| SmartConfigError::CredentialsInvalid)?,
+            ));
+        }
+        for (offset, value) in password.iter().copied().enumerate() {
+            total_xor ^= value;
+            data_codes.push((
+                value,
+                u8::try_from(ESPTOUCH_EXTRA_HEAD_LEN + 4 + offset)
+                    .map_err(|_| SmartConfigError::CredentialsInvalid)?,
+            ));
+        }
+        for (offset, value) in target_ssid.iter().copied().enumerate() {
+            total_xor ^= value;
+            data_codes.push((
+                value,
+                u8::try_from(ESPTOUCH_EXTRA_HEAD_LEN + 4 + password.len() + offset)
+                    .map_err(|_| SmartConfigError::CredentialsInvalid)?,
+            ));
+        }
+        data_codes.insert(4, (total_xor, 4));
+
+        let mut insert_at = ESPTOUCH_EXTRA_HEAD_LEN;
+        for (offset, value) in bssid.into_iter().enumerate() {
+            let index = usize::from(total_len) + offset;
+            data_codes.insert(insert_at.min(data_codes.len()), (value, index as u8));
+            insert_at += 4;
+        }
+
+        let data_lengths = data_codes
+            .iter()
+            .copied()
+            .flat_map(|(value, index)| encode_data_code(value, index))
+            .collect::<Vec<_>>();
+        data_codes.zeroize();
+        Ok(SmartConfigProgram {
+            guide_lengths: ESPTOUCH_GUIDE_LENGTHS,
+            data_lengths: Zeroizing::new(data_lengths),
+            send_port: ESPTOUCH_SEND_PORT,
+            ack_layout: SmartConfigAckLayout {
+                packet_length: ESPTOUCH_ACK_LENGTH,
+                fixed_offset: 0,
+                fixed_bytes: vec![total_len],
+                sta_mac_offset: 1,
+                sta_ipv4_offset: 7,
+                udp_port: ESPTOUCH_ACK_PORT,
+            },
+        })
+    }
+}
+
+fn crc8_maxim(bytes: &[u8]) -> u8 {
+    bytes.iter().fold(0_u8, |mut crc, byte| {
+        crc ^= byte;
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0x8C
+            } else {
+                crc >> 1
+            };
+        }
+        crc
+    })
+}
+
+fn encode_data_code(value: u8, index: u8) -> [u16; 3] {
+    let crc = crc8_maxim(&[value, index]);
+    [
+        u16::from((crc & 0xF0) | (value >> 4)) + ESPTOUCH_EXTRA_LEN,
+        0x100 + u16::from(index) + ESPTOUCH_EXTRA_LEN,
+        u16::from((crc << 4) | (value & 0x0F)) + ESPTOUCH_EXTRA_LEN,
+    ]
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,10 +224,6 @@ impl SmartConfigAckLayout {
     }
 }
 
-pub(crate) fn smartconfig_dialect_available() -> bool {
-    validated_2939_dialect().is_some()
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SmartConfigAck {
     sta_mac: [u8; 6],
@@ -145,7 +238,6 @@ struct SmartConfigSendSummary {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SmartConfigError {
-    MethodUnavailable,
     CredentialsInvalid,
     EmptyProgram,
     EmptyDatagram,
@@ -153,7 +245,6 @@ enum SmartConfigError {
     InvalidAckLength,
     InvalidAckSignature,
     InvalidStaMac,
-    UnexpectedStaMac,
     InvalidStaIpv4,
     Cancelled,
     TimedOut,
@@ -163,11 +254,6 @@ enum SmartConfigError {
 impl SmartConfigError {
     fn to_onboarding_error(self) -> WifiOnboardingErrorDto {
         match self {
-            Self::MethodUnavailable => WifiOnboardingErrorDto::new(
-                WifiOnboardingErrorCode::MethodUnavailable,
-                Some(WifiOnboardingErrorField::Method),
-                false,
-            ),
             Self::CredentialsInvalid => WifiOnboardingErrorDto::new(
                 WifiOnboardingErrorCode::WifiCredentialsRejected,
                 Some(WifiOnboardingErrorField::TargetSsid),
@@ -179,11 +265,9 @@ impl SmartConfigError {
                 Some(WifiOnboardingErrorField::Timeout),
                 true,
             ),
-            Self::UnexpectedStaMac | Self::InvalidStaMac => WifiOnboardingErrorDto::new(
-                WifiOnboardingErrorCode::DeviceNotReceived,
-                Some(WifiOnboardingErrorField::SetupCode),
-                true,
-            ),
+            Self::InvalidStaMac => {
+                WifiOnboardingErrorDto::new(WifiOnboardingErrorCode::DeviceNotReceived, None, true)
+            }
             Self::DatagramIo => WifiOnboardingErrorDto::new(
                 WifiOnboardingErrorCode::BroadcastIsolated,
                 Some(WifiOnboardingErrorField::Interface),
@@ -204,34 +288,40 @@ pub(crate) async fn run_smartconfig_onboarding(
         generation,
         target_ssid,
         target_password,
-        setup_code,
         bssid,
         interface_id,
         timeout_seconds,
     } = request;
-    let dialect = validated_2939_dialect()
-        .ok_or_else(|| SmartConfigError::MethodUnavailable.to_onboarding_error())?;
-    let setup_code = SetupCode::parse(setup_code).map_err(|_| {
-        WifiOnboardingErrorDto::new(
-            WifiOnboardingErrorCode::SetupCodeInvalid,
-            Some(WifiOnboardingErrorField::SetupCode),
-            true,
-        )
-    })?;
-    let bssid = bssid.map(parse_bssid).transpose()?;
+    let dialect = validated_2939_dialect();
     let wait_duration = parse_timeout(timeout_seconds)?;
     let interface = select_interface(interface_id).await?;
+    state.ensure_current(generation)?;
+
+    let bssid = match bssid {
+        Some(value) => parse_bssid(value)?,
+        None => {
+            let value = host_wifi::current_wifi_bssid(&app, target_ssid)
+                .await
+                .map_err(|_| invalid_bssid())?;
+            parse_bssid(&value)?
+        }
+    };
     state.ensure_current(generation)?;
 
     validate_credentials(target_ssid.as_bytes(), target_password.as_bytes())
         .map_err(SmartConfigError::to_onboarding_error)?;
     let program = dialect
-        .encode(target_ssid.as_bytes(), target_password.as_bytes(), bssid)
+        .encode(
+            target_ssid.as_bytes(),
+            target_password.as_bytes(),
+            bssid,
+            interface.address,
+        )
         .map_err(SmartConfigError::to_onboarding_error)?;
     let mut sink = UdpDatagramSink::bind(&interface, program.send_port)
         .await
         .map_err(SmartConfigError::to_onboarding_error)?;
-    let ack_socket = bind_ack_listener(&interface, &program.ack_layout)
+    let ack_socket = bind_ack_listener(&program.ack_layout)
         .await
         .map_err(SmartConfigError::to_onboarding_error)?;
 
@@ -240,7 +330,7 @@ pub(crate) async fn run_smartconfig_onboarding(
         generation,
         &program,
         &mut sink,
-        DATAGRAM_INTERVAL,
+        SmartConfigScheduleTiming::production(),
         usize::MAX,
     );
     let listener = wait_for_smartconfig_ack(
@@ -248,7 +338,7 @@ pub(crate) async fn run_smartconfig_onboarding(
         state,
         generation,
         &program.ack_layout,
-        setup_code.sta_mac(),
+        &interface,
         wait_duration,
     );
     pin_mut!(sender, listener);
@@ -264,25 +354,39 @@ pub(crate) async fn run_smartconfig_onboarding(
 
     let endpoint_host = ack.sta_ipv4.to_string();
     let endpoint_key = format!("{endpoint_host}:{DEVICE_TCP_PORT}");
+    let endpoint_dto = crate::wifi_onboarding::WifiOnboardingEndpointDto {
+        host: endpoint_host.clone(),
+        port: DEVICE_TCP_PORT,
+    };
+    /*
+     * 先把即将建立的 TCP 会话登记为当前 generation 的资源。这样取消操作
+     * 要么先让 set_resources 失败（尚未连接），要么一定能取得 endpoint 并
+     * 在 operation 退出后清理，避免 ACK 到达与结果返回之间泄漏会话。
+     */
+    state.set_resources(generation, None, endpoint_dto.clone())?;
+    state.ensure_current(generation)?;
     let endpoint = WifiConnectRequest::new(endpoint_host, DEVICE_TCP_PORT);
     let connect_deadline = Instant::now() + TCP_WAIT;
-    let device_session_id = loop {
+    loop {
         state.ensure_current(generation)?;
         match desktop_wifi
-            .connect_smartconfig(app.clone(), endpoint.clone(), &setup_code)
+            .connect_onboarding(app.clone(), endpoint.clone())
             .await
         {
-            Ok((_connected, device_session_id)) => break device_session_id,
-            Err(SetupAuthConnectError::Connection(_)) if Instant::now() < connect_deadline => {
+            Ok(_connected) => break,
+            Err(_) if Instant::now() < connect_deadline => {
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
-            Err(error) => return Err(setup_connect_error(error)),
+            Err(_) => {
+                return Err(WifiOnboardingErrorDto::new(
+                    WifiOnboardingErrorCode::DeviceNetworkUnreachable,
+                    None,
+                    true,
+                ));
+            }
         }
-    };
-    if let Err(error) = state
-        .set_device_session(generation, device_session_id)
-        .and_then(|()| state.set_phase(generation, WifiOnboardingPhase::ConnectingTelemetry))
-    {
+    }
+    if let Err(error) = state.set_phase(generation, WifiOnboardingPhase::ConnectingTelemetry) {
         let _ = desktop_wifi.disconnect(app, &endpoint_key).await;
         return Err(error);
     }
@@ -290,34 +394,12 @@ pub(crate) async fn run_smartconfig_onboarding(
     Ok(WifiOnboardingStartResultDto {
         generation,
         method: WifiOnboardingMethod::Smartconfig,
-        endpoint: crate::wifi_onboarding::WifiOnboardingEndpointDto {
-            host: ack.sta_ipv4.to_string(),
-            port: DEVICE_TCP_PORT,
-        },
-        device_session_id,
+        endpoint: endpoint_dto,
+        device_session_id: None,
         device_display_name: device_display_name(ack.sta_mac),
+        source_peripheral_id: None,
+        network_recovery: WifiOnboardingNetworkRecovery::NotRequired,
     })
-}
-
-fn setup_connect_error(error: SetupAuthConnectError) -> WifiOnboardingErrorDto {
-    match error {
-        SetupAuthConnectError::Connection(_) => WifiOnboardingErrorDto::new(
-            WifiOnboardingErrorCode::DeviceNetworkUnreachable,
-            None,
-            true,
-        ),
-        SetupAuthConnectError::SetupCodeInvalid => WifiOnboardingErrorDto::new(
-            WifiOnboardingErrorCode::SetupCodeInvalid,
-            Some(WifiOnboardingErrorField::SetupCode),
-            true,
-        ),
-        SetupAuthConnectError::SetupCodeLocked => WifiOnboardingErrorDto::new(
-            WifiOnboardingErrorCode::SetupCodeInvalid,
-            Some(WifiOnboardingErrorField::SetupCode),
-            false,
-        ),
-        SetupAuthConnectError::Protocol => WifiOnboardingErrorDto::internal(),
-    }
 }
 
 async fn select_interface(
@@ -382,7 +464,7 @@ fn parse_bssid(value: &str) -> Result<[u8; 6], WifiOnboardingErrorDto> {
 
 fn invalid_bssid() -> WifiOnboardingErrorDto {
     WifiOnboardingErrorDto::new(
-        WifiOnboardingErrorCode::Internal,
+        WifiOnboardingErrorCode::BssidUnavailable,
         Some(WifiOnboardingErrorField::Bssid),
         true,
     )
@@ -403,7 +485,6 @@ fn validate_credentials(ssid: &[u8], password: &[u8]) -> Result<(), SmartConfigE
 fn parse_smartconfig_ack(
     packet: &[u8],
     layout: &SmartConfigAckLayout,
-    expected_sta_mac: Option<[u8; 6]>,
 ) -> Result<SmartConfigAck, SmartConfigError> {
     layout.validate()?;
     if packet.len() != layout.packet_length {
@@ -417,9 +498,6 @@ fn parse_smartconfig_ack(
     let mut sta_mac = [0; 6];
     sta_mac.copy_from_slice(&packet[layout.sta_mac_offset..layout.sta_mac_offset + 6]);
     validate_sta_mac(sta_mac)?;
-    if expected_sta_mac.is_some_and(|expected| expected != sta_mac) {
-        return Err(SmartConfigError::UnexpectedStaMac);
-    }
 
     let octets = &packet[layout.sta_ipv4_offset..layout.sta_ipv4_offset + 4];
     let sta_ipv4 = Ipv4Addr::new(octets[0], octets[1], octets[2], octets[3]);
@@ -485,7 +563,7 @@ impl UdpDatagramSink {
             .map_err(|_| SmartConfigError::DatagramIo)?;
         Ok(Self {
             socket,
-            destination: SocketAddrV4::new(interface.broadcast_address, destination_port),
+            destination: SocketAddrV4::new(Ipv4Addr::BROADCAST, destination_port),
         })
     }
 }
@@ -499,53 +577,113 @@ impl DatagramSink for UdpDatagramSink {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct SmartConfigScheduleTiming {
+    datagram_interval: Duration,
+    guide_duration: Duration,
+    data_duration: Duration,
+}
+
+impl SmartConfigScheduleTiming {
+    const fn production() -> Self {
+        Self {
+            datagram_interval: DATAGRAM_INTERVAL,
+            guide_duration: GUIDE_DURATION,
+            data_duration: DATA_DURATION,
+        }
+    }
+}
+
+async fn send_datagram_length(
+    state: &WifiOnboardingState,
+    generation: u64,
+    sink: &mut dyn DatagramSink,
+    payload: &[u8; MAX_DATAGRAM_LEN],
+    length: u16,
+    interval: Duration,
+) -> Result<(), SmartConfigError> {
+    state
+        .ensure_current(generation)
+        .map_err(|_| SmartConfigError::Cancelled)?;
+    let length = usize::from(length);
+    if length == 0 || length > payload.len() {
+        return Err(SmartConfigError::EmptyDatagram);
+    }
+    let sent = sink
+        .send(&payload[..length])
+        .await
+        .map_err(|_| SmartConfigError::DatagramIo)?;
+    if sent != length {
+        return Err(SmartConfigError::DatagramIo);
+    }
+    tokio::time::sleep(interval).await;
+    Ok(())
+}
+
 async fn run_send_schedule(
     state: &WifiOnboardingState,
     generation: u64,
     program: &SmartConfigProgram,
     sink: &mut dyn DatagramSink,
-    interval: Duration,
-    max_rounds: usize,
+    timing: SmartConfigScheduleTiming,
+    max_cycles: usize,
 ) -> Result<SmartConfigSendSummary, SmartConfigError> {
-    if program.datagrams.is_empty() || max_rounds == 0 {
+    if program.data_lengths.is_empty() || max_cycles == 0 {
         return Err(SmartConfigError::EmptyProgram);
     }
+    let payload = [b'1'; MAX_DATAGRAM_LEN];
     let mut datagrams_sent = 0;
-    for _ in 0..max_rounds {
-        for datagram in &program.datagrams {
-            state
-                .ensure_current(generation)
-                .map_err(|_| SmartConfigError::Cancelled)?;
-            let payload = datagram.as_bytes();
-            if payload.is_empty() {
-                return Err(SmartConfigError::EmptyDatagram);
+    let mut data_index = 0;
+    for cycle in 0..max_cycles {
+        let guide_deadline = Instant::now() + timing.guide_duration;
+        while Instant::now() < guide_deadline {
+            for length in program.guide_lengths {
+                send_datagram_length(
+                    state,
+                    generation,
+                    sink,
+                    &payload,
+                    length,
+                    timing.datagram_interval,
+                )
+                .await?;
+                datagrams_sent += 1;
             }
-            let sent = sink
-                .send(payload)
-                .await
-                .map_err(|_| SmartConfigError::DatagramIo)?;
-            if sent != payload.len() {
-                return Err(SmartConfigError::DatagramIo);
+        }
+
+        let data_deadline = Instant::now() + timing.data_duration;
+        while Instant::now() < data_deadline {
+            for _ in 0..ESPTOUCH_DATA_GROUP_LEN {
+                let length = program.data_lengths[data_index];
+                send_datagram_length(
+                    state,
+                    generation,
+                    sink,
+                    &payload,
+                    length,
+                    timing.datagram_interval,
+                )
+                .await?;
+                data_index = (data_index + 1) % program.data_lengths.len();
+                datagrams_sent += 1;
             }
-            datagrams_sent += 1;
-            tokio::time::sleep(interval).await;
         }
         state
             .ensure_current(generation)
             .map_err(|_| SmartConfigError::Cancelled)?;
+        if cycle + 1 == max_cycles {
+            return Ok(SmartConfigSendSummary {
+                datagrams_sent,
+                rounds_completed: max_cycles,
+            });
+        }
     }
-    Ok(SmartConfigSendSummary {
-        datagrams_sent,
-        rounds_completed: max_rounds,
-    })
+    unreachable!("non-zero SmartConfig cycle count always returns from the loop")
 }
 
-async fn bind_ack_listener(
-    interface: &Ipv4Interface,
-    layout: &SmartConfigAckLayout,
-) -> Result<UdpSocket, SmartConfigError> {
+async fn bind_ack_listener(layout: &SmartConfigAckLayout) -> Result<UdpSocket, SmartConfigError> {
     layout.validate()?;
-    UdpSocket::bind(SocketAddrV4::new(interface.address, layout.udp_port))
+    UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, layout.udp_port))
         .await
         .map_err(|_| SmartConfigError::DatagramIo)
 }
@@ -555,7 +693,7 @@ async fn wait_for_smartconfig_ack(
     state: &WifiOnboardingState,
     generation: u64,
     layout: &SmartConfigAckLayout,
-    expected_sta_mac: [u8; 6],
+    interface: &Ipv4Interface,
     wait_duration: Duration,
 ) -> Result<SmartConfigAck, SmartConfigError> {
     layout.validate()?;
@@ -571,13 +709,33 @@ async fn wait_for_smartconfig_ack(
         }
         let poll = ACK_POLL_INTERVAL.min(deadline - now);
         let receive = timeout(poll, socket.recv_from(&mut packet)).await;
-        let Ok(Ok((length, _source))) = receive else {
+        let Ok(Ok((length, source))) = receive else {
             continue;
         };
-        if let Ok(ack) = parse_smartconfig_ack(&packet[..length], layout, Some(expected_sta_mac)) {
+        if let Ok(ack) = parse_smartconfig_ack(&packet[..length], layout)
+            && ack_source_matches_interface(source, ack, interface)
+        {
             return Ok(ack);
         }
     }
+}
+
+fn ack_source_matches_interface(
+    source: SocketAddr,
+    ack: SmartConfigAck,
+    interface: &Ipv4Interface,
+) -> bool {
+    let SocketAddr::V4(source) = source else {
+        return false;
+    };
+    source.ip() == &ack.sta_ipv4
+        && network_interfaces::subnet_overlaps(
+            interface.address,
+            interface.prefix_length,
+            ack.sta_ipv4,
+            interface.prefix_length,
+        )
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -585,36 +743,51 @@ mod tests {
     use super::*;
     use crate::wifi_onboarding::WifiOnboardingMethod;
 
-    fn synthetic_ack_layout() -> SmartConfigAckLayout {
-        SmartConfigAckLayout {
-            packet_length: 14,
-            fixed_offset: 0,
-            fixed_bytes: b"TEST".to_vec(),
-            sta_mac_offset: 4,
-            sta_ipv4_offset: 10,
-            udp_port: 19_001,
-        }
+    const TEST_BSSID: [u8; 6] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
+    const TEST_IPV4: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 20);
+
+    fn test_program() -> SmartConfigProgram {
+        ESPTOUCH_V1
+            .encode(b"TSYD", b"12345678", TEST_BSSID, TEST_IPV4)
+            .unwrap()
     }
 
-    fn synthetic_ack() -> [u8; 14] {
-        [
-            b'T', b'E', b'S', b'T', 0x02, 0x11, 0x22, 0x33, 0x44, 0x55, 192, 168, 3, 27,
-        ]
+    fn standard_ack() -> [u8; ESPTOUCH_ACK_LENGTH] {
+        [21, 0x02, 0x11, 0x22, 0x33, 0x44, 0x55, 192, 168, 3, 27]
     }
 
     #[test]
-    fn production_has_no_dialect_without_a_local_2939_golden_vector() {
-        assert!(!smartconfig_dialect_available());
+    fn production_uses_esptouch_v1() {
+        let program = test_program();
+        assert_eq!(program.guide_lengths, [515, 514, 513, 512]);
+        assert_eq!(program.send_port, 7001);
+        assert_eq!(program.ack_layout.udp_port, 18_266);
+    }
+
+    #[test]
+    fn crc8_maxim_matches_the_standard_check_vector() {
+        assert_eq!(crc8_maxim(b"123456789"), 0xA1);
+    }
+
+    #[test]
+    fn esptouch_v1_matches_the_official_generator_vector() {
+        let program = test_program();
+        assert_eq!(
+            program.data_lengths.as_slice(),
+            &[
+                57, 296, 93, 72, 297, 176, 162, 298, 67, 69, 299, 46, 152, 300, 199, 88, 317, 90,
+                180, 301, 216, 114, 302, 128, 104, 303, 153, 137, 318, 169, 57, 304, 124, 155, 305,
+                121, 235, 306, 74, 106, 319, 266, 123, 307, 171, 219, 308, 124, 75, 309, 285, 75,
+                320, 155, 187, 310, 174, 43, 311, 79, 235, 312, 144, 204, 321, 60, 173, 313, 284,
+                45, 314, 91, 221, 315, 209, 141, 322, 221, 124, 316, 236,
+            ]
+        );
+        assert_eq!(program.ack_layout.fixed_bytes, [21]);
     }
 
     #[test]
     fn strict_ack_parser_accepts_the_declared_layout() {
-        let ack = parse_smartconfig_ack(
-            &synthetic_ack(),
-            &synthetic_ack_layout(),
-            Some([0x02, 0x11, 0x22, 0x33, 0x44, 0x55]),
-        )
-        .unwrap();
+        let ack = parse_smartconfig_ack(&standard_ack(), &test_program().ack_layout).unwrap();
 
         assert_eq!(ack.sta_ipv4, Ipv4Addr::new(192, 168, 3, 27));
     }
@@ -622,43 +795,60 @@ mod tests {
     #[test]
     fn strict_ack_parser_rejects_a_truncated_packet() {
         assert_eq!(
-            parse_smartconfig_ack(&synthetic_ack()[..13], &synthetic_ack_layout(), None),
+            parse_smartconfig_ack(&standard_ack()[..10], &test_program().ack_layout),
             Err(SmartConfigError::InvalidAckLength)
         );
     }
 
     #[test]
     fn strict_ack_parser_rejects_a_spoofed_signature() {
-        let mut packet = synthetic_ack();
+        let mut packet = standard_ack();
         packet[0] ^= 0xFF;
 
         assert_eq!(
-            parse_smartconfig_ack(&packet, &synthetic_ack_layout(), None),
+            parse_smartconfig_ack(&packet, &test_program().ack_layout),
             Err(SmartConfigError::InvalidAckSignature)
         );
     }
 
     #[test]
     fn strict_ack_parser_rejects_an_invalid_ip() {
-        let mut packet = synthetic_ack();
-        packet[10..14].copy_from_slice(&[0, 0, 0, 0]);
+        let mut packet = standard_ack();
+        packet[7..11].copy_from_slice(&[0, 0, 0, 0]);
 
         assert_eq!(
-            parse_smartconfig_ack(&packet, &synthetic_ack_layout(), None),
+            parse_smartconfig_ack(&packet, &test_program().ack_layout),
             Err(SmartConfigError::InvalidStaIpv4)
         );
     }
 
     #[test]
-    fn strict_ack_parser_rejects_a_different_sta_mac() {
-        assert_eq!(
-            parse_smartconfig_ack(
-                &synthetic_ack(),
-                &synthetic_ack_layout(),
-                Some([0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE]),
-            ),
-            Err(SmartConfigError::UnexpectedStaMac)
-        );
+    fn ack_source_must_match_the_reported_ip_and_selected_subnet() {
+        let ack = parse_smartconfig_ack(&standard_ack(), &test_program().ack_layout).unwrap();
+        let interface = Ipv4Interface {
+            id: "en0|192.168.3.10".to_string(),
+            name: "en0".to_string(),
+            address: Ipv4Addr::new(192, 168, 3, 10),
+            prefix_length: 24,
+            broadcast_address: Ipv4Addr::new(192, 168, 3, 255),
+            is_default: true,
+        };
+
+        assert!(ack_source_matches_interface(
+            "192.168.3.27:18266".parse().unwrap(),
+            ack,
+            &interface,
+        ));
+        assert!(!ack_source_matches_interface(
+            "192.168.3.28:18266".parse().unwrap(),
+            ack,
+            &interface,
+        ));
+        assert!(!ack_source_matches_interface(
+            "10.0.0.27:18266".parse().unwrap(),
+            ack,
+            &interface,
+        ));
     }
 
     struct CancellingSink<'a> {
@@ -694,21 +884,26 @@ mod tests {
         tauri::async_runtime::block_on(async {
             let state = WifiOnboardingState::default();
             state.prepare(9, WifiOnboardingMethod::Smartconfig).unwrap();
-            let program = SmartConfigProgram {
-                datagrams: vec![
-                    SmartConfigDatagram::new(vec![1]).unwrap(),
-                    SmartConfigDatagram::new(vec![2]).unwrap(),
-                ],
-                send_port: 19_000,
-                ack_layout: synthetic_ack_layout(),
-            };
+            let program = test_program();
             let mut sink = CancellingSink {
                 state: &state,
                 generation: 9,
                 sends: 0,
             };
 
-            let result = run_send_schedule(&state, 9, &program, &mut sink, Duration::ZERO, 2).await;
+            let result = run_send_schedule(
+                &state,
+                9,
+                &program,
+                &mut sink,
+                SmartConfigScheduleTiming {
+                    datagram_interval: Duration::ZERO,
+                    guide_duration: Duration::from_secs(1),
+                    data_duration: Duration::ZERO,
+                },
+                1,
+            )
+            .await;
 
             assert_eq!(result, Err(SmartConfigError::Cancelled));
             assert_eq!(sink.sends, 1);
@@ -722,15 +917,22 @@ mod tests {
             state
                 .prepare(10, WifiOnboardingMethod::Smartconfig)
                 .unwrap();
-            let program = SmartConfigProgram {
-                datagrams: vec![SmartConfigDatagram::new(vec![1, 2]).unwrap()],
-                send_port: 19_000,
-                ack_layout: synthetic_ack_layout(),
-            };
+            let program = test_program();
 
             assert_eq!(
-                run_send_schedule(&state, 10, &program, &mut ShortWriteSink, Duration::ZERO, 1)
-                    .await,
+                run_send_schedule(
+                    &state,
+                    10,
+                    &program,
+                    &mut ShortWriteSink,
+                    SmartConfigScheduleTiming {
+                        datagram_interval: Duration::ZERO,
+                        guide_duration: Duration::from_secs(1),
+                        data_duration: Duration::ZERO,
+                    },
+                    1,
+                )
+                .await,
                 Err(SmartConfigError::DatagramIo)
             );
         });

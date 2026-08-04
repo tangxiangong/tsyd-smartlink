@@ -1,6 +1,7 @@
 import {
   normalizeWifiOnboardingError,
   type WifiOnboardingCapabilities,
+  type WifiOnboardingBleStartRequest,
   type WifiOnboardingClient,
   type WifiOnboardingClientError,
   type WifiOnboardingEndpoint,
@@ -28,11 +29,16 @@ export type WifiOnboardingControllerState = {
   softApDevices: WifiOnboardingSoftApDevice[];
   isScanningSoftAp: boolean;
   error: WifiOnboardingControllerError | null;
+  pendingResult: WifiOnboardingStartResult | null;
 };
 
 export type WifiOnboardingBleOperation = (
   generation: number,
 ) => BleConnectAttemptResult | Promise<BleConnectAttemptResult>;
+
+export type WifiOnboardingBleRollback = (
+  peripheralId: string,
+) => void | Promise<void>;
 
 export type WifiOnboardingTelemetryConnector = (
   endpoint: WifiOnboardingEndpoint,
@@ -52,13 +58,22 @@ const initialState: WifiOnboardingControllerState = {
   softApDevices: [],
   isScanningSoftAp: false,
   error: null,
+  pendingResult: null,
 };
 
 const progressPhaseOrder: WifiOnboardingPhase[] = [
   "provisioning",
   "waitingForDeviceNetwork",
+  "waitingForNetworkRestore",
   "connectingTelemetry",
 ];
+const ONBOARDING_SESSION_TIMEOUT_MS = 120_000;
+
+export function wifiOnboardingUsesSessionTimeout(
+  method: WifiOnboardingMethod,
+): boolean {
+  return method === "ble";
+}
 
 function controllerError(
   error: unknown,
@@ -76,6 +91,7 @@ export class WifiOnboardingController {
   private state: WifiOnboardingControllerState = initialState;
   private nextGeneration = 1;
   private readonly listeners = new Set<WifiOnboardingControllerListener>();
+  private sessionTimeout: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly client: WifiOnboardingClient,
@@ -152,13 +168,26 @@ export class WifiOnboardingController {
     }
   }
 
-  async startBle(operation: WifiOnboardingBleOperation): Promise<boolean> {
+  async startBle(
+    request: Omit<WifiOnboardingBleStartRequest, "generation">,
+    operation: WifiOnboardingBleOperation,
+    connectTelemetry?: WifiOnboardingTelemetryConnector,
+    rollbackPeripheral?: WifiOnboardingBleRollback,
+  ): Promise<boolean> {
     if (!this.beginProvisioning("ble")) return false;
     const { generation } = this.state;
     try {
       const result = await operation(generation);
-      if (!this.canComplete(generation)) return false;
+      if (!this.canComplete(generation)) {
+        try {
+          await rollbackPeripheral?.(request.peripheralId);
+        } catch {
+          // Cancellation already owns the user-visible error; rollback is best effort.
+        }
+        return false;
+      }
       if (result === "pairing-required") {
+        this.clearSessionTimeout();
         this.update({
           ...this.state,
           phase: "waitingForUserInput",
@@ -175,8 +204,10 @@ export class WifiOnboardingController {
         );
         return false;
       }
-      this.update({ ...this.state, phase: "connected" });
-      return true;
+      return (
+        (await this.startPrepared({ ...request, generation }, connectTelemetry)) !==
+        null
+      );
     } catch (error) {
       if (this.canComplete(generation)) this.fail(error);
       return false;
@@ -190,40 +221,48 @@ export class WifiOnboardingController {
     if (!this.beginProvisioning(request.method)) return null;
     const { generation } = this.state;
 
-    try {
-      const commandRequest: WifiOnboardingStartRequest =
-        request.method === "softap"
-          ? { ...request, generation }
-          : { ...request, generation };
-      const result = await this.client.start(commandRequest);
-      if (!this.canComplete(generation)) return null;
-      if (
-        result.generation !== generation ||
-        result.method !== request.method
-      ) {
-        this.fail(
-          normalizeWifiOnboardingError(
-            { code: "internal", retryable: true },
-            "internal",
-          ),
-        );
-        return null;
-      }
+    return this.startPrepared({ ...request, generation }, connectTelemetry);
+  }
 
+  async restoreNetwork(
+    connectTelemetry?: WifiOnboardingTelemetryConnector,
+  ): Promise<boolean> {
+    const { generation, pendingResult } = this.state;
+    if (this.state.phase !== "waitingForNetworkRestore") {
+      return false;
+    }
+    try {
+      await this.client.restoreNetwork({ generation });
+      if (!this.canComplete(generation)) return false;
+      if (pendingResult === null) {
+        this.clearSessionTimeout();
+        this.update({
+          ...this.state,
+          phase: "failed",
+          error:
+            this.state.error ??
+            controllerError({ code: "networkRestoreFailed", retryable: true }),
+        });
+        return true;
+      }
       this.update({ ...this.state, phase: "connectingTelemetry" });
       if (connectTelemetry) {
         await connectTelemetry(
-          result.endpoint,
-          result,
+          pendingResult.endpoint,
+          pendingResult,
           () => !this.canComplete(generation),
         );
-        if (!this.canComplete(generation)) return null;
-        this.update({ ...this.state, phase: "connected" });
       }
-      return result;
+      if (!this.canComplete(generation)) return false;
+      await this.client.finalize({ generation });
+      if (!this.canComplete(generation)) return false;
+      this.clearSessionTimeout();
+      this.update({ ...this.state, phase: "connected", pendingResult: null });
+      return true;
     } catch (error) {
+      await this.cleanupFailedHandoff(generation);
       if (this.canComplete(generation)) this.fail(error);
-      return null;
+      return false;
     }
   }
 
@@ -249,21 +288,14 @@ export class WifiOnboardingController {
 
   async retry(): Promise<boolean> {
     if (this.state.phase !== "failed") return false;
-    if (this.state.capabilities === null) {
-      const { generation } = this.state;
-      this.update({
-        ...this.state,
-        phase: "preparing",
-        error: null,
-      });
-      return this.loadCapabilities(generation);
-    }
+    const generation = this.allocateGeneration();
     this.update({
-      ...this.state,
-      phase: "waitingForUserInput",
-      error: null,
+      ...initialState,
+      generation,
+      method: this.state.method,
+      phase: "preparing",
     });
-    return true;
+    return this.loadCapabilities(generation);
   }
 
   async cancel(): Promise<boolean> {
@@ -289,6 +321,79 @@ export class WifiOnboardingController {
     } catch (error) {
       if (this.canApply(generation)) this.fail(error);
       return false;
+    }
+  }
+
+  private async startPrepared(
+    commandRequest: WifiOnboardingStartRequest,
+    connectTelemetry?: WifiOnboardingTelemetryConnector,
+  ): Promise<WifiOnboardingStartResult | null> {
+    const { generation, method } = commandRequest;
+    let result: WifiOnboardingStartResult;
+    try {
+      result = await this.client.start(commandRequest);
+    } catch (error) {
+      if (this.canComplete(generation)) {
+        const normalized = controllerError(error);
+        if (normalized.code === "networkRestoreFailed") {
+          this.clearSessionTimeout();
+          this.update({
+            ...this.state,
+            phase: "waitingForNetworkRestore",
+            error: normalized,
+          });
+        } else {
+          this.fail(error);
+        }
+      }
+      return null;
+    }
+    if (!this.canComplete(generation)) return null;
+    if (result.generation !== generation || result.method !== method) {
+      await this.cleanupFailedHandoff(generation);
+      if (this.canApply(generation)) {
+        this.fail({ code: "internal", retryable: true });
+      }
+      return null;
+    }
+    if (result.networkRecovery === "manualRequired") {
+      this.update({
+        ...this.state,
+        phase: "waitingForNetworkRestore",
+        pendingResult: result,
+      });
+      return result;
+    }
+
+    this.update({
+      ...this.state,
+      phase: "connectingTelemetry",
+      pendingResult: result,
+    });
+    try {
+      if (connectTelemetry) {
+        await connectTelemetry(result.endpoint, result, () =>
+          !this.canComplete(generation),
+        );
+      }
+      if (!this.canComplete(generation)) return null;
+      await this.client.finalize({ generation });
+      if (!this.canComplete(generation)) return null;
+      this.clearSessionTimeout();
+      this.update({ ...this.state, phase: "connected", pendingResult: null });
+      return result;
+    } catch (error) {
+      await this.cleanupFailedHandoff(generation);
+      if (this.canApply(generation)) this.fail(error);
+      return null;
+    }
+  }
+
+  private async cleanupFailedHandoff(generation: number): Promise<void> {
+    try {
+      await this.client.cancel({ generation });
+    } catch {
+      // The original onboarding error remains the user-facing failure.
     }
   }
 
@@ -323,6 +428,7 @@ export class WifiOnboardingController {
       isScanningSoftAp: false,
       error: null,
     });
+    this.armSessionTimeout(this.state.generation, method);
     return true;
   }
 
@@ -330,6 +436,7 @@ export class WifiOnboardingController {
     const generation = this.state.generation;
     if (this.state.phase === "idle") return true;
 
+    this.clearSessionTimeout();
     this.update({
       ...this.state,
       phase: "cancelling",
@@ -382,6 +489,7 @@ export class WifiOnboardingController {
   }
 
   private fail(error: unknown): void {
+    this.clearSessionTimeout();
     this.update({
       ...this.state,
       phase: "failed",
@@ -397,6 +505,29 @@ export class WifiOnboardingController {
     const generation = this.nextGeneration;
     this.nextGeneration += 1;
     return generation;
+  }
+
+  private armSessionTimeout(
+    generation: number,
+    method: WifiOnboardingMethod,
+  ): void {
+    this.clearSessionTimeout();
+    if (!wifiOnboardingUsesSessionTimeout(method)) return;
+    this.sessionTimeout = setTimeout(() => {
+      if (!this.canComplete(generation)) return;
+      void this.cleanupFailedHandoff(generation).finally(() => {
+        if (this.canComplete(generation)) {
+          this.fail({ code: "timedOut", retryable: true });
+        }
+      });
+    }, ONBOARDING_SESSION_TIMEOUT_MS);
+  }
+
+  private clearSessionTimeout(): void {
+    if (this.sessionTimeout !== null) {
+      clearTimeout(this.sessionTimeout);
+      this.sessionTimeout = null;
+    }
   }
 
   private update(state: WifiOnboardingControllerState): void {

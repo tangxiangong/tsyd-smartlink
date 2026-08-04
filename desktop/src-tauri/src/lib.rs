@@ -4,8 +4,10 @@ mod desktop_wifi;
 pub mod device_protocol;
 mod host_wifi;
 mod network_interfaces;
-mod setup_code;
+#[cfg(target_os = "linux")]
+mod network_manager;
 mod smartconfig_onboarding;
+mod softap_identity;
 mod softap_onboarding;
 mod trusted_credentials;
 pub mod trusted_devices;
@@ -266,6 +268,8 @@ pub fn run() {
             wifi_onboarding::wifi_onboarding_capabilities,
             softap_onboarding::wifi_onboarding_softap_scan,
             wifi_onboarding::wifi_onboarding_start,
+            wifi_onboarding::wifi_onboarding_finalize,
+            wifi_onboarding::wifi_onboarding_restore_network,
             wifi_onboarding::wifi_onboarding_cancel,
         ])
         .build(tauri::generate_context!())
