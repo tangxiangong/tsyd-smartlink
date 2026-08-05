@@ -1181,21 +1181,14 @@ impl OnboardingTcpSession {
 }
 
 fn validate_wifi_credentials(ssid: &[u8], password: &[u8]) -> Result<(), WifiOnboardingErrorDto> {
-    if ssid.is_empty()
-        || ssid.len() > WIFI_SSID_MAX_LEN
-        || ssid.contains(&b'\r')
-        || ssid.contains(&b'\n')
-    {
+    if ssid.is_empty() || ssid.len() > WIFI_SSID_MAX_LEN || ssid.iter().any(u8::is_ascii_control) {
         return Err(WifiOnboardingErrorDto::new(
             WifiOnboardingErrorCode::WifiCredentialsRejected,
             Some(WifiOnboardingErrorField::TargetSsid),
             true,
         ));
     }
-    if password.len() > WIFI_PASSWORD_MAX_LEN
-        || password.contains(&b'\r')
-        || password.contains(&b'\n')
-    {
+    if password.len() > WIFI_PASSWORD_MAX_LEN || password.iter().any(u8::is_ascii_control) {
         return Err(WifiOnboardingErrorDto::new(
             WifiOnboardingErrorCode::WifiCredentialsRejected,
             Some(WifiOnboardingErrorField::TargetPassword),
@@ -1209,6 +1202,9 @@ pub(crate) fn parse_wifi_provision_result(
     payload: &[u8],
 ) -> Result<WifiOnboardingEndpointDto, WifiOnboardingErrorDto> {
     if payload.len() != 9 {
+        return Err(WifiOnboardingErrorDto::internal());
+    }
+    if payload[0] > 1 {
         return Err(WifiOnboardingErrorDto::internal());
     }
     if payload[0] != 0 {
@@ -1372,6 +1368,14 @@ mod tests {
     }
 
     #[test]
+    fn every_onboarding_method_rejects_at_control_bytes_before_dispatch() {
+        assert!(validate_wifi_credentials(b"Office", b"secret").is_ok());
+        assert!(validate_wifi_credentials(b"Office\tGuest", b"secret").is_err());
+        assert!(validate_wifi_credentials(b"Office", b"sec\0ret").is_err());
+        assert!(validate_wifi_credentials(b"Office\x7f", b"secret").is_err());
+    }
+
+    #[test]
     fn provision_result_rejects_invalid_addresses_and_maps_credentials() {
         assert_eq!(
             parse_wifi_provision_result(&[1, 45, 0, 0, 0, 0, 0, 0, 0])
@@ -1380,5 +1384,6 @@ mod tests {
             WifiOnboardingErrorCode::WifiCredentialsRejected
         );
         assert!(parse_wifi_provision_result(&[0, 0, 0, 0, 0, 0, 0, 160, 70]).is_err());
+        assert!(parse_wifi_provision_result(&[2, 0, 0, 192, 168, 1, 42, 160, 70]).is_err());
     }
 }

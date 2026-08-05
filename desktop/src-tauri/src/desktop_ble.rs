@@ -1,5 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
+    net::Ipv4Addr,
     sync::Arc,
     time::Duration,
 };
@@ -26,6 +27,7 @@ use crate::device_protocol::{
 };
 use crate::host_wifi;
 use crate::trusted_devices::TrustedDeviceRecord;
+use crate::wifi_onboarding::valid_device_ipv4;
 
 const SCAN_DURATION: Duration = Duration::from_secs(2);
 const LINK_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
@@ -1221,6 +1223,9 @@ fn parse_wifi_provision_result(payload: &[u8]) -> Result<BleWifiProvisionResultD
     if payload.len() != 9 {
         return Err("设备返回的 WiFi 配网结果长度无效".to_string());
     }
+    if payload[0] > 1 {
+        return Err("设备返回的 WiFi 配网结果状态无效".to_string());
+    }
     let error_code = u16::from_le_bytes([payload[1], payload[2]]);
     if payload[0] != 0 {
         return Err(format!(
@@ -1228,18 +1233,18 @@ fn parse_wifi_provision_result(payload: &[u8]) -> Result<BleWifiProvisionResultD
             wifi_provision_error_message(error_code)
         ));
     }
-    let host = format!(
-        "{}.{}.{}.{}",
-        payload[3], payload[4], payload[5], payload[6]
-    );
-    if host == "0.0.0.0" {
+    let address = Ipv4Addr::new(payload[3], payload[4], payload[5], payload[6]);
+    if !valid_device_ipv4(address) {
         return Err("设备未返回有效的 WiFi 地址".to_string());
     }
     let port = u16::from_le_bytes([payload[7], payload[8]]);
     if port == 0 {
         return Err("设备返回的 WiFi 服务端口无效".to_string());
     }
-    Ok(BleWifiProvisionResultDto { host, port })
+    Ok(BleWifiProvisionResultDto {
+        host: address.to_string(),
+        port,
+    })
 }
 
 fn wifi_provision_error_message(error_code: u16) -> &'static str {
@@ -1918,7 +1923,10 @@ mod tests {
             })
         );
         assert!(parse_wifi_provision_result(&[0, 0, 0, 0, 0, 0, 0, 0xA0, 0x46]).is_err());
+        assert!(parse_wifi_provision_result(&[0, 0, 0, 127, 0, 0, 1, 0xA0, 0x46]).is_err());
+        assert!(parse_wifi_provision_result(&[0, 0, 0, 224, 0, 0, 1, 0xA0, 0x46]).is_err());
         assert!(parse_wifi_provision_result(&[1, 6, 1, 0, 0, 0, 0, 0xA0, 0x46]).is_err());
+        assert!(parse_wifi_provision_result(&[2, 0, 0, 192, 168, 1, 42, 0xA0, 0x46]).is_err());
     }
 
     #[test]
