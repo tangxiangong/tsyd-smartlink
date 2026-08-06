@@ -609,7 +609,7 @@ export default function ConnectionPage(props: Props) {
             </div>
 
             {visibleDevices.length === 0 ? (
-              <div className="grid min-h-48 place-items-center rounded-xl border border-dashed border-base-300 text-base-content/35">
+              <div className="grid min-h-48 place-items-center rounded-xl border border-dashed border-base-300 bg-base-200 text-base-content/35">
                 <AppIcon
                   name={
                     props.connectionKind === "wifi"

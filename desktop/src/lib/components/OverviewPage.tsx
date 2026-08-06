@@ -120,7 +120,7 @@ export default function OverviewPage(props: Props) {
         <h1 className="m-0 text-2xl font-extrabold tracking-[-0.03em]">{t("nav.connectShort")}</h1>
         <button className="btn btn-primary gap-2 font-bold" type="button" onClick={openConnectionPage}>
           <AppIcon name="plus" className="size-4" />
-          {t("overview.addDevice")}
+          {t("overview.add")}
         </button>
       </header>
 
@@ -168,14 +168,6 @@ export default function OverviewPage(props: Props) {
             <span className="grid justify-items-center gap-3">
               <AppIcon name="devices" className="size-8" />
               <strong className="text-sm">{t("overview.noTrustedDevices")}</strong>
-              <button
-                className="btn btn-primary btn-sm gap-2"
-                type="button"
-                onClick={openConnectionPage}
-              >
-                <AppIcon name="plus" className="size-4" />
-                {t("overview.addDevice")}
-              </button>
             </span>
           </div>
         ) : (
