@@ -5,8 +5,9 @@
   "description": "TSYD SmartLink Taro React WeChat Mini Program client",
   "type": "module",
   "scripts": {
-    "dev:weapp": "taro build --type weapp --watch",
-    "build:weapp": "taro build --type weapp",
+    "generate:icons": "node scripts/generate-icon-variants.mjs",
+    "dev:weapp": "bun run generate:icons && taro build --type weapp --watch",
+    "build:weapp": "bun run generate:icons && taro build --type weapp",
     "check": "tsc --noEmit",
     "test": "bun test"
   },

@@ -24,6 +24,7 @@ import {
   setDiscoveredDevices,
 } from "../state/app-store";
 import type { BleDevice, DeviceProfile } from "./types";
+import type { WifiOnboardingHandoff } from "./wifi-onboarding";
 
 export async function refreshBleDevices(): Promise<void> {
   setConnectionState("discovering");
@@ -74,23 +75,65 @@ export async function provisionAndEstablishWifiSession(
     await disconnectBleDevice(bleProfile.address);
     bleProfile = null;
 
-    const connected = await connectWifiDevice(endpoint.host, endpoint.port);
-    wifiProfile = {
-      ...connected,
-      alias,
+    wifiProfile = await establishWifiEndpointSession({
+      method: "ble",
+      endpoint,
+      deviceDisplayName: alias,
       advertisedName: device.advertisedName,
-    };
-    await startWifiStream(wifiProfile.address);
-    const status = await getWifiStatus(wifiProfile.address);
-    addSession(wifiProfile, status);
-    void loadWifiHistory(wifiProfile.address, 50)
-      .then((records) => mergeSessionHistory(wifiProfile!.sessionId, records))
-      .catch((error) => console.warn("读取 WiFi 历史日志失败", error));
+      targetSsid: ssid,
+      networkRecovery: "restored",
+    });
     return wifiProfile;
   } catch (error) {
     if (bleProfile) await disconnectBleDevice(bleProfile.address).catch(() => undefined);
     if (wifiProfile) await disconnectWifiDevice(wifiProfile.address).catch(() => undefined);
     setConnectionState("failed", message(error));
+    throw error;
+  }
+}
+
+export async function establishWifiEndpointSession(
+  handoff: WifiOnboardingHandoff,
+  isCancelled: () => boolean = () => false,
+): Promise<DeviceProfile> {
+  setConnectionState("connecting");
+  let profile: DeviceProfile | null = null;
+  try {
+    const deadline = Date.now() + 30_000;
+    let connected: DeviceProfile | null = null;
+    while (!connected) {
+      if (isCancelled()) throw new Error("已取消本次配网");
+      try {
+        connected = await connectWifiDevice(handoff.endpoint.host, handoff.endpoint.port);
+      } catch (error) {
+        if (Date.now() >= deadline) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      }
+    }
+    if (isCancelled()) {
+      await disconnectWifiDevice(connected.address).catch(() => undefined);
+      throw new Error("已取消本次配网");
+    }
+    profile = {
+      ...connected,
+      alias: handoff.deviceDisplayName,
+      advertisedName: handoff.advertisedName,
+    };
+    await startWifiStream(profile.address);
+    const status = await getWifiStatus(profile.address);
+    if (isCancelled()) {
+      await disconnectWifiDevice(profile.address).catch(() => undefined);
+      throw new Error("已取消本次配网");
+    }
+    addSession(profile, status);
+    void loadWifiHistory(profile.address, 50)
+      .then((records) => mergeSessionHistory(profile!.sessionId, records))
+      .catch((error) => console.warn("读取 WiFi 历史日志失败", error));
+    return profile;
+  } catch (error) {
+    if (profile) await disconnectWifiDevice(profile.address).catch(() => undefined);
+    if (message(error) === "已取消本次配网") setConnectionState("disconnected");
+    else setConnectionState("failed", message(error));
     throw error;
   }
 }
@@ -112,5 +155,9 @@ export async function disconnectSession(profile: DeviceProfile): Promise<void> {
 }
 
 function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  if (error instanceof Error) return error.message;
+  if (typeof error === "object" && error !== null && "errMsg" in error && typeof error.errMsg === "string") {
+    return error.errMsg;
+  }
+  return "操作失败，请重试";
 }

@@ -1,7 +1,7 @@
 page {
-  --base-100: #f7fafa;
-  --base-200: #eaf1f2;
-  --base-300: #d9e4e6;
+  --base-100: #ffffff;
+  --base-200: #f3f7f7;
+  --base-300: #dce7e8;
   --base-content: #122426;
   --primary: #0e827d;
   --primary-strong: #0a6f6a;
@@ -36,7 +36,7 @@ button::after {
 .screen-scroll {
   height: 100%;
   box-sizing: border-box;
-  padding: 24rpx 24rpx calc(124rpx + env(safe-area-inset-bottom));
+  padding: 24rpx 28rpx calc(40rpx + env(safe-area-inset-bottom));
 }
 
 .surface {

@@ -7,6 +7,7 @@ import {
   protocolVersionString,
   readU16Le,
   readU32Le,
+  u32Le,
 } from "./device-protocol";
 import type {
   CprMode,
@@ -38,6 +39,12 @@ export const FrameType = {
   WifiProvisionChunk: 0x0e,
   WifiProvisionCommit: 0x0f,
   WifiProvisionResult: 0x10,
+  SetupAuthBegin: 0x11,
+  SetupAuthChallenge: 0x12,
+  SetupAuthProof: 0x13,
+  SetupAuthResult: 0x14,
+  WifiProvisionAck: 0x15,
+  WifiOnboardingCancel: 0x16,
   StreamSample: 0x20,
   Targets: 0x21,
   LogEvent: 0x30,
@@ -69,6 +76,17 @@ export interface LogDayPayload {
   valid: boolean;
   dateYyyymmdd: number;
   recordCount: number;
+}
+
+export interface SetupAuthChallengePayload {
+  sessionId: number;
+  nonce: Uint8Array;
+  staMac: Uint8Array;
+}
+
+export interface WifiProvisionEndpoint {
+  host: string;
+  port: number;
 }
 
 export class CprProtocolError extends Error {
@@ -176,6 +194,59 @@ export function decodeHelloAckPayload(payload: ArrayLike<number>): HelloAckPaylo
     firmware: `${bytes[0]}.${bytes[1]}.${bytes[2]}`,
     productNumber,
   };
+}
+
+export function decodeSetupAuthChallenge(
+  payload: ArrayLike<number>,
+): SetupAuthChallengePayload {
+  const bytes = exactBytes(payload, 26);
+  const sessionId = readU32Le(bytes, 0);
+  if (sessionId === 0) invalid();
+  return {
+    sessionId,
+    nonce: bytes.slice(4, 20),
+    staMac: bytes.slice(20, 26),
+  };
+}
+
+export function createWifiProvisionAck(
+  seq: number,
+  sessionId: number,
+): CprFrame {
+  return createCprFrame(FrameType.WifiProvisionAck, seq, u32Le(sessionId));
+}
+
+export function createWifiOnboardingCancel(
+  seq: number,
+  sessionId: number,
+  reason = 1,
+): CprFrame {
+  const payload = new Uint8Array(5);
+  payload.set(u32Le(sessionId), 0);
+  payload[4] = reason & 0xff;
+  return createCprFrame(FrameType.WifiOnboardingCancel, seq, payload);
+}
+
+export function decodeWifiProvisionResult(
+  payload: ArrayLike<number>,
+): WifiProvisionEndpoint {
+  const bytes = exactBytes(payload, 9);
+  if (bytes[0] > 1) invalid();
+  if (bytes[0] !== 0) {
+    const errorCode = readU16Le(bytes, 1);
+    if ([45, 66, 68, 0x0106].includes(errorCode)) {
+      throw new Error("设备拒绝 WiFi 名称或密码，请检查后重试");
+    }
+    if ([69, 70].includes(errorCode)) {
+      throw new Error("设备未找到目标 WiFi，请确认网络为 2.4 GHz 且信号良好");
+    }
+    throw new Error("设备接入目标 WiFi 失败，请稍后重试");
+  }
+  const octets = Array.from(bytes.slice(3, 7));
+  if (!validDeviceIpv4(octets)) invalid();
+  const port = readU16Le(bytes, 7);
+  if (port === 0) invalid();
+  return { host: octets.join("."), port };
 }
 
 export function decodeStatusPayload(payload: ArrayLike<number>, sessionId: string): StatusEvent {
@@ -453,4 +524,13 @@ function optionalValue(value: number): number | null {
 
 function invalid(): never {
   throw new CprProtocolError("invalid-payload");
+}
+
+function validDeviceIpv4(octets: number[]): boolean {
+  if (octets.length !== 4) return false;
+  if (octets.every((value) => value === 0) || octets.every((value) => value === 255)) {
+    return false;
+  }
+  if (octets[0] === 127 || octets[0] >= 224) return false;
+  return !(octets[0] === 169 && octets[1] === 254);
 }

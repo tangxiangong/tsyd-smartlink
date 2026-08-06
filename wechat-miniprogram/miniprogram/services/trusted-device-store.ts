@@ -48,6 +48,15 @@ export async function deleteTrustedDevicePairingPin(peripheralId: string): Promi
   });
 }
 
+export async function deleteTrustedDeviceCredential(peripheralId: string): Promise<void> {
+  await runMutation(async () => {
+    const records = await loadTrustedDeviceCredentials();
+    const next = records.filter((record) => record.peripheralId !== peripheralId);
+    if (next.length === records.length) return;
+    await saveTrustedDeviceCredentials(next);
+  });
+}
+
 async function saveTrustedDeviceCredentials(records: TrustedDeviceCredential[]): Promise<void> {
   try {
     await wx.setStorage({

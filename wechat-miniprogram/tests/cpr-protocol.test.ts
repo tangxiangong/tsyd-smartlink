@@ -7,13 +7,16 @@ import {
   createCprFrame,
   decodeCprFrame,
   decodeHelloAckPayload,
+  decodeSetupAuthChallenge,
   decodeLogDayPayload,
   decodeLogEventPayload,
   decodeStatusPayload,
   decodeStoredLogPayload,
   decodeStreamSamplePayload,
   decodeTargetsPayload,
+  decodeWifiProvisionResult,
   encodeCprFrame,
+  createWifiProvisionAck,
 } from "../miniprogram/protocol/cpr-protocol";
 
 test("Hello frame matches current desktop wire header", () => {
@@ -29,6 +32,32 @@ test("auth request round-trips six digit PIN", () => {
   const pin = new TextEncoder().encode("123456");
   const decoded = decodeCprFrame(encodeCprFrame(createCprFrame(FrameType.AuthRequest, 8, pin)));
   assert.deepEqual([...decoded.payload], [...pin]);
+});
+
+test("SoftAP onboarding frame numbers and payloads match desktop", () => {
+  assert.deepEqual(
+    [
+      FrameType.SetupAuthBegin,
+      FrameType.SetupAuthChallenge,
+      FrameType.SetupAuthProof,
+      FrameType.SetupAuthResult,
+      FrameType.WifiProvisionAck,
+      FrameType.WifiOnboardingCancel,
+    ],
+    [0x11, 0x12, 0x13, 0x14, 0x15, 0x16],
+  );
+  const challenge = decodeSetupAuthChallenge([
+    0x78, 0x56, 0x34, 0x12,
+    ...Array.from({ length: 16 }, (_, index) => index),
+    0x10, 0x20, 0x30, 0x40, 0x50, 0x60,
+  ]);
+  assert.equal(challenge.sessionId, 0x12345678);
+  assert.deepEqual([...challenge.staMac], [0x10, 0x20, 0x30, 0x40, 0x50, 0x60]);
+  assert.deepEqual([...createWifiProvisionAck(0x42, 0x12345678).payload], [0x78, 0x56, 0x34, 0x12]);
+  assert.deepEqual(decodeWifiProvisionResult([0, 0, 0, 192, 168, 1, 42, 160, 70]), {
+    host: "192.168.1.42",
+    port: 18_080,
+  });
 });
 
 test("status decoder preserves unknown battery as null", () => {

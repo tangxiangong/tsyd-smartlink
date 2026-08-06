@@ -13,7 +13,7 @@ export default defineConfig<"vite">({
   },
   copy: {
     patterns: [
-      { from: "miniprogram/assets", to: "dist/assets" },
+      { from: "../shared/assets", to: "dist/assets" },
       { from: "miniprogram/sitemap.json", to: "dist/sitemap.json" },
     ],
     options: {},

@@ -77,7 +77,7 @@ function renderChart(
   const range = Math.max(1, max - min);
 
   context.clearRect(0, 0, width, height);
-  context.fillStyle = "#f7fafa";
+  context.fillStyle = "#ffffff";
   context.fillRect(0, 0, width, height);
   context.strokeStyle = "#dfe9ea";
   context.lineWidth = 1;

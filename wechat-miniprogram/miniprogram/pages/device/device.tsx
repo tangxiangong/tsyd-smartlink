@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { Button, Image, ScrollView, Text, View } from "@tarojs/components";
+import { Button, ScrollView, Text, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
 import { AppChrome } from "../../components/app-chrome/app-chrome";
+import { AppIcon } from "../../components/app-icon/app-icon";
 import { MetricChart } from "../../components/metric-chart/metric-chart";
 import type { DeviceSession } from "../../services/types";
 import { getAlarmCount, setActiveSession } from "../../state/app-store";
@@ -37,7 +38,7 @@ function EmptyWorkspace() {
   return (
     <View className="empty-workspace surface">
       <View className="empty-workspace-icon">
-        <Image src="/assets/icons/link.svg" mode="aspectFit" />
+        <AppIcon name="devices" tone="primary" />
       </View>
       <Text className="empty-workspace-title">未选择设备</Text>
       <Button className="primary-button" onClick={() => void Taro.redirectTo({ url: "/pages/overview/overview" })}>
@@ -91,38 +92,17 @@ function DeviceWorkspace({
 
   return (
     <View className="workspace">
-      <View className="workspace-header surface">
+      <View className="workspace-header">
         <View className="workspace-heading-copy">
           <Text className="workspace-alias">{session.profile.alias}</Text>
           <Text className="workspace-title">心肺复苏机监护</Text>
         </View>
         <View className="workspace-tools">
           <Battery percent={status?.batteryPercent ?? null} />
-          <View className="workspace-tabs">
-            <Button className="workspace-tab is-active">监护</Button>
-            <Button className="workspace-tab" onClick={() => void Taro.redirectTo({ url: "/pages/logs/logs" })}>
-              设备日志
-            </Button>
-          </View>
-        </View>
-      </View>
-
-      <View className="version-panel surface">
-        <Text className="version-title">连接设备版本</Text>
-        <View className="version-grid">
-          {[
-            ["连接方式", session.profile.transport === "wifi" ? "WiFi" : "蓝牙"],
-            ["设备地址", session.profile.address],
-            ["型号", "心肺复苏机"],
-            ["固件版本", session.profile.firmware],
-            ["通信协议", `V${session.profile.protocolVersion}`],
-            ["设备编号", session.profile.productNumber ?? "未编号"],
-          ].map(([label, value]) => (
-            <View key={label} className="version-item">
-              <Text className="version-label">{label}</Text>
-              <Text className="version-value">{value}</Text>
-            </View>
-          ))}
+          <Button className="workspace-log-button" onClick={() => void Taro.redirectTo({ url: "/pages/logs/logs" })}>
+            <AppIcon name="clipboard-list" />
+            <Text>设备日志</Text>
+          </Button>
         </View>
       </View>
 
@@ -214,7 +194,7 @@ function DeviceWorkspace({
           <View className="sensor-icon sensor-co2">CO₂</View>
           <View className="sensor-copy">
             <View className="sensor-heading">
-              <Text className="sensor-title">二氧化碳传感器</Text>
+              <Text className="sensor-title">呼末 CO₂ 传感器</Text>
               <Text className={`badge ${sample?.etco2Mmhg !== null && sample?.etco2Mmhg !== undefined ? "badge-success" : "badge-muted"}`}>
                 {sample?.etco2Mmhg !== null && sample?.etco2Mmhg !== undefined ? "接收中" : "等待数据"}
               </Text>
@@ -267,6 +247,25 @@ function DeviceWorkspace({
             <MetricChart title="EtCO₂" unit="mmHg" tone="warn" valueKey="etco2" points={session.points} />
           </View>
         )}
+      </View>
+
+      <SectionTitle title="设备信息" />
+      <View className="version-panel surface">
+        <View className="version-grid">
+          {[
+            ["连接方式", session.profile.transport === "wifi" ? "WiFi" : "蓝牙"],
+            ["设备地址", session.profile.address],
+            ["型号", "心肺复苏机"],
+            ["固件版本", session.profile.firmware],
+            ["通信协议", `V${session.profile.protocolVersion}`],
+            ["设备编号", session.profile.productNumber ?? "未编号"],
+          ].map(([label, value]) => (
+            <View key={label} className="version-item">
+              <Text className="version-label">{label}</Text>
+              <Text className="version-value">{value}</Text>
+            </View>
+          ))}
+        </View>
       </View>
     </View>
   );

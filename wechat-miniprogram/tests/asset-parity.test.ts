@@ -1,27 +1,19 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 
-const desktopIconDir = "../desktop/static/icons";
-const miniIconDir = "miniprogram/assets/icons";
+const sharedAssets = "../shared/assets";
 
-const assetPairs = [
-  ["../desktop/static/brand-logo.png", "miniprogram/assets/brand-logo.png"],
-  ["../desktop/static/logo.png", "miniprogram/assets/logo.png"],
-  ["../desktop/static/icon.png", "miniprogram/assets/icon.png"],
-  ...readdirSync(desktopIconDir)
-    .filter((file) => file.endsWith(".svg"))
-    .sort()
-    .map((file) => [`${desktopIconDir}/${file}`, `${miniIconDir}/${file}`] as const),
-] as const;
-
-test("mini-program reuses desktop visual assets byte-for-byte", () => {
-  for (const [desktopAsset, miniAsset] of assetPairs) {
-    assert.equal(hash(desktopAsset), hash(miniAsset), miniAsset);
+test("desktop and mini-program use the single shared asset directory", () => {
+  assert.equal(existsSync("miniprogram/assets"), false);
+  assert.equal(lstatSync("../desktop/static/icons").isSymbolicLink(), true);
+  for (const file of ["brand-logo.png", "logo.png", "icon.png"]) {
+    assert.equal(lstatSync(`../desktop/static/${file}`).isSymbolicLink(), true);
+    assert.deepEqual(
+      readFileSync(`../desktop/static/${file}`),
+      readFileSync(`${sharedAssets}/${file}`),
+    );
   }
+  assert.ok(readdirSync(`${sharedAssets}/icons`).includes("wifi.svg"));
+  assert.ok(readdirSync(`${sharedAssets}/icons`).includes("cpr-device.svg"));
 });
-
-function hash(path: string): string {
-  return createHash("sha256").update(readFileSync(path)).digest("hex");
-}

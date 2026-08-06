@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
-import { Button, Image, Input, Picker, ScrollView, Text, View } from "@tarojs/components";
+import { Button, Input, Picker, ScrollView, Text, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
 import { AppChrome } from "../../components/app-chrome/app-chrome";
+import { AppIcon } from "../../components/app-icon/app-icon";
 import type { LogLevel, MachineLog } from "../../services/types";
 import { getSessionLogs } from "../../state/app-store";
 import { useAppStore } from "../../state/use-app-store";
@@ -25,6 +26,7 @@ export default function LogsPage() {
   const [level, setLevel] = useState<LevelFilter>("all");
   const [module, setModule] = useState("all");
   const [event, setEvent] = useState("all");
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const logs = useMemo(() => {
     const sessions = snapshot.activeSessionId
@@ -58,6 +60,8 @@ export default function LogsPage() {
     [endDate, event, level, logs, module, normalizedQuery, startDate],
   );
   const visible = filtered.slice(0, 200);
+  const activeFilterCount = [startDate, endDate, level !== "all", module !== "all", event !== "all"]
+    .filter(Boolean).length;
 
   function clearFilters(): void {
     setQuery("");
@@ -86,61 +90,71 @@ export default function LogsPage() {
     <AppChrome page="logs">
       <ScrollView className="screen-scroll logs-scroll" scrollY>
         <View className="logs-heading">
-          <Text className="logs-title">设备日志</Text>
-        </View>
-
-        <View className="log-filters soft-surface">
-          <View className="filter-field filter-keyword">
-            <Text className="filter-label">关键字</Text>
-            <View className="filter-input-shell">
-              <Image src="/assets/icons/search.svg" mode="aspectFit" />
-              <Input
-                className="filter-input"
-                value={query}
-                placeholder="搜索时间、模块、事件或摘要"
-                onInput={(input) => setQuery(input.detail.value)}
-              />
-            </View>
+          <View>
+            <Text className="logs-title">日志</Text>
           </View>
-
-          <DateFilter label="开始日期" value={startDate} onChange={setStartDate} />
-          <DateFilter label="结束日期" value={endDate} onChange={setEndDate} />
-          <OptionFilter
-            label="等级"
-            options={levelOptions.map((option) => option.label)}
-            value={levelOptions.findIndex((option) => option.value === level)}
-            onChange={(index) => setLevel(levelOptions[index]?.value ?? "all")}
-          />
-          <OptionFilter
-            label="模块"
-            options={modules.map((value) => value === "all" ? "全部模块" : value)}
-            value={Math.max(0, modules.indexOf(module))}
-            onChange={(index) => setModule(modules[index] ?? "all")}
-          />
-          <OptionFilter
-            label="事件"
-            options={events.map((value) => value === "all" ? "全部事件" : value)}
-            value={Math.max(0, events.indexOf(event))}
-            onChange={(index) => setEvent(events[index] ?? "all")}
-          />
-          <Button className="ghost-button clear-button" onClick={clearFilters}>
-            <Image className="button-icon" src="/assets/icons/refresh.svg" mode="aspectFit" />
-            <Text>清除筛选</Text>
-          </Button>
-        </View>
-
-        <View className="log-toolbar surface">
-          <Text className="log-count">显示 {visible.length} / 共 {filtered.length} 条</Text>
-          <Button className="primary-button export-button" onClick={() => void exportLogs()}>
-            <Image className="button-icon export-icon" src="/assets/icons/file-down.svg" mode="aspectFit" />
+          <Button className="export-button" onClick={() => void exportLogs()}>
+            <AppIcon name="file-down" tone="on-primary" />
             <Text>导出</Text>
           </Button>
         </View>
 
+        <View className="log-search-row">
+          <View className="filter-input-shell">
+            <AppIcon name="search" tone="muted" />
+            <Input
+              className="filter-input"
+              value={query}
+              placeholder="搜索日志"
+              onInput={(input) => setQuery(input.detail.value)}
+            />
+          </View>
+          <Button className={`filter-toggle ${filtersOpen || activeFilterCount > 0 ? "is-active" : ""}`} onClick={() => setFiltersOpen((open) => !open)}>
+            <Text>筛选{activeFilterCount > 0 ? ` ${activeFilterCount}` : ""}</Text>
+          </Button>
+        </View>
+
+        {filtersOpen && (
+          <View className="log-filters surface">
+            <View className="date-filter-row">
+              <DateFilter label="开始日期" value={startDate} onChange={setStartDate} />
+              <DateFilter label="结束日期" value={endDate} onChange={setEndDate} />
+            </View>
+            <OptionFilter
+              label="等级"
+              options={levelOptions.map((option) => option.label)}
+              value={levelOptions.findIndex((option) => option.value === level)}
+              onChange={(index) => setLevel(levelOptions[index]?.value ?? "all")}
+            />
+            <OptionFilter
+              label="模块"
+              options={modules.map((value) => value === "all" ? "全部模块" : value)}
+              value={Math.max(0, modules.indexOf(module))}
+              onChange={(index) => setModule(modules[index] ?? "all")}
+            />
+            <OptionFilter
+              label="事件"
+              options={events.map((value) => value === "all" ? "全部事件" : value)}
+              value={Math.max(0, events.indexOf(event))}
+              onChange={(index) => setEvent(events[index] ?? "all")}
+            />
+            <Button className="clear-button" onClick={clearFilters}>
+              <AppIcon name="refresh" tone="muted" />
+              <Text>清除筛选</Text>
+            </Button>
+          </View>
+        )}
+
+        <Text className="log-count">
+          {visible.length < filtered.length
+            ? `显示最近 ${visible.length} 条，共 ${filtered.length} 条`
+            : `${filtered.length} 条机器记录`}
+        </Text>
+
         {visible.length === 0 ? (
           <View className="logs-empty surface">
-            <Image src="/assets/icons/search.svg" mode="aspectFit" />
-            <Text>没有符合条件的日志</Text>
+            <AppIcon name="search" tone="muted" />
+            <Text>没有匹配的日志</Text>
           </View>
         ) : (
           <View className="log-list">

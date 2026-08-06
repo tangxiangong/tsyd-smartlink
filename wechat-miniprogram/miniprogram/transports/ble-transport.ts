@@ -567,6 +567,13 @@ async function ensureAdapter(): Promise<void> {
     await wx.openBluetoothAdapter();
     adapterOpen = true;
   } catch (error) {
+    const detail = typeof error === "object" && error !== null && "errMsg" in error && typeof error.errMsg === "string"
+      ? error.errMsg
+      : "";
+    if (detail.includes("already opened")) {
+      adapterOpen = true;
+      return;
+    }
     throw new Error(bluetoothErrorMessage(error));
   }
 }
@@ -684,10 +691,16 @@ function hex16(value: number): string {
 
 function bluetoothErrorMessage(error: unknown): string {
   const code = typeof error === "object" && error !== null && "errCode" in error ? Number(error.errCode) : 0;
+  const detail = typeof error === "object" && error !== null && "errMsg" in error && typeof error.errMsg === "string"
+    ? error.errMsg
+    : error instanceof Error
+      ? error.message
+      : "";
   if (code === 10001) return "手机蓝牙不可用，请开启蓝牙后重试";
   if (code === 10000) return "蓝牙适配器未初始化";
   if (code === 10006) return "蓝牙设备已断开";
-  return error instanceof Error ? error.message : String(error);
+  if (detail.includes("not support")) return "微信开发者工具不支持蓝牙扫描，请使用真机";
+  return detail || "蓝牙扫描不可用，请检查系统蓝牙权限";
 }
 
 function errorMessage(error: unknown): string {

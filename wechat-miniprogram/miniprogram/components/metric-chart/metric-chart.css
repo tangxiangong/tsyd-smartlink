@@ -1,23 +1,11 @@
 .chart-card {
-  padding: 20rpx;
+  padding: 20rpx 18rpx 16rpx;
   overflow: hidden;
   border: 1rpx solid var(--base-300);
-  border-top: 5rpx solid var(--primary);
   border-radius: 20rpx;
   background: var(--base-100);
+  box-shadow: 0 3rpx 10rpx rgba(18, 36, 38, 0.045);
   box-sizing: border-box;
-}
-
-.chart-info {
-  border-top-color: var(--info);
-}
-
-.chart-ok {
-  border-top-color: var(--success);
-}
-
-.chart-warn {
-  border-top-color: var(--warning);
 }
 
 .chart-header {
@@ -29,18 +17,17 @@
 
 .chart-title {
   color: var(--base-content);
-  font-size: 26rpx;
-  font-weight: 900;
+  font-size: 23rpx;
+  font-weight: 750;
 }
 
 .chart-unit {
   color: var(--muted);
-  font-size: 21rpx;
-  font-weight: 700;
+  font-size: 19rpx;
 }
 
 .chart-canvas {
   width: 100%;
-  height: 220rpx;
+  height: 200rpx;
   display: block;
 }
