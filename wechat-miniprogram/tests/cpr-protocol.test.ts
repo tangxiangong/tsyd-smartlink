@@ -136,6 +136,12 @@ test("history payloads decode current desktop layout", () => {
   assert.equal(stored.code, 0x0602);
 });
 
+test("log storage fault keeps a readable reason", () => {
+  const event = decodeLogEventPayload([2, 6, 7, 6, 2, 1, 0xac, 0xff], "session");
+  assert.equal(event.eventName, "日志存储故障");
+  assert.equal(event.summary, "日志文件系统元数据损坏，已停止持久化并保留现场数据");
+});
+
 test("stream decoder reassembles split CPR frame", () => {
   const encoded = encodeCprFrame(createCprFrame(FrameType.Status, 7, new Uint8Array(9)));
   const decoder = new CprFrameStreamDecoder();

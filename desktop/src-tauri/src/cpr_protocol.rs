@@ -80,7 +80,7 @@ const STORED_LOG_ARG1_OFFSET: usize = 10;
 const SUPPORTED_LOG_EVENT_CODES: &[u16] = &[
     0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109, 0x010A, 0x010B, 0x0201,
     0x0202, 0x0203, 0x0301, 0x0302, 0x0303, 0x0401, 0x0402, 0x0403, 0x0501, 0x0601, 0x0602, 0x0603,
-    0x0604, 0x0605, 0x0606, 0x0608, 0x0701, 0x0702, 0x0703, 0x0704, 0x0705, 0x0706, 0x0707,
+    0x0604, 0x0605, 0x0606, 0x0607, 0x0608, 0x0701, 0x0702, 0x0703, 0x0704, 0x0705, 0x0706, 0x0707,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -787,6 +787,7 @@ fn log_event_summary(code: u16, arg0: u16, arg1: u16) -> String {
         0x0604 => "主控与从控通信已建立".into(),
         0x0605 => "从控通信异常，请检查连接".into(),
         0x0606 => "操作员执行了一项设备操作".into(),
+        0x0607 => log_storage_fault_summary(arg0, arg1),
         0x0608 => "操作界面执行失败，请重试或检查屏幕连接".into(),
         0x0701 if first == 0 => "手柄已拔出".into(),
         0x0701 => "手柄已接入".into(),
@@ -798,6 +799,19 @@ fn log_event_summary(code: u16, arg0: u16, arg1: u16) -> String {
         0x0706 => "已收到手柄关机操作".into(),
         0x0707 => "手柄通信异常，请检查连接".into(),
         _ => unreachable!("日志事件在解码时已经过目录校验"),
+    }
+}
+
+fn log_storage_fault_summary(arg0: u16, arg1: u16) -> String {
+    if arg0 & 0x0100 == 0 {
+        return "日志 Flash 未响应，请检查芯片供电和连接".into();
+    }
+    match arg1 as i16 {
+        -84 => "日志文件系统元数据损坏，已停止持久化并保留现场数据".into(),
+        -5 => "日志 Flash 读取失败，请检查芯片连接".into(),
+        -22 => "日志文件系统配置不匹配，已停止持久化".into(),
+        -12 => "日志文件系统初始化内存不足，已停止持久化".into(),
+        _ => "日志文件系统挂载失败，已停止持久化并保留现场数据".into(),
     }
 }
 
@@ -843,6 +857,7 @@ fn log_event_label(code: u16, arg0: u16, arg1: u16) -> &'static str {
         0x0604 => "从控通信就绪",
         0x0605 => "从控通信故障",
         0x0606 => "用户操作",
+        0x0607 => "日志存储故障",
         0x0608 => "操作界面故障",
         0x0701 => "手柄热插拔",
         0x0702 => "手柄电源变更",
@@ -1235,7 +1250,7 @@ mod tests {
 
     #[test]
     fn every_supported_event_has_a_human_readable_facade_adapter() {
-        assert_eq!(SUPPORTED_LOG_EVENT_CODES.len(), 35);
+        assert_eq!(SUPPORTED_LOG_EVENT_CODES.len(), 36);
 
         for &code in SUPPORTED_LOG_EVENT_CODES {
             let label = log_event_label(code, 0, 0);
@@ -1258,6 +1273,14 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn log_storage_fault_explains_corrupt_metadata() {
+        assert_eq!(
+            log_event_summary(0x0607, 0x0102, 0xFFAC),
+            "日志文件系统元数据损坏，已停止持久化并保留现场数据"
+        );
     }
 
     #[test]

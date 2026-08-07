@@ -116,7 +116,7 @@ const supportedFaultCodes = new Set([0x0000, 0x0101, 0x0601]);
 const supportedLogCodes = new Set([
   0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109, 0x010a,
   0x010b, 0x0201, 0x0202, 0x0203, 0x0301, 0x0302, 0x0303, 0x0401, 0x0402, 0x0403,
-  0x0501, 0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x0606, 0x0608, 0x0701, 0x0702,
+  0x0501, 0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x0606, 0x0607, 0x0608, 0x0701, 0x0702,
   0x0703, 0x0704, 0x0705, 0x0706, 0x0707,
 ]);
 
@@ -435,6 +435,7 @@ function logEventLabel(code: number): string {
       0x0604: "从控通信就绪",
       0x0605: "从控通信故障",
       0x0606: "用户操作",
+      0x0607: "日志存储故障",
       0x0608: "操作界面故障",
       0x0701: "手柄热插拔",
       0x0702: "手柄电源变更",
@@ -480,6 +481,7 @@ function logEventSummary(code: number, arg0: number, arg1: number): string {
     case 0x0604: return arg1 > 0 ? `主控与从控通信已建立，自检用时 ${arg1} ms` : "主控与从控通信已建立";
     case 0x0605: return "从控通信异常，请检查连接";
     case 0x0606: return "操作员执行了一项设备操作";
+    case 0x0607: return logStorageFaultSummary(arg0, arg1);
     case 0x0608: return "操作界面执行失败，请重试或检查屏幕连接";
     case 0x0701: return first === 0 ? "手柄已拔出" : "手柄已接入";
     case 0x0702: return first === 0 ? "手柄电源已关闭" : "手柄电源已开启";
@@ -489,6 +491,18 @@ function logEventSummary(code: number, arg0: number, arg1: number): string {
     case 0x0706: return "已收到手柄关机操作";
     case 0x0707: return "手柄通信异常，请检查连接";
     default: return invalid();
+  }
+}
+
+function logStorageFaultSummary(arg0: number, arg1: number): string {
+  if ((arg0 & 0x0100) === 0) return "日志 Flash 未响应，请检查芯片供电和连接";
+  const lfsError = (arg1 & 0x8000) !== 0 ? arg1 - 0x10000 : arg1;
+  switch (lfsError) {
+    case -84: return "日志文件系统元数据损坏，已停止持久化并保留现场数据";
+    case -5: return "日志 Flash 读取失败，请检查芯片连接";
+    case -22: return "日志文件系统配置不匹配，已停止持久化";
+    case -12: return "日志文件系统初始化内存不足，已停止持久化";
+    default: return "日志文件系统挂载失败，已停止持久化并保留现场数据";
   }
 }
 

@@ -7,7 +7,7 @@ export const SUPPORTED_CPR_LOG_CODES = [
   0x0301, 0x0302, 0x0303,
   0x0401, 0x0402, 0x0403,
   0x0501,
-  0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x0606, 0x0608,
+  0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x0606, 0x0607, 0x0608,
   0x0701, 0x0702, 0x0703, 0x0704, 0x0705, 0x0706, 0x0707,
 ] as const;
 
@@ -58,6 +58,7 @@ function eventLabel(code: number, arg0: number, arg1: number, locale: Locale): s
     case 0x0604: return english ? "Slave Communication Ready" : "从控通信就绪";
     case 0x0605: return english ? "Slave Communication Fault" : "从控通信故障";
     case 0x0606: return english ? "Operator Action" : "用户操作";
+    case 0x0607: return english ? "Log Storage Fault" : "日志存储故障";
     case 0x0608: return english ? "Operator Interface Fault" : "操作界面故障";
     case 0x0701: return english ? "Handle Hot-Swap" : "手柄热插拔";
     case 0x0702: return english ? "Handle Power Changed" : "手柄电源变更";
@@ -145,6 +146,20 @@ function systemHardwareFaultSummary(arg0: number, arg1: number, english: boolean
   }
 }
 
+function storageFaultSummary(arg0: number, arg1: number, english: boolean): string {
+  const online = ((arg0 >> 8) & 0x01) !== 0;
+  const lfsError = (arg1 & 0x8000) !== 0 ? arg1 - 0x10000 : arg1;
+
+  if (!online) return english ? "The log flash did not respond. Check its power and connection" : "日志 Flash 未响应，请检查芯片供电和连接";
+  switch (lfsError) {
+    case -84: return english ? "Log filesystem metadata is damaged. Persistence stopped and the existing data was preserved" : "日志文件系统元数据损坏，已停止持久化并保留现场数据";
+    case -5: return english ? "Log flash read failed. Check the chip connection" : "日志 Flash 读取失败，请检查芯片连接";
+    case -22: return english ? "Log filesystem configuration does not match. Persistence stopped" : "日志文件系统配置不匹配，已停止持久化";
+    case -12: return english ? "Log filesystem initialization ran out of memory. Persistence stopped" : "日志文件系统初始化内存不足，已停止持久化";
+    default: return english ? "Log filesystem mount failed. Persistence stopped and the existing data was preserved" : "日志文件系统挂载失败，已停止持久化并保留现场数据";
+  }
+}
+
 function eventSummary(code: number, arg0: number, arg1: number, locale: Locale): string {
   const english = locale === "en";
   const first = arg0 & 0xff;
@@ -186,6 +201,7 @@ function eventSummary(code: number, arg0: number, arg1: number, locale: Locale):
       return english ? "Master-slave communication established" : "主控与从控通信已建立";
     case 0x0605: return english ? "Slave controller communication fault. Check the connection" : "从控通信异常，请检查连接";
     case 0x0606: return english ? "The operator performed a device action" : "操作员执行了一项设备操作";
+    case 0x0607: return storageFaultSummary(arg0, arg1, english);
     case 0x0608: return english ? "Operator interface action failed. Retry or check the display connection" : "操作界面执行失败，请重试或检查屏幕连接";
     case 0x0701:
       if (first === 0) return english ? "Wired handle disconnected" : "手柄已拔出";
