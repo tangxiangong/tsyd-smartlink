@@ -17,7 +17,7 @@ import {
 import { logLevelClass } from "$lib/format";
 import { resolveLocalizedText, type LocalizedText } from "$lib/i18n";
 import { useI18n } from "$lib/i18n-react";
-import { takeRecentLogs } from "$lib/log-view";
+import { paginateLogs, paginationItems } from "$lib/log-view";
 import { exportMachineLogs, type ExportProgress } from "$lib/tauri-commands";
 import type { LogLevel, MachineLog } from "$lib/types";
 import DateField from "./DateField";
@@ -38,6 +38,7 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
   const [levelFilter, setLevelFilter] = useState<LevelFilter>("all");
   const [moduleFilter, setModuleFilter] = useState("all");
   const [eventFilter, setEventFilter] = useState("all");
+  const [currentPage, setCurrentPage] = useState(1);
   const [exportPath, setExportPath] = useState("");
   const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
   const [exportError, setExportError] = useState<LocalizedText | null>(null);
@@ -45,6 +46,7 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
   const [showExportNotice, setShowExportNotice] = useState(false);
 
   const exportNoticeTimerRef = useRef<number | null>(null);
+  const listStartRef = useRef<HTMLDivElement | null>(null);
 
   const moduleOptions = useMemo(() => Array.from(new Set(logs.map((log) => log.module))), [logs]);
   const eventOptions = useMemo(() => Array.from(new Set(logs.map((log) => log.event))), [logs]);
@@ -73,7 +75,9 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
   }
 
   const filteredLogs = logs.filter((log) => matchesFilters(log));
-  const visibleLogs = takeRecentLogs(filteredLogs);
+  const logPage = paginateLogs(filteredLogs, currentPage);
+  const visibleLogs = logPage.items;
+  const pageItems = paginationItems(logPage.page, logPage.totalPages);
 
   function exportProgressText(progress: ExportProgress) {
     if (progress.phase === "finished") return t("logs.exportFinishedCount", { total: progress.total });
@@ -124,7 +128,16 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
     setLevelFilter("all");
     setModuleFilter("all");
     setEventFilter("all");
+    setCurrentPage(1);
     setExportError(null);
+  }
+
+  function goToPage(page: number) {
+    if (page === logPage.page || page < 1 || page > logPage.totalPages) return;
+    setCurrentPage(page);
+    window.requestAnimationFrame(() => {
+      listStartRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
   }
 
   function clearExportNoticeTimer() {
@@ -208,6 +221,10 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    if (currentPage !== logPage.page) setCurrentPage(logPage.page);
+  }, [currentPage, logPage.page]);
+
   return (
     <section className={pageShell} aria-labelledby="logs-title">
       {showHeading && (
@@ -225,7 +242,10 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
             className={inputBase}
             type="search"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setCurrentPage(1);
+            }}
             placeholder={t("logs.search")}
             aria-label={t("logs.keywordAria")}
           />
@@ -236,17 +256,32 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
           label={t("logs.startDate")}
           ariaLabel={t("logs.startDateAria")}
           value={startDate}
-          onChange={setStartDate}
+          onChange={(value) => {
+            setStartDate(value);
+            setCurrentPage(1);
+          }}
         />
 
-        <DateField className="col-span-6 sm:col-span-3 lg:col-span-2" label={t("logs.endDate")} ariaLabel={t("logs.endDateAria")} value={endDate} onChange={setEndDate} />
+        <DateField
+          className="col-span-6 sm:col-span-3 lg:col-span-2"
+          label={t("logs.endDate")}
+          ariaLabel={t("logs.endDateAria")}
+          value={endDate}
+          onChange={(value) => {
+            setEndDate(value);
+            setCurrentPage(1);
+          }}
+        />
 
         <label className={`${fieldLabel} col-span-6 sm:col-span-3 lg:col-span-2`}>
           <span className={fieldLabelText}>{t("logs.level")}</span>
           <select
             className={selectBase}
             value={levelFilter}
-            onChange={(e) => setLevelFilter(e.target.value as LevelFilter)}
+            onChange={(e) => {
+              setLevelFilter(e.target.value as LevelFilter);
+              setCurrentPage(1);
+            }}
             aria-label={t("logs.levelAria")}
           >
             <option value="all">{t("logs.allLevels")}</option>
@@ -262,7 +297,10 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
           <select
             className={selectBase}
             value={moduleFilter}
-            onChange={(e) => setModuleFilter(e.target.value)}
+            onChange={(e) => {
+              setModuleFilter(e.target.value);
+              setCurrentPage(1);
+            }}
             aria-label={t("logs.moduleAria")}
           >
             <option value="all">{t("logs.allModules")}</option>
@@ -279,7 +317,10 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
           <select
             className={selectBase}
             value={eventFilter}
-            onChange={(e) => setEventFilter(e.target.value)}
+            onChange={(e) => {
+              setEventFilter(e.target.value);
+              setCurrentPage(1);
+            }}
             aria-label={t("logs.eventAria")}
           >
             <option value="all">{t("logs.allEvents")}</option>
@@ -296,9 +337,15 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
         </button>
       </section>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-box border border-base-300 bg-base-100 px-3.5 py-2.5">
+      <div ref={listStartRef} className="flex flex-wrap items-center justify-between gap-3 rounded-box border border-base-300 bg-base-100 px-3.5 py-2.5">
         <span className="text-xs font-semibold text-base-content/60">
-          {t("logs.recentRecordCount", { shown: visibleLogs.length, total: filteredLogs.length })}
+          {filteredLogs.length === 0
+            ? t("logs.recordCount", { count: 0 })
+            : t("logs.pageRecordCount", {
+                start: logPage.startIndex,
+                end: logPage.endIndex,
+                total: logPage.totalItems,
+              })}
         </span>
         <button
           className={`${buttonBase} ${primaryButton} shrink-0`}
@@ -362,6 +409,61 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
               </li>
             ))}
           </ul>
+
+          {logPage.totalPages > 1 && (
+            <nav
+              className="flex flex-wrap items-center justify-between gap-3 rounded-box border border-base-300 bg-base-100 px-3 py-2.5"
+              aria-label={t("logs.pagination")}
+            >
+              <span className="text-xs font-semibold tabular-nums text-base-content/55">
+                {t("logs.pageStatus", { page: logPage.page, total: logPage.totalPages })}
+              </span>
+              <div className="join" role="group" aria-label={t("logs.pagination")}>
+                <button
+                  className="btn join-item btn-sm min-w-9 font-bold"
+                  type="button"
+                  disabled={logPage.page === 1}
+                  onClick={() => goToPage(logPage.page - 1)}
+                  aria-label={t("logs.previousPage")}
+                  title={t("logs.previousPage")}
+                >
+                  ‹
+                </button>
+                {pageItems.map((item) =>
+                  typeof item === "number" ? (
+                    <button
+                      key={item}
+                      className={`btn join-item btn-sm min-w-9 font-bold ${item === logPage.page ? "btn-primary" : "bg-base-100"}`}
+                      type="button"
+                      onClick={() => goToPage(item)}
+                      aria-current={item === logPage.page ? "page" : undefined}
+                      aria-label={t("logs.pageNumber", { page: item })}
+                    >
+                      {item}
+                    </button>
+                  ) : (
+                    <span
+                      key={item}
+                      className="join-item grid min-w-8 place-content-center bg-base-100 px-1 text-sm font-bold text-base-content/35"
+                      aria-hidden="true"
+                    >
+                      …
+                    </span>
+                  ),
+                )}
+                <button
+                  className="btn join-item btn-sm min-w-9 font-bold"
+                  type="button"
+                  disabled={logPage.page === logPage.totalPages}
+                  onClick={() => goToPage(logPage.page + 1)}
+                  aria-label={t("logs.nextPage")}
+                  title={t("logs.nextPage")}
+                >
+                  ›
+                </button>
+              </div>
+            </nav>
+          )}
         </>
       )}
 
