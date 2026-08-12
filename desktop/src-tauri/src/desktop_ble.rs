@@ -31,6 +31,7 @@ use crate::wifi_onboarding::valid_device_ipv4;
 
 const SCAN_DURATION: Duration = Duration::from_secs(2);
 const LINK_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+const LINK_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const SERVICE_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(8);
 const NOTIFICATION_SETUP_TIMEOUT: Duration = Duration::from_secs(8);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(1);
@@ -531,31 +532,30 @@ impl DesktopBleSession {
         match timeout(LINK_CONNECT_TIMEOUT, peripheral.connect()).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
-                let _ = peripheral.disconnect().await;
+                disconnect_peripheral_bounded(&peripheral).await;
                 return Err(format!("无法连接蓝牙设备：{error}"));
             }
             Err(_) => {
-                let _ = peripheral.disconnect().await;
+                disconnect_peripheral_bounded(&peripheral).await;
                 return Err("蓝牙链路连接超时，请确认设备蓝牙已开启".to_string());
             }
         }
         match timeout(SERVICE_DISCOVERY_TIMEOUT, peripheral.discover_services()).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
-                let _ = peripheral.disconnect().await;
+                disconnect_peripheral_bounded(&peripheral).await;
                 return Err(format!("无法发现蓝牙服务：{error}"));
             }
             Err(_) => {
-                let _ = peripheral.disconnect().await;
+                disconnect_peripheral_bounded(&peripheral).await;
                 return Err("蓝牙服务发现超时，请重新连接设备".to_string());
             }
         }
-
         let (tx_characteristic, rx_characteristic, rx_write_type) =
             match discover_transparent_characteristics(&peripheral) {
                 Ok(characteristics) => characteristics,
                 Err(error) => {
-                    let _ = peripheral.disconnect().await;
+                    disconnect_peripheral_bounded(&peripheral).await;
                     return Err(error);
                 }
             };
@@ -564,11 +564,11 @@ impl DesktopBleSession {
             match timeout(NOTIFICATION_SETUP_TIMEOUT, peripheral.notifications()).await {
                 Ok(Ok(notifications)) => notifications,
                 Ok(Err(error)) => {
-                    let _ = peripheral.disconnect().await;
+                    disconnect_peripheral_bounded(&peripheral).await;
                     return Err(format!("无法打开蓝牙通知流：{error}"));
                 }
                 Err(_) => {
-                    let _ = peripheral.disconnect().await;
+                    disconnect_peripheral_bounded(&peripheral).await;
                     return Err("打开蓝牙通知流超时".to_string());
                 }
             };
@@ -580,15 +580,14 @@ impl DesktopBleSession {
         {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
-                let _ = peripheral.disconnect().await;
+                disconnect_peripheral_bounded(&peripheral).await;
                 return Err(format!("无法订阅蓝牙通知特征：{error}"));
             }
             Err(_) => {
-                let _ = peripheral.disconnect().await;
+                disconnect_peripheral_bounded(&peripheral).await;
                 return Err("订阅蓝牙通知超时，请重新连接设备".to_string());
             }
         }
-
         let response_sender = self.responses.clone();
         let notify_inner = self.inner.clone();
         let notify_app = app.clone();
@@ -653,9 +652,7 @@ impl DesktopBleSession {
             }
 
             if clear_connection_if_current(&notify_inner, &notify_peripheral_id, generation).await {
-                if let Ok(true) = notify_peripheral.is_connected().await {
-                    let _ = notify_peripheral.disconnect().await;
-                }
+                disconnect_peripheral_bounded(&notify_peripheral).await;
 
                 let _ = emit_connection_state(
                     &notify_app,
@@ -767,15 +764,17 @@ impl DesktopBleSession {
         }
 
         if let Some(peripheral) = peripheral.as_ref() {
-            match peripheral.is_connected().await {
-                Ok(true) => {
-                    peripheral
-                        .disconnect()
-                        .await
-                        .map_err(|error| format!("无法断开蓝牙设备：{error}"))?;
+            match timeout(LINK_DISCONNECT_TIMEOUT, peripheral.is_connected()).await {
+                Ok(Ok(true)) => {
+                    match timeout(LINK_DISCONNECT_TIMEOUT, peripheral.disconnect()).await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => return Err(format!("无法断开蓝牙设备：{error}")),
+                        Err(_) => return Err("断开蓝牙设备超时".to_string()),
+                    }
                 }
-                Ok(false) => {}
-                Err(error) => return Err(format!("无法确认蓝牙设备连接状态：{error}")),
+                Ok(Ok(false)) => {}
+                Ok(Err(error)) => return Err(format!("无法确认蓝牙设备连接状态：{error}")),
+                Err(_) => return Err("确认蓝牙设备连接状态超时".to_string()),
             }
         }
 
@@ -1773,6 +1772,10 @@ async fn clear_connection_if_current(
     inner.notify_task = None;
     inner.generation = next_generation(inner.generation);
     true
+}
+
+async fn disconnect_peripheral_bounded(peripheral: &Peripheral) {
+    let _ = timeout(LINK_DISCONNECT_TIMEOUT, peripheral.disconnect()).await;
 }
 
 fn next_generation(current: u64) -> u64 {

@@ -238,6 +238,10 @@ export function shouldShowCprComparison(state: BleStatusEvent["state"] | null | 
   return state === "running" || state === "paused";
 }
 
+export function shouldShowCprMode(state: BleStatusEvent["state"] | null | undefined) {
+  return state === "running" || state === "paused";
+}
+
 function CprView({
   profile,
   state: rawState,
@@ -269,17 +273,18 @@ function CprView({
       status: value == null ? "invalid" : "ok",
       helper: helper(value),
     });
-    const mode = (() => {
+    const runState = status?.state ?? "idle";
+    const reportedMode = (() => {
       switch (status?.mode) {
         case "continuousCompression": return t("mode.continuousCompression");
         case "continuousVentilation": return t("mode.continuousVentilation");
         case "15:2": case "30:2": case "50:2": return status.mode;
         case "ccv": return "CCV";
         case "child": return t("mode.child");
-        default: return t("mode.idle");
+        default: return "--";
       }
     })();
-    const runState = status?.state ?? "idle";
+    const mode = shouldShowCprMode(runState) ? reportedMode : "--";
     const showComparison = shouldShowCprComparison(runState);
     const fault = runState === "fault" ? describeCprFault(status?.faultCode ?? 0, t) : null;
     return {

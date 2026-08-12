@@ -4,6 +4,7 @@ import {
   refreshCprState,
   reduceCprState,
   shouldShowCprComparison,
+  shouldShowCprMode,
 } from "../src/lib/device-modules/cpr";
 import type { BleStatusEvent, BleStreamSampleEvent, MachineLog, TrendPoint } from "../src/lib/types";
 
@@ -43,6 +44,13 @@ describe("reduceCprState", () => {
     expect(shouldShowCprComparison("fault")).toBeFalse();
     expect(shouldShowCprComparison("running")).toBeTrue();
     expect(shouldShowCprComparison("paused")).toBeTrue();
+  });
+
+  test("shows the compression mode only while CPR is active", () => {
+    expect(shouldShowCprMode("idle")).toBeFalse();
+    expect(shouldShowCprMode("fault")).toBeFalse();
+    expect(shouldShowCprMode("running")).toBeTrue();
+    expect(shouldShowCprMode("paused")).toBeTrue();
   });
 
   test("does not display or chart samples while the device is faulted", () => {
