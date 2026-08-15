@@ -2,6 +2,7 @@ pub mod cpr_protocol;
 mod desktop_ble;
 mod desktop_wifi;
 pub mod device_protocol;
+mod diagnostic_log;
 mod host_wifi;
 mod network_interfaces;
 #[cfg(target_os = "linux")]
@@ -9,6 +10,7 @@ mod network_manager;
 mod smartconfig_onboarding;
 mod softap_identity;
 mod softap_onboarding;
+mod softap_transport;
 mod trusted_credentials;
 pub mod trusted_devices;
 pub mod wifi_envelope;
@@ -78,6 +80,115 @@ struct LatestReleaseInfo {
     version: String,
     notes: Option<String>,
     published_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportDiagnosticLogsRequest {
+    path: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportDiagnosticLogsResult {
+    path: String,
+    file_count: usize,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TelemetryDiagnosticEventRequest {
+    endpoint: String,
+    attempt: u8,
+    max_attempts: u8,
+    outcome: String,
+    raw_error: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WifiSampleDiagnosticEventRequest {
+    session_id: String,
+    stage: String,
+    routed: Option<bool>,
+    spo2_percent: Option<u8>,
+    pulse_rate_bpm: Option<u16>,
+}
+
+#[tauri::command]
+fn record_telemetry_diagnostic_event(
+    request: TelemetryDiagnosticEventRequest,
+) -> Result<(), String> {
+    if request.attempt == 0
+        || request.attempt > request.max_attempts
+        || !matches!(request.outcome.as_str(), "started" | "succeeded" | "failed")
+    {
+        return Err("invalid telemetry diagnostic event".to_string());
+    }
+    diagnostic_log::event(
+        if request.outcome == "failed" {
+            "ERROR"
+        } else {
+            "INFO"
+        },
+        "telemetry.retry",
+        &format!(
+            "endpoint={} attempt={} max_attempts={} outcome={} raw_error={:?}",
+            request.endpoint,
+            request.attempt,
+            request.max_attempts,
+            request.outcome,
+            request.raw_error
+        ),
+    );
+    Ok(())
+}
+
+#[tauri::command]
+fn record_wifi_sample_diagnostic_event(
+    request: WifiSampleDiagnosticEventRequest,
+) -> Result<(), String> {
+    if !request.session_id.starts_with("wifi:")
+        || !matches!(request.stage.as_str(), "received" | "stale-cleared")
+        || request.spo2_percent.is_some_and(|value| value > 100)
+        || request.pulse_rate_bpm.is_some_and(|value| value > 300)
+    {
+        return Err("invalid WiFi sample diagnostic event".to_string());
+    }
+    diagnostic_log::event(
+        if request.routed == Some(false) {
+            "WARN"
+        } else {
+            "INFO"
+        },
+        "telemetry.wifi.sample.frontend",
+        &format!(
+            "session_id={} stage={} routed={:?} spo2_percent={:?} pulse_rate_bpm={:?}",
+            request.session_id,
+            request.stage,
+            request.routed,
+            request.spo2_percent,
+            request.pulse_rate_bpm
+        ),
+    );
+    Ok(())
+}
+
+#[tauri::command]
+fn export_diagnostic_logs(
+    request: ExportDiagnosticLogsRequest,
+) -> Result<ExportDiagnosticLogsResult, String> {
+    let path = PathBuf::from(&request.path);
+    let file_count = diagnostic_log::export(&path)?;
+    diagnostic_log::event(
+        "INFO",
+        "diagnostic.export.completed",
+        &format!("destination={} file_count={file_count}", path.display()),
+    );
+    Ok(ExportDiagnosticLogsResult {
+        path: request.path,
+        file_count,
+    })
 }
 
 pub fn trusted_device_store(
@@ -234,6 +345,11 @@ pub fn run() {
         .manage(wifi_onboarding::WifiOnboardingState::default())
         .manage(wifi_provisioning::WifiProvisioningState::default())
         .setup(|app| {
+            let log_dir = app
+                .path()
+                .app_log_dir()
+                .map_err(|error| format!("resolve app_log_dir: {error}"))?;
+            diagnostic_log::initialize(log_dir)?;
             let app_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let state = app_handle.state::<wifi_provisioning::WifiProvisioningState>();
@@ -246,6 +362,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             latest_release_info,
             export_machine_logs,
+            export_diagnostic_logs,
+            record_telemetry_diagnostic_event,
+            record_wifi_sample_diagnostic_event,
             desktop_ble::ble_scan,
             desktop_ble::ble_trusted_devices,
             desktop_ble::ble_connect,

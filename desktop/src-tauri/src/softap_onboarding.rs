@@ -9,15 +9,16 @@ use std::{
 
 use serde::Serialize;
 use tauri::{AppHandle, State};
+use zeroize::Zeroizing;
 
 use crate::{
     host_wifi, network_interfaces,
     softap_identity::SoftApIdentity,
+    softap_transport::{SoftApProvisionResultError, SoftApTcpSession, SoftApUdpSession},
     wifi_onboarding::{
-        OnboardingTcpSession, WifiOnboardingErrorCode, WifiOnboardingErrorDto,
-        WifiOnboardingErrorField, WifiOnboardingGenerationRequest, WifiOnboardingMethod,
-        WifiOnboardingNetworkRecovery, WifiOnboardingPhase, WifiOnboardingStartResultDto,
-        WifiOnboardingState,
+        WifiOnboardingErrorCode, WifiOnboardingErrorDto, WifiOnboardingErrorField,
+        WifiOnboardingGenerationRequest, WifiOnboardingMethod, WifiOnboardingNetworkRecovery,
+        WifiOnboardingPhase, WifiOnboardingStartResultDto, WifiOnboardingState,
     },
     wifi_provisioning,
 };
@@ -25,15 +26,22 @@ use crate::{
 const SOFTAP_ADDRESS: std::net::Ipv4Addr = std::net::Ipv4Addr::new(192, 168, 240, 1);
 const DEVICE_TCP_PORT: u16 = 18_080;
 const SOFTAP_TCP_WAIT: Duration = Duration::from_secs(20);
+const SOFTAP_TCP_ATTEMPT_WAIT: Duration = Duration::from_secs(2);
+const SOFTAP_TCP_SESSION_RETRY_DELAY: Duration = Duration::from_millis(500);
+/*
+ * Slave 在尚未绑定客户端时每 200 ms 用 AT+SOCKET? 补偿可能丢失的 SocketSeed。
+ * 首帧至少覆盖四个对账周期，避免 TCP 已握手但 seed 尚未发布时丢弃 AuthRequest。
+ */
+const SOFTAP_TCP_SEED_SETTLE: Duration = Duration::from_secs(1);
 const SOFTAP_SCAN_TIMEOUT: Duration = Duration::from_secs(15);
 static PLATFORM_SCAN_ACTIVE: AtomicBool = AtomicBool::new(false);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum SoftApScanFailure {
     Busy,
     Cancelled,
-    Interface,
-    Internal,
+    Interface(String),
+    Internal(String),
 }
 
 struct PlatformScanPermit;
@@ -68,7 +76,8 @@ pub struct SoftApCandidateDto {
 
 pub(crate) struct SoftApOnboardingRequest<'a> {
     pub generation: u64,
-    pub product_suffix: &'a str,
+    pub soft_ap_ssid: &'a str,
+    pub pairing_pin: &'a str,
     pub target_ssid: &'a str,
     pub target_password: &'a str,
 }
@@ -79,29 +88,43 @@ struct ScannedNetwork {
     rssi: i32,
 }
 
+#[derive(Clone, Copy)]
+struct SoftApControlEndpoint {
+    host: std::net::Ipv4Addr,
+    port: u16,
+    total_wait: Duration,
+    seed_settle: Duration,
+}
+
 #[tauri::command]
 pub async fn wifi_onboarding_softap_scan(
     app: AppHandle,
     state: State<'_, WifiOnboardingState>,
     request: WifiOnboardingGenerationRequest,
 ) -> Result<Vec<SoftApCandidateDto>, WifiOnboardingErrorDto> {
+    let scan_started = std::time::Instant::now();
+    crate::diagnostic_log::event(
+        "INFO",
+        "softap.scan.started",
+        &format!("generation={}", request.generation),
+    );
     state.prepare_scan(request.generation, WifiOnboardingMethod::Softap)?;
     let _operation = state.try_operation()?;
     state.set_phase(request.generation, WifiOnboardingPhase::Preparing)?;
     let scan_result = tokio::time::timeout(SOFTAP_SCAN_TIMEOUT, async {
         host_wifi::ensure_wifi_info_access(&app)
             .await
-            .map_err(|_| SoftApScanFailure::Interface)?;
+            .map_err(|error| SoftApScanFailure::Interface(error.to_string()))?;
         state
             .ensure_current(request.generation)
             .map_err(|_| SoftApScanFailure::Cancelled)?;
         let permit = PlatformScanPermit::try_acquire()?;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            platform_scan_softaps().map_err(|_| SoftApScanFailure::Interface)
+            platform_scan_softaps().map_err(SoftApScanFailure::Interface)
         })
         .await
-        .map_err(|_| SoftApScanFailure::Internal)?
+        .map_err(|error| SoftApScanFailure::Internal(error.to_string()))?
     })
     .await;
     let networks = match scan_result {
@@ -116,12 +139,26 @@ pub async fn wifi_onboarding_softap_scan(
             true,
         )),
         Ok(Err(SoftApScanFailure::Cancelled)) => Err(WifiOnboardingErrorDto::cancelled()),
-        Ok(Err(SoftApScanFailure::Interface)) => Err(WifiOnboardingErrorDto::new(
-            WifiOnboardingErrorCode::InterfaceUnavailable,
-            Some(WifiOnboardingErrorField::Interface),
-            true,
-        )),
-        Ok(Err(SoftApScanFailure::Internal)) => Err(WifiOnboardingErrorDto::internal()),
+        Ok(Err(SoftApScanFailure::Interface(raw_error))) => {
+            crate::diagnostic_log::event(
+                "ERROR",
+                "softap.scan.interface_failed",
+                &format!("generation={} raw_error={raw_error:?}", request.generation),
+            );
+            Err(WifiOnboardingErrorDto::new(
+                WifiOnboardingErrorCode::InterfaceUnavailable,
+                Some(WifiOnboardingErrorField::Interface),
+                true,
+            ))
+        }
+        Ok(Err(SoftApScanFailure::Internal(raw_error))) => {
+            crate::diagnostic_log::event(
+                "ERROR",
+                "softap.scan.internal_failed",
+                &format!("generation={} raw_error={raw_error:?}", request.generation),
+            );
+            Err(WifiOnboardingErrorDto::internal())
+        }
         Ok(Ok(networks)) => Ok(networks),
     };
     let networks = match networks {
@@ -133,7 +170,23 @@ pub async fn wifi_onboarding_softap_scan(
     };
     state.ensure_current(request.generation)?;
     state.set_phase(request.generation, WifiOnboardingPhase::WaitingForUserInput)?;
-    Ok(normalize_softaps(networks))
+    let candidates = normalize_softaps(networks);
+    let visible = candidates
+        .iter()
+        .map(|candidate| format!("{:?}@{}dBm", candidate.ssid, candidate.rssi))
+        .collect::<Vec<_>>()
+        .join(",");
+    crate::diagnostic_log::event(
+        "INFO",
+        "softap.scan.completed",
+        &format!(
+            "generation={} elapsed_ms={} candidate_count={} candidates=[{visible}]",
+            request.generation,
+            scan_started.elapsed().as_millis(),
+            candidates.len()
+        ),
+    );
+    Ok(candidates)
 }
 
 pub async fn run_softap_onboarding(
@@ -144,10 +197,19 @@ pub async fn run_softap_onboarding(
 ) -> Result<WifiOnboardingStartResultDto, WifiOnboardingErrorDto> {
     let SoftApOnboardingRequest {
         generation,
-        product_suffix,
+        soft_ap_ssid,
+        pairing_pin,
         target_ssid,
         target_password,
     } = request;
+    let started_at = std::time::Instant::now();
+    crate::diagnostic_log::event(
+        "INFO",
+        "softap.provision.started",
+        &format!(
+            "generation={generation} softap_ssid={soft_ap_ssid:?} target_ssid={target_ssid:?}"
+        ),
+    );
     if PLATFORM_SCAN_ACTIVE.load(Ordering::Acquire) {
         return Err(WifiOnboardingErrorDto::new(
             WifiOnboardingErrorCode::OperationBusy,
@@ -167,7 +229,7 @@ pub async fn run_softap_onboarding(
             false,
         ));
     }
-    let identity = SoftApIdentity::derive(product_suffix).map_err(|_| {
+    let identity = SoftApIdentity::from_ssid(soft_ap_ssid).map_err(|_| {
         WifiOnboardingErrorDto::new(
             WifiOnboardingErrorCode::DeviceNotReceived,
             Some(WifiOnboardingErrorField::SoftApDevice),
@@ -176,13 +238,20 @@ pub async fn run_softap_onboarding(
     })?;
     let softap_ssid = identity.ssid.clone();
     let device_display_name = identity.display_name();
-    host_wifi::ensure_wifi_info_access(app).await.map_err(|_| {
-        WifiOnboardingErrorDto::new(
-            WifiOnboardingErrorCode::InterfaceUnavailable,
-            Some(WifiOnboardingErrorField::Interface),
-            true,
-        )
-    })?;
+    host_wifi::ensure_wifi_info_access(app)
+        .await
+        .map_err(|raw_error| {
+            crate::diagnostic_log::event(
+                "ERROR",
+                "softap.wifi_info_access.failed",
+                &format!("generation={generation} raw_error={raw_error:?}"),
+            );
+            WifiOnboardingErrorDto::new(
+                WifiOnboardingErrorCode::InterfaceUnavailable,
+                Some(WifiOnboardingErrorField::Interface),
+                true,
+            )
+        })?;
     ensure_no_softap_route_conflict(app, &softap_ssid).await?;
     onboarding_state.ensure_current(generation)?;
 
@@ -191,14 +260,21 @@ pub async fn run_softap_onboarding(
         platform_state,
         softap_ssid.clone(),
         identity.psk,
+        target_ssid.to_owned(),
+        Zeroizing::new(target_password.to_owned()),
     )
     .await
-    .map_err(|_| {
+    .map_err(|raw_error| {
+        crate::diagnostic_log::event(
+            "ERROR",
+            "softap.join.failed",
+            &format!("generation={generation} softap_ssid={softap_ssid:?} raw_error={raw_error:?}"),
+        );
         if wifi_provisioning::network_restore_pending(platform_state) {
             WifiOnboardingErrorDto::new(WifiOnboardingErrorCode::NetworkRestoreFailed, None, true)
         } else {
             WifiOnboardingErrorDto::new(
-                WifiOnboardingErrorCode::DeviceNetworkUnreachable,
+                WifiOnboardingErrorCode::SoftApJoinFailed,
                 Some(WifiOnboardingErrorField::SoftApDevice),
                 true,
             )
@@ -206,64 +282,158 @@ pub async fn run_softap_onboarding(
     })?;
     onboarding_state.ensure_current(generation)?;
 
-    let mut session = match OnboardingTcpSession::connect(
-        SOFTAP_ADDRESS,
-        DEVICE_TCP_PORT,
+    let (mut session, device_session_id) = prepare_softap_provision_transaction(
         onboarding_state,
         generation,
-        SOFTAP_TCP_WAIT,
+        pairing_pin,
+        target_ssid,
+        target_password,
     )
     .await
-    {
-        Ok(session) => session,
-        Err(error) => {
-            return Err(error);
-        }
-    };
-    let device_session_id = match session
-        .begin_softap_session(onboarding_state, generation)
-        .await
-    {
-        Ok(session_id) => session_id,
-        Err(error) => {
-            return Err(error);
-        }
-    };
-    if let Err(error) = onboarding_state.set_device_session(generation, device_session_id) {
-        let _ = session.send_cancel(device_session_id, 1).await;
-        return Err(error);
-    }
+    .inspect_err(|error| {
+        crate::diagnostic_log::event(
+            "ERROR",
+            "softap.control_transaction.failed",
+            &format!(
+                "generation={generation} code={:?} field={:?} retryable={} elapsed_ms={}",
+                error.code,
+                error.field,
+                error.retryable,
+                started_at.elapsed().as_millis()
+            ),
+        );
+    })?;
 
-    let endpoint = match session
-        .provision_wifi(
-            onboarding_state,
-            generation,
-            device_session_id,
-            target_ssid,
-            target_password,
-        )
+    session
+        .trigger_wifi_provision_commit(onboarding_state, generation)
         .await
-    {
-        Ok(endpoint) => endpoint,
-        Err(error) => {
-            if onboarding_state.ensure_current(generation).is_err() {
-                let _ = session.send_cancel(device_session_id, 1).await;
-            }
-            return Err(error);
-        }
-    };
+        .inspect_err(|error| {
+            crate::diagnostic_log::event(
+                "ERROR",
+                "softap.credentials.commit_trigger.failed",
+                &format!(
+                    "generation={generation} device_session_id={device_session_id} code={:?} elapsed_ms={}",
+                    error.code,
+                    started_at.elapsed().as_millis()
+                ),
+            );
+        })?;
+    crate::diagnostic_log::event(
+        "INFO",
+        "softap.credentials.commit_triggered",
+        &format!("generation={generation} device_session_id={device_session_id}"),
+    );
     drop(session);
 
-    let network_recovery = if wifi_provisioning::restore_onboarding_network(platform_state)
+    wifi_provisioning::restore_onboarding_network(platform_state)
         .await
-        .is_ok()
-    {
-        onboarding_state.set_phase(generation, WifiOnboardingPhase::ConnectingTelemetry)?;
-        WifiOnboardingNetworkRecovery::Restored
-    } else {
-        onboarding_state.set_phase(generation, WifiOnboardingPhase::WaitingForNetworkRestore)?;
-        WifiOnboardingNetworkRecovery::ManualRequired
-    };
+        .map_err(|raw_error| {
+            crate::diagnostic_log::event(
+                "ERROR",
+                "softap.network_restore.failed",
+                &format!(
+                    "generation={generation} target_ssid={target_ssid:?} raw_error={raw_error:?}"
+                ),
+            );
+            WifiOnboardingErrorDto::new(
+                WifiOnboardingErrorCode::NetworkRestoreFailed,
+                Some(WifiOnboardingErrorField::Interface),
+                true,
+            )
+        })?;
+    crate::diagnostic_log::event(
+        "INFO",
+        "softap.network_restore.succeeded",
+        &format!("generation={generation} target_ssid={target_ssid:?}"),
+    );
+    onboarding_state.ensure_current(generation)?;
+    onboarding_state.set_phase(generation, WifiOnboardingPhase::ConnectingTelemetry)?;
+    let result_deadline = std::time::Instant::now() + SOFTAP_TCP_WAIT;
+
+    let interfaces = tokio::task::spawn_blocking(network_interfaces::enumerate_ipv4_interfaces)
+        .await
+        .map_err(|_| WifiOnboardingErrorDto::internal())?
+        .map_err(|_| {
+            WifiOnboardingErrorDto::new(
+                WifiOnboardingErrorCode::InterfaceUnavailable,
+                Some(WifiOnboardingErrorField::Interface),
+                true,
+            )
+        })?;
+    let discovery_interfaces = interfaces
+        .iter()
+        .filter(|interface| network_interfaces::supports_smartconfig_broadcast(interface))
+        .collect::<Vec<_>>();
+    if discovery_interfaces.is_empty() {
+        return Err(WifiOnboardingErrorDto::new(
+            WifiOnboardingErrorCode::InterfaceUnavailable,
+            Some(WifiOnboardingErrorField::Interface),
+            true,
+        ));
+    }
+    crate::diagnostic_log::event(
+        "INFO",
+        "softap.result_udp.discovery.started",
+        &format!(
+            "generation={generation} interfaces={:?} broadcasts={:?} port={DEVICE_TCP_PORT}",
+            discovery_interfaces
+                .iter()
+                .map(|interface| interface.name.as_str())
+                .collect::<Vec<_>>(),
+            discovery_interfaces
+                .iter()
+                .map(|interface| interface.broadcast_address)
+                .collect::<Vec<_>>()
+        ),
+    );
+    let mut result_session = SoftApUdpSession::bind(
+        discovery_interfaces
+            .iter()
+            .map(|interface| interface.broadcast_address),
+        DEVICE_TCP_PORT,
+    )
+    .await?;
+    let remaining = result_deadline.saturating_duration_since(std::time::Instant::now());
+    if remaining.is_zero() {
+        return Err(WifiOnboardingErrorDto::new(
+            WifiOnboardingErrorCode::TimedOut,
+            None,
+            true,
+        ));
+    }
+    let discovered_session_id = result_session
+        .begin_authenticated_session(onboarding_state, generation, pairing_pin, remaining)
+        .await?;
+    if discovered_session_id != device_session_id {
+        return Err(WifiOnboardingErrorDto::new(
+            WifiOnboardingErrorCode::DeviceNotReceived,
+            Some(WifiOnboardingErrorField::SoftApDevice),
+            true,
+        ));
+    }
+    let remaining = result_deadline.saturating_duration_since(std::time::Instant::now());
+    if remaining.is_zero() {
+        return Err(WifiOnboardingErrorDto::new(
+            WifiOnboardingErrorCode::TimedOut,
+            None,
+            true,
+        ));
+    }
+    let endpoint = result_session
+        .wait_wifi_provision_result(onboarding_state, generation, device_session_id, remaining)
+        .await
+        .map_err(SoftApProvisionResultError::into_error)?;
+    crate::diagnostic_log::event(
+        "INFO",
+        "softap.credentials.provision.succeeded",
+        &format!(
+            "generation={generation} device_session_id={device_session_id} endpoint={}:{} elapsed_ms={}",
+            endpoint.host,
+            endpoint.port,
+            started_at.elapsed().as_millis()
+        ),
+    );
+    let network_recovery = WifiOnboardingNetworkRecovery::Restored;
     Ok(WifiOnboardingStartResultDto {
         generation,
         method: WifiOnboardingMethod::Softap,
@@ -273,6 +443,246 @@ pub async fn run_softap_onboarding(
         source_peripheral_id: None,
         network_recovery,
     })
+}
+
+/// 在触发 WJAP 前完成可恢复的鉴权、凭据上传和第一阶段 COMMIT。
+///
+/// 2939 的 AP、TCP server 与派生 seed 生命周期并非原子切换。TCP 写入成功也只
+/// 代表数据进入主机缓冲区；若 BEGIN/CHUNK/COMMIT 响应在链路稳定前丢失，则重新
+/// 建连、重新鉴权并从 BEGIN 幂等重放。第一阶段 COMMIT 获得 ACK 后才返回，确保
+/// 后续触发 WJAP 时设备已经完整接收凭据。
+async fn prepare_softap_provision_transaction(
+    state: &WifiOnboardingState,
+    generation: u64,
+    pairing_pin: &str,
+    target_ssid: &str,
+    target_password: &str,
+) -> Result<(SoftApTcpSession, u32), WifiOnboardingErrorDto> {
+    prepare_softap_provision_transaction_at(
+        SoftApControlEndpoint {
+            host: SOFTAP_ADDRESS,
+            port: DEVICE_TCP_PORT,
+            total_wait: SOFTAP_TCP_WAIT,
+            seed_settle: SOFTAP_TCP_SEED_SETTLE,
+        },
+        state,
+        generation,
+        pairing_pin,
+        target_ssid,
+        target_password,
+    )
+    .await
+}
+
+async fn prepare_softap_provision_transaction_at(
+    endpoint: SoftApControlEndpoint,
+    state: &WifiOnboardingState,
+    generation: u64,
+    pairing_pin: &str,
+    target_ssid: &str,
+    target_password: &str,
+) -> Result<(SoftApTcpSession, u32), WifiOnboardingErrorDto> {
+    let deadline = std::time::Instant::now() + endpoint.total_wait;
+    let started_at = std::time::Instant::now();
+    let mut attempt = 0u32;
+    let mut expected_session_id = None;
+
+    crate::diagnostic_log::event(
+        "INFO",
+        "softap.control_tcp.connecting",
+        &format!(
+            "generation={generation} endpoint={}:{} wait_ms={}",
+            endpoint.host,
+            endpoint.port,
+            endpoint.total_wait.as_millis()
+        ),
+    );
+
+    loop {
+        attempt = attempt.saturating_add(1);
+        state.ensure_current(generation)?;
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(WifiOnboardingErrorDto::new(
+                WifiOnboardingErrorCode::TimedOut,
+                None,
+                true,
+            ));
+        }
+
+        let (mut session, session_id) = connect_and_authenticate_softap_at(
+            endpoint.host,
+            endpoint.port,
+            state,
+            generation,
+            pairing_pin,
+            remaining,
+            endpoint.seed_settle,
+        )
+        .await?;
+        if expected_session_id.is_some_and(|expected| expected != session_id) {
+            return Err(WifiOnboardingErrorDto::new(
+                WifiOnboardingErrorCode::DeviceNotReceived,
+                Some(WifiOnboardingErrorField::SoftApDevice),
+                true,
+            ));
+        }
+        expected_session_id = Some(session_id);
+        if let Err(error) = state.set_device_session(generation, session_id) {
+            let _ = session.send_cancel(session_id, 1).await;
+            return Err(error);
+        }
+        crate::diagnostic_log::event(
+            "INFO",
+            "softap.authentication.succeeded",
+            &format!(
+                "generation={generation} device_session_id={session_id} transaction_attempt={attempt}"
+            ),
+        );
+
+        let upload_result = session
+            .upload_wifi_credentials(state, generation, session_id, target_ssid, target_password)
+            .await;
+        if let Err(error) = upload_result {
+            crate::diagnostic_log::event(
+                "WARN",
+                "softap.credentials.transaction.retry",
+                &format!(
+                    "generation={generation} device_session_id={session_id} attempt={attempt} stage=upload code={:?} elapsed_ms={}",
+                    error.code,
+                    started_at.elapsed().as_millis()
+                ),
+            );
+            if !softap_session_transport_retryable(error.code)
+                || std::time::Instant::now() >= deadline
+            {
+                return Err(error);
+            }
+            drop(session);
+            tokio::time::sleep(SOFTAP_TCP_SESSION_RETRY_DELAY).await;
+            continue;
+        }
+
+        match session.arm_wifi_provision_commit(state, generation).await {
+            Ok(()) => {
+                crate::diagnostic_log::event(
+                    "INFO",
+                    "softap.credentials.commit_armed",
+                    &format!(
+                        "generation={generation} device_session_id={session_id} transaction_attempt={attempt}"
+                    ),
+                );
+                return Ok((session, session_id));
+            }
+            Err(error) => {
+                crate::diagnostic_log::event(
+                    "WARN",
+                    "softap.credentials.transaction.retry",
+                    &format!(
+                        "generation={generation} device_session_id={session_id} attempt={attempt} stage=commit_arm code={:?} elapsed_ms={}",
+                        error.code,
+                        started_at.elapsed().as_millis()
+                    ),
+                );
+                if !softap_session_transport_retryable(error.code)
+                    || std::time::Instant::now() >= deadline
+                {
+                    return Err(error);
+                }
+                drop(session);
+                tokio::time::sleep(SOFTAP_TCP_SESSION_RETRY_DELAY).await;
+            }
+        }
+    }
+}
+
+/// 将 SoftAP TCP 建连与一轮应用鉴权视为同一个可恢复步骤。
+///
+/// TCP 三次握手可能已经完成，但 2939 尚未把派生 seed 发布到 UART。仅对这种
+/// 传输错误/超时重新建连；PIN 错误、锁定、协议错误和取消都立即返回。
+async fn connect_and_authenticate_softap_at(
+    host: std::net::Ipv4Addr,
+    port: u16,
+    state: &WifiOnboardingState,
+    generation: u64,
+    pairing_pin: &str,
+    total_wait: Duration,
+    seed_settle: Duration,
+) -> Result<(SoftApTcpSession, u32), WifiOnboardingErrorDto> {
+    let deadline = std::time::Instant::now() + total_wait;
+    let started_at = std::time::Instant::now();
+    let mut attempt = 0u32;
+
+    loop {
+        attempt = attempt.saturating_add(1);
+        state.ensure_current(generation)?;
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(WifiOnboardingErrorDto::new(
+                WifiOnboardingErrorCode::DeviceNetworkUnreachable,
+                None,
+                true,
+            ));
+        }
+        let connect_wait = remaining.min(SOFTAP_TCP_ATTEMPT_WAIT);
+        let session = SoftApTcpSession::connect(host, port, state, generation, connect_wait).await;
+        let mut session = match session {
+            Ok(session) => session,
+            Err(error)
+                if softap_session_transport_retryable(error.code)
+                    && std::time::Instant::now() < deadline =>
+            {
+                crate::diagnostic_log::event(
+                    "WARN",
+                    "softap.control_session.connect.retry",
+                    &format!(
+                        "generation={generation} attempt={attempt} code={:?} elapsed_ms={}",
+                        error.code,
+                        started_at.elapsed().as_millis()
+                    ),
+                );
+                tokio::time::sleep(SOFTAP_TCP_SESSION_RETRY_DELAY).await;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+
+        // TCP listen 建连成功不等于 2939 已经把派生 seed 发布到 UART。
+        // 给 Slave 的 SoftAP 专用 SOCKET? 对账一个周期，避免首个鉴权帧早于 seed。
+        tokio::time::sleep(seed_settle).await;
+        state.ensure_current(generation)?;
+
+        match session
+            .begin_authenticated_session(state, generation, pairing_pin)
+            .await
+        {
+            Ok(session_id) => return Ok((session, session_id)),
+            Err(error)
+                if softap_session_transport_retryable(error.code)
+                    && std::time::Instant::now() < deadline =>
+            {
+                crate::diagnostic_log::event(
+                    "WARN",
+                    "softap.control_session.authentication.retry",
+                    &format!(
+                        "generation={generation} attempt={attempt} code={:?} elapsed_ms={}",
+                        error.code,
+                        started_at.elapsed().as_millis()
+                    ),
+                );
+                drop(session);
+                tokio::time::sleep(SOFTAP_TCP_SESSION_RETRY_DELAY).await;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+const fn softap_session_transport_retryable(code: WifiOnboardingErrorCode) -> bool {
+    matches!(
+        code,
+        WifiOnboardingErrorCode::DeviceNetworkUnreachable | WifiOnboardingErrorCode::TimedOut
+    )
 }
 
 async fn ensure_no_softap_route_conflict(
@@ -318,11 +728,9 @@ async fn ensure_no_softap_route_conflict(
 }
 
 pub fn parse_softap_product_suffix(ssid: &str) -> Option<&str> {
-    let suffix = ssid.strip_prefix("TSYD-")?.strip_suffix("-SETUP")?;
-    if suffix.len() != 8 || !suffix.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    Some(suffix)
+    let identity = SoftApIdentity::from_ssid(ssid).ok()?;
+    let suffix_len = identity.product_suffix.len();
+    Some(&ssid[ssid.len() - 6 - suffix_len..ssid.len() - 6])
 }
 
 fn normalize_softaps(
@@ -331,11 +739,12 @@ fn normalize_softaps(
     let mut networks = networks
         .into_iter()
         .filter_map(|network| {
-            let suffix_text = parse_softap_product_suffix(&network.ssid)?.to_owned();
+            let identity = SoftApIdentity::from_ssid(&network.ssid).ok()?;
+            let suffix_text = identity.product_suffix.clone();
             Some(SoftApCandidateDto {
-                id: format!("setup-{suffix_text}"),
+                id: network.ssid.clone(),
                 ssid: network.ssid,
-                display_name: format!("TS-3003E{suffix_text}"),
+                display_name: identity.display_name(),
                 product_suffix: suffix_text,
                 rssi: network.rssi,
             })
@@ -348,21 +757,13 @@ fn normalize_softaps(
     });
 
     let mut normalized: Vec<SoftApCandidateDto> = Vec::with_capacity(networks.len());
-    let mut networks = networks.into_iter().peekable();
-    while let Some(network) = networks.next() {
-        if networks
-            .peek()
-            .is_some_and(|next| next.ssid == network.ssid)
+    for network in networks {
+        if normalized
+            .last()
+            .is_none_or(|previous| previous.ssid != network.ssid)
         {
-            while networks
-                .peek()
-                .is_some_and(|next| next.ssid == network.ssid)
-            {
-                networks.next();
-            }
-            continue;
+            normalized.push(network);
         }
-        normalized.push(network);
     }
     normalized.sort_by(|left, right| {
         right
@@ -414,7 +815,7 @@ fn platform_scan_softaps() -> Result<Vec<ScannedNetwork>, String> {
     let interface =
         unsafe { client.interface() }.ok_or_else(|| "macOS 未找到 WiFi 网络接口".to_string())?;
     let networks = unsafe { interface.scanForNetworksWithSSID_error(None) }
-        .map_err(|_| "macOS WiFi 扫描失败".to_string())?;
+        .map_err(|error| format!("macOS CoreWLAN scanForNetworksWithSSID error: {error:?}"))?;
     Ok(networks
         .iter()
         .filter_map(|network| {
@@ -592,6 +993,31 @@ fn platform_scan_softaps() -> Result<Vec<ScannedNetwork>, String> {
 mod tests {
     use super::*;
 
+    async fn read_test_frame(stream: &mut tokio::net::TcpStream) -> crate::cpr_protocol::CprFrame {
+        use tokio::io::AsyncReadExt as _;
+
+        let mut parser = crate::wifi_envelope::WifiEnvelopeParser::new();
+        let mut bytes = [0u8; 256];
+        loop {
+            let length = stream.read(&mut bytes).await.unwrap();
+            assert_ne!(length, 0, "test peer closed before a complete request");
+            if let Some(decoded) = parser.push_bytes(&bytes[..length]).into_iter().next() {
+                let frame = decoded.unwrap();
+                return crate::cpr_protocol::CprFrame::try_from(&frame).unwrap();
+            }
+        }
+    }
+
+    async fn write_test_frame(
+        stream: &mut tokio::net::TcpStream,
+        frame: crate::cpr_protocol::CprFrame,
+    ) {
+        use tokio::io::AsyncWriteExt as _;
+
+        let encoded = crate::wifi_envelope::encode_wifi_envelope(&frame.encode());
+        stream.write_all(&encoded).await.unwrap();
+    }
+
     #[test]
     fn platform_scan_permit_prevents_overlapping_native_scans() {
         let permit = PlatformScanPermit::try_acquire().unwrap();
@@ -604,47 +1030,224 @@ mod tests {
     }
 
     #[test]
-    fn parser_accepts_only_product_number_setup_ssids() {
+    fn parser_accepts_numbered_and_unnumbered_product_setup_ssids() {
         assert_eq!(
-            parse_softap_product_suffix("TSYD-12345678-SETUP"),
+            parse_softap_product_suffix("TS-3003E12345678-SETUP"),
             Some("12345678")
         );
-        assert!(parse_softap_product_suffix("TSYD-A1B2C3-SETUP").is_none());
-        assert!(parse_softap_product_suffix("TSYD-12345678").is_none());
+        assert_eq!(parse_softap_product_suffix("TS-5000X-SETUP"), Some(""));
+        assert_eq!(
+            parse_softap_product_suffix("TS-5000X87654321-SETUP"),
+            Some("87654321")
+        );
+        assert_eq!(
+            parse_softap_product_suffix("TS-3003EA1B2C3-SETUP"),
+            Some("")
+        );
+        assert!(parse_softap_product_suffix("OTHER-SETUP").is_none());
+        assert!(parse_softap_product_suffix("TS-3003E12345678").is_none());
     }
 
     #[test]
     fn normalization_rejects_duplicate_product_hotspots() {
         let networks = normalize_softaps([
             ScannedNetwork {
-                ssid: "TSYD-12345678-SETUP".to_string(),
+                ssid: "TS-3003E12345678-SETUP".to_string(),
                 rssi: -70,
             },
             ScannedNetwork {
-                ssid: "TSYD-12345678-SETUP".to_string(),
+                ssid: "TS-3003E12345678-SETUP".to_string(),
                 rssi: -45,
             },
         ]);
 
-        assert!(networks.is_empty());
+        assert_eq!(networks.len(), 1);
+        assert_eq!(networks[0].ssid, "TS-3003E12345678-SETUP");
+        assert_eq!(networks[0].product_suffix, "12345678");
     }
 
     #[test]
     fn normalization_exposes_only_the_product_identity() {
         let networks = normalize_softaps([ScannedNetwork {
-            ssid: "TSYD-12345678-SETUP".to_string(),
+            ssid: "TS-3003E12345678-SETUP".to_string(),
             rssi: -45,
         }]);
 
         assert_eq!(
             networks,
             [SoftApCandidateDto {
-                id: "setup-12345678".to_string(),
-                ssid: "TSYD-12345678-SETUP".to_string(),
+                id: "TS-3003E12345678-SETUP".to_string(),
+                ssid: "TS-3003E12345678-SETUP".to_string(),
                 display_name: "TS-3003E12345678".to_string(),
                 product_suffix: "12345678".to_string(),
                 rssi: -45,
-            }]
+            },]
         );
+    }
+
+    #[test]
+    fn normalization_requires_a_real_visible_hotspot() {
+        assert!(normalize_softaps([]).is_empty());
+    }
+
+    #[test]
+    fn softap_session_retries_only_transport_failures() {
+        assert!(softap_session_transport_retryable(
+            WifiOnboardingErrorCode::DeviceNetworkUnreachable
+        ));
+        assert!(softap_session_transport_retryable(
+            WifiOnboardingErrorCode::TimedOut
+        ));
+        assert!(!softap_session_transport_retryable(
+            WifiOnboardingErrorCode::PairingPinInvalid
+        ));
+        assert!(!softap_session_transport_retryable(
+            WifiOnboardingErrorCode::PairingPinLocked
+        ));
+        assert!(!softap_session_transport_retryable(
+            WifiOnboardingErrorCode::Internal
+        ));
+    }
+
+    #[test]
+    fn softap_session_reconnects_after_first_tcp_peer_returns_eof() {
+        tauri::async_runtime::block_on(async {
+            use crate::cpr_protocol::{CprFrame, FrameType};
+
+            let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+                .await
+                .unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = tauri::async_runtime::spawn(async move {
+                let (first, _) = listener.accept().await.unwrap();
+                drop(first);
+
+                let (mut second, _) = listener.accept().await.unwrap();
+                let auth = read_test_frame(&mut second).await;
+                assert_eq!(auth.frame_type(), FrameType::AuthRequest);
+                write_test_frame(
+                    &mut second,
+                    CprFrame::new(FrameType::AuthResult, auth.seq(), &[0]).unwrap(),
+                )
+                .await;
+
+                let begin = read_test_frame(&mut second).await;
+                assert_eq!(begin.frame_type(), FrameType::SetupAuthBegin);
+                let mut challenge = [0u8; 26];
+                challenge[..4].copy_from_slice(&0x1234_5678_u32.to_le_bytes());
+                challenge[4..20].fill(0xA5);
+                challenge[20..26].copy_from_slice(&[0x02, 0x11, 0x22, 0x33, 0x44, 0x55]);
+                write_test_frame(
+                    &mut second,
+                    CprFrame::new(FrameType::SetupAuthChallenge, begin.seq(), &challenge).unwrap(),
+                )
+                .await;
+            });
+
+            let state = WifiOnboardingState::default();
+            state.prepare(7, WifiOnboardingMethod::Softap).unwrap();
+            let (_session, session_id) = connect_and_authenticate_softap_at(
+                std::net::Ipv4Addr::LOCALHOST,
+                port,
+                &state,
+                7,
+                "123456",
+                Duration::from_secs(3),
+                Duration::from_millis(10),
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(session_id, 0x1234_5678);
+            server.await.unwrap();
+        });
+    }
+
+    #[test]
+    fn softap_transaction_reconnects_and_replays_credentials_after_upload_timeout() {
+        tauri::async_runtime::block_on(async {
+            use crate::cpr_protocol::{CprFrame, FrameType};
+
+            let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+                .await
+                .unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = tauri::async_runtime::spawn(async move {
+                let (mut first, _) = listener.accept().await.unwrap();
+                respond_to_test_authentication(&mut first, 0x1234_5678).await;
+                let lost_begin = read_test_frame(&mut first).await;
+                assert_eq!(lost_begin.frame_type(), FrameType::WifiProvisionBegin);
+                /* SoftAP 直接响应超时为 3 秒；保持首连接略长于该窗口。 */
+                tokio::time::sleep(Duration::from_millis(3_100)).await;
+                drop(first);
+
+                let (mut second, _) = listener.accept().await.unwrap();
+                respond_to_test_authentication(&mut second, 0x1234_5678).await;
+                let begin = read_test_frame(&mut second).await;
+                assert_eq!(begin.frame_type(), FrameType::WifiProvisionBegin);
+                write_test_frame(
+                    &mut second,
+                    CprFrame::new(FrameType::Ack, begin.seq(), &[]).unwrap(),
+                )
+                .await;
+                let chunk = read_test_frame(&mut second).await;
+                assert_eq!(chunk.frame_type(), FrameType::WifiProvisionChunk);
+                write_test_frame(
+                    &mut second,
+                    CprFrame::new(FrameType::Ack, chunk.seq(), &[]).unwrap(),
+                )
+                .await;
+                let commit = read_test_frame(&mut second).await;
+                assert_eq!(commit.frame_type(), FrameType::WifiProvisionCommit);
+                write_test_frame(
+                    &mut second,
+                    CprFrame::new(FrameType::Ack, commit.seq(), &[]).unwrap(),
+                )
+                .await;
+            });
+
+            let state = WifiOnboardingState::default();
+            state.prepare(9, WifiOnboardingMethod::Softap).unwrap();
+            let (session, session_id) = prepare_softap_provision_transaction_at(
+                SoftApControlEndpoint {
+                    host: std::net::Ipv4Addr::LOCALHOST,
+                    port,
+                    total_wait: Duration::from_secs(8),
+                    seed_settle: Duration::from_millis(10),
+                },
+                &state,
+                9,
+                "123456",
+                "iPhone",
+                "password",
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(session_id, 0x1234_5678);
+            drop(session);
+            server.await.unwrap();
+        });
+    }
+
+    async fn respond_to_test_authentication(stream: &mut tokio::net::TcpStream, session_id: u32) {
+        use crate::cpr_protocol::{CprFrame, FrameType};
+
+        let auth = read_test_frame(stream).await;
+        assert_eq!(auth.frame_type(), FrameType::AuthRequest);
+        write_test_frame(
+            stream,
+            CprFrame::new(FrameType::AuthResult, auth.seq(), &[0]).unwrap(),
+        )
+        .await;
+        let begin = read_test_frame(stream).await;
+        assert_eq!(begin.frame_type(), FrameType::SetupAuthBegin);
+        let mut challenge = [0u8; 26];
+        challenge[..4].copy_from_slice(&session_id.to_le_bytes());
+        write_test_frame(
+            stream,
+            CprFrame::new(FrameType::SetupAuthChallenge, begin.seq(), &challenge).unwrap(),
+        )
+        .await;
     }
 }

@@ -28,12 +28,28 @@ import {
   ConnectionAttemptEvents,
   restoreKnownSessionAfterFailedAttempt,
 } from "$lib/connection-attempt-events";
-import { WifiStreamStartError, disconnectWifiDevice, establishWifiTelemetrySession, listenWifiConnectionState, loadWifiHistory, startWifiStream } from "$lib/wifi-client";
+import {
+  WifiStreamStartError,
+  disconnectWifiDevice,
+  establishWifiTelemetrySession,
+  listenWifiConnectionState,
+  listenWifiLogEvent,
+  listenWifiStatus,
+  listenWifiStreamSample,
+  listenWifiTargets,
+  loadWifiHistory,
+  startWifiStream,
+} from "$lib/wifi-client";
 import { createDeviceSession, deviceRegistry, reduceDeviceSession, refreshDeviceSession, type DeviceEvent, type DeviceProfile, type DeviceSession } from "$lib/device-kernel";
+import { cprPulseOxReadings } from "$lib/device-modules/cpr";
 import { forgetTrustedDeviceConnections } from "$lib/forget-device";
 import { historicalLogToMachineLog } from "$lib/historical-logs";
 import { resolveLocalizedText, type LocalizedText } from "$lib/i18n";
 import { useI18n } from "$lib/i18n-react";
+import {
+  recordTelemetryDiagnosticEvent,
+  recordWifiSampleDiagnosticEvent,
+} from "$lib/tauri-commands";
 import { reduceWifiConnectionState } from "$lib/wifi-connection-state";
 import type {
   WifiOnboardingEndpoint,
@@ -75,6 +91,8 @@ export default function App() {
   const knownSessionIdsRef = useRef(new Set<string>());
   const connectionAttemptEventsRef = useRef(new ConnectionAttemptEvents<DeviceEvent>());
   const wifiStreamHealthRef = useRef(new WifiStreamHealth());
+  const wifiPulseOxTraceRef = useRef(new Map<string, string>());
+  const displayedPulseOxRef = useRef(new Map<string, ReturnType<typeof cprPulseOxReadings>>());
 
   const effectiveTheme = useMemo(
     () => (themeMode === "system" ? (systemPrefersDark ? "dark" : "light") : themeMode) === "dark" ? "cpr-dark" : "cpr-light",
@@ -130,6 +148,8 @@ export default function App() {
     knownSessionIdsRef.current.delete(sessionId);
     connectionAttemptEventsRef.current.remove(sessionId);
     wifiStreamHealthRef.current.remove(sessionId);
+    wifiPulseOxTraceRef.current.delete(sessionId);
+    displayedPulseOxRef.current.delete(sessionId);
   }
 
   function resetConnectionFeedback() {
@@ -151,6 +171,13 @@ export default function App() {
     });
   }
 
+  function restartWifiStreamIfDue(sessionId: string, endpoint: string | null) {
+    if (endpoint === null) return;
+    void startWifiStream(endpoint)
+      .catch((error) => console.warn("Unable to restart WiFi telemetry stream", error))
+      .finally(() => wifiStreamHealthRef.current.finishRestart(sessionId));
+  }
+
   useEffect(() => {
     let disposed = false;
     const unlisteners: Array<() => void> = [];
@@ -164,11 +191,7 @@ export default function App() {
               payload.sessionId,
               receivedAt.getTime(),
             );
-            if (endpoint !== null) {
-              void startWifiStream(endpoint)
-                .catch((error) => console.warn("Unable to restart WiFi telemetry stream", error))
-                .finally(() => wifiStreamHealthRef.current.finishRestart(payload.sessionId));
-            }
+            restartWifiStreamIfDue(payload.sessionId, endpoint);
           }),
           listenBleTargets((payload) => dispatch(payload.sessionId, { type: "targets", payload, receivedAt: new Date() })),
           listenBleStreamSample((payload) => {
@@ -177,6 +200,34 @@ export default function App() {
             wifiStreamHealthRef.current.observeSample(payload.sessionId, receivedAt.getTime());
           }),
           listenBleLogEvent((payload) => dispatch(payload.sessionId, { type: "log", payload, receivedAt: new Date() })),
+          listenWifiStatus((payload) => {
+            const receivedAt = new Date();
+            if (!dispatch(payload.sessionId, { type: "status", payload, receivedAt })) return;
+            const endpoint = wifiStreamHealthRef.current.observeStatus(
+              payload.sessionId,
+              receivedAt.getTime(),
+            );
+            restartWifiStreamIfDue(payload.sessionId, endpoint);
+          }),
+          listenWifiTargets((payload) => dispatch(payload.sessionId, { type: "targets", payload, receivedAt: new Date() })),
+          listenWifiStreamSample((payload) => {
+            const receivedAt = new Date();
+            const routed = dispatch(payload.sessionId, { type: "sample", payload, receivedAt });
+            const signature = `${payload.spo2Percent ?? "null"}:${payload.pulseRateBpm ?? "null"}:${routed}`;
+            if (wifiPulseOxTraceRef.current.get(payload.sessionId) !== signature) {
+              wifiPulseOxTraceRef.current.set(payload.sessionId, signature);
+              void recordWifiSampleDiagnosticEvent({
+                sessionId: payload.sessionId,
+                stage: "received",
+                routed,
+                spo2Percent: payload.spo2Percent,
+                pulseRateBpm: payload.pulseRateBpm,
+              });
+            }
+            if (!routed) return;
+            wifiStreamHealthRef.current.observeSample(payload.sessionId, receivedAt.getTime());
+          }),
+          listenWifiLogEvent((payload) => dispatch(payload.sessionId, { type: "log", payload, receivedAt: new Date() })),
           listenBleConnectionState((event) => {
             if (!event.peripheralId) return;
             const sessionId = `ble:${event.peripheralId}`;
@@ -225,8 +276,32 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    for (const session of sessions) {
+      if (session.profile.transport !== "wifi") continue;
+      const sessionId = session.profile.sessionId;
+      const previous = displayedPulseOxRef.current.get(sessionId);
+      const current = cprPulseOxReadings(session.moduleState);
+      displayedPulseOxRef.current.set(sessionId, current);
+      if (previous !== undefined && previous !== null && current === null) {
+        void recordWifiSampleDiagnosticEvent({
+          sessionId,
+          stage: "stale-cleared",
+          spo2Percent: previous.spo2Percent,
+          pulseRateBpm: previous.pulseRateBpm,
+        });
+      }
+    }
+  }, [sessions]);
+
+  useEffect(() => {
     const timer = window.setInterval(() => {
       const receivedAt = new Date();
+      for (const sessionId of knownSessionIdsRef.current) {
+        restartWifiStreamIfDue(
+          sessionId,
+          wifiStreamHealthRef.current.poll(sessionId, receivedAt.getTime()),
+        );
+      }
       setSessions((current) => current.map((session) => {
         if (session.profile.transport !== "wifi") return session;
         return refreshDeviceSession(session, receivedAt, deviceRegistry);
@@ -336,12 +411,31 @@ export default function App() {
         wifiStreamHealthRef.current.remove(sessionId);
         const wasKnown = knownSessionIdsRef.current.has(sessionId);
         const generation = connectionAttemptEventsRef.current.begin(sessionId);
+        void recordTelemetryDiagnosticEvent({
+          endpoint: `${host.trim()}:${port}`,
+          attempt: attempt + 1,
+          maxAttempts: attempts,
+          outcome: "started",
+        });
         try {
           bootstrap = await establishWifiTelemetrySession({ host, port });
+          void recordTelemetryDiagnosticEvent({
+            endpoint: `${host.trim()}:${port}`,
+            attempt: attempt + 1,
+            maxAttempts: attempts,
+            outcome: "succeeded",
+          });
           connectedEndpoint = bootstrap.connected.endpoint;
           connectionAttempt = { sessionId, generation, wasKnown };
           break;
         } catch (error) {
+          void recordTelemetryDiagnosticEvent({
+            endpoint: `${host.trim()}:${port}`,
+            attempt: attempt + 1,
+            maxAttempts: attempts,
+            outcome: "failed",
+            rawError: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+          });
           connectionAttemptEventsRef.current.cancel(sessionId, generation);
           restoreKnownSessionAfterFailedAttempt(
             knownSessionIdsRef.current,

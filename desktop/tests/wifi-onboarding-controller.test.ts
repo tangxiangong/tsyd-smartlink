@@ -157,9 +157,8 @@ describe("WifiOnboardingController", () => {
     await controller.prepare();
     await controller.start({
       method: "softap",
-      productSuffix: "12345678",
-      targetSsid: "Clinic-2G",
-      targetPassword: "synthetic-password",
+      softApSsid: "TS-3003E12345678-SETUP",
+      pairingPin: "345678",
     });
     expect(controller.snapshot().error?.code).toBe("wifiCredentialsRejected");
 
@@ -190,9 +189,8 @@ describe("WifiOnboardingController", () => {
     await controller.prepare();
     const start = controller.start({
       method: "softap",
-      productSuffix: "12345678",
-      targetSsid: "Clinic-2G",
-      targetPassword: "synthetic-password",
+      softApSsid: "TS-3003E12345678-SETUP",
+      pairingPin: "345678",
     });
     const cancel = controller.cancel();
 
@@ -322,9 +320,8 @@ describe("WifiOnboardingController", () => {
     const onboarding = await controller.start(
       {
         method: "softap",
-        productSuffix: "12345678",
-        targetSsid: "Clinic-2G",
-        targetPassword: "synthetic-password",
+        softApSsid: "TS-3003E12345678-SETUP",
+        pairingPin: "345678",
       },
       async (endpoint) => {
         expect(endpoint).toEqual({ host: "192.168.1.44", port: 18080 });
@@ -347,9 +344,8 @@ describe("WifiOnboardingController", () => {
       await controller.start(
         {
           method: "softap",
-          productSuffix: "12345678",
-          targetSsid: "Clinic-2G",
-          targetPassword: "synthetic-password",
+          softApSsid: "TS-3003E12345678-SETUP",
+          pairingPin: "345678",
         },
         async () => {
           throw { code: "deviceNetworkUnreachable", retryable: true };
@@ -394,9 +390,8 @@ describe("WifiOnboardingController", () => {
     expect(
       await controller.start({
         method: "softap",
-        productSuffix: "12345678",
-        targetSsid: "Clinic-2G",
-        targetPassword: "synthetic-password",
+        softApSsid: "TS-3003E12345678-SETUP",
+        pairingPin: "345678",
       }),
     ).toEqual(manualResult);
     expect(controller.snapshot()).toMatchObject({
@@ -433,9 +428,8 @@ describe("WifiOnboardingController", () => {
     expect(
       await controller.start({
         method: "softap",
-        productSuffix: "12345678",
-        targetSsid: "Clinic-2G",
-        targetPassword: "synthetic-password",
+        softApSsid: "TS-3003E12345678-SETUP",
+        pairingPin: "345678",
       }),
     ).toBeNull();
     expect(controller.snapshot()).toMatchObject({
@@ -460,9 +454,8 @@ describe("WifiOnboardingController", () => {
     const start = controller.start(
       {
         method: "softap",
-        productSuffix: "12345678",
-        targetSsid: "Clinic-2G",
-        targetPassword: "secret",
+        softApSsid: "TS-3003E12345678-SETUP",
+        pairingPin: "345678",
       },
       async (_endpoint, _result, isCancelled) => {
         cancelled = isCancelled;
@@ -493,9 +486,8 @@ describe("WifiOnboardingController", () => {
     expect(
       await controller.start({
         method: "softap",
-        productSuffix: "12345678",
-        targetSsid: "Clinic-2G",
-        targetPassword: "synthetic-password",
+        softApSsid: "TS-3003E12345678-SETUP",
+        pairingPin: "345678",
       }),
     ).toBeNull();
     expect(calls.starts).toEqual([]);
@@ -571,9 +563,8 @@ describe("WifiOnboardingController", () => {
     await controller.prepare();
     const start = controller.start({
       method: "softap",
-      productSuffix: "12345678",
-      targetSsid: "Clinic-2G",
-      targetPassword: "synthetic-password",
+      softApSsid: "TS-3003E12345678-SETUP",
+      pairingPin: "345678",
     });
 
     expect(controller.reportPhase(1, "waitingForDeviceNetwork")).toBe(true);
@@ -597,9 +588,8 @@ describe("WifiOnboardingController", () => {
     expect(
       await controller.start({
         method: "softap",
-        productSuffix: "12345678",
-        targetSsid: "Clinic-2G",
-        targetPassword: "synthetic-password",
+        softApSsid: "TS-3003E12345678-SETUP",
+        pairingPin: "345678",
       }),
     ).toBeNull();
     expect(calls.starts).toEqual([]);

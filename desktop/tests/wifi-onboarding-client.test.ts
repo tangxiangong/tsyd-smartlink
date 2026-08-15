@@ -23,9 +23,8 @@ describe("wifi onboarding client", () => {
     await client.start({
       generation: 4,
       method: "softap",
-      productSuffix: "12345678",
-      targetSsid: "Clinic-2G",
-      targetPassword: "synthetic-password",
+      softApSsid: "TS-3003E12345678-SETUP",
+      pairingPin: "345678",
     });
     await client.cancel({ generation: 4 });
 
@@ -44,9 +43,8 @@ describe("wifi onboarding client", () => {
           request: {
             generation: 4,
             method: "softap",
-            productSuffix: "12345678",
-            targetSsid: "Clinic-2G",
-            targetPassword: "synthetic-password",
+            softApSsid: "TS-3003E12345678-SETUP",
+            pairingPin: "345678",
           },
         },
       },

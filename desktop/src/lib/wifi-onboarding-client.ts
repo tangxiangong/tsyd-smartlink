@@ -26,9 +26,13 @@ export type WifiOnboardingErrorCode =
   | "interfaceUnavailable"
   | "broadcastIsolated"
   | "deviceNotReceived"
+  | "pairingPinInvalid"
+  | "pairingPinLocked"
   | "wifiCredentialsRejected"
   | "hostWifiCredentialsUnavailable"
+  | "targetWifiBandUnsupported"
   | "bssidUnavailable"
+  | "softApJoinFailed"
   | "deviceNetworkUnreachable"
   | "networkRestoreFailed"
   | "methodUnavailable"
@@ -98,20 +102,22 @@ export type WifiOnboardingBleStartRequest = {
   deviceDisplayName: string;
 };
 
-type WifiOnboardingStartBase = {
+type WifiOnboardingTargetNetwork = {
   generation: number;
   targetSsid: string;
   targetPassword: string;
   targetOpenNetwork?: boolean;
 };
 
-export type WifiOnboardingSoftApStartRequest = WifiOnboardingStartBase & {
+export type WifiOnboardingSoftApStartRequest = {
+  generation: number;
   method: "softap";
-  productSuffix: string;
+  softApSsid: string;
+  pairingPin: string;
 };
 
 export type WifiOnboardingSmartConfigStartRequest =
-  WifiOnboardingStartBase & {
+  WifiOnboardingTargetNetwork & {
     method: "smartconfig";
     bssid?: string;
     interfaceId?: string;
@@ -177,9 +183,13 @@ const errorCodes = new Set<WifiOnboardingErrorCode>([
   "interfaceUnavailable",
   "broadcastIsolated",
   "deviceNotReceived",
+  "pairingPinInvalid",
+  "pairingPinLocked",
   "wifiCredentialsRejected",
   "hostWifiCredentialsUnavailable",
+  "targetWifiBandUnsupported",
   "bssidUnavailable",
+  "softApJoinFailed",
   "deviceNetworkUnreachable",
   "networkRestoreFailed",
   "methodUnavailable",

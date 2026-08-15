@@ -16,6 +16,7 @@ use crate::host_wifi;
 
 const NETWORK_CHANGE_TIMEOUT: Duration = Duration::from_secs(20);
 const NETWORK_POLL_INTERVAL: Duration = Duration::from_millis(500);
+const NETWORK_REJOIN_RETRY_INTERVAL: Duration = Duration::from_millis(500);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(25);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +28,7 @@ struct NetworkSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RestoreNetwork {
     original: Option<NetworkSnapshot>,
+    original_password: Option<Zeroizing<String>>,
     softap_ssid: String,
     temporary_profile_id: Option<String>,
 }
@@ -104,7 +106,15 @@ pub(crate) async fn join_softap_with_password(
     state: &WifiProvisioningState,
     ssid: String,
     password: Zeroizing<String>,
+    original_ssid: String,
+    original_password: Zeroizing<String>,
 ) -> Result<(), String> {
+    let started_at = tokio::time::Instant::now();
+    crate::diagnostic_log::event(
+        "INFO",
+        "softap.platform_join.started",
+        &format!("softap_ssid={ssid:?} original_ssid={original_ssid:?}"),
+    );
     cleanup_stale_profiles_once(state).await?;
     let _operation = state
         .operation
@@ -115,8 +125,19 @@ pub(crate) async fn join_softap_with_password(
     host_wifi::ensure_wifi_info_access(app).await?;
     let reported_ssid = host_wifi::current_wifi_ssid_optional(app).await?;
     let current = current_network_snapshot().await?;
+    crate::diagnostic_log::event(
+        "INFO",
+        "softap.platform_join.snapshot",
+        &format!(
+            "reported_ssid={reported_ssid:?} system_ssid={:?}",
+            current.as_ref().map(|network| network.ssid.as_str())
+        ),
+    );
     if reported_ssid.as_deref() != current.as_ref().map(|network| network.ssid.as_str()) {
         return Err("无法可靠保存当前 WiFi 的系统恢复信息，未切换设备热点".to_string());
+    }
+    if current.as_ref().map(|network| network.ssid.as_str()) != Some(original_ssid.as_str()) {
+        return Err("当前 WiFi 已变化，未使用不匹配的系统凭据切换设备热点".to_string());
     }
     if current
         .as_ref()
@@ -138,6 +159,7 @@ pub(crate) async fn join_softap_with_password(
     if current.as_ref().is_some_and(|network| network.ssid == ssid) {
         state.set_restore_network(Some(RestoreNetwork {
             original: None,
+            original_password: None,
             softap_ssid: ssid.clone(),
             temporary_profile_id: None,
         }))?;
@@ -146,24 +168,71 @@ pub(crate) async fn join_softap_with_password(
 
     let restore = RestoreNetwork {
         original: current,
+        original_password: Some(original_password),
         softap_ssid: ssid.clone(),
         temporary_profile_id: None,
     };
     state.set_restore_network(Some(restore.clone()))?;
     ensure_current(state, generation)?;
 
-    let join_ssid = ssid.clone();
-    let join_password = password.clone();
-    let join_result =
-        tokio::task::spawn_blocking(move || platform_join_softap(&join_ssid, &join_password))
-            .await
-            .map_err(|_| "加入设备热点的任务异常结束".to_string())
-            .and_then(|result| result);
-
-    let temporary_profile_id = match join_result {
-        Ok(profile_id) => profile_id,
-        Err(error) => {
+    /*
+     * CoreWLAN 的定向扫描可能在前一次全量扫描刚找到热点后瞬时返回空集合。
+     * 这不是热点消失的可靠证据：在同一个恢复事务和固定总时限内重新扫描并关联，
+     * 直到 API 接受连接或时限到达。整个循环每次都会检查 generation，取消操作
+     * 不会在后台继续切换系统 WiFi。
+     */
+    let join_deadline = tokio::time::Instant::now() + NETWORK_CHANGE_TIMEOUT;
+    let mut join_attempt = 0u32;
+    let mut last_join_error = format!("没有扫描到设备热点“{ssid}”");
+    let temporary_profile_id = loop {
+        if let Err(error) = ensure_current(state, generation) {
             return Err(restore_after_failure(state, &restore, error).await);
+        }
+        if tokio::time::Instant::now() >= join_deadline {
+            crate::diagnostic_log::event(
+                "ERROR",
+                "softap.platform_join.api_failed",
+                &format!(
+                    "softap_ssid={ssid:?} attempts={join_attempt} elapsed_ms={} raw_error={last_join_error:?}",
+                    started_at.elapsed().as_millis()
+                ),
+            );
+            return Err(restore_after_failure(state, &restore, last_join_error).await);
+        }
+
+        join_attempt = join_attempt.saturating_add(1);
+        let join_ssid = ssid.clone();
+        let join_password = password.clone();
+        let join_result =
+            tokio::task::spawn_blocking(move || platform_join_softap(&join_ssid, &join_password))
+                .await
+                .map_err(|_| "加入设备热点的任务异常结束".to_string())
+                .and_then(|result| result);
+        match join_result {
+            Ok(profile_id) => {
+                crate::diagnostic_log::event(
+                    "INFO",
+                    "softap.platform_join.api_succeeded",
+                    &format!(
+                        "softap_ssid={ssid:?} attempts={join_attempt} elapsed_ms={}",
+                        started_at.elapsed().as_millis()
+                    ),
+                );
+                break profile_id;
+            }
+            Err(error) => last_join_error = error,
+        }
+        crate::diagnostic_log::event(
+            "WARN",
+            "softap.platform_join.api_retry",
+            &format!(
+                "softap_ssid={ssid:?} attempt={join_attempt} elapsed_ms={} raw_error={last_join_error:?}",
+                started_at.elapsed().as_millis()
+            ),
+        );
+        let remaining = join_deadline.saturating_duration_since(tokio::time::Instant::now());
+        if !remaining.is_zero() {
+            tokio::time::sleep(remaining.min(NETWORK_REJOIN_RETRY_INTERVAL)).await;
         }
     };
     state.set_temporary_profile(temporary_profile_id)?;
@@ -178,9 +247,25 @@ pub(crate) async fn join_softap_with_password(
     )
     .await
     {
+        crate::diagnostic_log::event(
+            "ERROR",
+            "softap.platform_join.confirm_failed",
+            &format!(
+                "softap_ssid={ssid:?} elapsed_ms={} raw_error={error:?}",
+                started_at.elapsed().as_millis()
+            ),
+        );
         let restore = state.restore_network()?.unwrap_or(restore);
         return Err(restore_after_failure(state, &restore, error).await);
     }
+    crate::diagnostic_log::event(
+        "INFO",
+        "softap.platform_join.confirmed",
+        &format!(
+            "softap_ssid={ssid:?} elapsed_ms={}",
+            started_at.elapsed().as_millis()
+        ),
+    );
     if let Err(error) = ensure_current(state, generation) {
         let restore = state.restore_network()?.unwrap_or(restore);
         return Err(restore_after_failure(state, &restore, error).await);
@@ -203,8 +288,26 @@ pub(crate) fn network_restore_pending(state: &WifiProvisioningState) -> bool {
 pub(crate) async fn restore_onboarding_network(
     state: &WifiProvisioningState,
 ) -> Result<(), String> {
+    crate::diagnostic_log::event(
+        "INFO",
+        "softap.platform_restore.started",
+        "reason=onboarding",
+    );
     let _operation = state.operation.lock().await;
-    restore_saved_network(state).await
+    let result = restore_saved_network(state).await;
+    match &result {
+        Ok(()) => crate::diagnostic_log::event(
+            "INFO",
+            "softap.platform_restore.completed",
+            "reason=onboarding",
+        ),
+        Err(raw_error) => crate::diagnostic_log::event(
+            "ERROR",
+            "softap.platform_restore.failed",
+            &format!("reason=onboarding raw_error={raw_error:?}"),
+        ),
+    }
+    result
 }
 
 pub async fn restore_on_exit(state: &WifiProvisioningState) -> Result<(), String> {
@@ -307,19 +410,50 @@ async fn restore_saved_network(state: &WifiProvisioningState) -> Result<(), Stri
 }
 
 async fn restore_network(restore: &RestoreNetwork) -> Result<(), String> {
-    let restore_for_platform = restore.clone();
-    tokio::task::spawn_blocking(move || platform_restore_network(&restore_for_platform))
-        .await
-        .map_err(|_| "恢复原 WiFi 网络的任务异常结束".to_string())??;
+    let started_at = tokio::time::Instant::now();
+    crate::diagnostic_log::event(
+        "INFO",
+        "softap.platform_restore.network_started",
+        &format!(
+            "original_ssid={:?} softap_ssid={:?}",
+            restore
+                .original
+                .as_ref()
+                .map(|network| network.ssid.as_str()),
+            restore.softap_ssid
+        ),
+    );
     let expectation = match restore.original.as_ref() {
         Some(original) => NetworkExpectation::ExactSsid(&original.ssid),
         None => NetworkExpectation::ConnectedOutsideSoftap(&restore.softap_ssid),
     };
-    wait_for_network(expectation, None).await?;
+    if !network_matches_expectation(current_network_snapshot().await?.as_ref(), expectation) {
+        let restore_for_platform = restore.clone();
+        tokio::task::spawn_blocking(move || platform_restore_network(&restore_for_platform))
+            .await
+            .map_err(|_| "恢复原 WiFi 网络的任务异常结束".to_string())??;
+        wait_for_network(expectation, None).await?;
+    }
     let restore_for_cleanup = restore.clone();
-    tokio::task::spawn_blocking(move || platform_forget_softap(&restore_for_cleanup))
+    let result = tokio::task::spawn_blocking(move || platform_forget_softap(&restore_for_cleanup))
         .await
-        .map_err(|_| "清理设备热点配置的任务异常结束".to_string())?
+        .map_err(|error| format!("清理设备热点配置的任务异常结束: {error:?}"))?;
+    match &result {
+        Ok(()) => crate::diagnostic_log::event(
+            "INFO",
+            "softap.platform_restore.network_completed",
+            &format!("elapsed_ms={}", started_at.elapsed().as_millis()),
+        ),
+        Err(raw_error) => crate::diagnostic_log::event(
+            "ERROR",
+            "softap.platform_restore.cleanup_failed",
+            &format!(
+                "elapsed_ms={} raw_error={raw_error:?}",
+                started_at.elapsed().as_millis()
+            ),
+        ),
+    }
+    result
 }
 
 #[cfg(target_os = "macos")]
@@ -354,11 +488,15 @@ fn command_output(command: &mut Command, action: &str) -> Result<Output, String>
 
 #[cfg(target_os = "macos")]
 fn require_command_success(output: Output, action: &str) -> Result<Output, String> {
-    output
-        .status
-        .success()
-        .then_some(output)
-        .ok_or_else(|| format!("{action}失败"))
+    if output.status.success() {
+        return Ok(output);
+    }
+    Err(format!(
+        "{action} failed: status={:?} stderr={:?} stdout={:?}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    ))
 }
 
 #[cfg(target_os = "macos")]
@@ -403,30 +541,108 @@ fn platform_join_softap(ssid: &str, password: &str) -> Result<Option<String>, St
 
 #[cfg(target_os = "macos")]
 fn platform_restore_network(restore: &RestoreNetwork) -> Result<(), String> {
-    let Some(original) = restore.original.as_ref() else {
+    use objc2_core_wlan::CWWiFiClient;
+    use objc2_foundation::NSString;
+
+    let original = restore
+        .original
+        .as_ref()
+        .ok_or_else(|| "没有可恢复的原 WiFi 网络".to_string())?;
+    let original_password = restore
+        .original_password
+        .as_ref()
+        .ok_or_else(|| "原 WiFi 系统凭据不可用".to_string())?;
+
+    let client = unsafe { CWWiFiClient::sharedWiFiClient() };
+    let interface =
+        unsafe { client.interface() }.ok_or_else(|| "macOS 未找到 WiFi 网络接口".to_string())?;
+    let network_name = NSString::from_str(&original.ssid);
+    let networks = unsafe { interface.scanForNetworksWithName_error(Some(&network_name)) }
+        .map_err(|error| format!("没有扫描到原 WiFi 网络“{}”：{error}", original.ssid))?;
+    let network = networks
+        .iter()
+        .max_by_key(|network| unsafe { network.rssiValue() })
+        .ok_or_else(|| format!("没有扫描到原 WiFi 网络“{}”", original.ssid))?;
+    let password = NSString::from_str(original_password.as_str());
+    let association =
+        unsafe { interface.associateToNetwork_password_error(&network, Some(&password)) }
+            .map_err(|error| format!("恢复原 WiFi 网络“{}”失败：{error}", original.ssid));
+    let forget = platform_forget_softap(restore);
+    association?;
+    forget
+}
+
+#[cfg(target_os = "macos")]
+fn platform_forget_softap(restore: &RestoreNetwork) -> Result<(), String> {
+    let interface_name = restore
+        .original
+        .as_ref()
+        .map(|network| network.restore_id.as_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("en0");
+    let preferred = require_command_success(
+        command_output(
+            Command::new("/usr/sbin/networksetup")
+                .args(["-listpreferredwirelessnetworks", interface_name]),
+            "读取 WiFi 自动加入配置",
+        )?,
+        "读取 WiFi 自动加入配置",
+    )?;
+    if !String::from_utf8_lossy(&preferred.stdout)
+        .lines()
+        .any(|line| line.trim() == restore.softap_ssid)
+    {
         return Ok(());
-    };
+    }
     require_command_success(
         command_output(
             Command::new("/usr/sbin/networksetup").args([
-                "-setairportnetwork",
-                &original.restore_id,
-                &original.ssid,
+                "-removepreferredwirelessnetwork",
+                interface_name,
+                &restore.softap_ssid,
             ]),
-            &format!("恢复原 WiFi 网络“{}”", original.ssid),
+            "清理设备热点自动加入配置",
         )?,
-        &format!("恢复原 WiFi 网络“{}”", original.ssid),
+        "清理设备热点自动加入配置",
     )
     .map(|_| ())
 }
 
 #[cfg(target_os = "macos")]
-fn platform_forget_softap(_restore: &RestoreNetwork) -> Result<(), String> {
-    Ok(())
-}
-
-#[cfg(target_os = "macos")]
 fn platform_cleanup_stale_profiles() -> Result<(), String> {
+    use objc2_core_wlan::CWWiFiClient;
+
+    let client = unsafe { CWWiFiClient::sharedWiFiClient() };
+    let interface =
+        unsafe { client.interface() }.ok_or_else(|| "macOS 未找到 WiFi 网络接口".to_string())?;
+    let interface_name = unsafe { interface.interfaceName() }
+        .ok_or_else(|| "macOS 无法读取 WiFi 接口名称".to_string())?
+        .to_string();
+    let output = require_command_success(
+        command_output(
+            Command::new("/usr/sbin/networksetup")
+                .args(["-listpreferredwirelessnetworks", &interface_name]),
+            "读取 WiFi 自动加入配置",
+        )?,
+        "读取 WiFi 自动加入配置",
+    )?;
+    for ssid in String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|ssid| ssid.starts_with("TS-") && ssid.ends_with("-SETUP"))
+    {
+        require_command_success(
+            command_output(
+                Command::new("/usr/sbin/networksetup").args([
+                    "-removepreferredwirelessnetwork",
+                    &interface_name,
+                    ssid,
+                ]),
+                "清理遗留设备热点自动加入配置",
+            )?,
+            "清理遗留设备热点自动加入配置",
+        )?;
+    }
     Ok(())
 }
 
@@ -722,7 +938,7 @@ fn platform_cleanup_stale_profiles() -> Result<(), String> {
 fn windows_wifi_profile(profile_name: &str, ssid: &str, password: &str) -> Zeroizing<String> {
     let escaped_password = Zeroizing::new(xml_escape(password));
     Zeroizing::new(format!(
-        "<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>{}</name><SSIDConfig><SSID><name>{}</name></SSID><nonBroadcast>true</nonBroadcast></SSIDConfig><connectionType>ESS</connectionType><connectionMode>manual</connectionMode><MSM><security><authEncryption><authentication>WPA2PSK</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption><sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>{}</keyMaterial></sharedKey></security></MSM></WLANProfile>",
+        "<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>{}</name><SSIDConfig><SSID><name>{}</name></SSID><nonBroadcast>false</nonBroadcast></SSIDConfig><connectionType>ESS</connectionType><connectionMode>manual</connectionMode><MSM><security><authEncryption><authentication>WPA2PSK</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption><sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>{}</keyMaterial></sharedKey></security></MSM></WLANProfile>",
         xml_escape(profile_name),
         xml_escape(ssid),
         escaped_password.as_str(),
@@ -863,6 +1079,7 @@ mod tests {
                     ssid: "Office".to_string(),
                     restore_id: "saved-office-profile".to_string(),
                 }),
+                original_password: Some(Zeroizing::new("office-password".to_string())),
                 softap_ssid: "TS-3003E00000001".to_string(),
                 temporary_profile_id: None,
             }))

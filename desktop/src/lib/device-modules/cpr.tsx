@@ -16,6 +16,7 @@ type CprModuleState = {
   status: Extract<DeviceEvent, { type: "status" }>["payload"] | null;
   sample: Extract<DeviceEvent, { type: "sample" }>["payload"] | null;
   lastSampleAtMs: number | null;
+  lastPulseOxSampleAtMs: number | null;
   targets: Extract<DeviceEvent, { type: "targets" }>["payload"] | null;
   points: TrendPoint[];
   liveLogs: MachineLog[];
@@ -24,6 +25,7 @@ type CprModuleState = {
 };
 
 export const CPR_WIFI_SAMPLE_STALE_AFTER_MS = 2_000;
+export const CPR_WIFI_PULSE_OX_STALE_AFTER_MS = 10_000;
 
 function pad(value: number) {
   return String(value).padStart(2, "0");
@@ -50,6 +52,7 @@ function initialState(): CprModuleState {
     status: null,
     sample: null,
     lastSampleAtMs: null,
+    lastPulseOxSampleAtMs: null,
     targets: null,
     points: [],
     liveLogs: [],
@@ -64,6 +67,14 @@ function isCprState(value: unknown): value is CprModuleState {
     && "points" in value
     && "liveLogs" in value
     && "storedLogs" in value;
+}
+
+export function cprPulseOxReadings(value: unknown) {
+  const sample = isCprState(value) ? value.sample : null;
+  const spo2Percent = sample?.spo2Percent ?? null;
+  const pulseRateBpm = sample?.pulseRateBpm ?? null;
+  if (spo2Percent === null && pulseRateBpm === null) return null;
+  return { spo2Percent, pulseRateBpm };
 }
 
 function summary(state: CprModuleState): DeviceSummary {
@@ -87,6 +98,21 @@ function isWifiSampleStale(
     && receivedAt.getTime() - state.lastSampleAtMs > CPR_WIFI_SAMPLE_STALE_AFTER_MS;
 }
 
+function isWifiPulseOxSampleFresh(
+  state: CprModuleState,
+  sessionId: string,
+  receivedAt: Date,
+) {
+  return sessionId.startsWith("wifi:")
+    && state.lastPulseOxSampleAtMs != null
+    && receivedAt.getTime() - state.lastPulseOxSampleAtMs <= CPR_WIFI_PULSE_OX_STALE_AFTER_MS;
+}
+
+function clearPulseOxReadings(sample: CprModuleState["sample"]) {
+  if (sample === null) return null;
+  return { ...sample, spo2Percent: null, pulseRateBpm: null };
+}
+
 function combinedLogs(state: CprModuleState): MachineLog[] {
   const seen = new Set<string>();
   return [...state.liveLogs, ...state.storedLogs]
@@ -102,9 +128,14 @@ export function reduceCprState(value: unknown, event: DeviceEvent): DeviceModule
   const state = isCprState(value) ? value : initialState();
 
   if (event.type === "status") {
-    const currentSample = isWifiSampleStale(state, event.payload.sessionId, event.receivedAt)
+    let currentSample = isWifiSampleStale(state, event.payload.sessionId, event.receivedAt)
       ? null
       : state.sample;
+    if (currentSample !== null
+      && event.payload.sessionId.startsWith("wifi:")
+      && !isWifiPulseOxSampleFresh(state, event.payload.sessionId, event.receivedAt)) {
+      currentSample = clearPulseOxReadings(currentSample);
+    }
     const continuingRun = state.status?.state === "running" && event.payload.state === "running";
     const hasSensorReading = currentSample !== null && [
       currentSample.etco2Mmhg,
@@ -136,7 +167,7 @@ export function reduceCprState(value: unknown, event: DeviceEvent): DeviceModule
 
   if (event.type === "sample") {
     const running = state.status?.state === "running";
-    const normalizedSample = running
+    const incomingSample = running
       ? event.payload
       : {
           ...event.payload,
@@ -144,6 +175,22 @@ export function reduceCprState(value: unknown, event: DeviceEvent): DeviceModule
           rateBpm: null,
           tidalVolumeMl: null,
         };
+    const hasIncomingPulseOx = incomingSample.spo2Percent != null
+      || incomingSample.pulseRateBpm != null;
+    const canReusePulseOx = isWifiPulseOxSampleFresh(
+      state,
+      event.payload.sessionId,
+      event.receivedAt,
+    );
+    const normalizedSample = event.payload.sessionId.startsWith("wifi:")
+      && !hasIncomingPulseOx
+      && canReusePulseOx
+      ? {
+          ...incomingSample,
+          spo2Percent: state.sample?.spo2Percent ?? null,
+          pulseRateBpm: state.sample?.pulseRateBpm ?? null,
+        }
+      : incomingSample;
     const hasSensorReading = [
       normalizedSample.etco2Mmhg,
       normalizedSample.respirationRateBpm,
@@ -161,6 +208,9 @@ export function reduceCprState(value: unknown, event: DeviceEvent): DeviceModule
       ...state,
       sample: running || hasSensorReading ? normalizedSample : null,
       lastSampleAtMs: event.receivedAt.getTime(),
+      lastPulseOxSampleAtMs: hasIncomingPulseOx
+        ? event.receivedAt.getTime()
+        : state.lastPulseOxSampleAtMs,
       points: hasActualReading ? [
         ...state.points.slice(-59),
         buildTelemetryTrendPoint({

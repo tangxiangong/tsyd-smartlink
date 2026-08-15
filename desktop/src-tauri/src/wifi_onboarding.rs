@@ -1,36 +1,21 @@
-//! Shared DTOs, cancellation state, and temporary TCP transport for WiFi onboarding.
+//! Shared WiFi-onboarding DTOs, cancellation state, and top-level dispatch only.
 
-use std::{
-    collections::VecDeque,
-    net::{Ipv4Addr, SocketAddrV4},
-    sync::Mutex,
-    time::Duration,
-};
+use std::{net::Ipv4Addr, sync::Mutex, time::Duration};
 
 use btleplug::{api::Manager as _, platform::Manager};
 use futures::future;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpStream,
     sync::{Mutex as AsyncMutex, MutexGuard},
     time::{Instant, timeout},
 };
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
-    cpr_protocol::{CprFrame, FrameType, SetupAuthChallengePayload, wifi_provision_ack_frame},
-    device_protocol::{DeviceFrame, MAX_PAYLOAD_LEN},
-    host_wifi, network_interfaces, smartconfig_onboarding, softap_onboarding,
-    wifi_envelope::{WifiEnvelopeParser, encode_wifi_envelope},
-    wifi_provisioning,
+    host_wifi, network_interfaces, smartconfig_onboarding, softap_onboarding, wifi_provisioning,
 };
 
-const TCP_CONNECT_ATTEMPT: Duration = Duration::from_secs(2);
-const TCP_CONNECT_POLL: Duration = Duration::from_millis(200);
-const TCP_RESPONSE_TIMEOUT: Duration = Duration::from_secs(3);
-const WIFI_PROVISION_TIMEOUT: Duration = Duration::from_secs(40);
 const CAPABILITY_PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 const ONBOARDING_SESSION_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -47,13 +32,6 @@ fn softap_platform_service_available() -> bool {
 fn softap_platform_service_available() -> bool {
     true
 }
-const TCP_READ_POLL: Duration = Duration::from_millis(100);
-const WIFI_SSID_MAX_LEN: usize = 20;
-const WIFI_PASSWORD_MAX_LEN: usize = 32;
-const WIFI_CREDENTIAL_CHUNK_LEN: usize = MAX_PAYLOAD_LEN - 1;
-const REQUEST_SEQ_MIN: u8 = 1;
-const REQUEST_SEQ_MAX: u8 = 0x7F;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WifiOnboardingMethod {
@@ -90,9 +68,13 @@ pub enum WifiOnboardingErrorCode {
     InterfaceUnavailable,
     BroadcastIsolated,
     DeviceNotReceived,
+    PairingPinInvalid,
+    PairingPinLocked,
     WifiCredentialsRejected,
     HostWifiCredentialsUnavailable,
+    TargetWifiBandUnsupported,
     BssidUnavailable,
+    SoftApJoinFailed,
     DeviceNetworkUnreachable,
     NetworkRestoreFailed,
     MethodUnavailable,
@@ -163,11 +145,8 @@ pub enum WifiOnboardingStartRequest {
     },
     Softap {
         generation: u64,
-        product_suffix: String,
-        target_ssid: String,
-        target_password: String,
-        #[serde(default)]
-        target_open_network: bool,
+        soft_ap_ssid: String,
+        pairing_pin: String,
     },
     Smartconfig {
         generation: u64,
@@ -211,14 +190,12 @@ impl Drop for WifiOnboardingStartRequest {
                 device_display_name.zeroize();
             }
             Self::Softap {
-                product_suffix,
-                target_ssid,
-                target_password,
+                soft_ap_ssid,
+                pairing_pin,
                 ..
             } => {
-                product_suffix.zeroize();
-                target_ssid.zeroize();
-                target_password.zeroize();
+                soft_ap_ssid.zeroize();
+                pairing_pin.zeroize();
             }
             Self::Smartconfig {
                 target_ssid,
@@ -237,6 +214,10 @@ impl Drop for WifiOnboardingStartRequest {
 pub enum WifiOnboardingNetworkRecovery {
     NotRequired,
     Restored,
+    #[expect(
+        dead_code,
+        reason = "the serialized API keeps the recoverable manual-network state"
+    )]
     ManualRequired,
 }
 
@@ -295,6 +276,8 @@ struct ActiveOperation {
     peripheral_id: Option<String>,
     endpoint: Option<WifiOnboardingEndpointDto>,
     scan_only: bool,
+    started_at: Instant,
+    phase_started_at: Instant,
 }
 
 #[derive(Debug, Default)]
@@ -373,7 +356,14 @@ impl WifiOnboardingState {
             peripheral_id: None,
             endpoint: None,
             scan_only,
+            started_at: Instant::now(),
+            phase_started_at: Instant::now(),
         });
+        crate::diagnostic_log::event(
+            "INFO",
+            "onboarding.generation.started",
+            &format!("generation={generation} method={method:?} scan_only={scan_only}"),
+        );
         Ok(())
     }
 
@@ -393,7 +383,19 @@ impl WifiOnboardingState {
         if active.generation != generation {
             return Err(WifiOnboardingErrorDto::cancelled());
         }
+        let previous_phase = active.phase;
+        let phase_elapsed_ms = active.phase_started_at.elapsed().as_millis();
+        let total_elapsed_ms = active.started_at.elapsed().as_millis();
         active.phase = phase;
+        active.phase_started_at = Instant::now();
+        crate::diagnostic_log::event(
+            "INFO",
+            "onboarding.phase.changed",
+            &format!(
+                "generation={generation} method={:?} from={previous_phase:?} to={phase:?} phase_elapsed_ms={phase_elapsed_ms} total_elapsed_ms={total_elapsed_ms}",
+                active.method
+            ),
+        );
         Ok(())
     }
 
@@ -417,6 +419,11 @@ impl WifiOnboardingState {
             return Err(WifiOnboardingErrorDto::cancelled());
         }
         active.device_session_id = Some(device_session_id);
+        crate::diagnostic_log::event(
+            "INFO",
+            "onboarding.device_session.received",
+            &format!("generation={generation} device_session_id={device_session_id}"),
+        );
         Ok(())
     }
 
@@ -438,6 +445,14 @@ impl WifiOnboardingState {
             return Err(WifiOnboardingErrorDto::cancelled());
         }
         active.peripheral_id = peripheral_id;
+        crate::diagnostic_log::event(
+            "INFO",
+            "onboarding.endpoint.received",
+            &format!(
+                "generation={generation} endpoint={}:{}",
+                endpoint.host, endpoint.port
+            ),
+        );
         active.endpoint = Some(endpoint);
         Ok(())
     }
@@ -501,6 +516,15 @@ impl WifiOnboardingState {
             .map_err(|_| WifiOnboardingErrorDto::internal())?;
         match inner.active.as_ref() {
             Some(active) if active.generation == generation => {
+                crate::diagnostic_log::event(
+                    "INFO",
+                    "onboarding.generation.finished",
+                    &format!(
+                        "generation={generation} method={:?} total_elapsed_ms={}",
+                        active.method,
+                        active.started_at.elapsed().as_millis()
+                    ),
+                );
                 inner.active = None;
                 Ok(())
             }
@@ -640,6 +664,11 @@ pub async fn wifi_onboarding_start(
     request: WifiOnboardingStartRequest,
 ) -> Result<WifiOnboardingStartResultDto, WifiOnboardingErrorDto> {
     let generation = request.generation();
+    crate::diagnostic_log::event(
+        "INFO",
+        "onboarding.start.requested",
+        &format!("generation={generation} method={:?}", request.method()),
+    );
     onboarding_state.prepare(generation, request.method())?;
     let _operation = onboarding_state.try_operation()?;
     onboarding_state.set_phase(generation, WifiOnboardingPhase::Provisioning)?;
@@ -670,35 +699,81 @@ pub async fn wifi_onboarding_start(
                         network_recovery: WifiOnboardingNetworkRecovery::NotRequired,
                     })
                 }
-                Err(_) => Err(WifiOnboardingErrorDto::new(
-                    WifiOnboardingErrorCode::DeviceNetworkUnreachable,
-                    None,
-                    true,
-                )),
+                Err(raw_error) => {
+                    crate::diagnostic_log::event(
+                        "ERROR",
+                        "onboarding.ble.provision.failed",
+                        &format!("generation={generation} raw_error={raw_error:?}"),
+                    );
+                    Err(WifiOnboardingErrorDto::new(
+                        WifiOnboardingErrorCode::DeviceNetworkUnreachable,
+                        None,
+                        true,
+                    ))
+                }
             },
             WifiOnboardingStartRequest::Softap {
-                product_suffix,
-                target_ssid,
-                target_password,
-                target_open_network,
+                soft_ap_ssid,
+                pairing_pin,
                 ..
             } => {
-                let target_password = resolve_target_password(
-                    &app,
-                    target_ssid,
-                    target_password,
-                    *target_open_network,
-                )
-                .await?;
+                let target_credentials =
+                    host_wifi::current_wifi_credentials(&app)
+                        .await
+                        .map_err(|raw_error| {
+                            crate::diagnostic_log::event(
+                                "ERROR",
+                                "onboarding.host_credentials.failed",
+                                &format!("generation={generation} raw_error={raw_error:?}"),
+                            );
+                            WifiOnboardingErrorDto::new(
+                                WifiOnboardingErrorCode::HostWifiCredentialsUnavailable,
+                                Some(WifiOnboardingErrorField::TargetPassword),
+                                true,
+                            )
+                        })?;
+                if !host_wifi::current_wifi_is_24ghz(&target_credentials.ssid)
+                    .await
+                    .map_err(|raw_error| {
+                        crate::diagnostic_log::event(
+                            "ERROR",
+                            "onboarding.host_band.failed",
+                            &format!(
+                                "generation={generation} target_ssid={:?} raw_error={raw_error:?}",
+                                target_credentials.ssid
+                            ),
+                        );
+                        WifiOnboardingErrorDto::new(
+                            WifiOnboardingErrorCode::InterfaceUnavailable,
+                            Some(WifiOnboardingErrorField::Interface),
+                            true,
+                        )
+                    })?
+                {
+                    crate::diagnostic_log::event(
+                        "WARN",
+                        "onboarding.host_band.unsupported",
+                        &format!(
+                            "generation={generation} target_ssid={:?} detected_band=non_2_4ghz",
+                            target_credentials.ssid
+                        ),
+                    );
+                    return Err(WifiOnboardingErrorDto::new(
+                        WifiOnboardingErrorCode::TargetWifiBandUnsupported,
+                        Some(WifiOnboardingErrorField::TargetSsid),
+                        false,
+                    ));
+                }
                 softap_onboarding::run_softap_onboarding(
                     &app,
                     &onboarding_state,
                     &platform_state,
                     softap_onboarding::SoftApOnboardingRequest {
                         generation,
-                        product_suffix,
-                        target_ssid,
-                        target_password: target_password.as_str(),
+                        soft_ap_ssid,
+                        pairing_pin,
+                        target_ssid: target_credentials.ssid.as_str(),
+                        target_password: target_credentials.password.as_str(),
                     },
                 )
                 .await
@@ -750,6 +825,17 @@ pub async fn wifi_onboarding_start(
     };
     match result {
         Ok(result) => {
+            crate::diagnostic_log::event(
+                "INFO",
+                "onboarding.start.succeeded",
+                &format!(
+                    "generation={generation} method={:?} endpoint={}:{} network_recovery={:?}",
+                    result.method,
+                    result.endpoint.host,
+                    result.endpoint.port,
+                    result.network_recovery
+                ),
+            );
             let peripheral_id = match &request {
                 WifiOnboardingStartRequest::Ble { peripheral_id, .. } => {
                     Some(peripheral_id.clone())
@@ -777,10 +863,38 @@ pub async fn wifi_onboarding_start(
             Ok(result)
         }
         Err(error) => {
+            crate::diagnostic_log::event(
+                "ERROR",
+                "onboarding.start.failed",
+                &format!(
+                    "generation={generation} method={:?} code={:?} field={:?} retryable={}",
+                    request.method(),
+                    error.code,
+                    error.field,
+                    error.retryable
+                ),
+            );
             wifi_provisioning::cancel_platform_operation(&platform_state);
-            let restore_failed = wifi_provisioning::restore_onboarding_network(&platform_state)
-                .await
-                .is_err();
+            let restore_result =
+                wifi_provisioning::restore_onboarding_network(&platform_state).await;
+            let restore_failed = match &restore_result {
+                Ok(()) => {
+                    crate::diagnostic_log::event(
+                        "INFO",
+                        "onboarding.network_restore.after_failure.succeeded",
+                        &format!("generation={generation}"),
+                    );
+                    false
+                }
+                Err(raw_error) => {
+                    crate::diagnostic_log::event(
+                        "ERROR",
+                        "onboarding.network_restore.after_failure.failed",
+                        &format!("generation={generation} raw_error={raw_error:?}"),
+                    );
+                    true
+                }
+            };
             if let WifiOnboardingStartRequest::Ble { peripheral_id, .. } = &request {
                 let _ = desktop_ble_state.disconnect(peripheral_id).await;
             }
@@ -929,307 +1043,6 @@ async fn bluetooth_adapter_available() -> bool {
         .is_ok_and(|adapters| !adapters.is_empty())
 }
 
-pub(crate) struct OnboardingTcpSession {
-    stream: TcpStream,
-    parser: WifiEnvelopeParser,
-    pending: VecDeque<CprFrame>,
-    next_seq: u8,
-}
-
-impl OnboardingTcpSession {
-    pub async fn begin_softap_session(
-        &mut self,
-        state: &WifiOnboardingState,
-        generation: u64,
-    ) -> Result<u32, WifiOnboardingErrorDto> {
-        let response = self
-            .request(
-                state,
-                generation,
-                FrameType::SetupAuthBegin,
-                &[],
-                &[FrameType::SetupAuthChallenge],
-                TCP_RESPONSE_TIMEOUT,
-            )
-            .await?;
-        let session = SetupAuthChallengePayload::decode(response.payload())
-            .map_err(|_| WifiOnboardingErrorDto::internal())?;
-        if session.session_id == 0 {
-            return Err(WifiOnboardingErrorDto::internal());
-        }
-        Ok(session.session_id)
-    }
-
-    pub async fn connect(
-        host: Ipv4Addr,
-        port: u16,
-        state: &WifiOnboardingState,
-        generation: u64,
-        wait_duration: Duration,
-    ) -> Result<Self, WifiOnboardingErrorDto> {
-        if port == 0 {
-            return Err(WifiOnboardingErrorDto::internal());
-        }
-        let address = SocketAddrV4::new(host, port);
-        let deadline = Instant::now() + wait_duration;
-        loop {
-            state.ensure_current(generation)?;
-            match timeout(TCP_CONNECT_ATTEMPT, TcpStream::connect(address)).await {
-                Ok(Ok(stream)) => {
-                    stream
-                        .set_nodelay(true)
-                        .map_err(|_| WifiOnboardingErrorDto::internal())?;
-                    return Ok(Self {
-                        stream,
-                        parser: WifiEnvelopeParser::new(),
-                        pending: VecDeque::new(),
-                        next_seq: REQUEST_SEQ_MIN,
-                    });
-                }
-                _ if Instant::now() < deadline => {
-                    tokio::time::sleep(TCP_CONNECT_POLL).await;
-                }
-                _ => {
-                    return Err(WifiOnboardingErrorDto::new(
-                        WifiOnboardingErrorCode::DeviceNetworkUnreachable,
-                        None,
-                        true,
-                    ));
-                }
-            }
-        }
-    }
-
-    pub async fn provision_wifi(
-        &mut self,
-        state: &WifiOnboardingState,
-        generation: u64,
-        session_id: u32,
-        ssid: &str,
-        password: &str,
-    ) -> Result<WifiOnboardingEndpointDto, WifiOnboardingErrorDto> {
-        validate_wifi_credentials(ssid.as_bytes(), password.as_bytes())?;
-        self.request(
-            state,
-            generation,
-            FrameType::WifiProvisionBegin,
-            &[ssid.len() as u8, password.len() as u8],
-            &[FrameType::Ack],
-            TCP_RESPONSE_TIMEOUT,
-        )
-        .await?;
-
-        let mut credentials = Zeroizing::new(Vec::with_capacity(ssid.len() + password.len()));
-        credentials.extend_from_slice(ssid.as_bytes());
-        credentials.extend_from_slice(password.as_bytes());
-        for (chunk_index, chunk) in credentials.chunks(WIFI_CREDENTIAL_CHUNK_LEN).enumerate() {
-            let offset = chunk_index * WIFI_CREDENTIAL_CHUNK_LEN;
-            let mut payload = Zeroizing::new(Vec::with_capacity(chunk.len() + 1));
-            payload.push(offset as u8);
-            payload.extend_from_slice(chunk);
-            self.request(
-                state,
-                generation,
-                FrameType::WifiProvisionChunk,
-                &payload,
-                &[FrameType::Ack],
-                TCP_RESPONSE_TIMEOUT,
-            )
-            .await?;
-        }
-
-        let result = self
-            .request(
-                state,
-                generation,
-                FrameType::WifiProvisionCommit,
-                &[],
-                &[FrameType::WifiProvisionResult],
-                WIFI_PROVISION_TIMEOUT,
-            )
-            .await?;
-        let ack = wifi_provision_ack_frame(result.seq(), session_id)
-            .map_err(|_| WifiOnboardingErrorDto::internal())?;
-        self.write_frame(state, generation, &ack).await?;
-        parse_wifi_provision_result(result.payload())
-    }
-
-    pub async fn send_cancel(
-        &mut self,
-        session_id: u32,
-        reason: u8,
-    ) -> Result<(), WifiOnboardingErrorDto> {
-        let seq = self.take_seq();
-        let frame = crate::cpr_protocol::wifi_onboarding_cancel_frame(seq, session_id, reason)
-            .map_err(|_| WifiOnboardingErrorDto::internal())?;
-        let raw = Zeroizing::new(frame.encode());
-        let encoded = Zeroizing::new(encode_wifi_envelope(raw.as_slice()));
-        self.stream
-            .write_all(encoded.as_slice())
-            .await
-            .map_err(|_| WifiOnboardingErrorDto::cancelled())
-    }
-
-    async fn request(
-        &mut self,
-        state: &WifiOnboardingState,
-        generation: u64,
-        frame_type: FrameType,
-        payload: &[u8],
-        expected: &[FrameType],
-        wait_duration: Duration,
-    ) -> Result<CprFrame, WifiOnboardingErrorDto> {
-        let seq = self.take_seq();
-        let mut frame = CprFrame::new(frame_type, seq, payload)
-            .map_err(|_| WifiOnboardingErrorDto::internal())?;
-        let write_result = self.write_frame(state, generation, &frame).await;
-        frame.zeroize_payload();
-        write_result?;
-        self.read_matching(state, generation, seq, expected, wait_duration)
-            .await
-    }
-
-    async fn write_frame(
-        &mut self,
-        state: &WifiOnboardingState,
-        generation: u64,
-        frame: &CprFrame,
-    ) -> Result<(), WifiOnboardingErrorDto> {
-        state.ensure_current(generation)?;
-        let raw = Zeroizing::new(frame.encode());
-        let encoded = Zeroizing::new(encode_wifi_envelope(raw.as_slice()));
-        self.stream
-            .write_all(encoded.as_slice())
-            .await
-            .map_err(|_| {
-                WifiOnboardingErrorDto::new(
-                    WifiOnboardingErrorCode::DeviceNetworkUnreachable,
-                    None,
-                    true,
-                )
-            })
-    }
-
-    async fn read_matching(
-        &mut self,
-        state: &WifiOnboardingState,
-        generation: u64,
-        seq: u8,
-        expected: &[FrameType],
-        wait_duration: Duration,
-    ) -> Result<CprFrame, WifiOnboardingErrorDto> {
-        let deadline = Instant::now() + wait_duration;
-        loop {
-            state.ensure_current(generation)?;
-            while let Some(frame) = self.pending.pop_front() {
-                if frame.seq() == seq && expected.contains(&frame.frame_type()) {
-                    return Ok(frame);
-                }
-                if frame.seq() == seq && frame.frame_type() == FrameType::Error {
-                    return Err(WifiOnboardingErrorDto::internal());
-                }
-            }
-            if Instant::now() >= deadline {
-                return Err(WifiOnboardingErrorDto::new(
-                    WifiOnboardingErrorCode::TimedOut,
-                    None,
-                    true,
-                ));
-            }
-            let mut bytes = [0; 1024];
-            let poll = TCP_READ_POLL.min(deadline - Instant::now());
-            match timeout(poll, self.stream.read(&mut bytes)).await {
-                Ok(Ok(0)) => {
-                    return Err(WifiOnboardingErrorDto::new(
-                        WifiOnboardingErrorCode::DeviceNetworkUnreachable,
-                        None,
-                        true,
-                    ));
-                }
-                Ok(Ok(length)) => {
-                    for decoded in self.parser.push_bytes(&bytes[..length]) {
-                        let frame = decoded
-                            .map_err(|_| WifiOnboardingErrorDto::internal())
-                            .and_then(|frame: DeviceFrame| {
-                                CprFrame::try_from(&frame)
-                                    .map_err(|_| WifiOnboardingErrorDto::internal())
-                            })?;
-                        self.pending.push_back(frame);
-                    }
-                }
-                Ok(Err(_)) => {
-                    return Err(WifiOnboardingErrorDto::new(
-                        WifiOnboardingErrorCode::DeviceNetworkUnreachable,
-                        None,
-                        true,
-                    ));
-                }
-                Err(_) => continue,
-            }
-        }
-    }
-
-    fn take_seq(&mut self) -> u8 {
-        let seq = self.next_seq;
-        self.next_seq = if seq == REQUEST_SEQ_MAX {
-            REQUEST_SEQ_MIN
-        } else {
-            seq + 1
-        };
-        seq
-    }
-}
-
-fn validate_wifi_credentials(ssid: &[u8], password: &[u8]) -> Result<(), WifiOnboardingErrorDto> {
-    if ssid.is_empty() || ssid.len() > WIFI_SSID_MAX_LEN || ssid.iter().any(u8::is_ascii_control) {
-        return Err(WifiOnboardingErrorDto::new(
-            WifiOnboardingErrorCode::WifiCredentialsRejected,
-            Some(WifiOnboardingErrorField::TargetSsid),
-            true,
-        ));
-    }
-    if password.len() > WIFI_PASSWORD_MAX_LEN || password.iter().any(u8::is_ascii_control) {
-        return Err(WifiOnboardingErrorDto::new(
-            WifiOnboardingErrorCode::WifiCredentialsRejected,
-            Some(WifiOnboardingErrorField::TargetPassword),
-            true,
-        ));
-    }
-    Ok(())
-}
-
-pub(crate) fn parse_wifi_provision_result(
-    payload: &[u8],
-) -> Result<WifiOnboardingEndpointDto, WifiOnboardingErrorDto> {
-    if payload.len() != 9 {
-        return Err(WifiOnboardingErrorDto::internal());
-    }
-    if payload[0] > 1 {
-        return Err(WifiOnboardingErrorDto::internal());
-    }
-    if payload[0] != 0 {
-        let error_code = u16::from_le_bytes([payload[1], payload[2]]);
-        let code = match error_code {
-            45 | 66 | 68 | 0x0106 => WifiOnboardingErrorCode::WifiCredentialsRejected,
-            69 | 70 => WifiOnboardingErrorCode::DeviceNotReceived,
-            _ => WifiOnboardingErrorCode::DeviceNetworkUnreachable,
-        };
-        return Err(WifiOnboardingErrorDto::new(code, None, true));
-    }
-    let address = Ipv4Addr::new(payload[3], payload[4], payload[5], payload[6]);
-    if !valid_device_ipv4(address) {
-        return Err(WifiOnboardingErrorDto::internal());
-    }
-    let port = u16::from_le_bytes([payload[7], payload[8]]);
-    if port == 0 {
-        return Err(WifiOnboardingErrorDto::internal());
-    }
-    Ok(WifiOnboardingEndpointDto {
-        host: address.to_string(),
-        port,
-    })
-}
-
 pub(crate) fn valid_device_ipv4(address: Ipv4Addr) -> bool {
     !address.is_unspecified()
         && !address.is_loopback()
@@ -1280,9 +1093,8 @@ mod tests {
         let request: WifiOnboardingStartRequest = serde_json::from_value(serde_json::json!({
             "generation": 7,
             "method": "softap",
-            "productSuffix": "12345678",
-            "targetSsid": "Clinic-2G",
-            "targetPassword": "synthetic-password"
+            "softApSsid": "TS-3003E12345678-SETUP",
+            "pairingPin": "345678"
         }))
         .unwrap();
 
@@ -1365,25 +1177,5 @@ mod tests {
         assert!(password.is_empty());
         assert!(explicit_target_password("unexpected", true).is_err());
         assert!(explicit_target_password("", false).unwrap().is_none());
-    }
-
-    #[test]
-    fn every_onboarding_method_rejects_at_control_bytes_before_dispatch() {
-        assert!(validate_wifi_credentials(b"Office", b"secret").is_ok());
-        assert!(validate_wifi_credentials(b"Office\tGuest", b"secret").is_err());
-        assert!(validate_wifi_credentials(b"Office", b"sec\0ret").is_err());
-        assert!(validate_wifi_credentials(b"Office\x7f", b"secret").is_err());
-    }
-
-    #[test]
-    fn provision_result_rejects_invalid_addresses_and_maps_credentials() {
-        assert_eq!(
-            parse_wifi_provision_result(&[1, 45, 0, 0, 0, 0, 0, 0, 0])
-                .unwrap_err()
-                .code,
-            WifiOnboardingErrorCode::WifiCredentialsRejected
-        );
-        assert!(parse_wifi_provision_result(&[0, 0, 0, 0, 0, 0, 0, 160, 70]).is_err());
-        assert!(parse_wifi_provision_result(&[2, 0, 0, 192, 168, 1, 42, 160, 70]).is_err());
     }
 }

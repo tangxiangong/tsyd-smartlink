@@ -1,7 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  BleLogEvent,
   BleStatusEvent,
+  BleStreamSampleEvent,
+  BleTargetsEvent,
   HistoricalLogRecord,
   WifiConnectedDevice,
   WifiConnectionStateEvent,
@@ -91,4 +94,28 @@ export function listenWifiConnectionState(
   listener: (event: WifiConnectionStateEvent) => void,
 ): Promise<UnlistenFn> {
   return listen<WifiConnectionStateEvent>("wifi-connection-state", (event) => listener(event.payload));
+}
+
+export function listenWifiStatus(
+  listener: (event: BleStatusEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<BleStatusEvent>("wifi-status", (event) => listener(event.payload));
+}
+
+export function listenWifiStreamSample(
+  listener: (event: BleStreamSampleEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<BleStreamSampleEvent>("wifi-stream-sample", (event) => listener(event.payload));
+}
+
+export function listenWifiTargets(
+  listener: (event: BleTargetsEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<BleTargetsEvent>("wifi-targets", (event) => listener(event.payload));
+}
+
+export function listenWifiLogEvent(
+  listener: (event: BleLogEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<BleLogEvent>("wifi-log-event", (event) => listener(event.payload));
 }

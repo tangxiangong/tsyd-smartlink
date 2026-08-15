@@ -88,6 +88,7 @@ function controllerError(
 }
 
 export class WifiOnboardingController {
+  private networkRestoreInFlight = false;
   private state: WifiOnboardingControllerState = initialState;
   private nextGeneration = 1;
   private readonly listeners = new Set<WifiOnboardingControllerListener>();
@@ -231,6 +232,8 @@ export class WifiOnboardingController {
     if (this.state.phase !== "waitingForNetworkRestore") {
       return false;
     }
+    if (this.networkRestoreInFlight) return false;
+    this.networkRestoreInFlight = true;
     try {
       await this.client.restoreNetwork({ generation });
       if (!this.canComplete(generation)) return false;
@@ -239,9 +242,7 @@ export class WifiOnboardingController {
         this.update({
           ...this.state,
           phase: "failed",
-          error:
-            this.state.error ??
-            controllerError({ code: "networkRestoreFailed", retryable: true }),
+          error: controllerError({ code: "softApJoinFailed", retryable: true }),
         });
         return true;
       }
@@ -260,9 +261,16 @@ export class WifiOnboardingController {
       this.update({ ...this.state, phase: "connected", pendingResult: null });
       return true;
     } catch (error) {
-      await this.cleanupFailedHandoff(generation);
-      if (this.canComplete(generation)) this.fail(error);
+      if (this.canComplete(generation)) {
+        this.update({
+          ...this.state,
+          phase: "waitingForNetworkRestore",
+          error: controllerError(error, "networkRestoreFailed"),
+        });
+      }
       return false;
+    } finally {
+      this.networkRestoreInFlight = false;
     }
   }
 

@@ -30,11 +30,19 @@ export class WifiStreamHealth {
   }
 
   observeStatus(sessionId: string, receivedAtMs: number) {
+    return this.restartIfDue(sessionId, receivedAtMs);
+  }
+
+  poll(sessionId: string, observedAtMs: number) {
+    return this.restartIfDue(sessionId, observedAtMs);
+  }
+
+  private restartIfDue(sessionId: string, observedAtMs: number) {
     const endpoint = wifiEndpoint(sessionId);
     if (endpoint === null) return null;
 
     const state = this.sessions.get(sessionId) ?? {
-      observedAtMs: receivedAtMs,
+      observedAtMs,
       lastSampleAtMs: null,
       lastRestartAtMs: null,
       restartInFlight: false,
@@ -42,12 +50,12 @@ export class WifiStreamHealth {
     this.sessions.set(sessionId, state);
 
     const latestSampleOrObservation = state.lastSampleAtMs ?? state.observedAtMs;
-    const sampleTimedOut = receivedAtMs - latestSampleOrObservation > WIFI_STREAM_SAMPLE_TIMEOUT_MS;
+    const sampleTimedOut = observedAtMs - latestSampleOrObservation > WIFI_STREAM_SAMPLE_TIMEOUT_MS;
     const restartThrottled = state.lastRestartAtMs !== null
-      && receivedAtMs - state.lastRestartAtMs < WIFI_STREAM_RESTART_INTERVAL_MS;
+      && observedAtMs - state.lastRestartAtMs < WIFI_STREAM_RESTART_INTERVAL_MS;
     if (!sampleTimedOut || restartThrottled || state.restartInFlight) return null;
 
-    state.lastRestartAtMs = receivedAtMs;
+    state.lastRestartAtMs = observedAtMs;
     state.restartInFlight = true;
     return endpoint;
   }

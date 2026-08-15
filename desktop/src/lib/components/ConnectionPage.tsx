@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { save } from "@tauri-apps/plugin-dialog";
 import type { BleConnectAttemptResult } from "$lib/ble-client";
 import { disconnectBleDevice } from "$lib/ble-client";
 import { identifyDevice } from "$lib/device-identification";
 import { useI18n } from "$lib/i18n-react";
+import { exportDiagnosticLogs } from "$lib/tauri-commands";
 import type {
   BleDevice,
   ConnectionKind,
@@ -88,7 +90,7 @@ export default function ConnectionPage(props: Props) {
   const [onboarding, setOnboarding] =
     useState<WifiOnboardingControllerState>(controller.snapshot());
   const [pairingPinDraft, setPairingPinDraft] = useState("");
-  const [productSuffixDraft, setProductSuffixDraft] = useState("");
+  const [softApSsidDraft, setSoftApSsidDraft] = useState("");
   const [targetSsidDraft, setTargetSsidDraft] = useState(
     props.currentWifiNetwork?.ssid ?? "",
   );
@@ -146,7 +148,10 @@ export default function ConnectionPage(props: Props) {
     (device) => ({
       peripheralId: device.id,
       advertisedName: device.ssid,
-      alias: device.displayName,
+      alias:
+        device.productSuffix === ""
+          ? t("connection.wifiSoftApUnnumbered")
+          : device.displayName,
       rssi: device.rssi,
       lastConnected: false,
       trusted: false,
@@ -168,6 +173,44 @@ export default function ConnectionPage(props: Props) {
     ? onboardingErrorText(onboarding.error.code)
     : "";
   const connectionError = props.connectionError || localError;
+  const [diagnosticExportState, setDiagnosticExportState] = useState<"idle" | "exporting" | "done" | "failed">("idle");
+
+  async function exportDiagnostics() {
+    setDiagnosticExportState("exporting");
+    try {
+      const path = await save({
+        title: t("about.exportDiagnostics"),
+        defaultPath: `SmartLink-diagnostics-${new Date().toISOString().slice(0, 10)}.log`,
+        filters: [{ name: "SmartLink diagnostics", extensions: ["log"] }],
+      });
+      if (!path) {
+        setDiagnosticExportState("idle");
+        return;
+      }
+      await exportDiagnosticLogs(path);
+      setDiagnosticExportState("done");
+    } catch (error) {
+      console.error("Unable to export SmartLink diagnostics", error);
+      setDiagnosticExportState("failed");
+    }
+  }
+
+  useEffect(() => {
+    if (onboarding.phase !== "waitingForNetworkRestore") return;
+    let stopped = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    const restore = async () => {
+      await controller.restoreNetwork(connectTelemetry);
+      if (!stopped && controller.snapshot().phase === "waitingForNetworkRestore") {
+        retryTimer = setTimeout(() => void restore(), 2_000);
+      }
+    };
+    void restore();
+    return () => {
+      stopped = true;
+      if (retryTimer !== null) clearTimeout(retryTimer);
+    };
+  }, [controller, onboarding.phase]);
 
   useEffect(() => {
     props.onControllerBusyChange(controllerOwnsWork);
@@ -188,12 +231,20 @@ export default function ConnectionPage(props: Props) {
         return t("connection.wifiOnboardingBroadcastIsolated");
       case "deviceNotReceived":
         return t("connection.wifiOnboardingDeviceNotReceived");
+      case "pairingPinInvalid":
+        return t("connection.wifiOnboardingPairingPinInvalid");
+      case "pairingPinLocked":
+        return t("connection.wifiOnboardingPairingPinLocked");
       case "wifiCredentialsRejected":
         return t("connection.wifiOnboardingCredentialsRejected");
       case "hostWifiCredentialsUnavailable":
         return t("connection.wifiOnboardingHostCredentialsUnavailable");
+      case "targetWifiBandUnsupported":
+        return t("connection.wifiOnboardingTargetBandUnsupported");
       case "bssidUnavailable":
         return t("connection.wifiOnboardingBssidUnavailable");
+      case "softApJoinFailed":
+        return t("connection.wifiOnboardingSoftApJoinFailed");
       case "deviceNetworkUnreachable":
         return t("connection.wifiOnboardingDeviceUnreachable");
       case "networkRestoreFailed":
@@ -274,7 +325,7 @@ export default function ConnectionPage(props: Props) {
         (candidate) => candidate.id === device.peripheralId,
       );
       if (!softApDevice) return;
-      setProductSuffixDraft(softApDevice.productSuffix);
+      setSoftApSsidDraft(softApDevice.ssid);
       openPairingDialog(device);
       return;
     }
@@ -374,18 +425,16 @@ export default function ConnectionPage(props: Props) {
 
   async function startSoftAp() {
     if (
-      !/^\d{8}$/.test(productSuffixDraft) ||
-      targetSsidDraft.length === 0
+      !/^TS-[A-Za-z0-9-]+-SETUP$/.test(softApSsidDraft) ||
+      !/^\d{6}$/.test(pairingPinDraft)
     ) {
       return null;
     }
     return controller.start(
       {
         method: "softap",
-        productSuffix: productSuffixDraft,
-        targetSsid: targetSsidDraft,
-        targetPassword: targetOpenNetwork ? "" : targetPasswordDraft,
-        targetOpenNetwork,
+        softApSsid: softApSsidDraft,
+        pairingPin: pairingPinDraft,
       },
       connectTelemetry,
     );
@@ -461,7 +510,15 @@ export default function ConnectionPage(props: Props) {
           className="alert alert-error mx-5 mt-4 text-sm font-semibold"
           role="alert"
         >
-          {connectionError}
+          <span className="min-w-0 flex-1">{connectionError}</span>
+          <button
+            className="btn btn-sm shrink-0"
+            type="button"
+            disabled={diagnosticExportState === "exporting"}
+            onClick={() => void exportDiagnostics()}
+          >
+            {diagnosticExportState === "done" ? t("about.exportDiagnosticsDone") : t("about.exportDiagnostics")}
+          </button>
         </div>
       )}
       {onboarding.phase === "waitingForNetworkRestore" && (
@@ -469,19 +526,17 @@ export default function ConnectionPage(props: Props) {
           <AppIcon name="wifi" className="mt-0.5 size-5 shrink-0" />
           <div className="min-w-0 flex-1">
             <strong className="block font-extrabold">
-              {t("connection.wifiNetworkRestoreRequired")}
+              {onboarding.pendingResult
+                ? t("connection.wifiNetworkRestoreRequired")
+                : t("connection.wifiNetworkRecovering")}
             </strong>
             <span className="mt-1 block text-xs opacity-70">
-              {t("connection.wifiNetworkRestoreRequiredDescription")}
+              {onboarding.pendingResult
+                ? t("connection.wifiNetworkRestoreRequiredDescription")
+                : t("connection.wifiNetworkRecoveringDescription")}
             </span>
           </div>
-          <button
-            className="btn btn-sm"
-            type="button"
-            onClick={() => void restoreOnboardingNetwork()}
-          >
-            {t("connection.wifiNetworkRestoreRetry")}
-          </button>
+          <span className="loading loading-spinner loading-sm shrink-0" />
         </div>
       )}
       {isBusy && (
@@ -780,6 +835,7 @@ export default function ConnectionPage(props: Props) {
       </div>
 
       {pendingDevice &&
+        onboarding.phase !== "waitingForNetworkRestore" &&
         typeof document !== "undefined" &&
         createPortal(
           <dialog
@@ -815,7 +871,15 @@ export default function ConnectionPage(props: Props) {
                   className="alert alert-error py-3 text-sm font-semibold"
                   role="alert"
                 >
-                  {connectionError}
+                  <span className="min-w-0 flex-1">{connectionError}</span>
+                  <button
+                    className="btn btn-sm shrink-0"
+                    type="button"
+                    disabled={diagnosticExportState === "exporting"}
+                    onClick={() => void exportDiagnostics()}
+                  >
+                    {diagnosticExportState === "done" ? t("about.exportDiagnosticsDone") : t("about.exportDiagnostics")}
+                  </button>
                 </div>
               )}
               {isBusy && (
@@ -830,15 +894,29 @@ export default function ConnectionPage(props: Props) {
               )}
               {props.connectionKind === "wifi" &&
               wifiProvisionMethod === "softap" ? (
-                <WifiCredentialFields
-                  targetSsid={targetSsidDraft}
-                  targetPassword={targetPasswordDraft}
-                  targetOpenNetwork={targetOpenNetwork}
-                  disabled={isBusy}
-                  onTargetSsidChange={setTargetSsidDraft}
-                  onTargetPasswordChange={setTargetPasswordDraft}
-                  onTargetOpenNetworkChange={setTargetOpenNetwork}
-                />
+                <div className="grid gap-4">
+                  <label className="grid gap-1.5">
+                    <span className="text-xs font-bold text-base-content/55">
+                      {t("connection.bluetoothPairingPin")}
+                    </span>
+                    <input
+                      className={inputBase}
+                      value={pairingPinDraft}
+                      type="password"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      pattern="[0-9]{6}"
+                      autoFocus
+                      disabled={isBusy}
+                      onChange={(event) =>
+                        setPairingPinDraft(
+                          event.target.value.replace(/\D/g, "").slice(0, 6),
+                        )
+                      }
+                    />
+                  </label>
+                </div>
               ) : (
                 <label className="grid gap-1.5">
                   <span className="text-xs font-bold text-base-content/55">
@@ -880,7 +958,8 @@ export default function ConnectionPage(props: Props) {
                     isBusy ||
                     (props.connectionKind === "wifi" &&
                     wifiProvisionMethod === "softap"
-                      ? targetSsidDraft.length === 0
+                      ? targetSsidDraft.length === 0 ||
+                        !/^\d{6}$/.test(pairingPinDraft)
                       : !/^\d{6}$/.test(pairingPinDraft))
                   }
                 >

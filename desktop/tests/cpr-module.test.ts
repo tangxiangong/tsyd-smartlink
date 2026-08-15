@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   CPR_WIFI_SAMPLE_STALE_AFTER_MS,
+  CPR_WIFI_PULSE_OX_STALE_AFTER_MS,
   refreshCprState,
   reduceCprState,
   shouldShowCprComparison,
@@ -10,6 +11,7 @@ import type { BleStatusEvent, BleStreamSampleEvent, MachineLog, TrendPoint } fro
 
 type CprStateSnapshot = {
   sample: BleStreamSampleEvent | null;
+  lastPulseOxSampleAtMs: number | null;
   points: TrendPoint[];
   liveLogs: MachineLog[];
   storedLogs: MachineLog[];
@@ -88,6 +90,140 @@ describe("reduceCprState", () => {
     expect(state.sample?.tidalVolumeMl).toBeNull();
     expect(state.sample?.etco2Mmhg).toBe(36);
     expect(state.sample?.respirationRateBpm).toBe(18);
+  });
+
+  test("keeps WiFi pulse oximeter readings available while CPR is idle", () => {
+    const sessionId = "wifi:172.20.10.3:18080";
+    const idle = reduceCprState(null, {
+      type: "status",
+      payload: { ...status("idle"), sessionId },
+      receivedAt: new Date(2026, 7, 15, 12, 0, 0),
+    });
+    const afterSample = reduceCprState(idle.state, {
+      type: "sample",
+      payload: {
+        ...sample,
+        sessionId,
+        rateBpm: null,
+        tidalVolumeMl: null,
+        spo2Percent: 98,
+        pulseRateBpm: 72,
+        flags: 0x30,
+      },
+      receivedAt: new Date(2026, 7, 15, 12, 0, 1),
+    });
+    const state = afterSample.state as CprStateSnapshot;
+
+    expect(state.sample).toMatchObject({
+      sessionId,
+      spo2Percent: 98,
+      pulseRateBpm: 72,
+    });
+  });
+
+  test("keeps the latest WiFi pulse oximeter reading across frames with other sensor cadence", () => {
+    const sessionId = "wifi:172.20.10.3:18080";
+    const receivedAt = new Date(2026, 7, 15, 12, 0, 1);
+    const withPulseOx = reduceCprState(null, {
+      type: "sample",
+      payload: {
+        ...sample,
+        sessionId,
+        rateBpm: null,
+        tidalVolumeMl: null,
+        spo2Percent: 98,
+        pulseRateBpm: 72,
+        flags: 0x30,
+      },
+      receivedAt,
+    });
+    const withLaterCo2 = reduceCprState(withPulseOx.state, {
+      type: "sample",
+      payload: {
+        ...sample,
+        sessionId,
+        rateBpm: null,
+        tidalVolumeMl: null,
+        etco2Mmhg: 36,
+        respirationRateBpm: 18,
+        flags: 0x48,
+      },
+      receivedAt: new Date(receivedAt.getTime() + 200),
+    });
+
+    expect((withLaterCo2.state as CprStateSnapshot).sample).toMatchObject({
+      etco2Mmhg: 36,
+      respirationRateBpm: 18,
+      spo2Percent: 98,
+      pulseRateBpm: 72,
+    });
+  });
+
+  test("does not reuse an old pulse field when a new PO frame contains only SpO2", () => {
+    const sessionId = "wifi:172.20.10.3:18080";
+    const receivedAt = new Date(2026, 7, 15, 12, 0, 1);
+    const complete = reduceCprState(null, {
+      type: "sample",
+      payload: {
+        ...sample,
+        sessionId,
+        rateBpm: null,
+        tidalVolumeMl: null,
+        spo2Percent: 98,
+        pulseRateBpm: 72,
+        flags: 0x30,
+      },
+      receivedAt,
+    });
+    const partial = reduceCprState(complete.state, {
+      type: "sample",
+      payload: {
+        ...sample,
+        sessionId,
+        rateBpm: null,
+        tidalVolumeMl: null,
+        spo2Percent: 97,
+        pulseRateBpm: null,
+        flags: 0x10,
+      },
+      receivedAt: new Date(receivedAt.getTime() + 200),
+    });
+
+    expect((partial.state as CprStateSnapshot).sample).toMatchObject({
+      spo2Percent: 97,
+      pulseRateBpm: null,
+    });
+  });
+
+  test("clears retained WiFi pulse oximeter readings after their own freshness window", () => {
+    const sessionId = "wifi:172.20.10.3:18080";
+    const receivedAt = new Date(2026, 7, 15, 12, 0, 1);
+    const withPulseOx = reduceCprState(null, {
+      type: "sample",
+      payload: {
+        ...sample,
+        sessionId,
+        rateBpm: null,
+        tidalVolumeMl: null,
+        spo2Percent: 98,
+        pulseRateBpm: 72,
+        flags: 0x30,
+      },
+      receivedAt,
+    });
+    const withEmptyFrames = reduceCprState(withPulseOx.state, {
+      type: "sample",
+      payload: {
+        ...sample,
+        sessionId,
+        rateBpm: null,
+        tidalVolumeMl: null,
+        flags: 0,
+      },
+      receivedAt: new Date(receivedAt.getTime() + CPR_WIFI_PULSE_OX_STALE_AFTER_MS + 1),
+    });
+
+    expect((withEmptyFrames.state as CprStateSnapshot).sample).toBeNull();
   });
 
   test("clears stale WiFi auxiliary readings even when no further status arrives", () => {

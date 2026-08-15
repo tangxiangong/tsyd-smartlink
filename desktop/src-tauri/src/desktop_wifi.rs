@@ -322,6 +322,12 @@ impl DesktopWifiSession {
         request: WifiConnectRequest,
     ) -> Result<WifiConnectedDto, String> {
         let endpoint = endpoint(&request)?;
+        let started_at = std::time::Instant::now();
+        crate::diagnostic_log::event(
+            "INFO",
+            "telemetry.tcp.connecting",
+            &format!("endpoint={endpoint} timeout_ms={TCP_CONNECT_TIMEOUT_MS}"),
+        );
         emit_connection_state(&app, "connecting", Some(&endpoint), None)?;
         let _ = self.disconnect_inner().await;
 
@@ -333,11 +339,45 @@ impl DesktopWifiSession {
             TcpStream::connect(addr),
         )
         .await
-        .map_err(|_| "WiFi 连接超时".to_string())?
-        .map_err(|error| wifi_connect_error(&error))?;
-        stream
-            .set_nodelay(true)
-            .map_err(|error| format!("无法配置 WiFi TCP：{error}"))?;
+        .map_err(|raw_error| {
+            crate::diagnostic_log::event(
+                "ERROR",
+                "telemetry.tcp.timeout",
+                &format!(
+                    "endpoint={endpoint} elapsed_ms={} raw_error={raw_error:?}",
+                    started_at.elapsed().as_millis()
+                ),
+            );
+            "WiFi 连接超时".to_string()
+        })?
+        .map_err(|raw_error| {
+            crate::diagnostic_log::event(
+                "ERROR",
+                "telemetry.tcp.failed",
+                &format!(
+                    "endpoint={endpoint} elapsed_ms={} error_kind={:?} raw_error={raw_error:?}",
+                    started_at.elapsed().as_millis(),
+                    raw_error.kind()
+                ),
+            );
+            wifi_connect_error(&raw_error)
+        })?;
+        crate::diagnostic_log::event(
+            "INFO",
+            "telemetry.tcp.connected",
+            &format!(
+                "endpoint={endpoint} elapsed_ms={}",
+                started_at.elapsed().as_millis()
+            ),
+        );
+        stream.set_nodelay(true).map_err(|error| {
+            crate::diagnostic_log::event(
+                "ERROR",
+                "telemetry.tcp.configure_failed",
+                &format!("endpoint={endpoint} raw_error={error:?}"),
+            );
+            format!("无法配置 WiFi TCP：{error}")
+        })?;
 
         let (reader, writer) = stream.into_split();
         let writer = Arc::new(Mutex::new(writer));
@@ -359,9 +399,55 @@ impl DesktopWifiSession {
         }
 
         let mut responses = self.responses.subscribe();
-        let hello = self.write_command(FrameType::Hello).await?;
-        let frame = wait_for_response(&mut responses, hello.seq(), &[FrameType::HelloAck]).await?;
-        let connected = connected_dto_from_hello_ack(&endpoint, &frame)?;
+        let hello = self
+            .write_command(FrameType::Hello)
+            .await
+            .map_err(|raw_error| {
+                crate::diagnostic_log::event(
+                    "ERROR",
+                    "telemetry.hello.write_failed",
+                    &format!("endpoint={endpoint} raw_error={raw_error:?}"),
+                );
+                raw_error
+            })?;
+        crate::diagnostic_log::event(
+            "DEBUG",
+            "telemetry.hello.sent",
+            &format!("endpoint={endpoint} seq={}", hello.seq()),
+        );
+        let frame = wait_for_response(&mut responses, hello.seq(), &[FrameType::HelloAck])
+            .await
+            .map_err(|raw_error| {
+                crate::diagnostic_log::event(
+                    "ERROR",
+                    "telemetry.hello.response_failed",
+                    &format!(
+                        "endpoint={endpoint} seq={} raw_error={raw_error:?}",
+                        hello.seq()
+                    ),
+                );
+                raw_error
+            })?;
+        let connected = connected_dto_from_hello_ack(&endpoint, &frame).map_err(|raw_error| {
+            crate::diagnostic_log::event(
+                "ERROR",
+                "telemetry.hello.decode_failed",
+                &format!(
+                    "endpoint={endpoint} seq={} raw_error={raw_error:?}",
+                    hello.seq()
+                ),
+            );
+            raw_error
+        })?;
+        crate::diagnostic_log::event(
+            "INFO",
+            "telemetry.hello.succeeded",
+            &format!(
+                "endpoint={endpoint} seq={} total_elapsed_ms={}",
+                hello.seq(),
+                started_at.elapsed().as_millis()
+            ),
+        );
         emit_connection_state(&app, "connected", Some(&endpoint), None)?;
         Ok(connected)
     }
@@ -585,11 +671,17 @@ fn spawn_reader(
 ) -> JoinHandle<()> {
     tauri::async_runtime::spawn(async move {
         let mut parser = WifiEnvelopeParser::new();
+        let mut pulse_ox_trace = PulseOxSampleTrace::default();
         let mut buf = [0u8; 256];
 
         loop {
             match reader.read(&mut buf).await {
                 Ok(0) => {
+                    crate::diagnostic_log::event(
+                        "WARN",
+                        "telemetry.tcp.eof",
+                        &format!("endpoint={endpoint} reason=peer_closed"),
+                    );
                     clear_wifi_connection(&inner, &endpoint).await;
                     let _ = emit_connection_state(&app, "disconnected", Some(&endpoint), None);
                     return;
@@ -605,8 +697,14 @@ fn spawn_reader(
                                 let _ = responses.send(frame.clone());
                                 match CprFrame::try_from(&frame) {
                                     Ok(cpr_frame) => {
-                                        emit_decoded_frame(&app, &endpoint, &writer, &cpr_frame)
-                                            .await;
+                                        emit_decoded_frame(
+                                            &app,
+                                            &endpoint,
+                                            &writer,
+                                            &cpr_frame,
+                                            &mut pulse_ox_trace,
+                                        )
+                                        .await;
                                     }
                                     Err(crate::cpr_protocol::ProtocolError::BadProfile) => {}
                                     Err(_) => {
@@ -630,7 +728,12 @@ fn spawn_reader(
                         }
                     }
                 }
-                Err(_) => {
+                Err(raw_error) => {
+                    crate::diagnostic_log::event(
+                        "ERROR",
+                        "telemetry.tcp.reader_failed",
+                        &format!("endpoint={endpoint} raw_error={raw_error:?}"),
+                    );
                     clear_wifi_connection(&inner, &endpoint).await;
                     let _ = emit_connection_state(
                         &app,
@@ -655,7 +758,14 @@ async fn write_encoded_frame(
     let result = writer
         .write_all(envelope.as_slice())
         .await
-        .map_err(|_| "无法向设备发送 WiFi 数据".to_string());
+        .map_err(|raw_error| {
+            crate::diagnostic_log::event(
+                "ERROR",
+                "telemetry.tcp.write_failed",
+                &format!("raw_error={raw_error:?}"),
+            );
+            "无法向设备发送 WiFi 数据".to_string()
+        });
     frame.zeroize_payload();
     result
 }
@@ -695,11 +805,12 @@ async fn emit_decoded_frame(
     endpoint: &str,
     writer: &Arc<Mutex<OwnedWriteHalf>>,
     frame: &CprFrame,
+    pulse_ox_trace: &mut PulseOxSampleTrace,
 ) {
     match frame.frame_type() {
         FrameType::Status => match StatusPayload::decode(frame.payload()) {
             Ok(status) => {
-                let _ = app.emit("ble-status", status_event(endpoint, status));
+                let _ = app.emit("wifi-status", status_event(endpoint, status));
             }
             Err(_) => {
                 let _ = emit_connection_state(
@@ -712,9 +823,46 @@ async fn emit_decoded_frame(
         },
         FrameType::StreamSample => match StreamSamplePayload::decode(frame.payload()) {
             Ok(sample) => {
-                let _ = app.emit("ble-stream-sample", stream_sample_event(endpoint, sample));
+                let event = stream_sample_event(endpoint, sample);
+                let changed = pulse_ox_trace.changed(&event);
+                if changed {
+                    crate::diagnostic_log::event(
+                        "INFO",
+                        "telemetry.wifi.sample.decoded",
+                        &format!(
+                            "endpoint={endpoint} seq={} payload_len={} flags=0x{:02X} spo2_percent={:?} pulse_rate_bpm={:?}",
+                            frame.seq(),
+                            frame.payload().len(),
+                            event.flags,
+                            event.spo2_percent,
+                            event.pulse_rate_bpm
+                        ),
+                    );
+                }
+                match app.emit("wifi-stream-sample", event) {
+                    Ok(()) if changed => crate::diagnostic_log::event(
+                        "INFO",
+                        "telemetry.wifi.sample.emitted",
+                        &format!("endpoint={endpoint} seq={}", frame.seq()),
+                    ),
+                    Ok(()) => {}
+                    Err(error) => crate::diagnostic_log::event(
+                        "ERROR",
+                        "telemetry.wifi.sample.emit_failed",
+                        &format!("endpoint={endpoint} error={error}"),
+                    ),
+                }
             }
-            Err(_) => {
+            Err(error) => {
+                crate::diagnostic_log::event(
+                    "WARN",
+                    "telemetry.wifi.sample.decode_failed",
+                    &format!(
+                        "endpoint={endpoint} seq={} payload_len={} error={error:?}",
+                        frame.seq(),
+                        frame.payload().len()
+                    ),
+                );
                 let _ = emit_connection_state(
                     app,
                     "warning",
@@ -725,7 +873,7 @@ async fn emit_decoded_frame(
         },
         FrameType::Targets => match TargetsPayload::decode(frame.payload()) {
             Ok(targets) => {
-                let _ = app.emit("ble-targets", targets_event(endpoint, targets));
+                let _ = app.emit("wifi-targets", targets_event(endpoint, targets));
             }
             Err(_) => {
                 let _ = emit_connection_state(
@@ -738,7 +886,7 @@ async fn emit_decoded_frame(
         },
         FrameType::LogEvent => match LogEventPayload::decode(frame.payload()) {
             Ok(log) => {
-                let _ = app.emit("ble-log-event", log_event(endpoint, log));
+                let _ = app.emit("wifi-log-event", log_event(endpoint, log));
                 if let Ok(ack) = CprFrame::new(FrameType::LogAck, frame.seq(), &[]) {
                     let _ = write_encoded_frame(writer, ack.to_device_frame()).await;
                 }
@@ -753,6 +901,22 @@ async fn emit_decoded_frame(
             }
         },
         _ => {}
+    }
+}
+
+#[derive(Default)]
+struct PulseOxSampleTrace {
+    last: Option<(Option<u8>, Option<u16>)>,
+}
+
+impl PulseOxSampleTrace {
+    fn changed(&mut self, event: &TelemetryStreamSampleEvent) -> bool {
+        let current = (event.spo2_percent, event.pulse_rate_bpm);
+        if self.last == Some(current) {
+            return false;
+        }
+        self.last = Some(current);
+        true
     }
 }
 
@@ -902,8 +1066,9 @@ fn emit_connection_state(
 #[cfg(test)]
 mod tests {
     use super::{
-        CprFrame, ErrorKind, FrameType, REQUEST_SEQ_MAX, REQUEST_SEQ_MIN, broadcast, io,
-        take_request_seq, wait_for_response, wifi_connect_error,
+        CprFrame, ErrorKind, FrameType, PulseOxSampleTrace, REQUEST_SEQ_MAX, REQUEST_SEQ_MIN,
+        TelemetryStreamSampleEvent, broadcast, io, take_request_seq, wait_for_response,
+        wifi_connect_error,
     };
 
     #[test]
@@ -964,5 +1129,24 @@ mod tests {
             wifi_connect_error(&error),
             "无法连接 WiFi 设备，请确认电脑和设备位于同一局域网"
         );
+    }
+
+    #[test]
+    fn pulse_ox_trace_logs_only_value_transitions() {
+        let mut trace = PulseOxSampleTrace::default();
+        let sample = TelemetryStreamSampleEvent {
+            session_id: "wifi:172.20.10.3:18080".to_string(),
+            depth_mm: None,
+            rate_bpm: None,
+            tidal_volume_ml: None,
+            etco2_mmhg: None,
+            respiration_rate_bpm: None,
+            spo2_percent: Some(98),
+            pulse_rate_bpm: Some(72),
+            flags: 0x30,
+        };
+
+        assert!(trace.changed(&sample));
+        assert!(!trace.changed(&sample));
     }
 }

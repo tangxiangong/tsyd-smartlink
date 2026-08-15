@@ -1,8 +1,4 @@
-use sha2::{Digest, Sha256};
-use zeroize::{Zeroize, Zeroizing};
-
-const CONTEXT: &[u8] = b"TSYD-HIDDEN-SOFTAP-V1:";
-const BASE32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+use zeroize::Zeroizing;
 
 pub(crate) struct SoftApIdentity {
     pub(crate) product_suffix: String,
@@ -11,40 +7,50 @@ pub(crate) struct SoftApIdentity {
 }
 
 impl SoftApIdentity {
-    pub(crate) fn derive(product_suffix: &str) -> Result<Self, ()> {
-        let product_suffix = product_suffix.trim();
-        if product_suffix.len() != 8 || !product_suffix.bytes().all(|byte| byte.is_ascii_digit()) {
+    pub(crate) fn from_ssid(ssid: &str) -> Result<Self, ()> {
+        let ssid = ssid.trim();
+        let identity = ssid.strip_suffix("-SETUP").ok_or(())?;
+        if ssid.len() > 32
+            || !identity.starts_with("TS-")
+            || identity.len() <= 3
+            || !identity
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        {
             return Err(());
         }
 
-        let mut digest = Sha256::new();
-        digest.update(CONTEXT);
-        digest.update(product_suffix.as_bytes());
-        let mut digest = digest.finalize();
-        let mut psk = Zeroizing::new(String::with_capacity(20));
-        let mut accumulator = 0u32;
-        let mut bits = 0u8;
-        let mut input_index = 0usize;
-        while psk.len() < 20 {
-            while bits < 5 {
-                accumulator = (accumulator << 8) | u32::from(digest[input_index]);
-                input_index += 1;
-                bits += 8;
-            }
-            bits -= 5;
-            psk.push(BASE32[((accumulator >> bits) & 0x1f) as usize] as char);
+        let numbered = identity.len() > 11
+            && identity[identity.len() - 8..]
+                .bytes()
+                .all(|byte| byte.is_ascii_digit());
+        let (product_model, product_suffix) = if numbered {
+            identity.split_at(identity.len() - 8)
+        } else {
+            (identity, "")
+        };
+        if product_model.len() <= 3 {
+            return Err(());
         }
-        digest.zeroize();
+
+        let pin = if product_suffix.is_empty() {
+            "123456"
+        } else {
+            &product_suffix[2..]
+        };
 
         Ok(Self {
             product_suffix: product_suffix.to_owned(),
-            ssid: format!("TSYD-{product_suffix}-SETUP"),
-            psk,
+            ssid: ssid.to_owned(),
+            psk: Zeroizing::new(format!("TSYD{pin}")),
         })
     }
 
     pub(crate) fn display_name(&self) -> String {
-        format!("TS-3003E{}", self.product_suffix)
+        self.ssid
+            .strip_suffix("-SETUP")
+            .unwrap_or(&self.ssid)
+            .to_owned()
     }
 }
 
@@ -54,13 +60,16 @@ mod tests {
 
     #[test]
     fn identity_is_deterministic_and_rejects_invalid_product_numbers() {
-        let first = SoftApIdentity::derive("12345678").unwrap();
-        let second = SoftApIdentity::derive("12345678").unwrap();
-        assert_eq!(first.ssid, "TSYD-12345678-SETUP");
+        let first = SoftApIdentity::from_ssid("TS-3003E12345678-SETUP").unwrap();
+        let second = SoftApIdentity::from_ssid("TS-3003E12345678-SETUP").unwrap();
+        assert_eq!(first.ssid, "TS-3003E12345678-SETUP");
         assert_eq!(first.psk.as_str(), second.psk.as_str());
-        assert_eq!(first.psk.as_str(), "H3IPFPQ6ETBZQKMTCPTF");
-        assert_eq!(first.psk.len(), 20);
-        assert!(SoftApIdentity::derive("1234567").is_err());
-        assert!(SoftApIdentity::derive("1234567X").is_err());
+        assert_eq!(first.psk.as_str(), "TSYD345678");
+        assert_eq!(first.psk.len(), 10);
+        let unnumbered = SoftApIdentity::from_ssid("TS-5000X-SETUP").unwrap();
+        assert_eq!(unnumbered.display_name(), "TS-5000X");
+        assert_eq!(unnumbered.psk.as_str(), "TSYD123456");
+        assert!(SoftApIdentity::from_ssid("OTHER-SETUP").is_err());
+        assert!(SoftApIdentity::from_ssid("TS--SETUP").is_err());
     }
 }
