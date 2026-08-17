@@ -6,10 +6,12 @@ import { disconnectBleDevice } from "$lib/ble-client";
 import { identifyDevice } from "$lib/device-identification";
 import { useI18n } from "$lib/i18n-react";
 import { exportDiagnosticLogs } from "$lib/tauri-commands";
+import { scanLanWifiDevices } from "$lib/wifi-client";
 import type {
   BleDevice,
   ConnectionKind,
   CurrentWifiNetwork,
+  LanWifiDevice,
 } from "$lib/types";
 import { inputBase } from "$lib/ui";
 import {
@@ -49,7 +51,15 @@ type Props = {
     endpoint: WifiOnboardingEndpoint,
     result: WifiOnboardingStartResult,
     isCancelled: () => boolean,
+    alias: string,
+    pairingPin: string,
   ) => boolean | Promise<boolean>;
+  onConnectLanWifi: (
+    device: LanWifiDevice,
+    alias: string,
+    pairingPin: string,
+  ) => boolean | Promise<boolean>;
+  onConnectTrustedWifi: (deviceId: string) => boolean | Promise<boolean>;
   onConnectBluetooth: (
     device: BleDevice,
     alias: string,
@@ -90,6 +100,7 @@ export default function ConnectionPage(props: Props) {
   const [onboarding, setOnboarding] =
     useState<WifiOnboardingControllerState>(controller.snapshot());
   const [pairingPinDraft, setPairingPinDraft] = useState("");
+  const [aliasDraft, setAliasDraft] = useState("");
   const [softApSsidDraft, setSoftApSsidDraft] = useState("");
   const [targetSsidDraft, setTargetSsidDraft] = useState(
     props.currentWifiNetwork?.ssid ?? "",
@@ -105,6 +116,11 @@ export default function ConnectionPage(props: Props) {
   const [pendingDevice, setPendingDevice] = useState<BleDevice | null>(
     props.initialPairingDevice ?? null,
   );
+  const [pendingLanDevice, setPendingLanDevice] =
+    useState<LanWifiDevice | null>(null);
+  const [lanDevices, setLanDevices] = useState<LanWifiDevice[]>([]);
+  const [isScanningLan, setIsScanningLan] = useState(false);
+  const [lanScanError, setLanScanError] = useState("");
   const preparedRef = useRef(false);
 
   useEffect(
@@ -312,7 +328,16 @@ export default function ConnectionPage(props: Props) {
   }
 
   function openPairingDialog(device: BleDevice) {
+    setPendingLanDevice(null);
     setPendingDevice(device);
+    setAliasDraft(device.alias ?? device.advertisedName);
+    setPairingPinDraft("");
+  }
+
+  function openLanPairingDialog(device: LanWifiDevice) {
+    setPendingDevice(null);
+    setPendingLanDevice(device);
+    setAliasDraft(device.alias ?? device.advertisedName);
     setPairingPinDraft("");
   }
 
@@ -342,6 +367,8 @@ export default function ConnectionPage(props: Props) {
   function closePairingDialog() {
     if (isBusy) return;
     setPendingDevice(null);
+    setPendingLanDevice(null);
+    setAliasDraft("");
     setPairingPinDraft("");
   }
 
@@ -354,6 +381,8 @@ export default function ConnectionPage(props: Props) {
       endpoint,
       result,
       isCancelled,
+      aliasDraft.trim() || result.deviceDisplayName,
+      pairingPinDraft,
     );
     if (!connected) {
       throw new Error("telemetry connection failed");
@@ -361,6 +390,16 @@ export default function ConnectionPage(props: Props) {
   }
 
   async function connectPendingDevice() {
+    if (pendingLanDevice) {
+      if (!/^\d{6}$/.test(pairingPinDraft) || aliasDraft.trim().length === 0) return;
+      const connected = await props.onConnectLanWifi(
+        pendingLanDevice,
+        aliasDraft.trim(),
+        pairingPinDraft,
+      );
+      if (connected) closePairingDialog();
+      return;
+    }
     if (!pendingDevice) return;
     if (
       props.connectionKind === "wifi" &&
@@ -371,7 +410,11 @@ export default function ConnectionPage(props: Props) {
       return;
     }
     if (!/^\d{6}$/.test(pairingPinDraft)) return;
-    const alias = pendingDevice.alias ?? pendingDevice.advertisedName;
+    const alias =
+      props.connectionKind === "wifi"
+        ? aliasDraft.trim()
+        : pendingDevice.alias ?? pendingDevice.advertisedName;
+    if (props.connectionKind === "wifi" && alias.length === 0) return;
     if (
       props.connectionKind === "wifi" &&
       wifiProvisionMethod === "ble"
@@ -404,6 +447,8 @@ export default function ConnectionPage(props: Props) {
 
   async function startSmartConfig() {
     if (
+      aliasDraft.trim().length === 0 ||
+      !/^\d{6}$/.test(pairingPinDraft) ||
       targetSsidDraft.length === 0 ||
       smartConfigTimeoutSeconds === null
     ) {
@@ -412,6 +457,7 @@ export default function ConnectionPage(props: Props) {
     await controller.start(
       {
         method: "smartconfig",
+        pairingPin: pairingPinDraft,
         targetSsid: targetSsidDraft,
         targetPassword: targetOpenNetwork ? "" : targetPasswordDraft,
         targetOpenNetwork,
@@ -426,6 +472,7 @@ export default function ConnectionPage(props: Props) {
   async function startSoftAp() {
     if (
       !/^TS-[A-Za-z0-9-]+-SETUP$/.test(softApSsidDraft) ||
+      aliasDraft.trim().length === 0 ||
       !/^\d{6}$/.test(pairingPinDraft)
     ) {
       return null;
@@ -442,6 +489,33 @@ export default function ConnectionPage(props: Props) {
 
   async function scanSoftAp() {
     await controller.scanSoftAp();
+  }
+
+  async function scanLan() {
+    setIsScanningLan(true);
+    setLanScanError("");
+    try {
+      const devices = await scanLanWifiDevices();
+      setLanDevices(devices);
+      if (devices.length === 0) {
+        setLanScanError(t("connection.wifiLanEmpty"));
+      }
+    } catch (error) {
+      setLanDevices([]);
+      setLanScanError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setIsScanningLan(false);
+    }
+  }
+
+  async function selectLanDevice(device: LanWifiDevice) {
+    props.onConnectionFlowReset();
+    if (device.trusted) {
+      const connected = await props.onConnectTrustedWifi(device.deviceId);
+      if (!connected) openLanPairingDialog(device);
+      return;
+    }
+    openLanPairingDialog(device);
   }
 
   async function selectWifiProvisionMethod(
@@ -562,6 +636,74 @@ export default function ConnectionPage(props: Props) {
       <div className="grid gap-4 p-5">
         {props.connectionKind === "wifi" && (
           <>
+            <section className="grid gap-3 rounded-xl border border-base-300 bg-base-100 p-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h3 className="m-0 text-sm font-extrabold">
+                    {t("connection.wifiLanTitle")}
+                  </h3>
+                  <p className="m-0 mt-1 text-xs text-base-content/55">
+                    {t("connection.wifiLanDescription")}
+                  </p>
+                </div>
+                <button
+                  className="btn btn-primary btn-sm gap-2"
+                  type="button"
+                  disabled={isBusy || isScanningLan}
+                  onClick={() => void scanLan()}
+                >
+                  {isScanningLan ? (
+                    <span className="loading loading-spinner loading-xs" />
+                  ) : (
+                    <AppIcon name="search" className="size-4" />
+                  )}
+                  {isScanningLan
+                    ? t("connection.scanning")
+                    : t("connection.scan")}
+                </button>
+              </div>
+              {lanScanError && (
+                <p className="m-0 rounded-lg bg-warning/10 px-3 py-2 text-xs font-semibold text-warning">
+                  {lanScanError}
+                </p>
+              )}
+              {lanDevices.length > 0 && (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {lanDevices.map((device) => (
+                    <button
+                      key={device.deviceId}
+                      className="flex min-w-0 items-center gap-3 rounded-xl border border-base-300 p-3 text-left transition-colors hover:border-primary/50 disabled:opacity-50"
+                      type="button"
+                      disabled={isBusy || isScanningLan}
+                      onClick={() => void selectLanDevice(device)}
+                    >
+                      <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+                        <AppIcon name="wifi" className="size-5" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-2">
+                          <strong className="truncate text-sm">
+                            {device.alias ?? device.advertisedName}
+                          </strong>
+                          {device.trusted && (
+                            <span className="badge badge-success badge-soft badge-xs shrink-0">
+                              {t("connection.trusted")}
+                            </span>
+                          )}
+                        </span>
+                        <span className="block truncate text-xs text-base-content/45">
+                          {device.productNumber ?? device.endpoint}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <div className="divider my-0 text-xs font-bold text-base-content/40">
+              {t("connection.wifiProvisionNewDevice")}
+            </div>
             <section className="grid gap-2" aria-label="WiFi">
               <div className="grid grid-cols-3 gap-2" role="radiogroup">
                 {(
@@ -739,6 +881,38 @@ export default function ConnectionPage(props: Props) {
               <h3 className="m-0 text-sm font-extrabold">
                 {t("connection.wifiSmartConfigTitle")}
               </h3>
+              <label className="grid gap-1.5">
+                <span className="text-xs font-bold text-base-content/55">
+                  {t("connection.deviceAlias")}
+                </span>
+                <input
+                  className={inputBase}
+                  value={aliasDraft}
+                  maxLength={64}
+                  disabled={isBusy}
+                  onChange={(event) => setAliasDraft(event.target.value)}
+                />
+              </label>
+              <label className="grid gap-1.5">
+                <span className="text-xs font-bold text-base-content/55">
+                  {t("connection.bluetoothPairingPin")}
+                </span>
+                <input
+                  className={inputBase}
+                  value={pairingPinDraft}
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  pattern="[0-9]{6}"
+                  disabled={isBusy}
+                  onChange={(event) =>
+                    setPairingPinDraft(
+                      event.target.value.replace(/\D/g, "").slice(0, 6),
+                    )
+                  }
+                />
+              </label>
               <WifiCredentialFields
                 targetSsid={targetSsidDraft}
                 targetPassword={targetPasswordDraft}
@@ -823,6 +997,8 @@ export default function ConnectionPage(props: Props) {
                 disabled={
                   isBusy ||
                   methodCapability?.available === false ||
+                  aliasDraft.trim().length === 0 ||
+                  !/^\d{6}$/.test(pairingPinDraft) ||
                   targetSsidDraft.length === 0 ||
                   smartConfigTimeoutSeconds === null
                 }
@@ -834,7 +1010,7 @@ export default function ConnectionPage(props: Props) {
           )}
       </div>
 
-      {pendingDevice &&
+      {(pendingDevice || pendingLanDevice) &&
         onboarding.phase !== "waitingForNetworkRestore" &&
         typeof document !== "undefined" &&
         createPortal(
@@ -854,7 +1030,9 @@ export default function ConnectionPage(props: Props) {
                   id="device-pairing-title"
                   className="m-0 text-lg font-extrabold"
                 >
-                  {props.connectionKind === "wifi" &&
+                  {pendingLanDevice
+                    ? t("connection.wifiLanPairingTitle")
+                    : props.connectionKind === "wifi" &&
                   wifiProvisionMethod === "softap"
                     ? t("connection.wifiSoftApTitle")
                     : props.connectionKind === "wifi"
@@ -862,8 +1040,10 @@ export default function ConnectionPage(props: Props) {
                       : t("connection.bluetoothPairingTitle")}
                 </h3>
                 <p className="m-0 mt-1 truncate text-sm font-semibold text-base-content/60">
-                  {pendingDevice.alias ??
-                    pendingDevice.advertisedName}
+                  {pendingLanDevice?.alias ??
+                    pendingLanDevice?.advertisedName ??
+                    pendingDevice?.alias ??
+                    pendingDevice?.advertisedName}
                 </p>
               </div>
               {connectionError && (
@@ -892,9 +1072,21 @@ export default function ConnectionPage(props: Props) {
                   {progressText()}
                 </div>
               )}
-              {props.connectionKind === "wifi" &&
-              wifiProvisionMethod === "softap" ? (
+              {props.connectionKind === "wifi" ? (
                 <div className="grid gap-4">
+                  <label className="grid gap-1.5">
+                    <span className="text-xs font-bold text-base-content/55">
+                      {t("connection.deviceAlias")}
+                    </span>
+                    <input
+                      className={inputBase}
+                      value={aliasDraft}
+                      maxLength={64}
+                      autoFocus
+                      disabled={isBusy}
+                      onChange={(event) => setAliasDraft(event.target.value)}
+                    />
+                  </label>
                   <label className="grid gap-1.5">
                     <span className="text-xs font-bold text-base-content/55">
                       {t("connection.bluetoothPairingPin")}
@@ -907,7 +1099,6 @@ export default function ConnectionPage(props: Props) {
                       autoComplete="one-time-code"
                       maxLength={6}
                       pattern="[0-9]{6}"
-                      autoFocus
                       disabled={isBusy}
                       onChange={(event) =>
                         setPairingPinDraft(
@@ -956,17 +1147,20 @@ export default function ConnectionPage(props: Props) {
                   type="submit"
                   disabled={
                     isBusy ||
-                    (props.connectionKind === "wifi" &&
-                    wifiProvisionMethod === "softap"
-                      ? targetSsidDraft.length === 0 ||
-                        !/^\d{6}$/.test(pairingPinDraft)
+                    (props.connectionKind === "wifi"
+                      ? aliasDraft.trim().length === 0 ||
+                        !/^\d{6}$/.test(pairingPinDraft) ||
+                        (!pendingLanDevice &&
+                          wifiProvisionMethod === "softap" &&
+                          targetSsidDraft.length === 0)
                       : !/^\d{6}$/.test(pairingPinDraft))
                   }
                 >
                   {isBusy && (
                     <span className="loading loading-spinner loading-sm" />
                   )}
-                  {props.connectionKind === "wifi" &&
+                  {!pendingLanDevice &&
+                  props.connectionKind === "wifi" &&
                   wifiProvisionMethod === "softap"
                     ? t("connection.wifiSoftApConnect")
                     : props.connectionKind === "wifi"

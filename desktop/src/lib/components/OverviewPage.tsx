@@ -4,7 +4,7 @@ import type { DeviceSession } from "$lib/device-kernel";
 import { identifyDevice } from "$lib/device-identification";
 import { useI18n } from "$lib/i18n-react";
 import { buildTrustedDeviceAvailability } from "$lib/trusted-device-status";
-import type { BleDevice, ConnectionKind, CurrentWifiNetwork, TrustedBleDevice } from "$lib/types";
+import type { BleDevice, ConnectionKind, CurrentWifiNetwork, LanWifiDevice, TrustedBleDevice, TrustedWifiDevice } from "$lib/types";
 import { statusBadge } from "$lib/ui";
 import type {
   WifiOnboardingEndpoint,
@@ -18,6 +18,7 @@ import SignalIndicator from "./SignalIndicator";
 type Props = {
   sessions: DeviceSession[];
   trustedDevices: TrustedBleDevice[];
+  trustedWifiDevices: TrustedWifiDevice[];
   connectionKind: ConnectionKind;
   devices: BleDevice[];
   currentWifiNetwork: CurrentWifiNetwork | null;
@@ -33,7 +34,15 @@ type Props = {
     endpoint: WifiOnboardingEndpoint,
     result: WifiOnboardingStartResult,
     isCancelled: () => boolean,
+    alias: string,
+    pairingPin: string,
   ) => boolean | Promise<boolean>;
+  onConnectLanWifi: (
+    device: LanWifiDevice,
+    alias: string,
+    pairingPin: string,
+  ) => boolean | Promise<boolean>;
+  onConnectTrustedWifi: (device: TrustedWifiDevice) => boolean | Promise<boolean>;
   onConnectBluetooth: (device: BleDevice, alias: string, pairingPin?: string) => BleConnectAttemptResult | Promise<BleConnectAttemptResult>;
   onRefresh: () => void;
   onOpenSession: (sessionId: string) => void;
@@ -114,6 +123,15 @@ export default function OverviewPage(props: Props) {
     }
   }
 
+  async function quickConnectWifi(device: TrustedWifiDevice) {
+    setQuickConnectingId(`wifi:${device.deviceId}`);
+    try {
+      await props.onConnectTrustedWifi(device);
+    } finally {
+      setQuickConnectingId(null);
+    }
+  }
+
   return (
     <section className="grid gap-4">
       <header className="flex min-h-12 items-center justify-between gap-4">
@@ -163,7 +181,7 @@ export default function OverviewPage(props: Props) {
           </button>
         </header>
 
-        {trustedDeviceAvailability.length === 0 ? (
+        {trustedDeviceAvailability.length === 0 && props.trustedWifiDevices.length === 0 ? (
           <div className="grid min-h-36 place-items-center px-4 py-8 text-center text-base-content/40">
             <span className="grid justify-items-center gap-3">
               <AppIcon name="devices" className="size-8" />
@@ -217,7 +235,7 @@ export default function OverviewPage(props: Props) {
                     <div className="min-w-0 flex-1">
                       <div className="flex min-w-0 items-center justify-between gap-2">
                         <h3 className="m-0 truncate text-sm font-extrabold">
-                          {presentation.displayName}
+                          {trustedDevice.alias || presentation.displayName}
                         </h3>
                         <span className={`badge badge-soft badge-sm shrink-0 ${presenceTone}`}>
                           {t(`overview.presence.${presence}` as never)}
@@ -288,6 +306,92 @@ export default function OverviewPage(props: Props) {
                             : presence === "online"
                               ? t("overview.quickConnect")
                               : t("overview.presence.offline")}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+            {props.trustedWifiDevices.map((device) => {
+              const trustedDeviceId = `wifi:${device.deviceId}`;
+              const session = online.find(
+                (candidate) => candidate.profile.trustedDeviceId === trustedDeviceId,
+              );
+              const presentation = identifyDevice(device.advertisedName, locale);
+              const connected = session !== undefined;
+              const isQuickConnecting = quickConnectingId === trustedDeviceId;
+              return (
+                <article
+                  key={trustedDeviceId}
+                  className={`group relative overflow-hidden rounded-xl border p-4 transition-[border-color,box-shadow,transform] ${
+                    connected
+                      ? "border-primary/25 bg-base-100 hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-md"
+                      : "border-base-300 bg-base-200/35"
+                  }`}
+                >
+                  <span className={`absolute inset-y-0 left-0 w-1 ${connected ? "bg-success" : "bg-base-300"}`} />
+                  <div className="flex items-start gap-3">
+                    <span className={`grid size-11 shrink-0 place-items-center rounded-xl ${connected ? "bg-primary/10 text-primary" : "bg-base-300/60 text-base-content/35"}`}>
+                      <DeviceTypeIcon type={presentation.type} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex min-w-0 items-center justify-between gap-2">
+                        <h3 className="m-0 truncate text-sm font-extrabold">
+                          {device.alias || presentation.displayName}
+                        </h3>
+                        <span className={`badge badge-soft badge-sm shrink-0 ${connected ? "badge-success" : "badge-ghost"}`}>
+                          {t(connected ? "overview.presence.connected" : "overview.presence.offline")}
+                        </span>
+                      </div>
+                      <p className="m-0 mt-1 truncate text-xs font-semibold text-base-content/45">
+                        {device.advertisedName}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-base-300/70 pt-3">
+                    <span className="flex min-w-0 items-center gap-1.5 truncate text-xs font-semibold text-base-content/40">
+                      <AppIcon name="wifi" className="size-3.5" />
+                      {t("overview.lastConnected", {
+                        time: formatLastConnected(device.lastConnectedAt),
+                      })}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        className="btn btn-ghost btn-sm btn-square text-error hover:bg-error/10"
+                        type="button"
+                        disabled={props.isConnecting}
+                        aria-label={t("device.forget")}
+                        title={t("device.forget")}
+                        onClick={() => {
+                          setForgetError("");
+                          setForgetCandidate({
+                            trustedDeviceId,
+                            alias: device.alias,
+                            reopenDevices: false,
+                          });
+                        }}
+                      >
+                        <AppIcon name="trash" className="size-5" />
+                      </button>
+                      {connected && session ? (
+                        <button
+                          className="btn btn-primary btn-sm gap-1.5"
+                          type="button"
+                          onClick={() => props.onOpenSession(session.profile.sessionId)}
+                        >
+                          {t("device.open")}
+                          <AppIcon name="arrow" className="size-3.5" />
+                        </button>
+                      ) : (
+                        <button
+                          className="btn btn-primary btn-sm gap-1.5"
+                          type="button"
+                          disabled={props.isConnecting}
+                          onClick={() => void quickConnectWifi(device)}
+                        >
+                          {isQuickConnecting && <span className="loading loading-spinner loading-xs" />}
+                          {isQuickConnecting ? t("overview.connecting") : t("overview.quickConnect")}
                         </button>
                       )}
                     </div>
@@ -398,6 +502,13 @@ export default function OverviewPage(props: Props) {
               onKindChange={props.onKindChange}
               onConnectWifiDevice={props.onConnectWifiDevice}
               onConnectWifiOnboarding={props.onConnectWifiOnboarding}
+              onConnectLanWifi={props.onConnectLanWifi}
+              onConnectTrustedWifi={(deviceId) => {
+                const device = props.trustedWifiDevices.find(
+                  (candidate) => candidate.deviceId === deviceId,
+                );
+                return device ? props.onConnectTrustedWifi(device) : false;
+              }}
               onConnectBluetooth={props.onConnectBluetooth}
               onRequestForget={(device) => {
                 closeConnectionPage();

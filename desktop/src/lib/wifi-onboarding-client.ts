@@ -119,6 +119,7 @@ export type WifiOnboardingSoftApStartRequest = {
 export type WifiOnboardingSmartConfigStartRequest =
   WifiOnboardingTargetNetwork & {
     method: "smartconfig";
+    pairingPin: string;
     bssid?: string;
     interfaceId?: string;
     timeoutSeconds?: number;

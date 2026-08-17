@@ -51,6 +51,27 @@ export interface WifiConnectedDevice {
   productNumber: string | null;
 }
 
+export interface TrustedWifiDevice {
+  deviceId: string;
+  advertisedName: string;
+  alias: string;
+  endpoint: string;
+  productNumber: string | null;
+  lastConnectedAt: string;
+  trusted: boolean;
+}
+
+export interface LanWifiDevice {
+  deviceId: string;
+  advertisedName: string;
+  endpoint: string;
+  productNumber: string | null;
+  firmware: string;
+  profileId: number;
+  trusted: boolean;
+  alias: string | null;
+}
+
 export interface BleWifiNetwork {
   ssid: string;
   rssi: number;

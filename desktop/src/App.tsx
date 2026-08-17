@@ -29,16 +29,21 @@ import {
   restoreKnownSessionAfterFailedAttempt,
 } from "$lib/connection-attempt-events";
 import {
+  WifiPairingPinRequiredError,
   WifiStreamStartError,
   disconnectWifiDevice,
+  establishTrustedWifiTelemetrySession,
   establishWifiTelemetrySession,
+  forgetTrustedWifiDevice,
   listenWifiConnectionState,
   listenWifiLogEvent,
   listenWifiStatus,
   listenWifiStreamSample,
   listenWifiTargets,
   loadWifiHistory,
+  loadTrustedWifiDevices,
   startWifiStream,
+  trustWifiDevice,
 } from "$lib/wifi-client";
 import { createDeviceSession, deviceRegistry, reduceDeviceSession, refreshDeviceSession, type DeviceEvent, type DeviceProfile, type DeviceSession } from "$lib/device-kernel";
 import { cprPulseOxReadings } from "$lib/device-modules/cpr";
@@ -56,7 +61,7 @@ import type {
   WifiOnboardingStartResult,
 } from "$lib/wifi-onboarding-client";
 import { WifiStreamHealth } from "$lib/wifi-stream-health";
-import type { BleDevice, ConnectionKind, CurrentWifiNetwork, PageKey, ThemeMode, TrustedBleDevice } from "$lib/types";
+import type { BleDevice, ConnectionKind, CurrentWifiNetwork, LanWifiDevice, PageKey, ThemeMode, TrustedBleDevice, TrustedWifiDevice } from "$lib/types";
 
 function upsertSession(sessions: DeviceSession[], session: DeviceSession) {
   const index = sessions.findIndex((item) => item.profile.sessionId === session.profile.sessionId);
@@ -74,6 +79,7 @@ export default function App() {
   const [selectedKind, setSelectedKind] = useState<ConnectionKind>("bluetooth");
   const [bluetoothDevices, setBluetoothDevices] = useState<BleDevice[]>([]);
   const [trustedDevices, setTrustedDevices] = useState<TrustedBleDevice[]>([]);
+  const [trustedWifiDevices, setTrustedWifiDevices] = useState<TrustedWifiDevice[]>([]);
   const [currentWifiNetwork, setCurrentWifiNetwork] = useState<CurrentWifiNetwork | null>(null);
   const [isWifiNetworkLoading, setIsWifiNetworkLoading] = useState(false);
   const [isWifiProvisioning, setIsWifiProvisioning] = useState(false);
@@ -330,9 +336,15 @@ export default function App() {
           setTrustedDevices(devices);
         }
       });
+      const trustedWifiDevicesRequest = loadTrustedWifiDevices().then((devices) => {
+        if (requestId === bluetoothScanRequestIdRef.current) {
+          setTrustedWifiDevices(devices);
+        }
+      });
       const [devices] = await Promise.all([
         scanBleDevices(),
         trustedDevicesRequest,
+        trustedWifiDevicesRequest,
         selectedKindRef.current === "wifi"
           ? refreshCurrentWifiNetwork(feedbackGeneration)
           : Promise.resolve(),
@@ -384,6 +396,11 @@ export default function App() {
       manageBusy?: boolean;
       isCancelled?: () => boolean;
       displayName?: string;
+      trustedWifi?: {
+        advertisedName: string;
+        alias: string;
+      };
+      pairingPin?: string;
     },
   ) {
     const manageBusy = control?.manageBusy ?? true;
@@ -418,7 +435,11 @@ export default function App() {
           outcome: "started",
         });
         try {
-          bootstrap = await establishWifiTelemetrySession({ host, port });
+          bootstrap = await establishWifiTelemetrySession({
+            host,
+            port,
+            pairingPin: control?.pairingPin,
+          });
           void recordTelemetryDiagnosticEvent({
             endpoint: `${host.trim()}:${port}`,
             attempt: attempt + 1,
@@ -444,6 +465,10 @@ export default function App() {
           );
           wifiStreamHealthRef.current.remove(sessionId);
           lastError = error;
+          const message = error instanceof Error ? error.message : String(error);
+          if (/配对|PIN|认证/.test(message)) {
+            break;
+          }
           if (attempt + 1 < attempts) {
             await new Promise((resolve) => window.setTimeout(resolve, 750));
             if (isCancelled()) throw new Error("已取消 WiFi 配网");
@@ -455,12 +480,29 @@ export default function App() {
       }
       const { connected, status } = bootstrap;
       if (isCancelled()) throw new Error("已取消 WiFi 配网");
+      const trustedWifi = control?.trustedWifi
+        ? await trustWifiDevice({
+            advertisedName: control.trustedWifi.advertisedName,
+            alias: control.trustedWifi.alias,
+            endpoint: connected.endpoint,
+            productNumber: connected.productNumber,
+            lastConnectedAt: new Date().toISOString(),
+            pairingPin: control.pairingPin,
+          })
+        : null;
+      if (trustedWifi) {
+        setTrustedWifiDevices((current) => [
+          trustedWifi,
+          ...current.filter((device) => device.deviceId !== trustedWifi.deviceId),
+        ]);
+      }
       const profile: DeviceProfile = {
         sessionId: `wifi:${connected.endpoint}`,
         transport: "wifi",
         address: connected.endpoint,
-        trustedDeviceId: trustedDevice?.peripheralId ?? null,
+        trustedDeviceId: trustedWifi ? `wifi:${trustedWifi.deviceId}` : null,
         alias:
+          trustedWifi?.alias ??
           trustedDevice?.alias ??
           trustedDevice?.advertisedName ??
           connected.productNumber ??
@@ -606,6 +648,8 @@ export default function App() {
     endpoint: WifiOnboardingEndpoint,
     result: WifiOnboardingStartResult,
     isCancelled: () => boolean,
+    alias: string,
+    pairingPin: string,
   ) {
     const trustedDevice = result.sourcePeripheralId
       ? bluetoothDevices.find(
@@ -620,8 +664,117 @@ export default function App() {
       {
         displayName: result.deviceDisplayName,
         isCancelled,
+        trustedWifi: {
+          advertisedName: result.deviceDisplayName,
+          alias,
+        },
+        pairingPin,
       },
     );
+  }
+
+  async function connectLanWifi(
+    target: LanWifiDevice,
+    alias: string,
+    pairingPin: string,
+  ) {
+    const separator = target.endpoint.lastIndexOf(":");
+    const port = Number(target.endpoint.slice(separator + 1));
+    if (separator <= 0 || !Number.isInteger(port) || port <= 0) {
+      reportConnectionError(resetConnectionFeedback(), "WiFi 设备地址无效");
+      return false;
+    }
+    return connectWifi(
+      target.endpoint.slice(0, separator),
+      port,
+      true,
+      undefined,
+      {
+        displayName: target.advertisedName,
+        pairingPin,
+        trustedWifi: {
+          advertisedName: target.advertisedName,
+          alias,
+        },
+      },
+    );
+  }
+
+  async function connectTrustedWifi(target: TrustedWifiDevice) {
+    if (connectingRef.current) return false;
+    const feedbackGeneration = resetConnectionFeedback();
+    connectingRef.current = true;
+    setIsConnecting(true);
+    let connectedEndpoint: string | null = null;
+    try {
+      const bootstrap = await establishTrustedWifiTelemetrySession(target.deviceId);
+      const { connected, status } = bootstrap;
+      connectedEndpoint = connected.endpoint;
+      const refreshedTrust = await trustWifiDevice({
+        advertisedName: target.advertisedName,
+        alias: target.alias,
+        endpoint: connected.endpoint,
+        productNumber: connected.productNumber ?? target.productNumber,
+        lastConnectedAt: new Date().toISOString(),
+      });
+      const profile: DeviceProfile = {
+        sessionId: `wifi:${connected.endpoint}`,
+        transport: "wifi",
+        address: connected.endpoint,
+        trustedDeviceId: `wifi:${refreshedTrust.deviceId}`,
+        alias: refreshedTrust.alias,
+        advertisedName: refreshedTrust.advertisedName,
+        protocolVersion: connected.protocolVersion,
+        profileId: connected.profileId,
+        firmware: connected.firmware,
+        productNumber: connected.productNumber,
+      };
+      const generation = connectionAttemptEventsRef.current.begin(profile.sessionId);
+      const session = reduceDeviceSession(
+        createDeviceSession(profile, deviceRegistry),
+        { type: "status", payload: status, receivedAt: new Date() },
+        deviceRegistry,
+      );
+      registerSession(session, generation);
+      setTrustedWifiDevices((current) => [
+        refreshedTrust,
+        ...current.filter((device) => device.deviceId !== refreshedTrust.deviceId),
+      ]);
+      setActiveSessionId(profile.sessionId);
+      setActivePage("device");
+      void loadWifiHistory(connected.endpoint)
+        .then((records) => dispatch(profile.sessionId, {
+          type: "history",
+          payload: records.map(historicalLogToMachineLog),
+          receivedAt: new Date(),
+        }))
+        .catch((error) => console.warn("Unable to load WiFi device history", error));
+      return true;
+    } catch (error) {
+      if (connectedEndpoint !== null) {
+        try {
+          await disconnectWifiDevice(connectedEndpoint);
+        } catch {
+          // The failed bootstrap may already have closed the transport.
+        }
+      }
+      if (error instanceof WifiPairingPinRequiredError) {
+        reportConnectionError(feedbackGeneration, error.message);
+        return false;
+      }
+      reportConnectionError(
+        feedbackGeneration,
+        error instanceof WifiStreamStartError
+          ? { key: "connection.streamUnavailable" }
+          : error instanceof Error
+            ? error.message
+            : String(error),
+      );
+      return false;
+    } finally {
+      connectingRef.current = false;
+      setIsConnecting(false);
+    }
   }
 
   async function connectBluetooth(target: BleDevice, alias: string, pairingPin?: string) {
@@ -741,10 +894,21 @@ export default function App() {
     const relatedSessions = sessions.filter(
       (item) => item.profile.trustedDeviceId === trustedDeviceId,
     );
-    await forgetTrustedDeviceConnections(trustedDeviceId, relatedSessions, {
-      disconnectWifiDevice,
-      forgetBleDevice,
-    });
+    if (trustedDeviceId.startsWith("wifi:")) {
+      for (const session of relatedSessions) {
+        await disconnectWifiDevice(session.profile.address);
+      }
+      const deviceId = trustedDeviceId.slice("wifi:".length);
+      await forgetTrustedWifiDevice(deviceId);
+      setTrustedWifiDevices((current) =>
+        current.filter((device) => device.deviceId !== deviceId),
+      );
+    } else {
+      await forgetTrustedDeviceConnections(trustedDeviceId, relatedSessions, {
+        disconnectWifiDevice,
+        forgetBleDevice,
+      });
+    }
 
     relatedSessions.forEach((session) => unregisterSession(session.profile.sessionId));
     setSessions((current) =>
@@ -779,6 +943,7 @@ export default function App() {
               <OverviewPage
                 sessions={sessions}
                 trustedDevices={trustedDevices}
+                trustedWifiDevices={trustedWifiDevices}
                 connectionKind={selectedKind}
                 devices={bluetoothDevices}
                 currentWifiNetwork={currentWifiNetwork}
@@ -791,6 +956,8 @@ export default function App() {
                 onKindChange={changeConnectionKind}
                 onConnectWifiDevice={connectWifiDevice}
                 onConnectWifiOnboarding={connectOnboardedWifi}
+                onConnectLanWifi={connectLanWifi}
+                onConnectTrustedWifi={connectTrustedWifi}
                 onConnectBluetooth={connectBluetooth}
                 onRefresh={() => void refresh()}
                 onOpenSession={openSession}

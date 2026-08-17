@@ -6,6 +6,8 @@ import type {
   BleStreamSampleEvent,
   BleTargetsEvent,
   HistoricalLogRecord,
+  LanWifiDevice,
+  TrustedWifiDevice,
   WifiConnectedDevice,
   WifiConnectionStateEvent,
 } from "./types";
@@ -13,10 +15,66 @@ import type {
 export type WifiConnectInput = {
   host: string;
   port: number;
+  pairingPin?: string;
 };
 
-export function connectWifiDevice(input: WifiConnectInput): Promise<WifiConnectedDevice> {
-  return invoke<WifiConnectedDevice>("wifi_connect", { request: input });
+const pairingPinRequiredPrefix = "PAIRING_PIN_REQUIRED:";
+
+export class WifiPairingPinRequiredError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "WifiPairingPinRequiredError";
+  }
+}
+
+function mapWifiPairingError(error: unknown): Error {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.startsWith(pairingPinRequiredPrefix)
+    ? new WifiPairingPinRequiredError(message.slice(pairingPinRequiredPrefix.length))
+    : error instanceof Error
+      ? error
+      : new Error(message);
+}
+
+export async function connectWifiDevice(input: WifiConnectInput): Promise<WifiConnectedDevice> {
+  try {
+    return await invoke<WifiConnectedDevice>("wifi_connect", { request: input });
+  } catch (error) {
+    throw mapWifiPairingError(error);
+  }
+}
+
+export async function connectTrustedWifiDevice(deviceId: string): Promise<WifiConnectedDevice> {
+  try {
+    return await invoke<WifiConnectedDevice>("wifi_connect_trusted", {
+      request: { deviceId },
+    });
+  } catch (error) {
+    throw mapWifiPairingError(error);
+  }
+}
+
+export function scanLanWifiDevices(): Promise<LanWifiDevice[]> {
+  return invoke<LanWifiDevice[]>("wifi_scan_lan");
+}
+
+export function loadTrustedWifiDevices(): Promise<TrustedWifiDevice[]> {
+  return invoke<TrustedWifiDevice[]>("wifi_trusted_devices");
+}
+
+export function trustWifiDevice(input: {
+  advertisedName: string;
+  alias: string;
+  endpoint: string;
+  productNumber: string | null;
+  lastConnectedAt: string;
+  pairingPin?: string;
+}): Promise<TrustedWifiDevice> {
+  return invoke<TrustedWifiDevice>("wifi_trust_device", { request: input });
+}
+
+export function forgetTrustedWifiDevice(deviceId: string): Promise<void> {
+  return invoke<void>("wifi_forget_trusted_device", { request: { deviceId } });
 }
 
 export function disconnectWifiDevice(endpoint: string): Promise<void> {
@@ -36,6 +94,13 @@ export type WifiTelemetrySessionDeps = {
   disconnectWifiDevice: (endpoint: string) => Promise<void>;
   startWifiStream: (endpoint: string) => Promise<void>;
   getWifiStatus: (endpoint: string) => Promise<BleStatusEvent>;
+};
+
+export type TrustedWifiTelemetrySessionDeps = Omit<
+  WifiTelemetrySessionDeps,
+  "connectWifiDevice"
+> & {
+  connectTrustedWifiDevice: (deviceId: string) => Promise<WifiConnectedDevice>;
 };
 
 export type WifiTelemetrySession = {
@@ -62,7 +127,32 @@ export async function establishWifiTelemetrySession(
     getWifiStatus,
   },
 ): Promise<WifiTelemetrySession> {
-  const connected = await deps.connectWifiDevice(input);
+  return establishConnectedWifiSession(() => deps.connectWifiDevice(input), deps);
+}
+
+export async function establishTrustedWifiTelemetrySession(
+  deviceId: string,
+  deps: TrustedWifiTelemetrySessionDeps = {
+    connectTrustedWifiDevice,
+    disconnectWifiDevice,
+    startWifiStream,
+    getWifiStatus,
+  },
+): Promise<WifiTelemetrySession> {
+  return establishConnectedWifiSession(
+    () => deps.connectTrustedWifiDevice(deviceId),
+    deps,
+  );
+}
+
+async function establishConnectedWifiSession(
+  connect: () => Promise<WifiConnectedDevice>,
+  deps: Pick<
+    WifiTelemetrySessionDeps,
+    "disconnectWifiDevice" | "startWifiStream" | "getWifiStatus"
+  >,
+): Promise<WifiTelemetrySession> {
+  const connected = await connect();
   try {
     await deps.startWifiStream(connected.endpoint);
     const status = await deps.getWifiStatus(connected.endpoint);
