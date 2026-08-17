@@ -95,6 +95,20 @@ test("stream sample validity flags keep missing readings null", () => {
   assert.equal(sample.pulseRateBpm, 75);
 });
 
+test("HelloAck accepts factory numbers longer than sixteen bytes", () => {
+  // TS-1001AH 前缀 9 字符，完整编号 17 字符，超过旧的 16 字节上限。
+  const info = decodeHelloAckPayload([
+    1, 2, 3, 17, 0x54, 0x53, 0x2d, 0x31, 0x30, 0x30, 0x31, 0x41, 0x48, 0x32,
+    0x30, 0x32, 0x36, 0x30, 0x30, 0x30, 0x31,
+  ]);
+  assert.equal(info.productNumber, "TS-1001AH20260001");
+
+  // 协议上限 28 = 最大 Payload 32 − 固定头 4。
+  assert.throws(() =>
+    decodeHelloAckPayload([1, 2, 3, 29, ...new Array(29).fill(0x41)]),
+  );
+});
+
 test("HelloAck, targets and logs decode like desktop", () => {
   const info = decodeHelloAckPayload([
     1, 2, 3, 16, 0x54, 0x53, 0x2d, 0x33, 0x30, 0x30, 0x33, 0x45, 0x30, 0x31,

@@ -23,7 +23,11 @@ const HELLO_ACK_FIRMWARE_MINOR_OFFSET: usize = 1;
 const HELLO_ACK_FIRMWARE_PATCH_OFFSET: usize = 2;
 const HELLO_ACK_PRODUCT_NUMBER_LEN_OFFSET: usize = 3;
 const HELLO_ACK_PRODUCT_NUMBER_OFFSET: usize = 4;
-const HELLO_ACK_PRODUCT_NUMBER_MAX_LEN: usize = 16;
+/// 协议上限 = 最大 Payload 32 − HELLO_ACK 固定头 4。
+///
+/// 型号前缀长度随产品变化：`TS-3003E` 为 8 字符（完整编号 16），
+/// `TS-1001AH` 为 9 字符（完整编号 17）。不得按固定 16 字节假设编号长度。
+const HELLO_ACK_PRODUCT_NUMBER_MAX_LEN: usize = 28;
 
 const SETUP_AUTH_CHALLENGE_PAYLOAD_LEN: usize = 26;
 const SETUP_AUTH_CHALLENGE_SESSION_ID_OFFSET: usize = 0;
@@ -1194,6 +1198,28 @@ mod tests {
                 .product_number_value,
             None
         );
+    }
+
+    #[test]
+    fn decodes_factory_number_longer_than_sixteen_bytes() {
+        // TS-1001AH 前缀 9 字符，完整编号 17 字符，超过旧的 16 字节上限。
+        let payload = [
+            1, 2, 3, 17, b'T', b'S', b'-', b'1', b'0', b'0', b'1', b'A', b'H', b'2', b'0', b'2',
+            b'6', b'0', b'0', b'0', b'1',
+        ];
+
+        let info = HelloAckPayload::decode(CPR_PROFILE_ID, &payload).unwrap();
+
+        assert_eq!(info.product_number().as_deref(), Some("TS-1001AH20260001"));
+    }
+
+    #[test]
+    fn rejects_factory_number_beyond_protocol_limit() {
+        // 协议上限 28 = 最大 Payload 32 − 固定头 4。
+        let mut payload = vec![1, 2, 3, 29];
+        payload.extend(std::iter::repeat(b'A').take(29));
+
+        assert!(HelloAckPayload::decode(CPR_PROFILE_ID, &payload).is_err());
     }
 
     #[test]

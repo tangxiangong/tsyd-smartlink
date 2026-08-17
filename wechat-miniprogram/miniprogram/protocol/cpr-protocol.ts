@@ -22,6 +22,14 @@ import type {
 
 export const CPR_PROFILE_ID = 1;
 
+/**
+ * HELLO_ACK 中出厂编号的协议上限 = 最大 Payload 32 − 固定头 4。
+ *
+ * 型号前缀长度随产品变化：`TS-3003E` 为 8 字符（完整编号 16），
+ * `TS-1001AH` 为 9 字符（完整编号 17）。不得按固定 16 字节假设编号长度。
+ */
+export const HELLO_ACK_PRODUCT_NUMBER_MAX_LEN = 28;
+
 export const FrameType = {
   Hello: 0x01,
   HelloAck: 0x02,
@@ -169,7 +177,7 @@ export function decodeHelloAckPayload(payload: ArrayLike<number>): HelloAckPaylo
   const bytes = toBytes(payload);
   if (bytes.length < 4) invalid();
   const productNumberLength = bytes[3];
-  if (productNumberLength > 16 || bytes.length !== 4 + productNumberLength) invalid();
+  if (productNumberLength > HELLO_ACK_PRODUCT_NUMBER_MAX_LEN || bytes.length !== 4 + productNumberLength) invalid();
 
   let productNumber: string | null = null;
   if (productNumberLength > 0) {
