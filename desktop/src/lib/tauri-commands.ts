@@ -17,15 +17,6 @@ export type ExportLogsResult = {
   recordCount: number;
 };
 
-export type ExportDiagnosticLogsResult = {
-  path: string;
-  fileCount: number;
-};
-
-export async function exportDiagnosticLogs(path: string): Promise<ExportDiagnosticLogsResult> {
-  return await invoke("export_diagnostic_logs", { request: { path } });
-}
-
 export async function recordTelemetryDiagnosticEvent(request: {
   endpoint: string;
   attempt: number;

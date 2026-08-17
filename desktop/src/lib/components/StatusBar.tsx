@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
-import { save } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "$lib/i18n-react";
-import { exportDiagnosticLogs } from "$lib/tauri-commands";
 import type { DeviceSession } from "$lib/device-kernel";
 import type { PageKey, ThemeMode } from "$lib/types";
 import { statusBadge } from "$lib/ui";
@@ -84,7 +82,6 @@ export default function StatusBar({ sessions, themeMode, onThemeChange, onNaviga
   const { locale, setLocale, t } = useI18n();
   const [version, setVersion] = useState<string | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
-  const [diagnosticExportState, setDiagnosticExportState] = useState<"idle" | "exporting" | "done" | "failed">("idle");
   const themeMenuRef = useRef<HTMLDetailsElement>(null);
   const languageMenuRef = useRef<HTMLDetailsElement>(null);
   const connected = sessions.filter((session) => session.connectionState === "connected").length;
@@ -100,26 +97,6 @@ export default function StatusBar({ sessions, themeMode, onThemeChange, onNaviga
     themeMenuRef.current?.removeAttribute("open");
     languageMenuRef.current?.removeAttribute("open");
     void updater.checkNow(true);
-  }
-
-  async function exportDiagnostics() {
-    setDiagnosticExportState("exporting");
-    try {
-      const selectedPath = await save({
-        title: t("about.exportDiagnostics"),
-        defaultPath: `SmartLink-diagnostics-${new Date().toISOString().slice(0, 10)}.log`,
-        filters: [{ name: "SmartLink diagnostics", extensions: ["log"] }],
-      });
-      if (!selectedPath) {
-        setDiagnosticExportState("idle");
-        return;
-      }
-      await exportDiagnosticLogs(selectedPath);
-      setDiagnosticExportState("done");
-    } catch (error) {
-      console.error("Unable to export SmartLink diagnostics", error);
-      setDiagnosticExportState("failed");
-    }
   }
 
   return (
@@ -283,25 +260,6 @@ export default function StatusBar({ sessions, themeMode, onThemeChange, onNaviga
                 <dd className="m-0 select-text break-all font-semibold">{companyContact.email}</dd>
               </div>
             </dl>
-            <div className="mt-5 rounded-box border border-base-300 bg-base-200/55 p-4 text-left">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <strong className="block text-sm">{t("about.diagnostics")}</strong>
-                  <span className="mt-1 block text-xs leading-5 text-base-content/60">{t("about.diagnosticsDescription")}</span>
-                </div>
-                <button
-                  className="btn btn-primary btn-sm shrink-0"
-                  type="button"
-                  disabled={diagnosticExportState === "exporting"}
-                  onClick={() => void exportDiagnostics()}
-                >
-                  <AppIcon name="arrow" className="size-4 rotate-90" />
-                  {diagnosticExportState === "exporting" ? t("about.exportingDiagnostics") : t("about.exportDiagnostics")}
-                </button>
-              </div>
-              {diagnosticExportState === "done" && <p className="m-0 mt-2 text-xs font-bold text-success">{t("about.exportDiagnosticsDone")}</p>}
-              {diagnosticExportState === "failed" && <p className="m-0 mt-2 text-xs font-bold text-error">{t("about.exportDiagnosticsFailed")}</p>}
-            </div>
           </div>
           <button className="modal-backdrop cursor-default" type="button" aria-label={t("connection.close")} onClick={() => setAboutOpen(false)} />
         </dialog>

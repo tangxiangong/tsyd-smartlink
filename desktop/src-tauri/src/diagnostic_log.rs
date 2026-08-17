@@ -81,47 +81,6 @@ impl DiagnosticLogger {
     }
 }
 
-pub fn export(destination: &Path) -> Result<usize, String> {
-    let logger = LOGGER
-        .get()
-        .ok_or_else(|| "diagnostic logger is not initialized".to_string())?;
-    let mut writer = logger
-        .writer
-        .lock()
-        .map_err(|error| format!("lock diagnostic log for export: {error}"))?;
-    writer
-        .flush()
-        .map_err(|error| format!("flush diagnostic log for export: {error}"))?;
-    let mut output = File::create(destination).map_err(|error| {
-        format!(
-            "create diagnostic export {}: {error}",
-            destination.display()
-        )
-    })?;
-    let mut exported_files = 0;
-    for index in (1..=MAX_ARCHIVES).rev().map(Some).chain([None]) {
-        let source = log_path(&logger.directory, index);
-        if !source.exists() {
-            continue;
-        }
-        let mut input = File::open(&source)
-            .map_err(|error| format!("open diagnostic source {}: {error}", source.display()))?;
-        writeln!(
-            output,
-            "===== {} =====",
-            source.file_name().unwrap_or_default().to_string_lossy()
-        )
-        .map_err(|error| format!("write diagnostic export header: {error}"))?;
-        std::io::copy(&mut input, &mut output)
-            .map_err(|error| format!("copy diagnostic source {}: {error}", source.display()))?;
-        exported_files += 1;
-    }
-    output
-        .flush()
-        .map_err(|error| format!("flush diagnostic export: {error}"))?;
-    Ok(exported_files)
-}
-
 fn rotate_if_needed(directory: &Path) -> Result<(), String> {
     let path = directory.join(LOG_FILE_NAME);
     if path

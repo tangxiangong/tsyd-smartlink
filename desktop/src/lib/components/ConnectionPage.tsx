@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { save } from "@tauri-apps/plugin-dialog";
 import type { BleConnectAttemptResult } from "$lib/ble-client";
 import { disconnectBleDevice } from "$lib/ble-client";
 import { identifyDevice } from "$lib/device-identification";
 import { useI18n } from "$lib/i18n-react";
-import { exportDiagnosticLogs } from "$lib/tauri-commands";
 import { scanLanWifiDevices } from "$lib/wifi-client";
 import type {
   BleDevice,
@@ -189,27 +187,6 @@ export default function ConnectionPage(props: Props) {
     ? onboardingErrorText(onboarding.error.code)
     : "";
   const connectionError = props.connectionError || localError;
-  const [diagnosticExportState, setDiagnosticExportState] = useState<"idle" | "exporting" | "done" | "failed">("idle");
-
-  async function exportDiagnostics() {
-    setDiagnosticExportState("exporting");
-    try {
-      const path = await save({
-        title: t("about.exportDiagnostics"),
-        defaultPath: `SmartLink-diagnostics-${new Date().toISOString().slice(0, 10)}.log`,
-        filters: [{ name: "SmartLink diagnostics", extensions: ["log"] }],
-      });
-      if (!path) {
-        setDiagnosticExportState("idle");
-        return;
-      }
-      await exportDiagnosticLogs(path);
-      setDiagnosticExportState("done");
-    } catch (error) {
-      console.error("Unable to export SmartLink diagnostics", error);
-      setDiagnosticExportState("failed");
-    }
-  }
 
   useEffect(() => {
     if (onboarding.phase !== "waitingForNetworkRestore") return;
@@ -585,14 +562,6 @@ export default function ConnectionPage(props: Props) {
           role="alert"
         >
           <span className="min-w-0 flex-1">{connectionError}</span>
-          <button
-            className="btn btn-sm shrink-0"
-            type="button"
-            disabled={diagnosticExportState === "exporting"}
-            onClick={() => void exportDiagnostics()}
-          >
-            {diagnosticExportState === "done" ? t("about.exportDiagnosticsDone") : t("about.exportDiagnostics")}
-          </button>
         </div>
       )}
       {onboarding.phase === "waitingForNetworkRestore" && (
@@ -1052,14 +1021,6 @@ export default function ConnectionPage(props: Props) {
                   role="alert"
                 >
                   <span className="min-w-0 flex-1">{connectionError}</span>
-                  <button
-                    className="btn btn-sm shrink-0"
-                    type="button"
-                    disabled={diagnosticExportState === "exporting"}
-                    onClick={() => void exportDiagnostics()}
-                  >
-                    {diagnosticExportState === "done" ? t("about.exportDiagnosticsDone") : t("about.exportDiagnostics")}
-                  </button>
                 </div>
               )}
               {isBusy && (

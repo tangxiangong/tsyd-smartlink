@@ -86,19 +86,6 @@ struct LatestReleaseInfo {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ExportDiagnosticLogsRequest {
-    path: String,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ExportDiagnosticLogsResult {
-    path: String,
-    file_count: usize,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct TelemetryDiagnosticEventRequest {
     endpoint: String,
     attempt: u8,
@@ -174,23 +161,6 @@ fn record_wifi_sample_diagnostic_event(
         ),
     );
     Ok(())
-}
-
-#[tauri::command]
-fn export_diagnostic_logs(
-    request: ExportDiagnosticLogsRequest,
-) -> Result<ExportDiagnosticLogsResult, String> {
-    let path = PathBuf::from(&request.path);
-    let file_count = diagnostic_log::export(&path)?;
-    diagnostic_log::event(
-        "INFO",
-        "diagnostic.export.completed",
-        &format!("destination={} file_count={file_count}", path.display()),
-    );
-    Ok(ExportDiagnosticLogsResult {
-        path: request.path,
-        file_count,
-    })
 }
 
 pub fn trusted_device_store(
@@ -375,7 +345,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             latest_release_info,
             export_machine_logs,
-            export_diagnostic_logs,
             record_telemetry_diagnostic_event,
             record_wifi_sample_diagnostic_event,
             desktop_ble::ble_scan,
