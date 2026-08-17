@@ -53,6 +53,7 @@ const MAX_DATAGRAM_LEN: usize = ESPTOUCH_GUIDE_LENGTHS[0] as usize;
 
 pub(crate) struct SmartConfigOnboardingRequest<'a> {
     pub generation: u64,
+    pub pairing_pin: &'a str,
     pub target_ssid: &'a str,
     pub target_password: &'a str,
     pub bssid: Option<&'a str>,
@@ -286,12 +287,20 @@ pub(crate) async fn run_smartconfig_onboarding(
 ) -> Result<WifiOnboardingStartResultDto, WifiOnboardingErrorDto> {
     let SmartConfigOnboardingRequest {
         generation,
+        pairing_pin,
         target_ssid,
         target_password,
         bssid,
         interface_id,
         timeout_seconds,
     } = request;
+    if pairing_pin.len() != 6 || !pairing_pin.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(WifiOnboardingErrorDto::new(
+            crate::wifi_onboarding::WifiOnboardingErrorCode::PairingPinInvalid,
+            None,
+            true,
+        ));
+    }
     let dialect = validated_2939_dialect();
     let wait_duration = parse_timeout(timeout_seconds)?;
     let interface = select_interface(interface_id).await?;
@@ -365,7 +374,11 @@ pub(crate) async fn run_smartconfig_onboarding(
      */
     state.set_resources(generation, None, endpoint_dto.clone())?;
     state.ensure_current(generation)?;
-    let endpoint = WifiConnectRequest::new(endpoint_host, DEVICE_TCP_PORT);
+    let endpoint = WifiConnectRequest::new(
+        endpoint_host,
+        DEVICE_TCP_PORT,
+        Some(pairing_pin.to_string()),
+    );
     let connect_deadline = Instant::now() + TCP_WAIT;
     loop {
         state.ensure_current(generation)?;
@@ -374,6 +387,24 @@ pub(crate) async fn run_smartconfig_onboarding(
             .await
         {
             Ok(_connected) => break,
+            Err(error) if error.contains("次数过多") => {
+                return Err(WifiOnboardingErrorDto::new(
+                    crate::wifi_onboarding::WifiOnboardingErrorCode::PairingPinLocked,
+                    None,
+                    true,
+                ));
+            }
+            Err(error)
+                if error.contains("配对码")
+                    || error.contains("配对认证")
+                    || error.contains("PIN") =>
+            {
+                return Err(WifiOnboardingErrorDto::new(
+                    crate::wifi_onboarding::WifiOnboardingErrorCode::PairingPinInvalid,
+                    None,
+                    true,
+                ));
+            }
             Err(_) if Instant::now() < connect_deadline => {
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }

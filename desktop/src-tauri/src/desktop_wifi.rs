@@ -1,11 +1,12 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{self, ErrorKind},
-    net::SocketAddr,
+    net::{Ipv4Addr, SocketAddr},
     sync::Arc,
     time::Duration,
 };
 
+use futures::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter, State};
@@ -15,7 +16,7 @@ use tokio::{
     sync::{Mutex, broadcast},
     time::timeout,
 };
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     cpr_protocol::{
@@ -24,6 +25,8 @@ use crate::{
         StreamSamplePayload, TargetsPayload,
     },
     device_protocol::{DeviceFrame, DeviceFrameEvent},
+    network_interfaces::Ipv4Interface,
+    trusted_wifi_devices::TrustedWifiDeviceRecord,
     wifi_envelope::{WifiEnvelopeParser, encode_wifi_envelope},
 };
 
@@ -32,6 +35,12 @@ const RESPONSE_TIMEOUT_MS: u64 = 1_500;
 const HISTORY_LOG_LIMIT_MAX: usize = 200;
 const REQUEST_SEQ_MIN: u8 = 0x01;
 const REQUEST_SEQ_MAX: u8 = 0x7F;
+const TRUSTED_PROBE_CONNECT_TIMEOUT_MS: u64 = 350;
+const TRUSTED_PROBE_RESPONSE_TIMEOUT_MS: u64 = 700;
+const TRUSTED_PROBE_CONCURRENCY: usize = 32;
+const DEVICE_TCP_PORT: u16 = 18_080;
+const PAIRING_PIN_LEN: usize = 6;
+const PAIRING_PIN_REQUIRED_PREFIX: &str = "PAIRING_PIN_REQUIRED:";
 
 fn take_request_seq(next_seq: &mut u8) -> u8 {
     let seq = (*next_seq).clamp(REQUEST_SEQ_MIN, REQUEST_SEQ_MAX);
@@ -43,16 +52,29 @@ fn take_request_seq(next_seq: &mut u8) -> u8 {
     seq
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WifiConnectRequest {
     host: String,
     port: u16,
+    pairing_pin: Option<String>,
 }
 
 impl WifiConnectRequest {
-    pub(crate) fn new(host: String, port: u16) -> Self {
-        Self { host, port }
+    pub(crate) fn new(host: String, port: u16, pairing_pin: Option<String>) -> Self {
+        Self {
+            host,
+            port,
+            pairing_pin,
+        }
+    }
+}
+
+impl Drop for WifiConnectRequest {
+    fn drop(&mut self) {
+        if let Some(pairing_pin) = self.pairing_pin.as_mut() {
+            pairing_pin.zeroize();
+        }
     }
 }
 
@@ -64,6 +86,19 @@ pub struct WifiConnectedDto {
     profile_id: u16,
     firmware: String,
     product_number: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanWifiDeviceDto {
+    device_id: String,
+    advertised_name: String,
+    endpoint: String,
+    product_number: Option<String>,
+    firmware: String,
+    profile_id: u16,
+    trusted: bool,
+    alias: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -149,6 +184,12 @@ pub struct WifiHistoryRequest {
     limit: usize,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WifiTrustedConnectRequest {
+    device_id: String,
+}
+
 pub struct DesktopWifiState {
     sessions: Mutex<HashMap<String, Arc<DesktopWifiSession>>>,
     pending_onboarding_handoffs: Mutex<HashMap<String, WifiConnectedDto>>,
@@ -170,6 +211,12 @@ impl DesktopWifiState {
         request: WifiConnectRequest,
     ) -> Result<WifiConnectedDto, String> {
         let endpoint = endpoint(&request)?;
+        let pairing_pin = request
+            .pairing_pin
+            .as_deref()
+            .filter(|pin| !pin.is_empty())
+            .ok_or_else(|| pairing_pin_required("首次连接需要输入设备 PIN"))?;
+        validate_pairing_pin(pairing_pin)?;
         let handoff = self
             .pending_onboarding_handoffs
             .lock()
@@ -230,6 +277,75 @@ impl DesktopWifiState {
             .lock()
             .await
             .insert(endpoint, connected.clone());
+        Ok(connected)
+    }
+
+    async fn connect_trusted(
+        &self,
+        app: AppHandle,
+        request: WifiTrustedConnectRequest,
+    ) -> Result<WifiConnectedDto, String> {
+        let record =
+            crate::trusted_wifi_device_store(&app)?.find_trusted(request.device_id.trim())?;
+        let pairing_pin = crate::trusted_wifi_credentials::load_pairing_pin(&record.device_id)
+            .await
+            .map_err(|error| pairing_pin_required(format!("无法读取加密凭据：{error}")))?
+            .ok_or_else(|| pairing_pin_required("此 App 尚未保存该设备的 WiFi PIN"))?;
+        validate_pairing_pin(pairing_pin.as_str()).map_err(pairing_pin_required)?;
+        emit_connection_state(&app, "connecting", Some(&record.endpoint), None)?;
+        crate::diagnostic_log::event(
+            "INFO",
+            "telemetry.trusted.reconnect.started",
+            &format!(
+                "device_id={} saved_endpoint={}",
+                record.device_id, record.endpoint
+            ),
+        );
+
+        let previous = self.sessions.lock().await.remove(&record.endpoint);
+        if let Some(previous) = previous {
+            previous.disconnect(app.clone()).await?;
+        }
+
+        let (endpoint, stream, connected) =
+            match discover_trusted_device(&record, pairing_pin.as_str()).await {
+                Ok(discovered) => discovered,
+                Err(error) => {
+                    crate::diagnostic_log::event(
+                        "ERROR",
+                        "telemetry.trusted.reconnect.failed",
+                        &format!("device_id={} reason={error:?}", record.device_id),
+                    );
+                    let error = if error.starts_with("WIFI_PAIRING_INVALID:") {
+                        let _ =
+                            crate::trusted_wifi_credentials::delete_pairing_pin(&record.device_id)
+                                .await;
+                        pairing_pin_required("保存的 WiFi PIN 已失效，请重新输入")
+                    } else if error.starts_with("WIFI_PAIRING_LOCKED:") {
+                        "WiFi 配对失败次数过多，请 30 秒后重试".to_string()
+                    } else {
+                        error
+                    };
+                    let _ =
+                        emit_connection_state(&app, "error", Some(&record.endpoint), Some(&error));
+                    return Err(error);
+                }
+            };
+
+        let session = Arc::new(DesktopWifiSession::default());
+        if let Err(error) = session
+            .adopt_connected_stream(app.clone(), endpoint.clone(), stream, REQUEST_SEQ_MIN + 2)
+            .await
+        {
+            let _ = session.disconnect_inner().await;
+            return Err(error);
+        }
+        self.sessions.lock().await.insert(endpoint.clone(), session);
+        crate::diagnostic_log::event(
+            "INFO",
+            "telemetry.trusted.reconnect.succeeded",
+            &format!("device_id={} endpoint={endpoint}", record.device_id),
+        );
         Ok(connected)
     }
 
@@ -322,6 +438,12 @@ impl DesktopWifiSession {
         request: WifiConnectRequest,
     ) -> Result<WifiConnectedDto, String> {
         let endpoint = endpoint(&request)?;
+        let pairing_pin = request
+            .pairing_pin
+            .as_deref()
+            .filter(|pin| !pin.is_empty())
+            .ok_or_else(|| pairing_pin_required("首次连接需要输入设备 PIN"))?;
+        validate_pairing_pin(pairing_pin)?;
         let started_at = std::time::Instant::now();
         crate::diagnostic_log::event(
             "INFO",
@@ -448,8 +570,27 @@ impl DesktopWifiSession {
                 started_at.elapsed().as_millis()
             ),
         );
+        self.authenticate(pairing_pin).await.map_err(|error| {
+            crate::diagnostic_log::event(
+                "ERROR",
+                "telemetry.auth.failed",
+                &format!("endpoint={endpoint} reason={error:?}"),
+            );
+            error
+        })?;
         emit_connection_state(&app, "connected", Some(&endpoint), None)?;
         Ok(connected)
+    }
+
+    async fn authenticate(&self, pairing_pin: &str) -> Result<(), String> {
+        let response = self
+            .request(
+                FrameType::AuthRequest,
+                pairing_pin.as_bytes(),
+                &[FrameType::AuthResult],
+            )
+            .await?;
+        wifi_auth_result(response.payload())
     }
 
     async fn is_connected(&self, endpoint: &str) -> bool {
@@ -459,6 +600,36 @@ impl DesktopWifiSession {
             .endpoint
             .as_deref()
             .is_some_and(|current| current == endpoint)
+    }
+
+    async fn adopt_connected_stream(
+        &self,
+        app: AppHandle,
+        endpoint: String,
+        stream: TcpStream,
+        next_seq: u8,
+    ) -> Result<(), String> {
+        stream
+            .set_nodelay(true)
+            .map_err(|error| format!("无法配置 WiFi TCP：{error}"))?;
+        let (reader, writer) = stream.into_split();
+        let writer = Arc::new(Mutex::new(writer));
+        let reader_task = spawn_reader(
+            app.clone(),
+            endpoint.clone(),
+            reader,
+            writer.clone(),
+            self.responses.clone(),
+            self.inner.clone(),
+        );
+        {
+            let mut inner = self.inner.lock().await;
+            inner.writer = Some(writer);
+            inner.reader_task = Some(reader_task);
+            inner.endpoint = Some(endpoint.clone());
+            inner.seq = next_seq;
+        }
+        emit_connection_state(&app, "connected", Some(&endpoint), None)
     }
 
     async fn disconnect(&self, app: AppHandle) -> Result<(), String> {
@@ -596,6 +767,73 @@ pub async fn wifi_connect(
 }
 
 #[tauri::command]
+pub async fn wifi_scan_lan(app: AppHandle) -> Result<Vec<LanWifiDeviceDto>, String> {
+    let interfaces =
+        tokio::task::spawn_blocking(crate::network_interfaces::enumerate_ipv4_interfaces)
+            .await
+            .map_err(|_| "无法枚举当前局域网".to_string())??;
+    let candidates = lan_discovery_candidates(&interfaces, DEVICE_TCP_PORT, None);
+    let trusted = crate::trusted_wifi_device_store(&app)?.list_trusted()?;
+    let trusted_by_id: HashMap<_, _> = trusted
+        .into_iter()
+        .map(|record| (record.device_id.clone(), record))
+        .collect();
+    crate::diagnostic_log::event(
+        "INFO",
+        "telemetry.lan.discovery.started",
+        &format!("candidates={}", candidates.len()),
+    );
+
+    let mut probes = stream::iter(candidates)
+        .map(|candidate| async move { probe_lan_device(candidate).await })
+        .buffer_unordered(TRUSTED_PROBE_CONCURRENCY);
+    let mut discovered = HashMap::new();
+    while let Some(result) = probes.next().await {
+        let Ok(connected) = result else { continue };
+        let Some(product_number) = connected
+            .product_number
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            continue;
+        };
+        let device_id = product_number.to_string();
+        let trusted_record = trusted_by_id.get(&device_id);
+        discovered.insert(
+            device_id.clone(),
+            LanWifiDeviceDto {
+                device_id,
+                advertised_name: product_number.to_string(),
+                endpoint: connected.endpoint,
+                product_number: connected.product_number,
+                firmware: connected.firmware,
+                profile_id: connected.profile_id,
+                trusted: trusted_record.is_some(),
+                alias: trusted_record.map(|record| record.alias.clone()),
+            },
+        );
+    }
+    let mut devices: Vec<_> = discovered.into_values().collect();
+    devices.sort_by(|left, right| left.device_id.cmp(&right.device_id));
+    crate::diagnostic_log::event(
+        "INFO",
+        "telemetry.lan.discovery.finished",
+        &format!("devices={}", devices.len()),
+    );
+    Ok(devices)
+}
+
+#[tauri::command]
+pub async fn wifi_connect_trusted(
+    app: AppHandle,
+    state: State<'_, DesktopWifiState>,
+    request: WifiTrustedConnectRequest,
+) -> Result<WifiConnectedDto, String> {
+    state.connect_trusted(app, request).await
+}
+
+#[tauri::command]
 pub async fn wifi_disconnect(
     app: AppHandle,
     state: State<'_, DesktopWifiState>,
@@ -649,6 +887,298 @@ fn endpoint(request: &WifiConnectRequest) -> Result<String, String> {
         return Err("WiFi 端口无效".to_string());
     }
     Ok(format!("{host}:{}", request.port))
+}
+
+fn validate_pairing_pin(pairing_pin: &str) -> Result<(), String> {
+    if pairing_pin.len() == PAIRING_PIN_LEN && pairing_pin.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        Ok(())
+    } else {
+        Err("WiFi 配对码格式不正确".to_string())
+    }
+}
+
+fn pairing_pin_required(message: impl AsRef<str>) -> String {
+    format!("{PAIRING_PIN_REQUIRED_PREFIX}{}", message.as_ref())
+}
+
+fn wifi_auth_result(payload: &[u8]) -> Result<(), String> {
+    match payload {
+        [0] => Ok(()),
+        [1] => Err("WiFi 配对码错误".to_string()),
+        [2] => Err("WiFi 配对失败次数过多，请 30 秒后重试".to_string()),
+        [3] => Err("设备要求先完成 WiFi 配对认证".to_string()),
+        _ => Err("设备返回了无效的 WiFi 配对结果".to_string()),
+    }
+}
+
+async fn probe_lan_device(addr: SocketAddr) -> Result<WifiConnectedDto, String> {
+    let mut stream = timeout(
+        Duration::from_millis(TRUSTED_PROBE_CONNECT_TIMEOUT_MS),
+        TcpStream::connect(addr),
+    )
+    .await
+    .map_err(|_| "局域网设备探测超时".to_string())?
+    .map_err(|_| "局域网地址没有设备响应".to_string())?;
+    stream
+        .set_nodelay(true)
+        .map_err(|_| "无法配置局域网设备探测连接".to_string())?;
+    write_probe_frame(&mut stream, FrameType::Hello, REQUEST_SEQ_MIN, &[]).await?;
+    timeout(
+        Duration::from_millis(TRUSTED_PROBE_RESPONSE_TIMEOUT_MS),
+        read_probe_hello_ack(&mut stream, &addr.to_string()),
+    )
+    .await
+    .map_err(|_| "局域网设备握手超时".to_string())?
+}
+
+async fn discover_trusted_device(
+    record: &TrustedWifiDeviceRecord,
+    pairing_pin: &str,
+) -> Result<(String, TcpStream, WifiConnectedDto), String> {
+    let saved_addr: SocketAddr = record
+        .endpoint
+        .parse()
+        .map_err(|_| "已配网设备保存的网络地址无效".to_string())?;
+    match probe_trusted_device(
+        saved_addr,
+        record,
+        pairing_pin,
+        Duration::from_millis(TCP_CONNECT_TIMEOUT_MS),
+    )
+    .await
+    {
+        Ok(discovered) => return Ok(discovered),
+        Err(error) if error.starts_with("WIFI_PAIRING_") => return Err(error),
+        Err(_) => {}
+    }
+
+    if record.product_number.is_none() {
+        return Err("无法连接已配网设备；该设备没有可用于局域网重新发现的编号".to_string());
+    }
+    let interfaces =
+        tokio::task::spawn_blocking(crate::network_interfaces::enumerate_ipv4_interfaces)
+            .await
+            .map_err(|_| "无法枚举当前局域网".to_string())??;
+    let saved_ip = match saved_addr.ip() {
+        std::net::IpAddr::V4(ip) => Some(ip),
+        std::net::IpAddr::V6(_) => None,
+    };
+    let candidates = lan_discovery_candidates(&interfaces, saved_addr.port(), saved_ip);
+    crate::diagnostic_log::event(
+        "INFO",
+        "telemetry.trusted.discovery.started",
+        &format!(
+            "device_id={} candidates={}",
+            record.device_id,
+            candidates.len()
+        ),
+    );
+    let record = Arc::new(record.clone());
+    let mut probes = stream::iter(candidates)
+        .map(|candidate| {
+            let record = Arc::clone(&record);
+            async move {
+                probe_trusted_device(
+                    candidate,
+                    &record,
+                    pairing_pin,
+                    Duration::from_millis(TRUSTED_PROBE_CONNECT_TIMEOUT_MS),
+                )
+                .await
+            }
+        })
+        .buffer_unordered(TRUSTED_PROBE_CONCURRENCY);
+    let mut pairing_error = None;
+    while let Some(result) = probes.next().await {
+        match result {
+            Ok(discovered) => return Ok(discovered),
+            Err(error) if error.starts_with("WIFI_PAIRING_") => {
+                pairing_error = Some(error);
+            }
+            Err(_) => {}
+        }
+    }
+    if let Some(error) = pairing_error {
+        return Err(error);
+    }
+    Err("找不到已配网设备；请确认电脑和设备位于同一局域网".to_string())
+}
+
+async fn probe_trusted_device(
+    addr: SocketAddr,
+    record: &TrustedWifiDeviceRecord,
+    pairing_pin: &str,
+    connect_timeout: Duration,
+) -> Result<(String, TcpStream, WifiConnectedDto), String> {
+    let mut stream = timeout(connect_timeout, TcpStream::connect(addr))
+        .await
+        .map_err(|_| "探测已配网设备超时".to_string())?
+        .map_err(|_| "探测地址没有设备响应".to_string())?;
+    stream
+        .set_nodelay(true)
+        .map_err(|_| "无法配置已配网设备探测连接".to_string())?;
+    let mut hello = CprFrame::new(FrameType::Hello, REQUEST_SEQ_MIN, &[])
+        .map_err(|_| "无法创建已配网设备探测请求".to_string())?;
+    let raw = Zeroizing::new(hello.encode());
+    let encoded = Zeroizing::new(encode_wifi_envelope(raw.as_slice()));
+    hello.zeroize_payload();
+    stream
+        .write_all(encoded.as_slice())
+        .await
+        .map_err(|_| "无法发送已配网设备探测请求".to_string())?;
+
+    let endpoint = addr.to_string();
+    let connected = timeout(
+        Duration::from_millis(TRUSTED_PROBE_RESPONSE_TIMEOUT_MS),
+        read_probe_hello_ack(&mut stream, &endpoint),
+    )
+    .await
+    .map_err(|_| "已配网设备握手超时".to_string())??;
+    if !trusted_identity_matches(record, &connected) {
+        return Err("网络地址上的设备与信任记录不匹配".to_string());
+    }
+    write_probe_frame(
+        &mut stream,
+        FrameType::AuthRequest,
+        REQUEST_SEQ_MIN + 1,
+        pairing_pin.as_bytes(),
+    )
+    .await?;
+    let auth = timeout(
+        Duration::from_millis(TRUSTED_PROBE_RESPONSE_TIMEOUT_MS),
+        read_probe_response(
+            &mut stream,
+            REQUEST_SEQ_MIN + 1,
+            FrameType::AuthResult,
+            "无法读取已配网设备鉴权响应",
+        ),
+    )
+    .await
+    .map_err(|_| "已配网设备鉴权超时".to_string())??;
+    probe_wifi_auth_result(auth.payload())?;
+    Ok((endpoint, stream, connected))
+}
+
+async fn write_probe_frame(
+    stream: &mut TcpStream,
+    frame_type: FrameType,
+    seq: u8,
+    payload: &[u8],
+) -> Result<(), String> {
+    let mut frame = CprFrame::new(frame_type, seq, payload)
+        .map_err(|_| "无法创建局域网设备请求".to_string())?;
+    let raw = Zeroizing::new(frame.encode());
+    let encoded = Zeroizing::new(encode_wifi_envelope(raw.as_slice()));
+    frame.zeroize_payload();
+    stream
+        .write_all(encoded.as_slice())
+        .await
+        .map_err(|_| "无法发送局域网设备请求".to_string())
+}
+
+async fn read_probe_response(
+    stream: &mut TcpStream,
+    seq: u8,
+    frame_type: FrameType,
+    read_error: &str,
+) -> Result<CprFrame, String> {
+    let mut parser = WifiEnvelopeParser::new();
+    let mut buf = [0u8; 256];
+    loop {
+        let read_len = stream
+            .read(&mut buf)
+            .await
+            .map_err(|_| read_error.to_string())?;
+        if read_len == 0 {
+            return Err("局域网设备在响应前关闭了连接".to_string());
+        }
+        for decoded in parser.push_bytes(&buf[..read_len]) {
+            let Ok(frame) = decoded else { continue };
+            let Ok(frame) = CprFrame::try_from(&frame) else {
+                continue;
+            };
+            if frame.seq() == seq && frame.frame_type() == frame_type {
+                return Ok(frame);
+            }
+        }
+    }
+}
+
+async fn read_probe_hello_ack(
+    stream: &mut TcpStream,
+    endpoint: &str,
+) -> Result<WifiConnectedDto, String> {
+    let mut parser = WifiEnvelopeParser::new();
+    let mut buf = [0u8; 256];
+    loop {
+        let read_len = stream
+            .read(&mut buf)
+            .await
+            .map_err(|_| "无法读取已配网设备握手".to_string())?;
+        if read_len == 0 {
+            return Err("已配网设备在握手前关闭了连接".to_string());
+        }
+        for decoded in parser.push_bytes(&buf[..read_len]) {
+            let Ok(frame) = decoded else { continue };
+            let Ok(frame) = CprFrame::try_from(&frame) else {
+                continue;
+            };
+            if frame.seq() == REQUEST_SEQ_MIN && frame.frame_type() == FrameType::HelloAck {
+                return connected_dto_from_hello_ack(endpoint, &frame);
+            }
+        }
+    }
+}
+
+fn trusted_identity_matches(
+    record: &TrustedWifiDeviceRecord,
+    connected: &WifiConnectedDto,
+) -> bool {
+    match record.product_number.as_deref() {
+        Some(expected) => connected.product_number.as_deref() == Some(expected),
+        None => connected.product_number.is_none(),
+    }
+}
+
+fn probe_wifi_auth_result(payload: &[u8]) -> Result<(), String> {
+    match payload {
+        [0] => Ok(()),
+        [2] => Err("WIFI_PAIRING_LOCKED:WiFi 配对暂时锁定".to_string()),
+        [1] | [3] => Err("WIFI_PAIRING_INVALID:保存的 WiFi PIN 已失效".to_string()),
+        _ => Err("WIFI_PAIRING_INVALID:设备返回了无效的 WiFi 配对结果".to_string()),
+    }
+}
+
+fn lan_discovery_candidates(
+    interfaces: &[Ipv4Interface],
+    port: u16,
+    excluded_ip: Option<Ipv4Addr>,
+) -> Vec<SocketAddr> {
+    let mut candidates = Vec::new();
+    let mut seen = HashSet::new();
+    let mut ordered: Vec<_> = interfaces.iter().collect();
+    ordered.sort_by_key(|interface| !interface.is_default);
+    for interface in ordered {
+        let scan_prefix = interface.prefix_length.max(24);
+        if scan_prefix > 30 {
+            continue;
+        }
+        let mask = u32::MAX << (32 - scan_prefix);
+        let network = u32::from(interface.address) & mask;
+        let broadcast = network | !mask;
+        for raw in network.saturating_add(1)..broadcast {
+            let ip = Ipv4Addr::from(raw);
+            if ip == interface.address || excluded_ip == Some(ip) {
+                continue;
+            }
+            let candidate = SocketAddr::from((ip, port));
+            if seen.insert(candidate) {
+                candidates.push(candidate);
+            }
+        }
+    }
+    candidates
 }
 
 fn wifi_connect_error(error: &io::Error) -> String {
@@ -1066,8 +1596,10 @@ fn emit_connection_state(
 #[cfg(test)]
 mod tests {
     use super::{
-        CprFrame, ErrorKind, FrameType, PulseOxSampleTrace, REQUEST_SEQ_MAX, REQUEST_SEQ_MIN,
-        TelemetryStreamSampleEvent, broadcast, io, take_request_seq, wait_for_response,
+        CprFrame, ErrorKind, FrameType, Ipv4Addr, Ipv4Interface, PulseOxSampleTrace,
+        REQUEST_SEQ_MAX, REQUEST_SEQ_MIN, SocketAddr, TelemetryStreamSampleEvent,
+        TrustedWifiDeviceRecord, WifiConnectedDto, broadcast, io, lan_discovery_candidates,
+        take_request_seq, trusted_identity_matches, wait_for_response, wifi_auth_result,
         wifi_connect_error,
     };
 
@@ -1087,6 +1619,15 @@ mod tests {
 
         assert_eq!(take_request_seq(&mut next), REQUEST_SEQ_MAX);
         assert_eq!(take_request_seq(&mut next), REQUEST_SEQ_MIN);
+    }
+
+    #[test]
+    fn wifi_auth_result_accepts_only_the_success_code() {
+        assert!(wifi_auth_result(&[0]).is_ok());
+        assert!(wifi_auth_result(&[1]).unwrap_err().contains("配对码错误"));
+        assert!(wifi_auth_result(&[2]).unwrap_err().contains("30 秒"));
+        assert!(wifi_auth_result(&[3]).unwrap_err().contains("认证"));
+        assert!(wifi_auth_result(&[]).is_err());
     }
 
     #[test]
@@ -1129,6 +1670,63 @@ mod tests {
             wifi_connect_error(&error),
             "无法连接 WiFi 设备，请确认电脑和设备位于同一局域网"
         );
+    }
+
+    #[test]
+    fn trusted_discovery_scans_only_the_local_24_on_a_wide_network() {
+        let interface = Ipv4Interface {
+            id: "en0|10.8.4.20".to_string(),
+            name: "en0".to_string(),
+            address: Ipv4Addr::new(10, 8, 4, 20),
+            prefix_length: 16,
+            broadcast_address: Ipv4Addr::new(10, 8, 255, 255),
+            is_default: true,
+        };
+        let saved = SocketAddr::from((Ipv4Addr::new(10, 8, 4, 44), 18_080));
+
+        let candidates = lan_discovery_candidates(
+            std::slice::from_ref(&interface),
+            18_080,
+            match saved.ip() {
+                std::net::IpAddr::V4(ip) => Some(ip),
+                std::net::IpAddr::V6(_) => None,
+            },
+        );
+
+        assert_eq!(
+            (
+                candidates.len(),
+                candidates.iter().all(|candidate| match candidate.ip() {
+                    std::net::IpAddr::V4(ip) => ip.octets()[..3] == [10, 8, 4],
+                    std::net::IpAddr::V6(_) => false,
+                }),
+                candidates.contains(&saved),
+                candidates.contains(&SocketAddr::from((interface.address, 18_080))),
+            ),
+            (252, true, false, false)
+        );
+    }
+
+    #[test]
+    fn trusted_identity_rejects_a_different_product_number() {
+        let record = TrustedWifiDeviceRecord {
+            device_id: "TS-3003E00000001".to_string(),
+            advertised_name: "TS-3003E00000001".to_string(),
+            alias: "急救室设备".to_string(),
+            endpoint: "192.168.4.44:18080".to_string(),
+            product_number: Some("TS-3003E00000001".to_string()),
+            last_connected_at: "2026-08-15T15:30:00.000Z".to_string(),
+            trusted: true,
+        };
+        let connected = WifiConnectedDto {
+            endpoint: "192.168.4.91:18080".to_string(),
+            protocol_version: "1.0".to_string(),
+            profile_id: 1,
+            firmware: "1.0.0".to_string(),
+            product_number: Some("TS-3003E00000002".to_string()),
+        };
+
+        assert!(!trusted_identity_matches(&record, &connected));
     }
 
     #[test]

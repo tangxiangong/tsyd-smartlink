@@ -150,6 +150,7 @@ pub enum WifiOnboardingStartRequest {
     },
     Smartconfig {
         generation: u64,
+        pairing_pin: String,
         target_ssid: String,
         target_password: String,
         #[serde(default)]
@@ -198,10 +199,12 @@ impl Drop for WifiOnboardingStartRequest {
                 pairing_pin.zeroize();
             }
             Self::Smartconfig {
+                pairing_pin,
                 target_ssid,
                 target_password,
                 ..
             } => {
+                pairing_pin.zeroize();
                 target_ssid.zeroize();
                 target_password.zeroize();
             }
@@ -779,6 +782,7 @@ pub async fn wifi_onboarding_start(
                 .await
             }
             WifiOnboardingStartRequest::Smartconfig {
+                pairing_pin,
                 target_ssid,
                 target_password,
                 target_open_network,
@@ -800,6 +804,7 @@ pub async fn wifi_onboarding_start(
                     &desktop_wifi_state,
                     smartconfig_onboarding::SmartConfigOnboardingRequest {
                         generation,
+                        pairing_pin,
                         target_ssid,
                         target_password: target_password.as_str(),
                         bssid: bssid.as_deref(),

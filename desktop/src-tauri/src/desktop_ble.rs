@@ -1131,7 +1131,7 @@ fn validate_pairing_pin(pairing_pin: &str) -> Result<(), String> {
     {
         Ok(())
     } else {
-        Err("蓝牙配对码必须是 6 位数字".to_string())
+        Err("蓝牙配对码格式不正确".to_string())
     }
 }
 
@@ -1156,7 +1156,7 @@ async fn resolve_pairing_pin(
     }
 
     if !is_trusted {
-        return Err(pairing_pin_required("首次连接需要输入 6 位 PIN"));
+        return Err(pairing_pin_required("首次连接需要输入设备 PIN"));
     }
 
     let pairing_pin = crate::trusted_credentials::load_pairing_pin(&request.peripheral_id)

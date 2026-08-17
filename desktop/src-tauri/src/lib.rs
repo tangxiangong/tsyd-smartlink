@@ -13,6 +13,8 @@ mod softap_onboarding;
 mod softap_transport;
 mod trusted_credentials;
 pub mod trusted_devices;
+mod trusted_wifi_credentials;
+mod trusted_wifi_devices;
 pub mod wifi_envelope;
 mod wifi_onboarding;
 mod wifi_provisioning;
@@ -202,6 +204,17 @@ pub fn trusted_device_store(
     Ok(trusted_devices::TrustedDeviceStore::new(path))
 }
 
+pub fn trusted_wifi_device_store(
+    app: &AppHandle,
+) -> Result<trusted_wifi_devices::TrustedWifiDeviceStore, String> {
+    let path = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("无法定位已配网 WiFi 设备目录：{error}"))?
+        .join("trusted-wifi-devices.json");
+    Ok(trusted_wifi_devices::TrustedWifiDeviceStore::new(path))
+}
+
 #[tauri::command]
 async fn latest_release_info(app: AppHandle) -> Result<LatestReleaseInfo, String> {
     let update = app
@@ -378,11 +391,16 @@ pub fn run() {
             desktop_ble::ble_get_status,
             desktop_ble::ble_load_history,
             desktop_wifi::wifi_connect,
+            desktop_wifi::wifi_scan_lan,
             desktop_wifi::wifi_disconnect,
             desktop_wifi::wifi_start_stream,
             desktop_wifi::wifi_stop_stream,
             desktop_wifi::wifi_get_status,
             desktop_wifi::wifi_load_history,
+            desktop_wifi::wifi_connect_trusted,
+            trusted_wifi_devices::wifi_trusted_devices,
+            trusted_wifi_devices::wifi_trust_device,
+            trusted_wifi_devices::wifi_forget_trusted_device,
             host_wifi::current_wifi_network,
             wifi_onboarding::wifi_onboarding_capabilities,
             softap_onboarding::wifi_onboarding_softap_scan,
