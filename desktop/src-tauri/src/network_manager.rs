@@ -139,28 +139,6 @@ fn active_ssid(connection: &Connection, device_path: &OwnedObjectPath) -> Result
     String::from_utf8(ssid).map_err(|_| "当前 WiFi 名称不是有效 UTF-8".to_string())
 }
 
-fn active_bssid(connection: &Connection, device_path: &OwnedObjectPath) -> Result<String, String> {
-    let wireless = Proxy::new(
-        connection,
-        NM_DESTINATION,
-        device_path.as_str(),
-        NM_WIRELESS_INTERFACE,
-    )
-    .map_err(|_| "NetworkManager WiFi 接口不可用".to_string())?;
-    let access_point: OwnedObjectPath = wireless
-        .get_property("ActiveAccessPoint")
-        .map_err(|_| "NetworkManager 无法读取当前 WiFi 热点".to_string())?;
-    Proxy::new(
-        connection,
-        NM_DESTINATION,
-        access_point.as_str(),
-        NM_ACCESS_POINT_INTERFACE,
-    )
-    .map_err(|_| "NetworkManager 当前 WiFi 热点不可用".to_string())?
-    .get_property("HwAddress")
-    .map_err(|_| "NetworkManager 无法读取当前 WiFi 的 BSSID".to_string())
-}
-
 pub(crate) fn is_available() -> Result<(), String> {
     let connection = connection()?;
     nm_proxy(&connection)?
@@ -216,16 +194,6 @@ pub(crate) fn current_password(expected_ssid: &str) -> Result<Zeroizing<String>,
     let password =
         <&str>::try_from(value).map_err(|_| "NetworkManager 返回了无效的 WiFi 密码".to_string())?;
     Ok(Zeroizing::new(password.to_owned()))
-}
-
-pub(crate) fn current_bssid(expected_ssid: &str) -> Result<String, String> {
-    let connection = connection()?;
-    let device_path = connected_wifi_device(&connection)?
-        .ok_or_else(|| "NetworkManager 未找到当前 WiFi".to_string())?;
-    if active_ssid(&connection, &device_path)? != expected_ssid {
-        return Err("目标 WiFi 不是电脑当前连接的网络，请在高级设置中输入 BSSID".to_string());
-    }
-    active_bssid(&connection, &device_path)
 }
 
 pub(crate) fn scan() -> Result<Vec<AccessPoint>, String> {

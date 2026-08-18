@@ -1,7 +1,7 @@
 //! SoftAP 专用 TCP 传输、鉴权和 WiFi 凭据提交。
 //!
-//! 本模块只服务 `WifiOnboardingMethod::Softap`。蓝牙连接、BLE 配网和
-//! SmartConfig 不得调用这里的连接、重试、超时或清理逻辑。
+//! 本模块只服务 `WifiOnboardingMethod::Softap`。蓝牙连接和 BLE 配网不得调用
+//! 这里的连接、重试、超时或清理逻辑。
 
 use std::{
     collections::VecDeque,

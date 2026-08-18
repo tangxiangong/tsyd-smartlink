@@ -7,7 +7,6 @@ mod host_wifi;
 mod network_interfaces;
 #[cfg(target_os = "linux")]
 mod network_manager;
-mod smartconfig_onboarding;
 mod softap_identity;
 mod softap_onboarding;
 mod softap_transport;

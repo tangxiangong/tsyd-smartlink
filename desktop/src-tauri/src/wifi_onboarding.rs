@@ -10,11 +10,9 @@ use tokio::{
     sync::{Mutex as AsyncMutex, MutexGuard},
     time::{Instant, timeout},
 };
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroize;
 
-use crate::{
-    host_wifi, network_interfaces, smartconfig_onboarding, softap_onboarding, wifi_provisioning,
-};
+use crate::{host_wifi, network_interfaces, softap_onboarding, wifi_provisioning};
 
 const CAPABILITY_PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 const ONBOARDING_SESSION_TIMEOUT: Duration = Duration::from_secs(120);
@@ -37,7 +35,6 @@ fn softap_platform_service_available() -> bool {
 pub enum WifiOnboardingMethod {
     Ble,
     Softap,
-    Smartconfig,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -57,7 +54,6 @@ pub enum WifiOnboardingUnavailableReasonCode {
     BluetoothAdapterUnavailable,
     WifiAdapterUnavailable,
     NetworkManagerUnavailable,
-    NoActiveIpv4Interface,
     SoftApRouteConflict,
 }
 
@@ -66,14 +62,12 @@ pub enum WifiOnboardingUnavailableReasonCode {
 pub enum WifiOnboardingErrorCode {
     CancelFailed,
     InterfaceUnavailable,
-    BroadcastIsolated,
     DeviceNotReceived,
     PairingPinInvalid,
     PairingPinLocked,
     WifiCredentialsRejected,
     HostWifiCredentialsUnavailable,
     TargetWifiBandUnsupported,
-    BssidUnavailable,
     SoftApJoinFailed,
     DeviceNetworkUnreachable,
     NetworkRestoreFailed,
@@ -90,7 +84,6 @@ pub enum WifiOnboardingErrorField {
     TargetSsid,
     TargetPassword,
     SoftApDevice,
-    Bssid,
     Interface,
     Timeout,
 }
@@ -148,25 +141,12 @@ pub enum WifiOnboardingStartRequest {
         soft_ap_ssid: String,
         pairing_pin: String,
     },
-    Smartconfig {
-        generation: u64,
-        pairing_pin: String,
-        target_ssid: String,
-        target_password: String,
-        #[serde(default)]
-        target_open_network: bool,
-        bssid: Option<String>,
-        interface_id: Option<String>,
-        timeout_seconds: Option<u16>,
-    },
 }
 
 impl WifiOnboardingStartRequest {
     pub fn generation(&self) -> u64 {
         match self {
-            Self::Ble { generation, .. }
-            | Self::Softap { generation, .. }
-            | Self::Smartconfig { generation, .. } => *generation,
+            Self::Ble { generation, .. } | Self::Softap { generation, .. } => *generation,
         }
     }
 
@@ -174,7 +154,6 @@ impl WifiOnboardingStartRequest {
         match self {
             Self::Ble { .. } => WifiOnboardingMethod::Ble,
             Self::Softap { .. } => WifiOnboardingMethod::Softap,
-            Self::Smartconfig { .. } => WifiOnboardingMethod::Smartconfig,
         }
     }
 }
@@ -197,16 +176,6 @@ impl Drop for WifiOnboardingStartRequest {
             } => {
                 soft_ap_ssid.zeroize();
                 pairing_pin.zeroize();
-            }
-            Self::Smartconfig {
-                pairing_pin,
-                target_ssid,
-                target_password,
-                ..
-            } => {
-                pairing_pin.zeroize();
-                target_ssid.zeroize();
-                target_password.zeroize();
             }
         }
     }
@@ -255,7 +224,6 @@ pub struct WifiOnboardingMethodCapabilityDto {
 pub struct WifiOnboardingMethodsDto {
     pub ble: WifiOnboardingMethodCapabilityDto,
     pub softap: WifiOnboardingMethodCapabilityDto,
-    pub smartconfig: WifiOnboardingMethodCapabilityDto,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -265,8 +233,6 @@ pub struct WifiOnboardingCapabilitiesDto {
     pub bluetooth_adapter_available: bool,
     pub wifi_adapter_available: bool,
     pub current_wifi_ssid: Option<String>,
-    pub default_interface_id: Option<String>,
-    pub smartconfig_interfaces: Vec<network_interfaces::Ipv4InterfaceDto>,
     pub methods: WifiOnboardingMethodsDto,
 }
 
@@ -603,21 +569,6 @@ pub async fn wifi_onboarding_capabilities(
             )
             .unwrap_or(true)
         });
-    let smartconfig_interfaces = interfaces
-        .into_iter()
-        .filter(network_interfaces::supports_smartconfig_broadcast)
-        .collect::<Vec<_>>();
-    let default_interface_id = smartconfig_interfaces
-        .iter()
-        .find(|interface| interface.is_default)
-        .or_else(|| smartconfig_interfaces.first())
-        .map(|interface| interface.id.clone());
-    let has_smartconfig_interface = !smartconfig_interfaces.is_empty();
-    let smartconfig_interfaces = smartconfig_interfaces
-        .into_iter()
-        .map(network_interfaces::Ipv4InterfaceDto::from)
-        .collect();
-
     let softap_reason = if !softap_platform_service_available {
         Some(WifiOnboardingUnavailableReasonCode::NetworkManagerUnavailable)
     } else if !wifi_adapter_available {
@@ -627,15 +578,11 @@ pub async fn wifi_onboarding_capabilities(
     } else {
         None
     };
-    let smartconfig_reason = (!has_smartconfig_interface)
-        .then_some(WifiOnboardingUnavailableReasonCode::NoActiveIpv4Interface);
     Ok(WifiOnboardingCapabilitiesDto {
         generation: request.generation,
         bluetooth_adapter_available,
         wifi_adapter_available,
         current_wifi_ssid,
-        default_interface_id,
-        smartconfig_interfaces,
         methods: WifiOnboardingMethodsDto {
             ble: WifiOnboardingMethodCapabilityDto {
                 available: bluetooth_adapter_available,
@@ -649,10 +596,6 @@ pub async fn wifi_onboarding_capabilities(
                 available: softap_reason.is_none(),
                 reason_code: softap_reason,
             },
-            smartconfig: WifiOnboardingMethodCapabilityDto {
-                available: smartconfig_reason.is_none(),
-                reason_code: smartconfig_reason,
-            },
         },
     })
 }
@@ -663,7 +606,6 @@ pub async fn wifi_onboarding_start(
     onboarding_state: State<'_, WifiOnboardingState>,
     platform_state: State<'_, wifi_provisioning::WifiProvisioningState>,
     desktop_ble_state: State<'_, crate::desktop_ble::DesktopBleState>,
-    desktop_wifi_state: State<'_, crate::desktop_wifi::DesktopWifiState>,
     request: WifiOnboardingStartRequest,
 ) -> Result<WifiOnboardingStartResultDto, WifiOnboardingErrorDto> {
     let generation = request.generation();
@@ -781,39 +723,6 @@ pub async fn wifi_onboarding_start(
                 )
                 .await
             }
-            WifiOnboardingStartRequest::Smartconfig {
-                pairing_pin,
-                target_ssid,
-                target_password,
-                target_open_network,
-                bssid,
-                interface_id,
-                timeout_seconds,
-                ..
-            } => {
-                let target_password = resolve_target_password(
-                    &app,
-                    target_ssid,
-                    target_password,
-                    *target_open_network,
-                )
-                .await?;
-                smartconfig_onboarding::run_smartconfig_onboarding(
-                    app.clone(),
-                    &onboarding_state,
-                    &desktop_wifi_state,
-                    smartconfig_onboarding::SmartConfigOnboardingRequest {
-                        generation,
-                        pairing_pin,
-                        target_ssid,
-                        target_password: target_password.as_str(),
-                        bssid: bssid.as_deref(),
-                        interface_id: interface_id.as_deref(),
-                        timeout_seconds: *timeout_seconds,
-                    },
-                )
-                .await
-            }
         }
     };
     let result = if !onboarding_session_timeout_applies(request.method()) {
@@ -852,10 +761,6 @@ pub async fn wifi_onboarding_start(
                 peripheral_id.clone(),
                 result.endpoint.clone(),
             ) {
-                if result.method == WifiOnboardingMethod::Smartconfig {
-                    let endpoint = format!("{}:{}", result.endpoint.host, result.endpoint.port);
-                    let _ = desktop_wifi_state.disconnect(app.clone(), &endpoint).await;
-                }
                 if let Some(peripheral_id) = peripheral_id {
                     let _ = desktop_ble_state.disconnect(&peripheral_id).await;
                 }
@@ -917,53 +822,6 @@ pub async fn wifi_onboarding_start(
             }
         }
     }
-}
-
-async fn resolve_target_password(
-    app: &AppHandle,
-    target_ssid: &str,
-    supplied_password: &str,
-    target_open_network: bool,
-) -> Result<Zeroizing<String>, WifiOnboardingErrorDto> {
-    if let Some(password) = explicit_target_password(supplied_password, target_open_network)? {
-        return Ok(password);
-    }
-    let credentials = host_wifi::current_wifi_credentials(app)
-        .await
-        .map_err(|_| {
-            WifiOnboardingErrorDto::new(
-                WifiOnboardingErrorCode::HostWifiCredentialsUnavailable,
-                Some(WifiOnboardingErrorField::TargetPassword),
-                true,
-            )
-        })?;
-    if credentials.ssid != target_ssid {
-        return Err(WifiOnboardingErrorDto::new(
-            WifiOnboardingErrorCode::HostWifiCredentialsUnavailable,
-            Some(WifiOnboardingErrorField::TargetPassword),
-            true,
-        ));
-    }
-    Ok(credentials.password)
-}
-
-fn explicit_target_password(
-    supplied_password: &str,
-    target_open_network: bool,
-) -> Result<Option<Zeroizing<String>>, WifiOnboardingErrorDto> {
-    if target_open_network {
-        return supplied_password
-            .is_empty()
-            .then(|| Some(Zeroizing::new(String::new())))
-            .ok_or_else(|| {
-                WifiOnboardingErrorDto::new(
-                    WifiOnboardingErrorCode::WifiCredentialsRejected,
-                    Some(WifiOnboardingErrorField::TargetPassword),
-                    true,
-                )
-            });
-    }
-    Ok((!supplied_password.is_empty()).then(|| Zeroizing::new(supplied_password.to_owned())))
 }
 
 #[tauri::command]
@@ -1056,13 +914,6 @@ pub(crate) fn valid_device_ipv4(address: Ipv4Addr) -> bool {
         && !address.is_link_local()
 }
 
-pub(crate) fn device_display_name(sta_mac: [u8; 6]) -> String {
-    format!(
-        "TSYD 设备 {:02X}{:02X}{:02X}",
-        sta_mac[3], sta_mac[4], sta_mac[5]
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1070,13 +921,9 @@ mod tests {
     #[test]
     fn method_serialization_uses_only_product_names() {
         assert_eq!(
-            serde_json::to_string(&[
-                WifiOnboardingMethod::Ble,
-                WifiOnboardingMethod::Softap,
-                WifiOnboardingMethod::Smartconfig,
-            ])
-            .unwrap(),
-            r#"["ble","softap","smartconfig"]"#
+            serde_json::to_string(&[WifiOnboardingMethod::Ble, WifiOnboardingMethod::Softap])
+                .unwrap(),
+            r#"["ble","softap"]"#
         );
     }
 
@@ -1087,9 +934,6 @@ mod tests {
         ));
         assert!(onboarding_session_timeout_applies(
             WifiOnboardingMethod::Ble
-        ));
-        assert!(!onboarding_session_timeout_applies(
-            WifiOnboardingMethod::Smartconfig
         ));
     }
 
@@ -1135,7 +979,7 @@ mod tests {
             host: "192.168.10.25".to_string(),
             port: 3333,
         };
-        state.prepare(4, WifiOnboardingMethod::Smartconfig).unwrap();
+        state.prepare(4, WifiOnboardingMethod::Softap).unwrap();
         state.set_resources(4, None, endpoint.clone()).unwrap();
 
         assert_eq!(state.active_cleanup(4).unwrap().endpoint, Some(endpoint));
@@ -1173,14 +1017,5 @@ mod tests {
             serde_json::to_string(&error).unwrap(),
             r#"{"code":"hostWifiCredentialsUnavailable","field":"targetPassword","retryable":true}"#
         );
-    }
-
-    #[test]
-    fn open_network_is_explicit_and_never_reads_a_stored_password() {
-        let password = explicit_target_password("", true).unwrap().unwrap();
-
-        assert!(password.is_empty());
-        assert!(explicit_target_password("unexpected", true).is_err());
-        assert!(explicit_target_password("", false).unwrap().is_none());
     }
 }

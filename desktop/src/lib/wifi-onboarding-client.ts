@@ -18,20 +18,17 @@ export type WifiOnboardingUnavailableReasonCode =
   | "bluetoothAdapterUnavailable"
   | "wifiAdapterUnavailable"
   | "networkManagerUnavailable"
-  | "noActiveIpv4Interface"
   | "softApRouteConflict";
 
 export type WifiOnboardingErrorCode =
   | "cancelFailed"
   | "interfaceUnavailable"
-  | "broadcastIsolated"
   | "deviceNotReceived"
   | "pairingPinInvalid"
   | "pairingPinLocked"
   | "wifiCredentialsRejected"
   | "hostWifiCredentialsUnavailable"
   | "targetWifiBandUnsupported"
-  | "bssidUnavailable"
   | "softApJoinFailed"
   | "deviceNetworkUnreachable"
   | "networkRestoreFailed"
@@ -45,7 +42,6 @@ export type WifiOnboardingErrorField =
   | "targetSsid"
   | "targetPassword"
   | "softApDevice"
-  | "bssid"
   | "interface"
   | "timeout";
 
@@ -59,7 +55,6 @@ export type WifiOnboardingCapabilities = {
   bluetoothAdapterAvailable: boolean;
   wifiAdapterAvailable: boolean;
   currentWifiSsid: string | null;
-  defaultInterfaceId: string | null;
   methods: Record<WifiOnboardingMethod, WifiOnboardingMethodCapability>;
 };
 
@@ -155,14 +150,12 @@ export type WifiOnboardingInvoke = <T>(
 const errorCodes = new Set<WifiOnboardingErrorCode>([
   "cancelFailed",
   "interfaceUnavailable",
-  "broadcastIsolated",
   "deviceNotReceived",
   "pairingPinInvalid",
   "pairingPinLocked",
   "wifiCredentialsRejected",
   "hostWifiCredentialsUnavailable",
   "targetWifiBandUnsupported",
-  "bssidUnavailable",
   "softApJoinFailed",
   "deviceNetworkUnreachable",
   "networkRestoreFailed",
@@ -177,7 +170,6 @@ const errorFields = new Set<WifiOnboardingErrorField>([
   "targetSsid",
   "targetPassword",
   "softApDevice",
-  "bssid",
   "interface",
   "timeout",
 ]);

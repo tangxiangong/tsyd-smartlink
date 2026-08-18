@@ -52,17 +52,6 @@ pub(crate) async fn current_wifi_ssid_optional(app: &AppHandle) -> Result<Option
         .map_err(|error| format!("读取当前 WiFi 任务失败：{error}"))?
 }
 
-pub(crate) async fn current_wifi_bssid(
-    app: &AppHandle,
-    expected_ssid: &str,
-) -> Result<String, String> {
-    ensure_wifi_info_access(app).await?;
-    let expected_ssid = expected_ssid.to_owned();
-    tokio::task::spawn_blocking(move || platform_current_bssid(&expected_ssid))
-        .await
-        .map_err(|error| format!("读取当前 WiFi 接入点任务失败：{error}"))?
-}
-
 pub(crate) async fn current_wifi_is_24ghz(expected_ssid: &str) -> Result<bool, String> {
     let expected_ssid = expected_ssid.to_owned();
     tokio::task::spawn_blocking(move || platform_current_wifi_is_24ghz(&expected_ssid))
@@ -188,24 +177,6 @@ fn current_ssid_optional(app_name: &str) -> Result<Option<String>, String> {
         "无法读取当前 WiFi 名称，{}",
         macos_location_settings_hint(app_name)
     ))
-}
-
-#[cfg(target_os = "macos")]
-fn platform_current_bssid(expected_ssid: &str) -> Result<String, String> {
-    use objc2_core_wlan::CWWiFiClient;
-
-    let client = unsafe { CWWiFiClient::sharedWiFiClient() };
-    let interface =
-        unsafe { client.interface() }.ok_or_else(|| "macOS 未找到 WiFi 网络接口".to_string())?;
-    let current_ssid = unsafe { interface.ssid() }
-        .ok_or_else(|| "macOS 未检测到电脑当前连接的 WiFi".to_string())?
-        .to_string();
-    if current_ssid != expected_ssid {
-        return Err("目标 WiFi 不是电脑当前连接的网络，请在高级设置中输入 BSSID".to_string());
-    }
-    unsafe { interface.bssid() }
-        .map(|bssid| bssid.to_string())
-        .ok_or_else(|| "macOS 无法读取当前 WiFi 的 BSSID，请检查定位权限".to_string())
 }
 
 #[cfg(target_os = "macos")]
@@ -433,11 +404,6 @@ fn windows_wifi_password(expected_ssid: &str) -> Result<Zeroizing<String>, Strin
 }
 
 #[cfg(target_os = "windows")]
-fn platform_current_bssid(expected_ssid: &str) -> Result<String, String> {
-    windows_current_bssid(expected_ssid)
-}
-
-#[cfg(target_os = "windows")]
 fn platform_current_wifi_is_24ghz(expected_ssid: &str) -> Result<bool, String> {
     windows_current_frequency_khz(expected_ssid).map(|frequency| frequency < 3_000_000)
 }
@@ -564,99 +530,6 @@ fn windows_current_frequency_khz(expected_ssid: &str) -> Result<u32, String> {
     Err("Windows 未找到当前 WiFi 连接".to_string())
 }
 
-#[cfg(target_os = "windows")]
-fn windows_current_bssid(expected_ssid: &str) -> Result<String, String> {
-    use std::{ffi::c_void, mem, ptr, slice};
-    use windows_sys::Win32::{
-        Foundation::HANDLE,
-        NetworkManagement::WiFi::{
-            WLAN_API_VERSION_2_0, WLAN_CONNECTION_ATTRIBUTES, WLAN_INTERFACE_INFO_LIST,
-            WlanCloseHandle, WlanEnumInterfaces, WlanFreeMemory, WlanOpenHandle,
-            WlanQueryInterface, wlan_interface_state_connected,
-            wlan_intf_opcode_current_connection,
-        },
-    };
-
-    struct Handle(HANDLE);
-    impl Drop for Handle {
-        fn drop(&mut self) {
-            unsafe { WlanCloseHandle(self.0, ptr::null()) };
-        }
-    }
-    struct WlanMemory(*mut c_void);
-    impl Drop for WlanMemory {
-        fn drop(&mut self) {
-            unsafe { WlanFreeMemory(self.0) };
-        }
-    }
-
-    let mut negotiated = 0;
-    let mut raw_handle = ptr::null_mut();
-    let code = unsafe {
-        WlanOpenHandle(
-            WLAN_API_VERSION_2_0,
-            ptr::null(),
-            &mut negotiated,
-            &mut raw_handle,
-        )
-    };
-    if code != 0 {
-        return Err(format!("打开 Windows WiFi 服务失败（Windows 错误 {code}）"));
-    }
-    let handle = Handle(raw_handle);
-    let mut raw_interfaces = ptr::null_mut::<WLAN_INTERFACE_INFO_LIST>();
-    let code = unsafe { WlanEnumInterfaces(handle.0, ptr::null(), &mut raw_interfaces) };
-    if code != 0 {
-        return Err(format!("枚举 Windows WiFi 接口失败（Windows 错误 {code}）"));
-    }
-    let _interfaces_memory = WlanMemory(raw_interfaces.cast());
-    let interfaces = unsafe { &*raw_interfaces };
-    let interfaces = unsafe {
-        slice::from_raw_parts(
-            interfaces.InterfaceInfo.as_ptr(),
-            interfaces.dwNumberOfItems as usize,
-        )
-    };
-
-    for interface in interfaces {
-        if interface.isState != wlan_interface_state_connected {
-            continue;
-        }
-        let mut attributes_size = 0;
-        let mut raw_attributes = ptr::null_mut();
-        let code = unsafe {
-            WlanQueryInterface(
-                handle.0,
-                &interface.InterfaceGuid,
-                wlan_intf_opcode_current_connection,
-                ptr::null(),
-                &mut attributes_size,
-                &mut raw_attributes,
-                ptr::null_mut(),
-            )
-        };
-        if code != 0 || (attributes_size as usize) < mem::size_of::<WLAN_CONNECTION_ATTRIBUTES>() {
-            continue;
-        }
-        let _attributes_memory = WlanMemory(raw_attributes);
-        let attributes = unsafe { &*raw_attributes.cast::<WLAN_CONNECTION_ATTRIBUTES>() };
-        let association = &attributes.wlanAssociationAttributes;
-        let ssid_length = association.dot11Ssid.uSSIDLength as usize;
-        if std::str::from_utf8(&association.dot11Ssid.ucSSID[..ssid_length]).ok()
-            != Some(expected_ssid)
-        {
-            continue;
-        }
-        return Ok(association
-            .dot11Bssid
-            .iter()
-            .map(|byte| format!("{byte:02X}"))
-            .collect::<Vec<_>>()
-            .join(":"));
-    }
-    Err("目标 WiFi 不是电脑当前连接的网络，请在高级设置中输入 BSSID".to_string())
-}
-
 #[cfg(any(target_os = "windows", test))]
 fn xml_value<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
     let start_tag = format!("<{tag}>");
@@ -696,11 +569,6 @@ fn platform_wifi_password(ssid: &str) -> Result<Zeroizing<String>, String> {
 }
 
 #[cfg(target_os = "linux")]
-fn platform_current_bssid(expected_ssid: &str) -> Result<String, String> {
-    crate::network_manager::current_bssid(expected_ssid)
-}
-
-#[cfg(target_os = "linux")]
 fn platform_current_wifi_is_24ghz(_expected_ssid: &str) -> Result<bool, String> {
     Err("当前平台无法读取 WiFi 频段".to_string())
 }
@@ -708,11 +576,6 @@ fn platform_current_wifi_is_24ghz(_expected_ssid: &str) -> Result<bool, String> 
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 fn platform_wifi_password(_ssid: &str) -> Result<Zeroizing<String>, String> {
     Err("当前平台暂不支持自动共享 WiFi 凭据".to_string())
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-fn platform_current_bssid(_expected_ssid: &str) -> Result<String, String> {
-    Err("当前平台暂不支持自动读取 WiFi BSSID".to_string())
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]

@@ -28,7 +28,6 @@ function capabilities(
     bluetoothAdapterAvailable: unavailable !== "ble",
     wifiAdapterAvailable: unavailable !== "softap",
     currentWifiSsid: "Clinic-2G",
-    defaultInterfaceId: "en0",
     methods: {
       ble: method("ble"),
       softap: method("softap"),

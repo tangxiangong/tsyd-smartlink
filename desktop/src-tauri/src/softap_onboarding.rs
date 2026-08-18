@@ -362,7 +362,7 @@ pub async fn run_softap_onboarding(
         })?;
     let discovery_interfaces = interfaces
         .iter()
-        .filter(|interface| network_interfaces::supports_smartconfig_broadcast(interface))
+        .filter(|interface| network_interfaces::supports_directed_broadcast(interface))
         .collect::<Vec<_>>();
     if discovery_interfaces.is_empty() {
         return Err(WifiOnboardingErrorDto::new(

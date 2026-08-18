@@ -1,6 +1,6 @@
 //! IPv4 interface discovery and address calculations for WiFi onboarding.
 //!
-//! SmartConfig must bind an explicitly selected active interface. This module
+//! The SoftAP result channel broadcasts to every usable interface. This module
 //! keeps platform discovery separate from the sender so interface selection and
 //! broadcast calculation remain testable without emitting any packets.
 
@@ -8,26 +8,6 @@ use std::{
     net::Ipv4Addr,
     process::{Command, Output},
 };
-
-use serde::Serialize;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum NetworkInterfaceKind {
-    Wifi,
-    Ethernet,
-    Other,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Ipv4InterfaceDto {
-    pub id: String,
-    pub name: String,
-    pub kind: NetworkInterfaceKind,
-    pub ipv4: String,
-    pub is_default: bool,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ipv4Interface {
@@ -39,36 +19,6 @@ pub struct Ipv4Interface {
     pub is_default: bool,
 }
 
-impl From<Ipv4Interface> for Ipv4InterfaceDto {
-    fn from(value: Ipv4Interface) -> Self {
-        Self {
-            id: value.id,
-            kind: interface_kind(&value.name),
-            name: value.name,
-            ipv4: value.address.to_string(),
-            is_default: value.is_default,
-        }
-    }
-}
-
-fn interface_kind(name: &str) -> NetworkInterfaceKind {
-    let normalized = name.to_ascii_lowercase();
-    if normalized.starts_with("wl")
-        || normalized.starts_with("wi-fi")
-        || normalized.starts_with("wifi")
-        || normalized == "en0"
-    {
-        NetworkInterfaceKind::Wifi
-    } else if normalized.starts_with("eth")
-        || normalized.starts_with("en")
-        || normalized.starts_with("ethernet")
-    {
-        NetworkInterfaceKind::Ethernet
-    } else {
-        NetworkInterfaceKind::Other
-    }
-}
-
 pub fn enumerate_ipv4_interfaces() -> Result<Vec<Ipv4Interface>, String> {
     platform_ipv4_interfaces()
 }
@@ -77,17 +27,8 @@ pub fn wifi_adapter_available() -> Result<bool, String> {
     platform_wifi_adapter_available()
 }
 
-pub fn select_active_interface<'a>(
-    interfaces: &'a [Ipv4Interface],
-    interface_id: &str,
-) -> Result<&'a Ipv4Interface, String> {
-    interfaces
-        .iter()
-        .find(|interface| interface.id == interface_id)
-        .ok_or_else(|| "所选网络接口不可用".to_string())
-}
-
-pub fn supports_smartconfig_broadcast(interface: &Ipv4Interface) -> bool {
+/// 判断接口能否用于定向广播；SoftAP 终态发现的 UDP 通道依赖它。
+pub fn supports_directed_broadcast(interface: &Ipv4Interface) -> bool {
     interface.prefix_length <= 30
         && !interface.address.is_link_local()
         && interface.broadcast_address != interface.address
@@ -413,17 +354,12 @@ mod tests {
     }
 
     #[test]
-    fn interface_selection_rejects_an_unknown_id() {
-        assert!(select_active_interface(&[], "missing").is_err());
-    }
-
-    #[test]
-    fn smartconfig_rejects_link_local_and_host_only_interfaces() {
+    fn directed_broadcast_rejects_link_local_and_host_only_interfaces() {
         let link_local = interface("en0", Ipv4Addr::new(169, 254, 1, 3), 16, None).unwrap();
         let host_only = interface("utun0", Ipv4Addr::new(10, 1, 2, 3), 32, None).unwrap();
 
-        assert!(!supports_smartconfig_broadcast(&link_local));
-        assert!(!supports_smartconfig_broadcast(&host_only));
+        assert!(!supports_directed_broadcast(&link_local));
+        assert!(!supports_directed_broadcast(&host_only));
     }
 
     #[cfg(target_os = "macos")]

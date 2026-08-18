@@ -193,8 +193,6 @@ export default function ConnectionPage(props: Props) {
     switch (code) {
       case "interfaceUnavailable":
         return t("connection.wifiOnboardingInterfaceUnavailable");
-      case "broadcastIsolated":
-        return t("connection.wifiOnboardingBroadcastIsolated");
       case "deviceNotReceived":
         return t("connection.wifiOnboardingDeviceNotReceived");
       case "pairingPinInvalid":
@@ -207,8 +205,6 @@ export default function ConnectionPage(props: Props) {
         return t("connection.wifiOnboardingHostCredentialsUnavailable");
       case "targetWifiBandUnsupported":
         return t("connection.wifiOnboardingTargetBandUnsupported");
-      case "bssidUnavailable":
-        return t("connection.wifiOnboardingBssidUnavailable");
       case "softApJoinFailed":
         return t("connection.wifiOnboardingSoftApJoinFailed");
       case "deviceNetworkUnreachable":
@@ -237,8 +233,6 @@ export default function ConnectionPage(props: Props) {
         return t("connection.wifiCapabilityWifiUnavailable");
       case "networkManagerUnavailable":
         return t("connection.wifiCapabilityNetworkManagerUnavailable");
-      case "noActiveIpv4Interface":
-        return t("connection.wifiCapabilityInterfaceUnavailable");
       case "softApRouteConflict":
         return t("connection.wifiCapabilityRouteConflict");
       default:

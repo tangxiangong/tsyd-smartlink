@@ -60,16 +60,6 @@ pub struct WifiConnectRequest {
     pairing_pin: Option<String>,
 }
 
-impl WifiConnectRequest {
-    pub(crate) fn new(host: String, port: u16, pairing_pin: Option<String>) -> Self {
-        Self {
-            host,
-            port,
-            pairing_pin,
-        }
-    }
-}
-
 impl Drop for WifiConnectRequest {
     fn drop(&mut self) {
         if let Some(pairing_pin) = self.pairing_pin.as_mut() {
@@ -192,14 +182,12 @@ pub struct WifiTrustedConnectRequest {
 
 pub struct DesktopWifiState {
     sessions: Mutex<HashMap<String, Arc<DesktopWifiSession>>>,
-    pending_onboarding_handoffs: Mutex<HashMap<String, WifiConnectedDto>>,
 }
 
 impl Default for DesktopWifiState {
     fn default() -> Self {
         Self {
             sessions: Mutex::new(HashMap::new()),
-            pending_onboarding_handoffs: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -217,19 +205,6 @@ impl DesktopWifiState {
             .filter(|pin| !pin.is_empty())
             .ok_or_else(|| pairing_pin_required("首次连接需要输入设备 PIN"))?;
         validate_pairing_pin(pairing_pin)?;
-        let handoff = self
-            .pending_onboarding_handoffs
-            .lock()
-            .await
-            .remove(&endpoint);
-        if let Some(connected) = handoff {
-            let session = self.sessions.lock().await.get(&endpoint).cloned();
-            if let Some(session) = session
-                && session.is_connected(&endpoint).await
-            {
-                return Ok(connected);
-            }
-        }
         let previous = self.sessions.lock().await.remove(&endpoint);
         if let Some(previous) = previous {
             previous.disconnect(app.clone()).await?;
@@ -246,37 +221,6 @@ impl DesktopWifiState {
             }
         };
         self.sessions.lock().await.insert(endpoint, session);
-        Ok(connected)
-    }
-
-    pub(crate) async fn connect_onboarding(
-        &self,
-        app: AppHandle,
-        request: WifiConnectRequest,
-    ) -> Result<WifiConnectedDto, String> {
-        let endpoint = endpoint(&request)?;
-        self.pending_onboarding_handoffs
-            .lock()
-            .await
-            .remove(&endpoint);
-        let previous = self.sessions.lock().await.remove(&endpoint);
-        if let Some(previous) = previous {
-            previous.disconnect(app.clone()).await?;
-        }
-
-        let session = Arc::new(DesktopWifiSession::default());
-        let connected = match session.connect(app, request).await {
-            Ok(connected) => connected,
-            Err(error) => {
-                let _ = session.disconnect_inner().await;
-                return Err(error);
-            }
-        };
-        self.sessions.lock().await.insert(endpoint.clone(), session);
-        self.pending_onboarding_handoffs
-            .lock()
-            .await
-            .insert(endpoint, connected.clone());
         Ok(connected)
     }
 
@@ -350,10 +294,6 @@ impl DesktopWifiState {
     }
 
     pub(crate) async fn disconnect(&self, app: AppHandle, endpoint: &str) -> Result<(), String> {
-        self.pending_onboarding_handoffs
-            .lock()
-            .await
-            .remove(endpoint);
         let session = self.sessions.lock().await.remove(endpoint);
         if let Some(session) = session {
             session.disconnect(app).await?;
@@ -591,15 +531,6 @@ impl DesktopWifiSession {
             )
             .await?;
         wifi_auth_result(response.payload())
-    }
-
-    async fn is_connected(&self, endpoint: &str) -> bool {
-        self.inner
-            .lock()
-            .await
-            .endpoint
-            .as_deref()
-            .is_some_and(|current| current == endpoint)
     }
 
     async fn adopt_connected_stream(
