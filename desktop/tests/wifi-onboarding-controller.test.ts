@@ -19,10 +19,8 @@ function capabilities(
     reasonCode:
       id === unavailable
         ? id === "ble"
-          ? "bluetoothAdapterUnavailable" as const
-          : id === "softap"
-            ? "wifiAdapterUnavailable" as const
-            : "noActiveIpv4Interface" as const
+          ? ("bluetoothAdapterUnavailable" as const)
+          : ("wifiAdapterUnavailable" as const)
         : null,
   });
   return {
@@ -31,19 +29,9 @@ function capabilities(
     wifiAdapterAvailable: unavailable !== "softap",
     currentWifiSsid: "Clinic-2G",
     defaultInterfaceId: "en0",
-    smartconfigInterfaces: [
-      {
-        id: "en0",
-        name: "Ethernet",
-        kind: "ethernet",
-        ipv4: "192.168.1.5",
-        isDefault: true,
-      },
-    ],
     methods: {
       ble: method("ble"),
       softap: method("softap"),
-      smartconfig: method("smartconfig"),
     },
   };
 }
@@ -51,7 +39,6 @@ function capabilities(
 test("only BLE has the global 120-second session timeout", () => {
   expect(wifiOnboardingUsesSessionTimeout("softap")).toBe(false);
   expect(wifiOnboardingUsesSessionTimeout("ble")).toBe(true);
-  expect(wifiOnboardingUsesSessionTimeout("smartconfig")).toBe(false);
 });
 
 function result(
@@ -162,11 +149,11 @@ describe("WifiOnboardingController", () => {
     });
     expect(controller.snapshot().error?.code).toBe("wifiCredentialsRejected");
 
-    expect(await controller.selectMethod("smartconfig")).toBe(true);
+    expect(await controller.selectMethod("ble")).toBe(true);
     expect(calls.cancels).toEqual([1]);
     expect(controller.snapshot()).toMatchObject({
       generation: 3,
-      method: "smartconfig",
+      method: "ble",
       phase: "waitingForUserInput",
       error: null,
     });
@@ -218,12 +205,12 @@ describe("WifiOnboardingController", () => {
     const controller = new WifiOnboardingController(client);
     await controller.prepare();
     const scan = controller.scanSoftAp();
-    await controller.selectMethod("smartconfig");
+    await controller.selectMethod("ble");
     finishScan?.([]);
 
     expect(await scan).toBeNull();
     expect(controller.snapshot()).toMatchObject({
-      method: "smartconfig",
+      method: "ble",
       phase: "waitingForUserInput",
       isScanningSoftAp: false,
       softApDevices: [],
@@ -515,7 +502,7 @@ describe("WifiOnboardingController", () => {
     const controller = new WifiOnboardingController(client);
     await controller.prepare();
 
-    expect(await controller.selectMethod("smartconfig")).toBe(false);
+    expect(await controller.selectMethod("ble")).toBe(false);
     expect(controller.snapshot()).toMatchObject({
       generation: 1,
       method: "softap",

@@ -26,14 +26,6 @@ describe("wifi onboarding client", () => {
       softApSsid: "TS-3003E12345678-SETUP",
       pairingPin: "345678",
     });
-    await client.start({
-      generation: 4,
-      method: "smartconfig",
-      pairingPin: "345678",
-      targetSsid: "Clinic-2G",
-      targetPassword: "secret123",
-      targetOpenNetwork: false,
-    });
     await client.cancel({ generation: 4 });
 
     expect(calls).toEqual([
@@ -53,19 +45,6 @@ describe("wifi onboarding client", () => {
             method: "softap",
             softApSsid: "TS-3003E12345678-SETUP",
             pairingPin: "345678",
-          },
-        },
-      },
-      {
-        command: "wifi_onboarding_start",
-        args: {
-          request: {
-            generation: 4,
-            method: "smartconfig",
-            pairingPin: "345678",
-            targetSsid: "Clinic-2G",
-            targetPassword: "secret123",
-            targetOpenNetwork: false,
           },
         },
       },

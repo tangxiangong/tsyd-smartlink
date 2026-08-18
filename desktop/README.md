@@ -4,17 +4,17 @@ TSYD SmartLink 桌面客户端使用 React 19、TypeScript、Vite 和 Tauri 2 �
 
 当前 CPR Profile 连接与遥测已实现；SmartLink 应用协议版本为 V1.0，通用帧、传输映射和产品 Profile 扩展规则见 [`docs/smartlink-device-protocol.md`](docs/smartlink-device-protocol.md)。未接入的设备能力不会生成占位数据。
 
-WiFi 连接页把配网方式显示为三个互斥选项：BLE 辅助、设备热点（SoftAP）和
-SmartConfig。BLE 辅助继续复用现有 BLE 凭据下发；设备热点会扫描严格匹配产品编号的
+WiFi 连接页把配网方式显示为两个互斥选项：BLE 辅助和设备热点（SoftAP）。BLE 辅助
+继续复用现有 BLE 凭据下发；设备热点会扫描严格匹配产品编号的
 热点；未设置编号的设备使用裸 `TS-3003E` 并显示为“未编号设备”，多个同名热点会
 因无法区分而拒绝连接。客户端使用 `TSYD` 加六位配对码加入后连接
 `192.168.240.1:18080`，并在失败、取消、断开或应用退出时恢复原网络。SoftAP 是
 MCC 定义的最长 120 秒临时直连。
 
-SmartConfig 卡片当前保持禁用：MCC 文档明确要求 SmartLink 使用 2939 厂商发送端协议，
-但仓库中没有该发送格式、SDK 或验证向量，因此 desktop 不发送或伪造 ESPTouch 数据包。
-设备端配网方式和共享 BLE 角色由 MCC 固件的 HMI 状态机管理，desktop 只执行客户端
-流程，不编排设备角色。
+SmartConfig 已从界面移除：MCC 文档明确要求 SmartLink 使用 2939 厂商发送端协议，但
+仓库中没有该发送格式、SDK 或验证向量，因此 desktop 不发送或伪造 ESPTouch 数据包。
+Rust 侧的 SmartConfig 命令和实现保留在仓库中，但前端不再调用。设备端配网方式和共享
+BLE 角色由 MCC 固件的 HMI 状态机管理，desktop 只执行客户端流程，不编排设备角色。
 
 ## 开发
 

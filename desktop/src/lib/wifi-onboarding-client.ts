@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export type WifiOnboardingMethod = "ble" | "softap" | "smartconfig";
+export type WifiOnboardingMethod = "ble" | "softap";
 
 export type WifiOnboardingPhase =
   | "idle"
@@ -54,21 +54,12 @@ export type WifiOnboardingMethodCapability = {
   reasonCode: WifiOnboardingUnavailableReasonCode | null;
 };
 
-export type WifiOnboardingNetworkInterface = {
-  id: string;
-  name: string;
-  kind: "wifi" | "ethernet" | "other";
-  ipv4: string;
-  isDefault: boolean;
-};
-
 export type WifiOnboardingCapabilities = {
   generation: number;
   bluetoothAdapterAvailable: boolean;
   wifiAdapterAvailable: boolean;
   currentWifiSsid: string | null;
   defaultInterfaceId: string | null;
-  smartconfigInterfaces: WifiOnboardingNetworkInterface[];
   methods: Record<WifiOnboardingMethod, WifiOnboardingMethodCapability>;
 };
 
@@ -102,13 +93,6 @@ export type WifiOnboardingBleStartRequest = {
   deviceDisplayName: string;
 };
 
-type WifiOnboardingTargetNetwork = {
-  generation: number;
-  targetSsid: string;
-  targetPassword: string;
-  targetOpenNetwork?: boolean;
-};
-
 export type WifiOnboardingSoftApStartRequest = {
   generation: number;
   method: "softap";
@@ -116,24 +100,13 @@ export type WifiOnboardingSoftApStartRequest = {
   pairingPin: string;
 };
 
-export type WifiOnboardingSmartConfigStartRequest =
-  WifiOnboardingTargetNetwork & {
-    method: "smartconfig";
-    pairingPin: string;
-    bssid?: string;
-    interfaceId?: string;
-    timeoutSeconds?: number;
-  };
-
 export type WifiOnboardingStartRequest =
   | WifiOnboardingBleStartRequest
-  | WifiOnboardingSoftApStartRequest
-  | WifiOnboardingSmartConfigStartRequest;
+  | WifiOnboardingSoftApStartRequest;
 
 export type WifiOnboardingStartInput =
   | Omit<WifiOnboardingBleStartRequest, "generation">
-  | Omit<WifiOnboardingSoftApStartRequest, "generation">
-  | Omit<WifiOnboardingSmartConfigStartRequest, "generation">;
+  | Omit<WifiOnboardingSoftApStartRequest, "generation">;
 
 export type WifiOnboardingGenerationRequest = {
   generation: number;
