@@ -145,7 +145,7 @@ const supportedFaultCodes = new Set([0x0000, 0x0101, 0x0601]);
 const supportedLogCodes = new Set([
   0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109, 0x010a,
   0x010b, 0x0201, 0x0202, 0x0203, 0x0301, 0x0302, 0x0303, 0x0401, 0x0402, 0x0403,
-  0x0501, 0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x0606, 0x0607, 0x0608, 0x0701, 0x0702,
+  0x0501, 0x0502, 0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x0606, 0x0607, 0x0608, 0x0701, 0x0702,
   0x0703, 0x0704, 0x0705, 0x0706, 0x0707,
 ]);
 
@@ -467,6 +467,7 @@ function logEventLabel(code: number): string {
       0x0402: "CO2采样",
       0x0403: "CO2状态变更",
       0x0501: "无线链路状态",
+      0x0502: "无线模组故障",
       0x0601: "初始化完成",
       0x0602: "开机",
       0x0603: "系统硬件故障",
@@ -513,6 +514,15 @@ function logEventSummary(code: number, arg0: number, arg1: number): string {
     case 0x0402: return "二氧化碳监测收到新数据";
     case 0x0403: return "二氧化碳监测状态发生变化";
     case 0x0501: return "无线连接状态发生变化";
+    case 0x0502: {
+      const targetMask = arg0 & 0xff;
+      const failures = (arg0 >> 8) & 0xff;
+      const targets = [[0x01, "WiFi"], [0x02, "桌面蓝牙"], [0x04, "PO50B"]]
+        .filter(([mask]) => (targetMask & Number(mask)) !== 0)
+        .map(([, label]) => label);
+      const targetText = targets.length > 0 ? targets.join("、") : "共享无线模组";
+      return `${targetText}连续 ${failures} 次启动失败，设备已断电并停止自动重试`;
+    }
     case 0x0601: return arg0 > 0 ? `系统初始化完成，用时 ${arg0} ms` : "系统初始化已完成";
     case 0x0602: return "设备已开机";
     case 0x0603: return "系统硬件自检发现故障";

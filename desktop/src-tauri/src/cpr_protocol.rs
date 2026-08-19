@@ -83,8 +83,9 @@ const STORED_LOG_ARG0_OFFSET: usize = 8;
 const STORED_LOG_ARG1_OFFSET: usize = 10;
 const SUPPORTED_LOG_EVENT_CODES: &[u16] = &[
     0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109, 0x010A, 0x010B, 0x0201,
-    0x0202, 0x0203, 0x0301, 0x0302, 0x0303, 0x0401, 0x0402, 0x0403, 0x0501, 0x0601, 0x0602, 0x0603,
-    0x0604, 0x0605, 0x0606, 0x0607, 0x0608, 0x0701, 0x0702, 0x0703, 0x0704, 0x0705, 0x0706, 0x0707,
+    0x0202, 0x0203, 0x0301, 0x0302, 0x0303, 0x0401, 0x0402, 0x0403, 0x0501, 0x0502, 0x0601, 0x0602,
+    0x0603, 0x0604, 0x0605, 0x0606, 0x0607, 0x0608, 0x0701, 0x0702, 0x0703, 0x0704, 0x0705, 0x0706,
+    0x0707,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -821,6 +822,7 @@ fn log_event_summary(code: u16, arg0: u16, arg1: u16) -> String {
         0x0402 => "二氧化碳监测收到新数据".into(),
         0x0403 => "二氧化碳监测状态发生变化".into(),
         0x0501 => "无线连接状态发生变化".into(),
+        0x0502 => wireless_module_fault_summary(arg0),
         0x0601 if arg0 > 0 => format!("系统初始化完成，用时 {} ms", arg0),
         0x0601 => "系统初始化已完成".into(),
         0x0602 => "设备已开机".into(),
@@ -844,6 +846,21 @@ fn log_event_summary(code: u16, arg0: u16, arg1: u16) -> String {
         0x0707 => "手柄通信异常，请检查连接".into(),
         _ => unreachable!("日志事件在解码时已经过目录校验"),
     }
+}
+
+fn wireless_module_fault_summary(arg0: u16) -> String {
+    let target_mask = arg0 as u8;
+    let failures = (arg0 >> 8) as u8;
+    let targets = [(0x01, "WiFi"), (0x02, "桌面蓝牙"), (0x04, "PO50B")]
+        .into_iter()
+        .filter_map(|(mask, label)| (target_mask & mask != 0).then_some(label))
+        .collect::<Vec<_>>();
+    let target_text = if targets.is_empty() {
+        "共享无线模组".to_string()
+    } else {
+        targets.join("、")
+    };
+    format!("{target_text}连续 {failures} 次启动失败，设备已断电并停止自动重试")
 }
 
 fn log_storage_fault_summary(arg0: u16, arg1: u16) -> String {
@@ -895,6 +912,7 @@ fn log_event_label(code: u16, arg0: u16, arg1: u16) -> &'static str {
         0x0402 => "CO2采样",
         0x0403 => "CO2状态变更",
         0x0501 => "无线链路状态",
+        0x0502 => "无线模组故障",
         0x0601 => "初始化完成",
         0x0602 => "开机",
         0x0603 => system_hardware_fault_event_label(arg0, arg1),
@@ -1299,6 +1317,14 @@ mod tests {
         assert_eq!(log.module_label(), "无线通信");
         assert_eq!(log.event_label(), "无线链路状态");
         assert_eq!(log.summary(), "无线连接状态发生变化");
+
+        let fault =
+            LogEventPayload::decode(&[0x02, 0x05, 0x02, 0x05, 0x07, 0x03, 0x0A, 0x01]).unwrap();
+        assert_eq!(fault.event_label(), "无线模组故障");
+        assert_eq!(
+            fault.summary(),
+            "WiFi、桌面蓝牙、PO50B连续 3 次启动失败，设备已断电并停止自动重试"
+        );
     }
 
     #[test]
@@ -1329,7 +1355,7 @@ mod tests {
 
     #[test]
     fn every_supported_event_has_a_human_readable_facade_adapter() {
-        assert_eq!(SUPPORTED_LOG_EVENT_CODES.len(), 36);
+        assert_eq!(SUPPORTED_LOG_EVENT_CODES.len(), 37);
 
         for &code in SUPPORTED_LOG_EVENT_CODES {
             let label = log_event_label(code, 0, 0);

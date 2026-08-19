@@ -6,7 +6,7 @@ export const SUPPORTED_CPR_LOG_CODES = [
   0x0201, 0x0202, 0x0203,
   0x0301, 0x0302, 0x0303,
   0x0401, 0x0402, 0x0403,
-  0x0501,
+  0x0501, 0x0502,
   0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x0606, 0x0607, 0x0608,
   0x0701, 0x0702, 0x0703, 0x0704, 0x0705, 0x0706, 0x0707,
 ] as const;
@@ -52,6 +52,7 @@ function eventLabel(code: number, arg0: number, arg1: number, locale: Locale): s
     case 0x0402: return english ? "CO2 Sample" : "CO2采样";
     case 0x0403: return english ? "CO2 State Changed" : "CO2状态变更";
     case 0x0501: return english ? "Wireless Link State" : "无线链路状态";
+    case 0x0502: return english ? "Wireless Module Fault" : "无线模组故障";
     case 0x0601: return english ? "Initialization Complete" : "初始化完成";
     case 0x0602: return english ? "Power-On" : "开机";
     case 0x0603: return systemHardwareFaultEventLabel(arg0, arg1, english);
@@ -191,6 +192,21 @@ function eventSummary(code: number, arg0: number, arg1: number, locale: Locale):
     case 0x0402: return english ? "New CO2 monitoring data received" : "二氧化碳监测收到新数据";
     case 0x0403: return english ? "CO2 monitoring state changed" : "二氧化碳监测状态发生变化";
     case 0x0501: return english ? "Wireless connection state changed" : "无线连接状态发生变化";
+    case 0x0502: {
+      const targetMask = arg0 & 0xff;
+      const failures = (arg0 >> 8) & 0xff;
+      const targets = [
+        [0x01, english ? "WiFi" : "WiFi"],
+        [0x02, english ? "desktop Bluetooth" : "桌面蓝牙"],
+        [0x04, english ? "PO50B" : "PO50B"],
+      ].filter(([mask]) => (targetMask & Number(mask)) !== 0).map(([, label]) => label);
+      const targetText = targets.length > 0
+        ? targets.join(english ? ", " : "、")
+        : (english ? "Shared wireless module" : "共享无线模组");
+      return english
+        ? `${targetText} failed to start ${failures} consecutive times. The device powered it off and stopped automatic retries`
+        : `${targetText}连续 ${failures} 次启动失败，设备已断电并停止自动重试`;
+    }
     case 0x0601:
       if (arg0 > 0) return english ? `System initialization completed in ${arg0} ms` : `系统初始化完成，用时 ${arg0} ms`;
       return english ? "System initialization completed" : "系统初始化已完成";

@@ -139,6 +139,15 @@ test("HelloAck, targets and logs decode like desktop", () => {
   const event = decodeLogEventPayload([2, 5, 1, 5, 0x34, 0x12, 0x78, 0x56], "session");
   assert.equal(event.module, "无线通信");
   assert.equal(event.eventName, "无线链路状态");
+  const wirelessFault = decodeLogEventPayload(
+    [2, 5, 2, 5, 0x07, 0x03, 0x0a, 0x01],
+    "session",
+  );
+  assert.equal(wirelessFault.eventName, "无线模组故障");
+  assert.equal(
+    wirelessFault.summary,
+    "WiFi、桌面蓝牙、PO50B连续 3 次启动失败，设备已断电并停止自动重试",
+  );
 });
 
 test("history payloads decode current desktop layout", () => {
