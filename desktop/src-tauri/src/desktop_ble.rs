@@ -70,6 +70,15 @@ pub struct BleConnectRequest {
     pub last_connected_at: String,
     #[serde(default)]
     pub pairing_pin: Option<String>,
+    /// Whether this link is a Bluetooth pairing. WiFi provisioning borrows the
+    /// BLE link as onboarding transport only, so it opts out: it neither reads
+    /// nor writes the Bluetooth trusted-device store and must carry its own PIN.
+    #[serde(default = "remember_trust_default")]
+    pub remember_trust: bool,
+}
+
+fn remember_trust_default() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -510,9 +519,7 @@ impl DesktopBleSession {
         let _operation = self.lifecycle.lock().await;
         let trusted_store = crate::trusted_device_store(&app)?;
         let trusted_devices = trusted_store.load()?.devices;
-        let is_trusted = trusted_devices
-            .iter()
-            .any(|device| device.trusted && device.peripheral_id == request.peripheral_id);
+        let is_trusted = may_reuse_stored_trust(&request, &trusted_devices);
         let (pairing_pin, pairing_pin_source) = resolve_pairing_pin(&request, is_trusted).await?;
         self.disconnect_inner().await?;
         self.remember_app(app.clone()).await;
@@ -707,7 +714,8 @@ impl DesktopBleSession {
             last_connected_at: request.last_connected_at.clone(),
             trusted: true,
         };
-        if pairing_pin_source == PairingPinSource::Provided
+        if request.remember_trust
+            && pairing_pin_source == PairingPinSource::Provided
             && let Err(error) = crate::trusted_credentials::store_pairing_pin(
                 &request.peripheral_id,
                 pairing_pin.as_str(),
@@ -719,7 +727,9 @@ impl DesktopBleSession {
                 emit_connection_state(&app, "error", Some(&request.peripheral_id), Some(&error));
             return Err(error);
         }
-        if let Err(error) = trusted_store.upsert(trusted_record) {
+        if request.remember_trust
+            && let Err(error) = trusted_store.upsert(trusted_record)
+        {
             let _ = self.disconnect_inner().await;
             let _ =
                 emit_connection_state(&app, "error", Some(&request.peripheral_id), Some(&error));
@@ -1137,6 +1147,20 @@ fn validate_pairing_pin(pairing_pin: &str) -> Result<(), String> {
 
 fn pairing_pin_required(message: impl AsRef<str>) -> String {
     format!("PAIRING_PIN_REQUIRED:{}", message.as_ref())
+}
+
+/// Whether this connection may authenticate from the Bluetooth trusted store.
+///
+/// WiFi provisioning opts out, so a Bluetooth pairing can never silently supply
+/// the PIN for an onboarding run the user started from the WiFi flow.
+fn may_reuse_stored_trust(
+    request: &BleConnectRequest,
+    trusted_devices: &[TrustedDeviceRecord],
+) -> bool {
+    request.remember_trust
+        && trusted_devices
+            .iter()
+            .any(|device| device.trusted && device.peripheral_id == request.peripheral_id)
 }
 
 async fn resolve_pairing_pin(
@@ -1869,6 +1893,7 @@ mod tests {
             advertised_name: "TS-3003E".to_string(),
             last_connected_at: "2026-07-24T12:00:00Z".to_string(),
             pairing_pin: Some("123456".to_string()),
+            remember_trust: true,
         };
 
         let (pin, source) = block_on(resolve_pairing_pin(&request, false)).unwrap();
@@ -1885,11 +1910,61 @@ mod tests {
             advertised_name: "TS-3003E".to_string(),
             last_connected_at: "2026-07-24T12:00:00Z".to_string(),
             pairing_pin: None,
+            remember_trust: true,
         };
 
         let error = block_on(resolve_pairing_pin(&request, false)).unwrap_err();
 
         assert!(error.starts_with("PAIRING_PIN_REQUIRED:"));
+    }
+
+    fn connect_request(remember_trust: bool) -> BleConnectRequest {
+        BleConnectRequest {
+            peripheral_id: "device-1".to_string(),
+            alias: "急诊室设备".to_string(),
+            advertised_name: "TS-3003E".to_string(),
+            last_connected_at: "2026-07-24T12:00:00Z".to_string(),
+            pairing_pin: None,
+            remember_trust,
+        }
+    }
+
+    fn trusted_record() -> TrustedDeviceRecord {
+        TrustedDeviceRecord {
+            peripheral_id: "device-1".to_string(),
+            advertised_name: "TS-3003E".to_string(),
+            alias: "急诊室设备".to_string(),
+            last_connected_at: "2026-07-24T12:00:00Z".to_string(),
+            trusted: true,
+        }
+    }
+
+    #[test]
+    fn bluetooth_pairing_reuses_the_stored_trusted_credential() {
+        assert!(may_reuse_stored_trust(
+            &connect_request(true),
+            &[trusted_record()]
+        ));
+    }
+
+    #[test]
+    fn wifi_provisioning_never_reuses_the_bluetooth_trusted_credential() {
+        assert!(!may_reuse_stored_trust(
+            &connect_request(false),
+            &[trusted_record()]
+        ));
+        let error =
+            block_on(resolve_pairing_pin(&connect_request(false), false)).unwrap_err();
+        assert!(error.starts_with("PAIRING_PIN_REQUIRED:"));
+    }
+
+    #[test]
+    fn a_request_without_the_flag_still_pairs_over_bluetooth() {
+        let request: BleConnectRequest = serde_json::from_str(
+            r#"{"peripheralId":"device-1","alias":"a","advertisedName":"TS-3003E","lastConnectedAt":"2026-07-24T12:00:00Z"}"#,
+        )
+        .unwrap();
+        assert!(request.remember_trust);
     }
 
     #[test]

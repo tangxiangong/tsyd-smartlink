@@ -3,7 +3,10 @@ import type { BleConnectAttemptResult } from "$lib/ble-client";
 import type { DeviceSession } from "$lib/device-kernel";
 import { identifyDevice } from "$lib/device-identification";
 import { useI18n } from "$lib/i18n-react";
-import { buildTrustedDeviceAvailability } from "$lib/trusted-device-status";
+import {
+  buildTrustedDeviceAvailability,
+  type TrustedDevicePresence,
+} from "$lib/trusted-device-status";
 import type { BleDevice, ConnectionKind, CurrentWifiNetwork, LanWifiDevice, TrustedBleDevice, TrustedWifiDevice } from "$lib/types";
 import { statusBadge } from "$lib/ui";
 import type {
@@ -19,6 +22,10 @@ type Props = {
   sessions: DeviceSession[];
   trustedDevices: TrustedBleDevice[];
   trustedWifiDevices: TrustedWifiDevice[];
+  /** Trusted WiFi devices that answered the last presence probe. */
+  reachableWifiDeviceIds: string[];
+  /** Set when the presence probe itself failed, as opposed to finding nothing. */
+  wifiPresenceError: string;
   connectionKind: ConnectionKind;
   devices: BleDevice[];
   currentWifiNetwork: CurrentWifiNetwork | null;
@@ -155,6 +162,12 @@ export default function OverviewPage(props: Props) {
         ))}
       </div>
 
+      {props.wifiPresenceError && !adding && (
+        <div className="alert alert-warning text-sm font-semibold" role="alert">
+          {t("overview.presenceProbeFailed", { reason: props.wifiPresenceError })}
+        </div>
+      )}
+
       {props.connectionError && !adding && (
         <div className="alert alert-error text-sm font-semibold" role="alert">
           {props.connectionError}
@@ -247,12 +260,17 @@ export default function OverviewPage(props: Props) {
                     </div>
                   </div>
                   <div className="mt-3 flex items-center justify-between gap-2 border-t border-base-300/70 pt-3">
-                    <span className="flex min-w-0 items-center text-xs font-semibold text-base-content/40">
-                      {scannedDevice?.rssi !== undefined
-                        ? <SignalIndicator rssi={scannedDevice.rssi} />
-                        : t("overview.lastConnected", {
+                    <span className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-base-content/40">
+                      <AppIcon name="bluetooth" className="size-3.5 shrink-0" />
+                      {scannedDevice?.rssi !== undefined ? (
+                        <SignalIndicator rssi={scannedDevice.rssi} />
+                      ) : (
+                        <span className="min-w-0">
+                          {t("overview.lastConnected", {
                             time: formatLastConnected(trustedDevice.lastConnectedAt),
                           })}
+                        </span>
+                      )}
                     </span>
                     <div className="flex shrink-0 items-center gap-1">
                       <button
@@ -320,19 +338,34 @@ export default function OverviewPage(props: Props) {
               );
               const presentation = identifyDevice(device.advertisedName, locale);
               const connected = session !== undefined;
+              // A trusted WiFi device that answers on the LAN is reachable even
+              // when no session is open; without this it always read "offline".
+              const presence: TrustedDevicePresence = connected
+                ? "connected"
+                : props.reachableWifiDeviceIds.includes(device.deviceId)
+                  ? "online"
+                  : "offline";
               const isQuickConnecting = quickConnectingId === trustedDeviceId;
               return (
                 <article
                   key={trustedDeviceId}
                   className={`group relative overflow-hidden rounded-xl border p-4 transition-[border-color,box-shadow,transform] ${
-                    connected
-                      ? "border-primary/25 bg-base-100 hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-md"
-                      : "border-base-300 bg-base-200/35"
+                    presence === "offline"
+                      ? "border-base-300 bg-base-200/35"
+                      : "border-primary/25 bg-base-100 hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-md"
                   }`}
                 >
-                  <span className={`absolute inset-y-0 left-0 w-1 ${connected ? "bg-success" : "bg-base-300"}`} />
+                  <span
+                    className={`absolute inset-y-0 left-0 w-1 ${
+                      presence === "connected"
+                        ? "bg-success"
+                        : presence === "online"
+                          ? "bg-info"
+                          : "bg-base-300"
+                    }`}
+                  />
                   <div className="flex items-start gap-3">
-                    <span className={`grid size-11 shrink-0 place-items-center rounded-xl ${connected ? "bg-primary/10 text-primary" : "bg-base-300/60 text-base-content/35"}`}>
+                    <span className={`grid size-11 shrink-0 place-items-center rounded-xl ${presence === "offline" ? "bg-base-300/60 text-base-content/35" : "bg-primary/10 text-primary"}`}>
                       <DeviceTypeIcon type={presentation.type} />
                     </span>
                     <div className="min-w-0 flex-1">
@@ -340,8 +373,16 @@ export default function OverviewPage(props: Props) {
                         <h3 className="m-0 truncate text-sm font-extrabold">
                           {device.alias || presentation.displayName}
                         </h3>
-                        <span className={`badge badge-soft badge-sm shrink-0 ${connected ? "badge-success" : "badge-ghost"}`}>
-                          {t(connected ? "overview.presence.connected" : "overview.presence.offline")}
+                        <span
+                          className={`badge badge-soft badge-sm shrink-0 ${
+                            presence === "connected"
+                              ? "badge-success"
+                              : presence === "online"
+                                ? "badge-info"
+                                : "badge-ghost"
+                          }`}
+                        >
+                          {t(`overview.presence.${presence}` as never)}
                         </span>
                       </div>
                       <p className="m-0 mt-1 truncate text-xs font-semibold text-base-content/45">
@@ -350,11 +391,13 @@ export default function OverviewPage(props: Props) {
                     </div>
                   </div>
                   <div className="mt-3 flex items-center justify-between gap-2 border-t border-base-300/70 pt-3">
-                    <span className="flex min-w-0 items-center gap-1.5 truncate text-xs font-semibold text-base-content/40">
-                      <AppIcon name="wifi" className="size-3.5" />
-                      {t("overview.lastConnected", {
-                        time: formatLastConnected(device.lastConnectedAt),
-                      })}
+                    <span className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-base-content/40">
+                      <AppIcon name="wifi" className="size-3.5 shrink-0" />
+                      <span className="min-w-0">
+                        {t("overview.lastConnected", {
+                          time: formatLastConnected(device.lastConnectedAt),
+                        })}
+                      </span>
                     </span>
                     <div className="flex shrink-0 items-center gap-1">
                       <button

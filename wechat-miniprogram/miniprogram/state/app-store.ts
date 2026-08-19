@@ -96,6 +96,8 @@ export function addSession(profile: DeviceProfile, status: StatusEvent | null = 
     liveLogs: [],
     storedLogs: [],
     lastSync: status ? nowTime() : "--",
+    lastSampleAtMs: null,
+    lastPulseOxSampleAtMs: null,
   };
   snapshot.sessions = [
     ...snapshot.sessions.filter((item) => item.profile.sessionId !== profile.sessionId),
@@ -167,40 +169,115 @@ function handleTransportEvent(event: TransportEvent): void {
   else if (event.type === "log") reduceLog(event.payload);
 }
 
+/**
+ * WiFi telemetry arrives on its own cadence, so a status frame that outlives the
+ * last sample by this much means the stream stopped rather than went quiet.
+ */
+export const WIFI_SAMPLE_STALE_AFTER_MS = 2_000;
+/**
+ * The pulse oximeter reports far less often than the other sensors. Keep its last
+ * reading visible for this long so unrelated sensor frames do not blank it out.
+ */
+export const WIFI_PULSE_OX_STALE_AFTER_MS = 10_000;
+
+export function reduceSessionStatus(
+  session: DeviceSession,
+  status: StatusEvent,
+  receivedAtMs: number,
+): DeviceSession {
+  let current = isWifiSampleStale(session, status.sessionId, receivedAtMs) ? null : session.sample;
+  if (
+    current !== null &&
+    isWifiSession(status.sessionId) &&
+    !isWifiPulseOxFresh(session, receivedAtMs)
+  ) {
+    current = { ...current, spo2Percent: null, pulseRateBpm: null };
+  }
+  const continuingRun = session.status?.state === "running" && status.state === "running";
+  return {
+    ...session,
+    status,
+    sample: continuingRun ? current : retainAuxiliarySensors(current),
+    lastSync: nowTime(),
+  };
+}
+
+export function reduceSessionSample(
+  session: DeviceSession,
+  sample: StreamSampleEvent,
+  receivedAtMs: number,
+): DeviceSession {
+  const running = session.status?.state === "running";
+  const incoming = running
+    ? sample
+    : { ...sample, depthMm: null, rateBpm: null, tidalVolumeMl: null };
+  const hasIncomingPulseOx = isReading(incoming.spo2Percent) || isReading(incoming.pulseRateBpm);
+  const normalized =
+    isWifiSession(sample.sessionId) && !hasIncomingPulseOx && isWifiPulseOxFresh(session, receivedAtMs)
+      ? {
+          ...incoming,
+          spo2Percent: session.sample?.spo2Percent ?? null,
+          pulseRateBpm: session.sample?.pulseRateBpm ?? null,
+        }
+      : incoming;
+  const hasAuxiliary = [normalized.etco2Mmhg, normalized.spo2Percent, normalized.pulseRateBpm]
+    .some(isReading);
+  const hasChartReading = [
+    normalized.depthMm,
+    normalized.rateBpm,
+    normalized.tidalVolumeMl,
+    normalized.etco2Mmhg,
+  ].some(isReading);
+  return {
+    ...session,
+    sample: running || hasAuxiliary ? normalized : null,
+    lastSampleAtMs: receivedAtMs,
+    lastPulseOxSampleAtMs: hasIncomingPulseOx ? receivedAtMs : session.lastPulseOxSampleAtMs,
+    points: hasChartReading
+      ? [
+          ...session.points.slice(-59),
+          buildTrendPoint(normalized, session.targets, session.points[session.points.length - 1]),
+        ]
+      : session.points,
+    lastSync: nowTime(),
+  };
+}
+
+function isWifiSession(sessionId: string): boolean {
+  return sessionId.startsWith("wifi:");
+}
+
+function isWifiSampleStale(
+  session: DeviceSession,
+  sessionId: string,
+  receivedAtMs: number,
+): boolean {
+  return (
+    isWifiSession(sessionId) &&
+    session.lastSampleAtMs !== null &&
+    receivedAtMs - session.lastSampleAtMs > WIFI_SAMPLE_STALE_AFTER_MS
+  );
+}
+
+function isWifiPulseOxFresh(session: DeviceSession, receivedAtMs: number): boolean {
+  return (
+    session.lastPulseOxSampleAtMs !== null &&
+    receivedAtMs - session.lastPulseOxSampleAtMs <= WIFI_PULSE_OX_STALE_AFTER_MS
+  );
+}
+
 function reduceStatus(status: StatusEvent): void {
-  updateSession(status.sessionId, (session) => {
-    const continuingRun = session.status?.state === "running" && status.state === "running";
-    const sample = continuingRun ? session.sample : retainAuxiliarySensors(session.sample);
-    return { ...session, status, sample, lastSync: nowTime() };
-  });
+  const receivedAtMs = Date.now();
+  updateSession(status.sessionId, (session) =>
+    reduceSessionStatus(session, status, receivedAtMs),
+  );
 }
 
 function reduceSample(sample: StreamSampleEvent): void {
-  updateSession(sample.sessionId, (session) => {
-    const running = session.status?.state === "running";
-    const normalized = running
-      ? sample
-      : { ...sample, depthMm: null, rateBpm: null, tidalVolumeMl: null };
-    const hasAuxiliary = [normalized.etco2Mmhg, normalized.spo2Percent, normalized.pulseRateBpm]
-      .some(isReading);
-    const hasChartReading = [
-      normalized.depthMm,
-      normalized.rateBpm,
-      normalized.tidalVolumeMl,
-      normalized.etco2Mmhg,
-    ].some(isReading);
-    return {
-      ...session,
-      sample: running || hasAuxiliary ? normalized : null,
-      points: hasChartReading
-        ? [
-            ...session.points.slice(-59),
-            buildTrendPoint(normalized, session.targets, session.points[session.points.length - 1]),
-          ]
-        : session.points,
-      lastSync: nowTime(),
-    };
-  });
+  const receivedAtMs = Date.now();
+  updateSession(sample.sessionId, (session) =>
+    reduceSessionSample(session, sample, receivedAtMs),
+  );
 }
 
 function reduceTargets(targets: TargetsEvent): void {

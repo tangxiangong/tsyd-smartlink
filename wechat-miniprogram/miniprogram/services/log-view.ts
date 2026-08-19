@@ -1,0 +1,60 @@
+export const DEFAULT_LOG_PAGE_SIZE = 10;
+
+export interface LogPage<T> {
+  items: T[];
+  page: number;
+  pageSize: number;
+  totalItems: number;
+  totalPages: number;
+  startIndex: number;
+  endIndex: number;
+}
+
+export type PaginationItem = number | "ellipsis-start" | "ellipsis-end";
+
+export function paginateLogs<T>(
+  logs: readonly T[],
+  requestedPage: number,
+  pageSize = DEFAULT_LOG_PAGE_SIZE,
+): LogPage<T> {
+  const safePageSize = Number.isFinite(pageSize)
+    ? Math.max(1, Math.trunc(pageSize))
+    : DEFAULT_LOG_PAGE_SIZE;
+  const totalItems = logs.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / safePageSize));
+  const normalizedPage = Number.isFinite(requestedPage) ? Math.trunc(requestedPage) : 1;
+  const page = Math.min(totalPages, Math.max(1, normalizedPage));
+  const offset = (page - 1) * safePageSize;
+  const items = logs.slice(offset, offset + safePageSize);
+
+  return {
+    items,
+    page,
+    pageSize: safePageSize,
+    totalItems,
+    totalPages,
+    startIndex: items.length === 0 ? 0 : offset + 1,
+    endIndex: offset + items.length,
+  };
+}
+
+export function paginationItems(currentPage: number, totalPages: number): PaginationItem[] {
+  if (totalPages <= 1) return [1];
+  if (totalPages <= 7) return Array.from({ length: totalPages }, (_, index) => index + 1);
+
+  const page = Math.min(totalPages, Math.max(1, Math.trunc(currentPage)));
+  let windowStart = Math.max(2, page - 1);
+  let windowEnd = Math.min(totalPages - 1, page + 1);
+
+  if (page <= 4) windowEnd = 5;
+  if (page >= totalPages - 3) windowStart = totalPages - 4;
+
+  const items: PaginationItem[] = [1];
+  if (windowStart > 2) items.push("ellipsis-start");
+  for (let pageNumber = windowStart; pageNumber <= windowEnd; pageNumber += 1) {
+    items.push(pageNumber);
+  }
+  if (windowEnd < totalPages - 1) items.push("ellipsis-end");
+  items.push(totalPages);
+  return items;
+}

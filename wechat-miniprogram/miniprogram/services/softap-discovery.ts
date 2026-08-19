@@ -1,3 +1,5 @@
+import { parseSoftApIdentity } from "./softap-identity";
+
 export interface SoftApDevice {
   id: string;
   ssid: string;
@@ -6,24 +8,18 @@ export interface SoftApDevice {
   signalStrength: number;
 }
 
-const SOFT_AP_PATTERN = /^TSYD-(\d{8})-SETUP$/;
-
-export function parseSoftApProductSuffix(ssid: string): string | null {
-  return SOFT_AP_PATTERN.exec(ssid)?.[1] ?? null;
-}
-
 export function normalizeSoftApDevices(
   wifiList: ReadonlyArray<{ SSID: string; signalStrength?: number }>,
 ): SoftApDevice[] {
   const devices = new Map<string, SoftApDevice>();
   for (const network of wifiList) {
-    const productSuffix = parseSoftApProductSuffix(network.SSID);
-    if (!productSuffix) continue;
+    const identity = parseSoftApIdentity(network.SSID);
+    if (!identity) continue;
     const candidate: SoftApDevice = {
-      id: `setup-${productSuffix}`,
-      ssid: network.SSID,
-      displayName: `TS-3003E${productSuffix}`,
-      productSuffix,
+      id: identity.ssid,
+      ssid: identity.ssid,
+      displayName: identity.displayName,
+      productSuffix: identity.productSuffix,
       signalStrength: network.signalStrength ?? 0,
     };
     const existing = devices.get(candidate.id);
@@ -32,7 +28,7 @@ export function normalizeSoftApDevices(
     }
   }
   return [...devices.values()].sort((left, right) =>
-    left.ssid.localeCompare(right.ssid) || right.signalStrength - left.signalStrength,
+    right.signalStrength - left.signalStrength || left.ssid.localeCompare(right.ssid),
   );
 }
 

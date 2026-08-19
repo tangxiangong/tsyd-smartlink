@@ -10,6 +10,7 @@ import {
   decodeStoredLogPayload,
   decodeStreamSamplePayload,
   decodeTargetsPayload,
+  decodeWifiAuthResult,
   type CprFrame,
   type FrameType as FrameTypeValue,
 } from "../protocol/cpr-protocol";
@@ -22,19 +23,10 @@ import {
 } from "../protocol/device-protocol";
 import { encodeWifiEnvelope, WifiEnvelopeParser } from "../protocol/wifi-envelope";
 import type { DeviceProfile, HistoricalLogRecord } from "../services/types";
+import { bindSocketToWifi, type LanTcpSocket as TcpSocket } from "../services/wifi-interface";
 import { emitTransportEvent } from "./transport-events";
 import { takeWifiRequestSequence } from "./wifi-request-sequence";
 import { matchWifiPendingResponse } from "./wifi-response-matcher";
-
-interface TcpSocket {
-  connect(options: { address: string; port: number; timeout?: number }): void;
-  write(data: ArrayBuffer): void;
-  close(): void;
-  onConnect(callback: () => void): void;
-  onMessage(callback: (message: ArrayBuffer) => void): void;
-  onError(callback: (error: { errMsg?: string }) => void): void;
-  onClose(callback: () => void): void;
-}
 
 interface PendingResponse {
   seq: number;
@@ -58,8 +50,13 @@ const sessions = new Map<string, WifiSession>();
 const RESPONSE_TIMEOUT_MS = 1_500;
 const HISTORY_LIMIT_MAX = 200;
 
-export async function connectWifiDevice(host: string, port: number): Promise<DeviceProfile> {
+export async function connectWifiDevice(
+  host: string,
+  port: number,
+  pairingPin: string,
+): Promise<DeviceProfile> {
   if (!host || port < 1 || port > 65_535) throw new Error("WiFi 地址无效");
+  if (!/^[0-9]{6}$/.test(pairingPin)) throw new Error("WiFi 配对码格式不正确");
   const endpoint = `${host}:${port}`;
   await disconnectWifiDevice(endpoint).catch(() => undefined);
 
@@ -90,10 +87,21 @@ export async function connectWifiDevice(host: string, port: number): Promise<Dev
         clearTimeout(timer);
         reject(new Error(`无法连接 WiFi 设备：${error.errMsg ?? "未知错误"}`));
       });
+      // Pin the link to WiFi so Android does not route telemetry over cellular.
+      bindSocketToWifi(socket);
       socket.connect({ address: host, port, timeout: 3_000 });
     });
     const hello = await request(session, FrameType.Hello, [], [FrameType.HelloAck]);
     const info = decodeHelloAckPayload(hello.payload);
+    // The device gates every telemetry session on the shared device PIN, so
+    // authenticate before the caller starts a stream. Desktop: desktop_wifi.rs.
+    const auth = await request(
+      session,
+      FrameType.AuthRequest,
+      encodeUtf8(pairingPin),
+      [FrameType.AuthResult],
+    );
+    decodeWifiAuthResult(auth.payload);
     return {
       sessionId: session.sessionId,
       transport: "wifi",
@@ -300,4 +308,8 @@ function nextSeq(session: WifiSession): number {
 
 function toError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
+}
+
+function encodeUtf8(value: string): Uint8Array {
+  return new TextEncoder().encode(value);
 }

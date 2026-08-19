@@ -1,5 +1,6 @@
 import {
   connectBleDevice,
+  connectBleForWifiOnboarding,
   disconnectBleDevice,
   getBleStatus,
   loadBleHistory,
@@ -23,8 +24,17 @@ import {
   setConnectionState,
   setDiscoveredDevices,
 } from "../state/app-store";
+import { trustedDeviceId } from "./lan-discovery";
+import { createLanProbeDiagnostics, withLanGuidance } from "./lan-permission";
+import { locateTrustedDevice, type DiscoveredLanDevice } from "./lan-reconnect";
+import {
+  deleteTrustedWifiPairingPin,
+  upsertTrustedWifiDevice,
+  type TrustedWifiDevice,
+} from "./trusted-wifi-store";
 import type { BleDevice, DeviceProfile } from "./types";
-import type { WifiOnboardingHandoff } from "./wifi-onboarding";
+import type { WifiSessionRequest } from "./wifi-onboarding";
+import { PairingPinRequiredError } from "../transports/ble-transport";
 
 export async function refreshBleDevices(): Promise<void> {
   setConnectionState("discovering");
@@ -59,29 +69,36 @@ export async function establishBluetoothSession(
   }
 }
 
+/**
+ * Provisions WiFi over a BLE control link and then opens the telemetry session.
+ *
+ * The BLE hop here is onboarding transport only: it is kept out of the Bluetooth
+ * trusted-device store in both directions, so the PIN is always the one the user
+ * just entered and a failed attempt leaves no Bluetooth trust behind.
+ */
 export async function provisionAndEstablishWifiSession(
   device: BleDevice,
   alias: string,
-  pairingPin: string | undefined,
+  pairingPin: string,
   ssid: string,
   password: string,
 ): Promise<DeviceProfile> {
+  if (!/^[0-9]{6}$/.test(pairingPin)) throw new PairingPinRequiredError("请输入六位设备 PIN");
   setConnectionState("connecting");
   let bleProfile: DeviceProfile | null = null;
   let wifiProfile: DeviceProfile | null = null;
   try {
-    bleProfile = await connectBleDevice(device, alias, pairingPin);
+    bleProfile = await connectBleForWifiOnboarding(device, alias, pairingPin);
     const endpoint = await provisionWifiOverBle(bleProfile.address, ssid, password);
     await disconnectBleDevice(bleProfile.address);
     bleProfile = null;
 
     wifiProfile = await establishWifiEndpointSession({
-      method: "ble",
       endpoint,
       deviceDisplayName: alias,
       advertisedName: device.advertisedName,
-      targetSsid: ssid,
-      networkRecovery: "restored",
+      // The PIN is one shared device credential; the telemetry link re-presents it.
+      pairingPin,
     });
     return wifiProfile;
   } catch (error) {
@@ -93,7 +110,7 @@ export async function provisionAndEstablishWifiSession(
 }
 
 export async function establishWifiEndpointSession(
-  handoff: WifiOnboardingHandoff,
+  handoff: WifiSessionRequest,
   isCancelled: () => boolean = () => false,
 ): Promise<DeviceProfile> {
   setConnectionState("connecting");
@@ -104,7 +121,11 @@ export async function establishWifiEndpointSession(
     while (!connected) {
       if (isCancelled()) throw new Error("已取消本次配网");
       try {
-        connected = await connectWifiDevice(handoff.endpoint.host, handoff.endpoint.port);
+        connected = await connectWifiDevice(
+          handoff.endpoint.host,
+          handoff.endpoint.port,
+          handoff.pairingPin,
+        );
       } catch (error) {
         if (Date.now() >= deadline) throw error;
         await new Promise((resolve) => setTimeout(resolve, 350));
@@ -126,6 +147,9 @@ export async function establishWifiEndpointSession(
       throw new Error("已取消本次配网");
     }
     addSession(profile, status);
+    void rememberWifiDevice(profile, handoff).catch((error) =>
+      console.warn("保存已配网设备凭据失败", error),
+    );
     void loadWifiHistory(profile.address, 50)
       .then((records) => mergeSessionHistory(profile!.sessionId, records))
       .catch((error) => console.warn("读取 WiFi 历史日志失败", error));
@@ -138,7 +162,97 @@ export async function establishWifiEndpointSession(
   }
 }
 
-export { PairingPinRequiredError } from "../transports/ble-transport";
+export { PairingPinRequiredError };
+
+/**
+ * Reconnects a device that was provisioned earlier, finding it again on the LAN.
+ *
+ * Mirrors desktop `wifi_connect_trusted`: a rejected PIN is final and clears the
+ * stored credential, while an unreachable address only means the lease moved.
+ */
+export async function reconnectTrustedWifiDevice(
+  device: TrustedWifiDevice,
+  isCancelled: () => boolean = () => false,
+): Promise<DeviceProfile> {
+  setConnectionState("connecting");
+  try {
+    if (!device.pairingPin) {
+      throw new PairingPinRequiredError("此设备尚未保存 PIN，请重新配网");
+    }
+    const diagnostics = createLanProbeDiagnostics();
+    const located = await locateTrustedDevice(device, isCancelled, diagnostics);
+    if (isCancelled()) throw new Error("已取消本次连接");
+    if (!located) {
+      throw new Error(
+        withLanGuidance(
+          `未能在当前局域网中找到 ${device.alias}，请确认设备已开机并接入同一 WiFi。`,
+          diagnostics,
+        ),
+      );
+    }
+    return await establishWifiEndpointSession(
+      {
+        endpoint: { host: located.host, port: located.port },
+        deviceDisplayName: device.alias,
+        advertisedName: device.advertisedName,
+        pairingPin: device.pairingPin,
+      },
+      isCancelled,
+    );
+  } catch (error) {
+    if (isWifiPairingRejection(error)) {
+      await deleteTrustedWifiPairingPin(device.deviceId).catch(() => undefined);
+      const rejection = new PairingPinRequiredError(`保存的设备 PIN 已失效，请重新输入：${message(error)}`);
+      setConnectionState("failed", rejection.message);
+      throw rejection;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Adopts a device already reachable on the LAN, without re-running onboarding.
+ *
+ * Mirrors desktop `connectLanWifi`: another phone may have provisioned it, so the
+ * device PIN plus a local alias is all that is needed to trust it here.
+ */
+export async function connectLanWifiDevice(
+  discovered: DiscoveredLanDevice,
+  alias: string,
+  pairingPin: string,
+): Promise<DeviceProfile> {
+  if (!/^[0-9]{6}$/.test(pairingPin)) throw new PairingPinRequiredError("请输入六位设备 PIN");
+  const displayName = alias.trim() || discovered.alias || discovered.deviceId;
+  return establishWifiEndpointSession({
+    endpoint: { host: discovered.device.host, port: discovered.device.port },
+    deviceDisplayName: displayName,
+    advertisedName: discovered.deviceId,
+    pairingPin,
+  });
+}
+
+/** Device-side PIN rejections, as decoded by `decodeWifiAuthResult`. */
+function isWifiPairingRejection(error: unknown): boolean {
+  const text = message(error);
+  return text.includes("WiFi 配对码错误") || text.includes("WiFi 配对认证");
+}
+
+async function rememberWifiDevice(
+  profile: DeviceProfile,
+  handoff: WifiSessionRequest,
+): Promise<void> {
+  const deviceId = trustedDeviceId(profile.productNumber, handoff.advertisedName);
+  if (!deviceId) return;
+  await upsertTrustedWifiDevice({
+    deviceId,
+    advertisedName: handoff.advertisedName,
+    alias: handoff.deviceDisplayName,
+    endpoint: profile.address,
+    productNumber: profile.productNumber,
+    lastConnectedAt: new Date().toISOString(),
+    pairingPin: handoff.pairingPin,
+  });
+}
 
 export async function disconnectSession(profile: DeviceProfile): Promise<void> {
   try {

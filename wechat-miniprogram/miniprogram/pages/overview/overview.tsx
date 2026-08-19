@@ -9,9 +9,28 @@ import {
   establishWifiEndpointSession,
   PairingPinRequiredError,
   provisionAndEstablishWifiSession,
+  connectLanWifiDevice,
+  reconnectTrustedWifiDevice,
   refreshBleDevices,
 } from "../../services/device-controller";
+import {
+  scanLanDevices,
+  scanTrustedPresence,
+  type DiscoveredLanDevice,
+  type TrustedPresence,
+} from "../../services/lan-reconnect";
+import { createLanProbeDiagnostics, lanGuidance } from "../../services/lan-permission";
+import { trustedDeviceId } from "../../services/lan-discovery";
+import {
+  deleteTrustedWifiDevice,
+  loadTrustedWifiDevices,
+  type TrustedWifiDevice,
+} from "../../services/trusted-wifi-store";
 import type { BleDevice } from "../../services/types";
+import {
+  deviceTypeIcon,
+  identifyDevice,
+} from "../../services/device-identification";
 import {
   getAlarmCount,
   setActiveSession,
@@ -38,6 +57,13 @@ import {
 } from "../../services/softap-discovery";
 import "./overview.css";
 
+/**
+ * How the user reaches a WiFi device. "lan" is not a provisioning method: it
+ * adopts a device that is already on the network, so it stays a UI-level mode
+ * rather than widening the protocol-level WifiOnboardingMethod.
+ */
+type WifiEntryMode = WifiOnboardingMethod | "lan";
+
 const company = {
   phone: "4006-373-006",
   website: "https://tsydmed.com/",
@@ -59,20 +85,31 @@ export default function OverviewPage() {
   const [softApScanning, setSoftApScanning] = useState(false);
   const [softApDevices, setSoftApDevices] = useState<SoftApDevice[]>([]);
   const [selectedSoftApDevice, setSelectedSoftApDevice] = useState<SoftApDevice | null>(null);
-  const [wifiMethod, setWifiMethod] = useState<WifiOnboardingMethod>("softap");
+  const [wifiMethod, setWifiMethod] = useState<WifiEntryMode>("softap");
+  const [lanDevices, setLanDevices] = useState<DiscoveredLanDevice[]>([]);
+  const [lanScanning, setLanScanning] = useState(false);
+  const [pendingLanDevice, setPendingLanDevice] = useState<DiscoveredLanDevice | null>(null);
+  const [lanAlias, setLanAlias] = useState("");
   const [trustedDevices, setTrustedDevices] = useState<TrustedDeviceCredential[]>([]);
   const [trustedDeviceError, setTrustedDeviceError] = useState("");
   const [onboardingPhase, setOnboardingPhase] = useState<SoftApOnboardingPhase | null>(null);
   const [pendingHandoff, setPendingHandoff] = useState<WifiOnboardingHandoff | null>(null);
+  const [wifiPresence, setWifiPresence] = useState<TrustedPresence[]>([]);
+  const [wifiScanning, setWifiScanning] = useState(false);
+  const [wifiHint, setWifiHint] = useState("");
   const onboardingAttempt = useRef(0);
+  const wifiScanAttempt = useRef(0);
+  const lanScanAttempt = useRef(0);
   const online = snapshot.sessions.filter((session) => session.connectionState === "connected");
   const running = online.filter((session) => session.status?.state === "running").length;
   const alarms = online.reduce((count, session) => count + getAlarmCount(session), 0);
   const trustedAvailability = trustedDevices.map((trustedDevice) => {
+    // Keyed on the peripheral, and only against Bluetooth sessions: a WiFi
+    // session carries the same advertised name and used to read as "connected".
     const session = snapshot.sessions.find(
       (candidate) =>
-        candidate.profile.address === trustedDevice.peripheralId ||
-        candidate.profile.advertisedName === trustedDevice.advertisedName,
+        candidate.profile.transport === "bluetooth" &&
+        candidate.profile.address === trustedDevice.peripheralId,
     );
     const scannedDevice = snapshot.devices.find(
       (candidate) =>
@@ -94,6 +131,9 @@ export default function OverviewPage() {
         setTrustedDeviceError("");
       })
       .catch((error) => setTrustedDeviceError(errorMessage(error)));
+    // Presence needs a LAN sweep, so only the stored list loads on mount.
+    void reloadTrustedWifiDevices();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -104,11 +144,13 @@ export default function OverviewPage() {
     const usesBluetoothDiscovery =
       snapshot.connectionKind === "bluetooth" ||
       (snapshot.connectionKind === "wifi" && wifiMethod === "ble");
-    if (!adding || !usesBluetoothDiscovery || snapshot.devices.length > 0 || snapshot.connectionState === "discovering") return;
+    if (!adding || !usesBluetoothDiscovery || snapshot.connectionState === "discovering") return;
     void scan();
-    // Scan only when the modal is first opened with an empty result.
+    // Scans when the panel opens and again when switching to a method that shows
+    // this list, so the user never picks from a stale cache. SoftAP and LAN stay
+    // manual: one needs a WiFi scan quota, the other sweeps the whole subnet.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [adding]);
+  }, [adding, snapshot.connectionKind, wifiMethod]);
 
   async function scan(): Promise<void> {
     if (busy || snapshot.connectionState === "discovering") return;
@@ -130,7 +172,7 @@ export default function OverviewPage() {
     }
   }
 
-  function selectWifiMethod(method: WifiOnboardingMethod): void {
+  function selectWifiMethod(method: WifiEntryMode): void {
     if (busy || method === wifiMethod) return;
     cancelWifiOnboarding();
     setWifiMethod(method);
@@ -138,8 +180,60 @@ export default function OverviewPage() {
     setSelectedSoftApDevice(null);
     setPendingHandoff(null);
     setConnectionState("disconnected");
+    setPendingLanDevice(null);
+    cancelLanScan();
     if (method === "softap") {
       void detectCurrentWifi();
+    }
+  }
+
+  async function scanLan(): Promise<void> {
+    if (busy || lanScanning) return;
+    setLanScanning(true);
+    setPendingLanDevice(null);
+    const attempt = ++lanScanAttempt.current;
+    const diagnostics = createLanProbeDiagnostics();
+    try {
+      const devices = await scanLanDevices(() => attempt !== lanScanAttempt.current, diagnostics);
+      if (attempt !== lanScanAttempt.current) return;
+      setLanDevices(devices);
+      setConnectionState(
+        "disconnected",
+        devices.length === 0 ? lanGuidance(diagnostics) : "",
+      );
+    } catch (error) {
+      if (attempt === lanScanAttempt.current) setConnectionState("failed", errorMessage(error));
+    } finally {
+      if (attempt === lanScanAttempt.current) setLanScanning(false);
+    }
+  }
+
+  function cancelLanScan(): void {
+    lanScanAttempt.current += 1;
+    setLanScanning(false);
+  }
+
+  function selectLanDevice(entry: DiscoveredLanDevice): void {
+    if (busy) return;
+    setPendingLanDevice(entry);
+    setLanAlias(entry.alias ?? entry.deviceId);
+    setPairingPin("");
+  }
+
+  async function connectPendingLanDevice(): Promise<void> {
+    if (!pendingLanDevice || busy || !/^[0-9]{6}$/.test(pairingPin)) return;
+    setBusy(true);
+    try {
+      const profile = await connectLanWifiDevice(pendingLanDevice, lanAlias, pairingPin);
+      setActiveSession(profile.sessionId);
+      setPendingLanDevice(null);
+      setAdding(false);
+      await reloadTrustedWifiDevices();
+      await Taro.redirectTo({ url: "/pages/device/device" });
+    } catch {
+      // The store already carries the actionable pairing or transport error.
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -159,7 +253,8 @@ export default function OverviewPage() {
   async function selectDevice(device: BleDevice): Promise<void> {
     setPairingPin("");
     setWifiPassword("");
-    setRequiresPin(!device.trusted);
+    // `device.trusted` is Bluetooth trust only; WiFi onboarding never borrows it.
+    setRequiresPin(snapshot.connectionKind === "wifi" || !device.trusted);
     if (snapshot.connectionKind === "wifi") {
       setPendingDevice(device);
       await detectCurrentWifi();
@@ -202,7 +297,7 @@ export default function OverviewPage() {
           : await provisionAndEstablishWifiSession(
               device,
               alias,
-              pin,
+              pin ?? "",
               ssid.trim(),
               wifiPassword,
             );
@@ -223,29 +318,37 @@ export default function OverviewPage() {
 
   async function startSelectedSoftAp(): Promise<void> {
     if (!selectedSoftApDevice || busy || !ssid.trim()) return;
+    if (!/^[0-9]{6}$/.test(pairingPin)) {
+      void Taro.showToast({ title: "请输入六位设备 PIN", icon: "none" });
+      return;
+    }
     setBusy(true);
     const attempt = ++onboardingAttempt.current;
     setPendingHandoff(null);
     setConnectionState("connecting");
+    let provisioned: WifiOnboardingHandoff | null = null;
     try {
-      const handoff = await startSoftApOnboarding(
-        selectedSoftApDevice.productSuffix,
+      provisioned = await startSoftApOnboarding(
+        selectedSoftApDevice.ssid,
+        pairingPin,
         ssid.trim(),
         openNetwork ? "" : wifiPassword,
-        setOnboardingPhase,
+        (phase) => setOnboardingPhase(phase),
       );
       if (attempt !== onboardingAttempt.current) return;
-      if (handoff.networkRecovery === "manualRequired") {
-        setPendingHandoff(handoff);
+      if (provisioned.networkRecovery === "manualRequired") {
+        setPendingHandoff(provisioned);
         setOnboardingPhase(null);
         setConnectionState("disconnected");
         return;
       }
-      if (attempt !== onboardingAttempt.current) return;
-      await finishWifiHandoff(handoff, attempt);
+      await finishWifiHandoff(provisioned, attempt);
     } catch (error) {
       if (attempt === onboardingAttempt.current && errorMessage(error) !== "已取消本次配网") {
         setConnectionState("failed", errorMessage(error));
+        // Provisioning already succeeded, so offer a retry of just the telemetry
+        // connection rather than sending the user through onboarding again.
+        if (provisioned) setPendingHandoff(provisioned);
       }
     } finally {
       if (attempt === onboardingAttempt.current) {
@@ -353,6 +456,81 @@ export default function OverviewPage() {
     setTrustedDevices((records) => records.filter((record) => record.peripheralId !== peripheralId));
   }
 
+  async function refreshWifiPresence(): Promise<void> {
+    if (busy || wifiScanning) return;
+    setWifiScanning(true);
+    setWifiHint("");
+    const attempt = ++wifiScanAttempt.current;
+    const diagnostics = createLanProbeDiagnostics();
+    try {
+      const presence = await scanTrustedPresence(
+        () => attempt !== wifiScanAttempt.current,
+        diagnostics,
+      );
+      if (attempt !== wifiScanAttempt.current) return;
+      setWifiPresence(presence);
+      // A sweep that reaches nothing is the only moment the permission hint is
+      // actionable, so surface it here rather than warning pre-emptively.
+      const reachable = presence.some((entry) => entry.reachableAt !== null);
+      setWifiHint(presence.length > 0 && !reachable ? lanGuidance(diagnostics) : "");
+    } catch (error) {
+      if (attempt !== wifiScanAttempt.current) return;
+      setTrustedDeviceError("");
+      setConnectionState("failed", errorMessage(error));
+    } finally {
+      if (attempt === wifiScanAttempt.current) setWifiScanning(false);
+    }
+  }
+
+  function cancelWifiScan(): void {
+    wifiScanAttempt.current += 1;
+    setWifiScanning(false);
+  }
+
+  async function connectTrustedWifi(device: TrustedWifiDevice): Promise<void> {
+    if (busy) return;
+    setBusy(true);
+    setConnectionKind("wifi");
+    const attempt = ++wifiScanAttempt.current;
+    try {
+      const profile = await reconnectTrustedWifiDevice(
+        device,
+        () => attempt !== wifiScanAttempt.current,
+      );
+      setActiveSession(profile.sessionId);
+      await Taro.redirectTo({ url: "/pages/device/device" });
+    } catch (error) {
+      if (error instanceof PairingPinRequiredError) {
+        // The stored PIN is gone; onboarding is the only way back.
+        await reloadTrustedWifiDevices();
+      }
+      setConnectionState("failed", errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function forgetTrustedWifi(deviceId: string): Promise<void> {
+    if (busy) return;
+    await deleteTrustedWifiDevice(deviceId);
+    await reloadTrustedWifiDevices();
+  }
+
+  async function reloadTrustedWifiDevices(): Promise<void> {
+    try {
+      const records = await loadTrustedWifiDevices();
+      setWifiPresence((current) =>
+        records.map((device) => ({
+          device,
+          reachableAt:
+            current.find((entry) => entry.device.deviceId === device.deviceId)?.reachableAt ?? null,
+        })),
+      );
+    } catch (error) {
+      setTrustedDeviceError(errorMessage(error));
+    }
+  }
+
   return (
     <AppChrome page="overview">
       <ScrollView className="screen-scroll overview-scroll" scrollY>
@@ -416,15 +594,17 @@ export default function OverviewPage() {
             </View>
           ) : (
             <View className="trusted-list">
-              {trustedAvailability.map(({ trustedDevice, scannedDevice, session, presence }) => (
+              {trustedAvailability.map(({ trustedDevice, scannedDevice, session, presence }) => {
+                const presentation = identifyDevice(trustedDevice.advertisedName);
+                return (
                 <View key={trustedDevice.peripheralId} className={`trusted-card mobile-card presence-${presence}`}>
                   <View className="trusted-card-main">
                     <View className="trusted-device-icon">
-                      <AppIcon name="cpr-device" tone="muted" />
+                      <AppIcon name={deviceTypeIcon(presentation.type)} tone="muted" />
                     </View>
                     <View className="trusted-device-copy">
                       <View className="trusted-name-row">
-                        <Text className="trusted-name">{trustedDevice.alias || "心肺复苏机"}</Text>
+                        <Text className="trusted-name">{trustedDevice.alias || presentation.displayName}</Text>
                         <Text className={`badge badge-${presence === "connected" ? "success" : presence === "online" ? "info" : "muted"}`}>
                           {presence === "connected" ? "已连接" : presence === "online" ? "可连接" : "未在线"}
                         </Text>
@@ -433,11 +613,14 @@ export default function OverviewPage() {
                     </View>
                   </View>
                   <View className="trusted-card-footer">
-                    <Text className="trusted-last-seen">
-                      {presence === "online" && scannedDevice?.rssi !== undefined
-                        ? `信号 ${scannedDevice.rssi} dBm`
-                        : `上次连接 ${formatLastConnected(trustedDevice.lastConnectedAt)}`}
-                    </Text>
+                    <View className="trusted-last-seen">
+                      <AppIcon className="trusted-transport-icon" name="bluetooth" tone="muted" />
+                      <Text className="trusted-last-seen-text">
+                        {presence === "online" && scannedDevice?.rssi !== undefined
+                          ? `信号 ${scannedDevice.rssi} dBm`
+                          : `上次连接 ${formatLastConnected(trustedDevice.lastConnectedAt)}`}
+                      </Text>
+                    </View>
                     <View className="trusted-actions">
                       <Button
                         className="trusted-forget"
@@ -463,7 +646,109 @@ export default function OverviewPage() {
                     </View>
                   </View>
                 </View>
-              ))}
+                );
+              })}
+            </View>
+          )}
+        </View>
+
+        <View className="device-section trusted-section">
+          <View className="section-heading">
+            <View>
+              <Text className="section-title trusted-title">已配网 WiFi 设备</Text>
+            </View>
+            <Button
+              className="trusted-refresh"
+              disabled={busy}
+              onClick={() => (wifiScanning ? cancelWifiScan() : void refreshWifiPresence())}
+            >
+              <AppIcon name={wifiScanning ? "refresh" : "search"} tone="content" />
+              <Text>{wifiScanning ? "取消查找" : "查找"}</Text>
+            </Button>
+          </View>
+
+          {wifiHint !== "" && (
+            <View className="connection-alert alert-warning lan-hint">
+              <Text>{wifiHint}</Text>
+            </View>
+          )}
+
+          {wifiPresence.length === 0 ? (
+            <View className="trusted-empty mobile-card">
+              <View className="trusted-empty-icon">
+                <AppIcon name="wifi" tone="muted" />
+              </View>
+              <View className="trusted-empty-copy">
+                <Text className="trusted-empty-title">暂无已配网设备</Text>
+              </View>
+            </View>
+          ) : (
+            <View className="trusted-list">
+              {wifiPresence.map(({ device, reachableAt }) => {
+                const session = snapshot.sessions.find(
+                  (candidate) =>
+                    candidate.profile.transport === "wifi" &&
+                    trustedDeviceId(
+                      candidate.profile.productNumber,
+                      candidate.profile.advertisedName,
+                    ) === device.deviceId,
+                );
+                const presence = session?.connectionState === "connected"
+                  ? "connected"
+                  : reachableAt
+                    ? "online"
+                    : "offline";
+                const presentation = identifyDevice(device.advertisedName);
+                return (
+                  <View key={device.deviceId} className={`trusted-card mobile-card presence-${presence}`}>
+                    <View className="trusted-card-main">
+                      <View className="trusted-device-icon">
+                        <AppIcon name={deviceTypeIcon(presentation.type)} tone="muted" />
+                      </View>
+                      <View className="trusted-device-copy">
+                        <View className="trusted-name-row">
+                          <Text className="trusted-name">{device.alias || presentation.displayName}</Text>
+                          <Text className={`badge badge-${presence === "connected" ? "success" : presence === "online" ? "info" : "muted"}`}>
+                            {presence === "connected" ? "已连接" : presence === "online" ? "可连接" : wifiScanning ? "查找中" : "未查找"}
+                          </Text>
+                        </View>
+                        <Text className="trusted-model">{device.advertisedName}</Text>
+                      </View>
+                    </View>
+                    <View className="trusted-card-footer">
+                      <View className="trusted-last-seen">
+                        <AppIcon className="trusted-transport-icon" name="wifi" tone="muted" />
+                        <Text className="trusted-last-seen-text">
+                          {reachableAt ?? `上次连接 ${formatLastConnected(device.lastConnectedAt)}`}
+                        </Text>
+                      </View>
+                      <View className="trusted-actions">
+                        <Button
+                          className="trusted-forget"
+                          disabled={busy}
+                          aria-label="忘记设备"
+                          onClick={() => void forgetTrustedWifi(device.deviceId)}
+                        >
+                          <AppIcon name="trash" tone="error" />
+                        </Button>
+                        {presence === "connected" && session ? (
+                          <Button className="trusted-connect is-ready" onClick={() => openSession(session.profile.sessionId)}>
+                            打开
+                          </Button>
+                        ) : (
+                          <Button
+                            className={`trusted-connect ${presence === "online" ? "is-ready" : ""}`}
+                            disabled={busy}
+                            onClick={() => void connectTrustedWifi(device)}
+                          >
+                            连接
+                          </Button>
+                        )}
+                      </View>
+                    </View>
+                  </View>
+                );
+              })}
             </View>
           )}
         </View>
@@ -592,7 +877,7 @@ export default function OverviewPage() {
                   <View>
                     <Text className="restore-title">设备已完成配网</Text>
                     <Text className="restore-copy">
-                      请在系统 WiFi 设置中切回 {pendingHandoff.targetSsid}，然后继续建立监护连接。
+                      请确认手机已连接 {pendingHandoff.targetSsid}，然后继续建立监护连接。
                     </Text>
                   </View>
                   <Button className="primary-button restore-button" disabled={busy} onClick={() => void resumeAfterNetworkRestore()}>
@@ -614,6 +899,7 @@ export default function OverviewPage() {
                   <View className="method-grid">
                     {([
                       ["softap", "热点"],
+                      ["lan", "局域网"],
                       ["ble", "BLE"],
                     ] as const).map(([method, label]) => (
                       <View
@@ -640,7 +926,31 @@ export default function OverviewPage() {
                 </View>
               )}
 
-              {snapshot.connectionKind !== "wifi" || wifiMethod === "ble" ? (
+              {snapshot.connectionKind === "wifi" && wifiMethod === "lan" ? (
+                <View className="softap-flow">
+                  <View className="select-device-heading softap-select-heading">
+                    <Text className="select-device-title">局域网中的设备</Text>
+                    <Button
+                      className="primary-button scan-button"
+                      disabled={busy}
+                      onClick={() => (lanScanning ? cancelLanScan() : void scanLan())}
+                    >
+                      <AppIcon className="button-icon" name="search" tone="on-primary" />
+                      <Text>{lanScanning ? "取消" : "查找"}</Text>
+                    </Button>
+                  </View>
+                  <ScanResultList
+                    emptyIcon="wifi"
+                    items={lanDevices.map((entry) => ({
+                      id: entry.deviceId,
+                      name: entry.alias ?? identifyDevice(entry.deviceId).displayName,
+                      identifier: entry.device.endpoint,
+                      badges: entry.trusted ? [{ label: "已信任", tone: "success" }] : [],
+                      onSelect: () => selectLanDevice(entry),
+                    }))}
+                  />
+                </View>
+              ) : snapshot.connectionKind !== "wifi" || wifiMethod === "ble" ? (
                 <>
                   <View className={`select-device-heading ${snapshot.connectionKind === "wifi" ? "softap-select-heading" : ""}`}>
                     <View>
@@ -656,10 +966,13 @@ export default function OverviewPage() {
                     emptyIcon={snapshot.connectionKind === "wifi" ? "wifi" : "bluetooth"}
                     items={snapshot.devices.map((device) => ({
                       id: device.peripheralId,
-                      name: device.alias ?? device.advertisedName,
+                      name: device.alias ?? identifyDevice(device.advertisedName).displayName,
                       identifier: device.advertisedName,
                       badges: [
-                        ...(device.trusted ? [{ label: "已信任", tone: "success" }] : []),
+                        // Bluetooth trust says nothing about a WiFi onboarding run.
+                        ...(device.trusted && snapshot.connectionKind !== "wifi"
+                          ? [{ label: "已信任", tone: "success" }]
+                          : []),
                         { label: String(device.rssi ?? "--"), tone: signalTone(device.rssi) },
                       ],
                       onSelect: () => void selectDevice(device),
@@ -681,7 +994,9 @@ export default function OverviewPage() {
                         emptyIcon="wifi"
                         items={softApDevices.map((device) => ({
                           id: device.id,
-                          name: device.displayName,
+                          // Titled by device type, matching the Bluetooth list; the
+                          // model and serial stay visible in the SSID below it.
+                          name: identifyDevice(device.ssid).displayName,
                           identifier: device.ssid,
                           badges: [{ label: String(device.signalStrength), tone: "info" }],
                           onSelect: () => setSelectedSoftApDevice(device),
@@ -696,6 +1011,21 @@ export default function OverviewPage() {
                           <Text className="selected-softap-name">{selectedSoftApDevice.displayName}</Text>
                         </View>
                         <Button className="change-device-button" disabled={busy} onClick={() => setSelectedSoftApDevice(null)}>重新选择</Button>
+                      </View>
+                      <View className="field compact-field">
+                        <Text className="field-label">设备 PIN</Text>
+                        <Input
+                          className="field-input"
+                          password
+                          type="number"
+                          maxlength={6}
+                          value={pairingPin}
+                          disabled={busy}
+                          placeholder="请输入六位设备 PIN"
+                          onInput={(event) =>
+                            setPairingPin(event.detail.value.replace(/\D/g, "").slice(0, 6))
+                          }
+                        />
                       </View>
                       <View className="field compact-field">
                         <Text className="field-label">目标 WiFi 名称</Text>
@@ -729,7 +1059,7 @@ export default function OverviewPage() {
                       <Button
                         className="primary-button softap-start"
                         loading={busy}
-                        disabled={busy || !ssid.trim()}
+                        disabled={busy || !ssid.trim() || !/^[0-9]{6}$/.test(pairingPin)}
                         onClick={() => void startSelectedSoftAp()}
                       >
                         加入热点并连接
@@ -739,6 +1069,59 @@ export default function OverviewPage() {
                 </View>
               )}
             </ScrollView>
+          </View>
+        </View>
+      )}
+
+      {pendingLanDevice && (
+        <View className="pairing-backdrop">
+          <View className="pairing-modal">
+            <Text className="pairing-title">连接局域网设备</Text>
+            <Text className="pairing-device">{pendingLanDevice.device.endpoint}</Text>
+            <View className="field">
+              <Text className="field-label">设备名称</Text>
+              <Input
+                className="field-input"
+                value={lanAlias}
+                maxlength={24}
+                placeholder="给设备起一个本机名称"
+                onInput={(event) => setLanAlias(event.detail.value)}
+              />
+            </View>
+            <View className="field">
+              <Text className="field-label">设备 PIN</Text>
+              <Input
+                className="field-input"
+                password
+                type="number"
+                maxlength={6}
+                value={pairingPin}
+                placeholder="请输入六位设备 PIN"
+                onInput={(event) =>
+                  setPairingPin(event.detail.value.replace(/\D/g, "").slice(0, 6))
+                }
+              />
+            </View>
+            {snapshot.connectionError && (
+              <Text className="pairing-error">{snapshot.connectionError}</Text>
+            )}
+            <View className="pairing-actions">
+              <Button
+                className="ghost-button"
+                disabled={busy}
+                onClick={() => setPendingLanDevice(null)}
+              >
+                取消
+              </Button>
+              <Button
+                className="primary-button"
+                loading={busy}
+                disabled={busy || !/^[0-9]{6}$/.test(pairingPin)}
+                onClick={() => void connectPendingLanDevice()}
+              >
+                连接
+              </Button>
+            </View>
           </View>
         </View>
       )}
@@ -881,6 +1264,7 @@ function onboardingPhaseLabel(phase: SoftApOnboardingPhase | null): string {
   if (phase === "joiningSetupNetwork") return "正在连接设备临时热点…";
   if (phase === "contactingDevice") return "正在建立安全配网会话…";
   if (phase === "sendingCredentials") return "正在向设备发送 WiFi 配置…";
+  if (phase === "restoringNetwork") return "正在切回目标 WiFi…";
   if (phase === "waitingForDeviceNetwork") return "设备正在接入目标局域网…";
   return "正在连接、认证并启动实时数据…";
 }

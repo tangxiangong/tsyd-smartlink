@@ -716,7 +716,13 @@ pub async fn wifi_scan_lan(app: AppHandle) -> Result<Vec<LanWifiDeviceDto>, Stri
     );
 
     let mut probes = stream::iter(candidates)
-        .map(|candidate| async move { probe_lan_device(candidate).await })
+        .map(|candidate| async move {
+            probe_lan_device(
+                candidate,
+                Duration::from_millis(TRUSTED_PROBE_CONNECT_TIMEOUT_MS),
+            )
+            .await
+        })
         .buffer_unordered(TRUSTED_PROBE_CONCURRENCY);
     let mut discovered = HashMap::new();
     while let Some(result) = probes.next().await {
@@ -753,6 +759,55 @@ pub async fn wifi_scan_lan(app: AppHandle) -> Result<Vec<LanWifiDeviceDto>, Stri
         &format!("devices={}", devices.len()),
     );
     Ok(devices)
+}
+
+/// Reports which trusted WiFi devices answer right now, for the overview cards.
+///
+/// Deliberately not `wifi_scan_lan`: that sweeps the subnet and drops any device
+/// whose HelloAck carries no product number, so an unnumbered trusted device —
+/// one keyed on its advertised name — could never show as reachable. This probes
+/// each record's saved address instead, the same first tier `wifi_connect_trusted`
+/// uses, so presence agrees with what the connect button can actually reach.
+#[tauri::command]
+pub async fn wifi_trusted_presence(app: AppHandle) -> Result<Vec<String>, String> {
+    let trusted = crate::trusted_wifi_device_store(&app)?.list_trusted()?;
+    let total = trusted.len();
+    // One probe per trusted device, not a 254-address sweep, so it gets the same
+    // patience the trusted reconnect gives the saved address. The sweep timeout
+    // is tuned to fail fast on empty addresses and reports a real but slow-to-
+    // answer device as unreachable.
+    let mut probes = stream::iter(trusted)
+        .map(|record| async move {
+            let addr: SocketAddr = record.endpoint.parse().ok()?;
+            match probe_lan_device(addr, Duration::from_millis(TCP_CONNECT_TIMEOUT_MS)).await {
+                Ok(_) => Some(record.device_id),
+                Err(error) => {
+                    crate::diagnostic_log::event(
+                        "INFO",
+                        "telemetry.trusted.presence.unreachable",
+                        &format!(
+                            "device_id={} endpoint={} reason={error}",
+                            record.device_id, record.endpoint
+                        ),
+                    );
+                    None
+                }
+            }
+        })
+        .buffer_unordered(TRUSTED_PROBE_CONCURRENCY);
+    let mut reachable = Vec::new();
+    while let Some(result) = probes.next().await {
+        if let Some(device_id) = result {
+            reachable.push(device_id);
+        }
+    }
+    reachable.sort();
+    crate::diagnostic_log::event(
+        "INFO",
+        "telemetry.trusted.presence.finished",
+        &format!("trusted={total} reachable={}", reachable.len()),
+    );
+    Ok(reachable)
 }
 
 #[tauri::command]
@@ -843,11 +898,11 @@ fn wifi_auth_result(payload: &[u8]) -> Result<(), String> {
     }
 }
 
-async fn probe_lan_device(addr: SocketAddr) -> Result<WifiConnectedDto, String> {
-    let mut stream = timeout(
-        Duration::from_millis(TRUSTED_PROBE_CONNECT_TIMEOUT_MS),
-        TcpStream::connect(addr),
-    )
+async fn probe_lan_device(
+    addr: SocketAddr,
+    connect_timeout: Duration,
+) -> Result<WifiConnectedDto, String> {
+    let mut stream = timeout(connect_timeout, TcpStream::connect(addr))
     .await
     .map_err(|_| "局域网设备探测超时".to_string())?
     .map_err(|_| "局域网地址没有设备响应".to_string())?;

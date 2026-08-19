@@ -1,6 +1,4 @@
-import {
-  deriveSoftApIdentity,
-} from "./softap-identity";
+import { parseSoftApIdentity } from "./softap-identity";
 import {
   cancelSoftApOnboarding,
   provisionWifiOverSoftAp,
@@ -9,43 +7,50 @@ import {
 
 export type WifiOnboardingMethod = "ble" | "softap";
 
-export interface WifiOnboardingHandoff {
-  method: WifiOnboardingMethod;
+/** Everything the telemetry link needs, independent of how the device was found. */
+export interface WifiSessionRequest {
   endpoint: { host: string; port: number };
   deviceDisplayName: string;
   advertisedName: string;
+  /** Shared device credential; the telemetry link authenticates with it too. */
+  pairingPin: string;
+}
+
+export interface WifiOnboardingHandoff extends WifiSessionRequest {
+  method: WifiOnboardingMethod;
   targetSsid: string;
   networkRecovery: "restored" | "manualRequired";
 }
 
 export async function startSoftApOnboarding(
-  productSuffix: string,
+  setupSsid: string,
+  pairingPin: string,
   targetSsid: string,
   targetPassword: string,
   onPhase?: (phase: SoftApOnboardingPhase) => void,
 ): Promise<WifiOnboardingHandoff> {
-  const identity = deriveSoftApIdentity(productSuffix);
-  const endpoint = await provisionWifiOverSoftAp(
-    identity.ssid,
-    identity.password,
+  const identity = parseSoftApIdentity(setupSsid);
+  if (!identity) throw new Error("所选热点不是设备配网热点");
+  const endpoint = await provisionWifiOverSoftAp({
+    setupSsid: identity.ssid,
+    setupPassword: identity.password,
+    pairingPin,
     targetSsid,
     targetPassword,
+    deviceDisplayName: identity.displayName,
+    productSuffix: identity.productSuffix,
     onPhase,
-  );
-  let restored = false;
-  try {
-    await wx.connectWifi({ SSID: targetSsid, password: targetPassword });
-    restored = await isWifiConnectedTo(targetSsid);
-  } catch {
-    restored = false;
-  }
+  });
   return {
     method: "softap",
     endpoint,
     deviceDisplayName: identity.displayName,
     advertisedName: identity.displayName,
     targetSsid,
-    networkRecovery: restored ? "restored" : "manualRequired",
+    pairingPin,
+    // The outcome only reaches the phone over the restored target network, so
+    // reaching this point already proves the phone rejoined it.
+    networkRecovery: "restored",
   };
 }
 

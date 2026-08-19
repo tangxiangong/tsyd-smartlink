@@ -42,6 +42,7 @@ import {
   listenWifiTargets,
   loadWifiHistory,
   loadTrustedWifiDevices,
+  scanTrustedWifiPresence,
   startWifiStream,
   trustWifiDevice,
 } from "$lib/wifi-client";
@@ -80,6 +81,8 @@ export default function App() {
   const [bluetoothDevices, setBluetoothDevices] = useState<BleDevice[]>([]);
   const [trustedDevices, setTrustedDevices] = useState<TrustedBleDevice[]>([]);
   const [trustedWifiDevices, setTrustedWifiDevices] = useState<TrustedWifiDevice[]>([]);
+  const [reachableWifiDeviceIds, setReachableWifiDeviceIds] = useState<string[]>([]);
+  const [wifiPresenceError, setWifiPresenceError] = useState("");
   const [currentWifiNetwork, setCurrentWifiNetwork] = useState<CurrentWifiNetwork | null>(null);
   const [isWifiNetworkLoading, setIsWifiNetworkLoading] = useState(false);
   const [isWifiProvisioning, setIsWifiProvisioning] = useState(false);
@@ -341,10 +344,26 @@ export default function App() {
           setTrustedWifiDevices(devices);
         }
       });
+      // Presence for the WiFi cards. A probe that answers "nothing reachable" is
+      // a normal result, but a probe that throws is a bug or a missing backend
+      // command — surface that instead of dressing it up as "offline".
+      const lanPresenceRequest = scanTrustedWifiPresence()
+        .then((deviceIds) => {
+          if (requestId === bluetoothScanRequestIdRef.current) {
+            setReachableWifiDeviceIds(deviceIds);
+            setWifiPresenceError("");
+          }
+        })
+        .catch((error) => {
+          if (requestId !== bluetoothScanRequestIdRef.current) return;
+          setReachableWifiDeviceIds([]);
+          setWifiPresenceError(error instanceof Error ? error.message : String(error));
+        });
       const [devices] = await Promise.all([
         scanBleDevices(),
         trustedDevicesRequest,
         trustedWifiDevicesRequest,
+        lanPresenceRequest,
         selectedKindRef.current === "wifi"
           ? refreshCurrentWifiNetwork(feedbackGeneration)
           : Promise.resolve(),
@@ -594,31 +613,18 @@ export default function App() {
     let connectedPeripheralId: string | null = null;
     try {
       const lastConnectedAt = new Date().toISOString();
+      // Onboarding transport only: this hop carries WiFi credentials and is torn
+      // down again, so it leaves no Bluetooth trust behind and always needs the
+      // PIN the user just entered.
       const connected = await connectBleDevice({
         peripheralId: target.peripheralId,
         alias,
         advertisedName: target.advertisedName,
         lastConnectedAt,
         pairingPin,
+        rememberTrust: false,
       });
       connectedPeripheralId = connected.peripheralId;
-      setTrustedDevices((current) => [
-        {
-          peripheralId: connected.peripheralId,
-          advertisedName: connected.advertisedName,
-          alias: connected.alias,
-          lastConnectedAt,
-          trusted: true,
-        },
-        ...current.filter((device) => device.peripheralId !== connected.peripheralId),
-      ]);
-      setBluetoothDevices((current) =>
-        current.map((device) =>
-          device.peripheralId === connected.peripheralId
-            ? { ...device, alias: connected.alias, lastConnected: true, trusted: true }
-            : device,
-        ),
-      );
       connectedPeripheralId = null;
       return "connected" as const;
     } catch (error) {
@@ -944,6 +950,8 @@ export default function App() {
                 sessions={sessions}
                 trustedDevices={trustedDevices}
                 trustedWifiDevices={trustedWifiDevices}
+                reachableWifiDeviceIds={reachableWifiDeviceIds}
+                wifiPresenceError={wifiPresenceError}
                 connectionKind={selectedKind}
                 devices={bluetoothDevices}
                 currentWifiNetwork={currentWifiNetwork}

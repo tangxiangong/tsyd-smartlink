@@ -368,6 +368,15 @@ export function decodeAuthResult(payload: ArrayLike<number>): void {
   throw new Error("设备返回了无效的蓝牙配对结果");
 }
 
+export function decodeWifiAuthResult(payload: ArrayLike<number>): void {
+  const bytes = exactBytes(payload, 1);
+  if (bytes[0] === 0) return;
+  if (bytes[0] === 1) throw new Error("WiFi 配对码错误");
+  if (bytes[0] === 2) throw new Error("WiFi 配对失败次数过多，请 30 秒后重试");
+  if (bytes[0] === 3) throw new Error("设备要求先完成 WiFi 配对认证");
+  throw new Error("设备返回了无效的 WiFi 配对结果");
+}
+
 function validateLogCatalogEntry(module: number, code: number): void {
   if (module < 1 || module > 7 || module !== (code >> 8) || !supportedLogCodes.has(code)) invalid();
 }

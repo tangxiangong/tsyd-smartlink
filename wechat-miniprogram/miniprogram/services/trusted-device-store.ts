@@ -23,6 +23,11 @@ export async function loadTrustedDeviceCredentials(): Promise<TrustedDeviceCrede
   }
 }
 
+export async function loadTrustedDevicePairingPin(peripheralId: string): Promise<string | null> {
+  const records = await loadTrustedDeviceCredentials();
+  return records.find((record) => record.peripheralId === peripheralId)?.pairingPin ?? null;
+}
+
 export async function upsertTrustedDeviceCredential(
   record: TrustedDeviceCredential & { pairingPin: string },
 ): Promise<void> {

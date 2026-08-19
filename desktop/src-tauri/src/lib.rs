@@ -360,6 +360,7 @@ pub fn run() {
             desktop_ble::ble_load_history,
             desktop_wifi::wifi_connect,
             desktop_wifi::wifi_scan_lan,
+            desktop_wifi::wifi_trusted_presence,
             desktop_wifi::wifi_disconnect,
             desktop_wifi::wifi_start_stream,
             desktop_wifi::wifi_stop_stream,

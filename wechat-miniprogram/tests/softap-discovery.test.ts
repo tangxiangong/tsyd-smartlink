@@ -1,32 +1,38 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { normalizeSoftApDevices, parseSoftApProductSuffix } from "../miniprogram/services/softap-discovery";
-
-test("SoftAP discovery recognizes the desktop SSID format", () => {
-  assert.equal(parseSoftApProductSuffix("TSYD-12345678-SETUP"), "12345678");
-  assert.equal(parseSoftApProductSuffix("TSYD-1234-SETUP"), null);
-});
+import { normalizeSoftApDevices } from "../miniprogram/services/softap-discovery";
 
 test("SoftAP discovery filters, deduplicates, and sorts device hotspots", () => {
   assert.deepEqual(normalizeSoftApDevices([
       { SSID: "Home", signalStrength: 90 },
-      { SSID: "TSYD-87654321-SETUP", signalStrength: 42 },
-      { SSID: "TSYD-12345678-SETUP", signalStrength: 20 },
-      { SSID: "TSYD-12345678-SETUP", signalStrength: 75 },
+      { SSID: "TSYD-12345678-SETUP", signalStrength: 95 },
+      { SSID: "TS-3003E87654321-SETUP", signalStrength: 42 },
+      { SSID: "TS-3003E12345678-SETUP", signalStrength: 20 },
+      { SSID: "TS-3003E12345678-SETUP", signalStrength: 75 },
     ]), [
       {
-        id: "setup-12345678",
-        ssid: "TSYD-12345678-SETUP",
+        id: "TS-3003E12345678-SETUP",
+        ssid: "TS-3003E12345678-SETUP",
         displayName: "TS-3003E12345678",
         productSuffix: "12345678",
         signalStrength: 75,
       },
       {
-        id: "setup-87654321",
-        ssid: "TSYD-87654321-SETUP",
+        id: "TS-3003E87654321-SETUP",
+        ssid: "TS-3003E87654321-SETUP",
         displayName: "TS-3003E87654321",
         productSuffix: "87654321",
         signalStrength: 42,
       },
   ]);
+});
+
+test("SoftAP discovery keeps unnumbered products distinct by SSID", () => {
+  assert.deepEqual(
+    normalizeSoftApDevices([
+      { SSID: "TS-5000X-SETUP", signalStrength: 30 },
+      { SSID: "TS-6000Y-SETUP", signalStrength: 30 },
+    ]).map((device) => device.id),
+    ["TS-5000X-SETUP", "TS-6000Y-SETUP"],
+  );
 });

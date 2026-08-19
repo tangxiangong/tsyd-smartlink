@@ -4,7 +4,7 @@ import Taro from "@tarojs/taro";
 import { AppChrome } from "../../components/app-chrome/app-chrome";
 import { AppIcon } from "../../components/app-icon/app-icon";
 import { MetricChart } from "../../components/metric-chart/metric-chart";
-import type { DeviceSession } from "../../services/types";
+import type { DeviceSession, RunState } from "../../services/types";
 import { getAlarmCount, setActiveSession } from "../../state/app-store";
 import { useAppStore } from "../../state/use-app-store";
 import "./device.css";
@@ -165,7 +165,7 @@ function DeviceWorkspace({
         {showRunDetails && (
           <View className="metric-card metric-mode">
             <Text className="metric-label">按压模式</Text>
-            <Text className="mode-value">{modeLabel(status?.mode)}</Text>
+            <Text className="mode-value">{modeLabel(runState, status?.mode)}</Text>
           </View>
         )}
         {metrics.map((metric) => (
@@ -322,13 +322,19 @@ function faultTitle(code: number): string {
   return "设备状态数据异常";
 }
 
-function modeLabel(mode?: string): string {
+/** Standby and fault monitoring must not carry the previous compression mode. */
+function shouldShowCprMode(state?: RunState): boolean {
+  return state === "running" || state === "paused";
+}
+
+function modeLabel(state?: RunState, mode?: string): string {
+  if (!shouldShowCprMode(state)) return "--";
   if (mode === "continuousCompression") return "持续按压";
   if (mode === "continuousVentilation") return "持续通气";
   if (mode === "child") return "儿童";
   if (mode === "ccv") return "CCV";
   if (mode === "15:2" || mode === "30:2" || mode === "50:2") return mode;
-  return "待机";
+  return "--";
 }
 
 function formatValue(value: number | null): string {

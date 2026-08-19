@@ -21,6 +21,11 @@ export type BleConnectInput = {
   advertisedName: string;
   lastConnectedAt: string;
   pairingPin?: string;
+  /**
+   * Defaults to true. WiFi provisioning passes false: the BLE link is onboarding
+   * transport there, so it must not read or write the Bluetooth trusted store.
+   */
+  rememberTrust?: boolean;
 };
 
 export type BleConnectAttemptResult = "connected" | "pairing-required" | "failed";

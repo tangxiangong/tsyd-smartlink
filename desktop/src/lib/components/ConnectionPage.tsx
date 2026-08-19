@@ -23,6 +23,10 @@ import {
   WifiOnboardingController,
   type WifiOnboardingControllerState,
 } from "$lib/wifi-onboarding-controller";
+import {
+  autoScannedList,
+  requiresPairingDialog,
+} from "$lib/device-selection";
 import AppIcon from "./AppIcon";
 import DeviceTypeIcon from "./DeviceTypeIcon";
 import SignalIndicator from "./SignalIndicator";
@@ -102,6 +106,7 @@ export default function ConnectionPage(props: Props) {
   const [isScanningLan, setIsScanningLan] = useState(false);
   const [lanScanError, setLanScanError] = useState("");
   const preparedRef = useRef(false);
+  const autoScannedKeyRef = useRef<string | null>(null);
 
   useEffect(
     () => controller.subscribe(setOnboarding),
@@ -135,10 +140,9 @@ export default function ConnectionPage(props: Props) {
     (device) => ({
       peripheralId: device.id,
       advertisedName: device.ssid,
-      alias:
-        device.productSuffix === ""
-          ? t("connection.wifiSoftApUnnumbered")
-          : device.displayName,
+      // No alias: the list then falls back to the device type, matching how the
+      // Bluetooth list titles its entries. The model lives in the SSID below it.
+      alias: undefined,
       rssi: device.rssi,
       lastConnected: false,
       trusted: false,
@@ -160,6 +164,19 @@ export default function ConnectionPage(props: Props) {
     ? onboardingErrorText(onboarding.error.code)
     : "";
   const connectionError = props.connectionError || localError;
+
+  // Scan on open, and again when switching to a method that shows this list, so
+  // the user never picks from a cache left over from app start.
+  const autoScanKey =
+    autoScannedList(props.connectionKind, wifiProvisionMethod) === null
+      ? null
+      : `${props.connectionKind}:${wifiProvisionMethod}`;
+  useEffect(() => {
+    if (autoScanKey === null || autoScannedKeyRef.current === autoScanKey) return;
+    if (props.isRefreshing || isBusy) return;
+    autoScannedKeyRef.current = autoScanKey;
+    props.onRefresh();
+  }, [autoScanKey, props.isRefreshing, isBusy, props.onRefresh]);
 
   useEffect(() => {
     if (onboarding.phase !== "waitingForNetworkRestore") return;
@@ -269,10 +286,10 @@ export default function ConnectionPage(props: Props) {
       : props.onConnectBluetooth;
   }
 
-  function openPairingDialog(device: BleDevice) {
+  function openPairingDialog(device: BleDevice, aliasDefault?: string) {
     setPendingLanDevice(null);
     setPendingDevice(device);
-    setAliasDraft(device.alias ?? device.advertisedName);
+    setAliasDraft(aliasDefault ?? device.alias ?? device.advertisedName);
     setPairingPinDraft("");
   }
 
@@ -293,10 +310,15 @@ export default function ConnectionPage(props: Props) {
       );
       if (!softApDevice) return;
       setSoftApSsidDraft(softApDevice.ssid);
-      openPairingDialog(device);
+      openPairingDialog(
+        device,
+        softApDevice.productSuffix === ""
+          ? t("connection.wifiSoftApUnnumbered")
+          : softApDevice.displayName,
+      );
       return;
     }
-    if (!device.trusted) {
+    if (requiresPairingDialog(props.connectionKind, device)) {
       openPairingDialog(device);
       return;
     }

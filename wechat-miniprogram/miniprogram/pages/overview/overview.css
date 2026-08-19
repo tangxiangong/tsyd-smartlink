@@ -164,6 +164,8 @@
   font-size: 22rpx;
   line-height: 32rpx;
   font-weight: 650;
+  /* Reconnect failures may append local-network guidance on its own line. */
+  white-space: pre-line;
 }
 
 .device-section {
@@ -397,15 +399,34 @@
 .trusted-last-seen {
   min-width: 0;
   flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  padding-right: 8rpx;
   color: var(--muted);
   font-size: 19rpx;
   line-height: 27rpx;
+}
+
+.trusted-transport-icon {
+  flex: 0 0 auto;
+  width: 24rpx;
+  height: 24rpx;
+}
+
+/* Wraps rather than truncating: the footer has room for a second line, and a
+   clipped timestamp loses digits that matter more than the extra row. */
+.trusted-last-seen-text {
+  min-width: 0;
+  flex: 1;
+  word-break: break-all;
 }
 
 .trusted-actions,
 .session-actions,
 .pairing-actions {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 10rpx;
 }
@@ -765,6 +786,8 @@
   font-size: 22rpx;
   line-height: 32rpx;
   font-weight: 650;
+  /* Failures may append local-network guidance on its own line. */
+  white-space: pre-line;
 }
 
 .alert-error {
@@ -1250,4 +1273,10 @@
 .pairing-actions {
   margin-top: 26rpx;
   justify-content: flex-end;
+}
+
+.lan-hint {
+  margin-top: 4rpx;
+  margin-bottom: 16rpx;
+  white-space: pre-line;
 }

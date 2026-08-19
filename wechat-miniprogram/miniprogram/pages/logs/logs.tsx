@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button, Input, Picker, ScrollView, Text, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
 import { AppChrome } from "../../components/app-chrome/app-chrome";
 import { AppIcon } from "../../components/app-icon/app-icon";
+import { paginateLogs, paginationItems } from "../../services/log-view";
 import type { LogLevel, MachineLog } from "../../services/types";
 import { getSessionLogs } from "../../state/app-store";
 import { useAppStore } from "../../state/use-app-store";
@@ -27,6 +28,7 @@ export default function LogsPage() {
   const [module, setModule] = useState("all");
   const [event, setEvent] = useState("all");
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
 
   const logs = useMemo(() => {
     const sessions = snapshot.activeSessionId
@@ -59,9 +61,28 @@ export default function LogsPage() {
       }),
     [endDate, event, level, logs, module, normalizedQuery, startDate],
   );
-  const visible = filtered.slice(0, 200);
+  const logPage = paginateLogs(filtered, currentPage);
+  const visible = logPage.items;
+  const pageItems = paginationItems(logPage.page, logPage.totalPages);
   const activeFilterCount = [startDate, endDate, level !== "all", module !== "all", event !== "all"]
     .filter(Boolean).length;
+
+  // Incoming history can shrink the filtered set under the current page.
+  useEffect(() => {
+    if (currentPage !== logPage.page) setCurrentPage(logPage.page);
+  }, [currentPage, logPage.page]);
+
+  function applyFilter<T>(apply: (value: T) => void): (value: T) => void {
+    return (value) => {
+      apply(value);
+      setCurrentPage(1);
+    };
+  }
+
+  function goToPage(page: number): void {
+    if (page === logPage.page || page < 1 || page > logPage.totalPages) return;
+    setCurrentPage(page);
+  }
 
   function clearFilters(): void {
     setQuery("");
@@ -70,6 +91,7 @@ export default function LogsPage() {
     setLevel("all");
     setModule("all");
     setEvent("all");
+    setCurrentPage(1);
   }
 
   async function exportLogs(): Promise<void> {
@@ -106,7 +128,9 @@ export default function LogsPage() {
               className="filter-input"
               value={query}
               placeholder="搜索日志"
-              onInput={(input) => setQuery(input.detail.value)}
+              onInput={applyFilter((input: { detail: { value: string } }) =>
+                setQuery(input.detail.value),
+              )}
             />
           </View>
           <Button className={`filter-toggle ${filtersOpen || activeFilterCount > 0 ? "is-active" : ""}`} onClick={() => setFiltersOpen((open) => !open)}>
@@ -117,26 +141,28 @@ export default function LogsPage() {
         {filtersOpen && (
           <View className="log-filters surface">
             <View className="date-filter-row">
-              <DateFilter label="开始日期" value={startDate} onChange={setStartDate} />
-              <DateFilter label="结束日期" value={endDate} onChange={setEndDate} />
+              <DateFilter label="开始日期" value={startDate} onChange={applyFilter(setStartDate)} />
+              <DateFilter label="结束日期" value={endDate} onChange={applyFilter(setEndDate)} />
             </View>
             <OptionFilter
               label="等级"
               options={levelOptions.map((option) => option.label)}
               value={levelOptions.findIndex((option) => option.value === level)}
-              onChange={(index) => setLevel(levelOptions[index]?.value ?? "all")}
+              onChange={applyFilter((index: number) =>
+                setLevel(levelOptions[index]?.value ?? "all"),
+              )}
             />
             <OptionFilter
               label="模块"
               options={modules.map((value) => value === "all" ? "全部模块" : value)}
               value={Math.max(0, modules.indexOf(module))}
-              onChange={(index) => setModule(modules[index] ?? "all")}
+              onChange={applyFilter((index: number) => setModule(modules[index] ?? "all"))}
             />
             <OptionFilter
               label="事件"
               options={events.map((value) => value === "all" ? "全部事件" : value)}
               value={Math.max(0, events.indexOf(event))}
-              onChange={(index) => setEvent(events[index] ?? "all")}
+              onChange={applyFilter((index: number) => setEvent(events[index] ?? "all"))}
             />
             <Button className="clear-button" onClick={clearFilters}>
               <AppIcon name="refresh" tone="muted" />
@@ -146,9 +172,9 @@ export default function LogsPage() {
         )}
 
         <Text className="log-count">
-          {visible.length < filtered.length
-            ? `显示最近 ${visible.length} 条，共 ${filtered.length} 条`
-            : `${filtered.length} 条机器记录`}
+          {logPage.totalItems === 0
+            ? "0 条机器记录"
+            : `第 ${logPage.startIndex}–${logPage.endIndex} 条，共 ${logPage.totalItems} 条`}
         </Text>
 
         {visible.length === 0 ? (
@@ -157,9 +183,47 @@ export default function LogsPage() {
             <Text>没有匹配的日志</Text>
           </View>
         ) : (
-          <View className="log-list">
-            {visible.map((log) => <LogCard key={log.id} log={log} />)}
-          </View>
+          <>
+            <View className="log-list">
+              {visible.map((log) => <LogCard key={log.id} log={log} />)}
+            </View>
+            {logPage.totalPages > 1 && (
+              <View className="log-pagination surface">
+                <Text className="log-page-status">
+                  第 {logPage.page} / {logPage.totalPages} 页
+                </Text>
+                <View className="log-page-buttons">
+                  <Button
+                    className="page-button"
+                    disabled={logPage.page === 1}
+                    onClick={() => goToPage(logPage.page - 1)}
+                  >
+                    ‹
+                  </Button>
+                  {pageItems.map((item) =>
+                    typeof item === "number" ? (
+                      <Button
+                        key={item}
+                        className={`page-button ${item === logPage.page ? "is-current" : ""}`}
+                        onClick={() => goToPage(item)}
+                      >
+                        {item}
+                      </Button>
+                    ) : (
+                      <Text key={item} className="page-ellipsis">…</Text>
+                    ),
+                  )}
+                  <Button
+                    className="page-button"
+                    disabled={logPage.page === logPage.totalPages}
+                    onClick={() => goToPage(logPage.page + 1)}
+                  >
+                    ›
+                  </Button>
+                </View>
+              </View>
+            )}
+          </>
         )}
       </ScrollView>
     </AppChrome>

@@ -75,7 +75,7 @@ let adapterOpen = false;
 let listenersInstalled = false;
 
 export class PairingPinRequiredError extends Error {
-  constructor(message = "连接设备需要输入 6 位 PIN") {
+  constructor(message = "首次连接需要输入设备 PIN") {
     super(message);
     this.name = "PairingPinRequiredError";
   }
@@ -122,10 +122,38 @@ export async function scanBleDevices(): Promise<BleDevice[]> {
   );
 }
 
+/**
+ * Opens a Bluetooth telemetry session, reusing and refreshing the Bluetooth
+ * trusted-device credential.
+ */
 export async function connectBleDevice(
   device: BleDevice,
   alias: string,
   pairingPin?: string,
+): Promise<DeviceProfile> {
+  return establishBleLink(device, alias, pairingPin, true);
+}
+
+/**
+ * Opens the short-lived BLE control link that carries WiFi provisioning.
+ *
+ * Provisioning is not a Bluetooth pairing: it neither reads nor refreshes the
+ * Bluetooth trusted-device store, so the caller must always supply the PIN and
+ * a failed onboarding attempt cannot leave the device looking Bluetooth-trusted.
+ */
+export async function connectBleForWifiOnboarding(
+  device: BleDevice,
+  alias: string,
+  pairingPin: string,
+): Promise<DeviceProfile> {
+  return establishBleLink(device, alias, pairingPin, false);
+}
+
+async function establishBleLink(
+  device: BleDevice,
+  alias: string,
+  pairingPin: string | undefined,
+  useTrustedStore: boolean,
 ): Promise<DeviceProfile> {
   let pinSource: "provided" | "encrypted";
   let resolvedPin: string;
@@ -133,6 +161,8 @@ export async function connectBleDevice(
     validatePairingPin(pairingPin);
     resolvedPin = pairingPin;
     pinSource = "provided";
+  } else if (!useTrustedStore) {
+    throw new PairingPinRequiredError("WiFi 配网需要输入设备 PIN");
   } else {
     const record = await trustedCredential(device.peripheralId);
     if (!record?.pairingPin) throw new PairingPinRequiredError("加密凭据尚未保存，请重新输入 PIN");
@@ -203,13 +233,15 @@ export async function connectBleDevice(
     const hello = await request(session, FrameType.Hello, [], [FrameType.HelloAck]);
     const info = decodeHelloAckPayload(hello.payload);
 
-    await upsertTrustedDeviceCredential({
-      peripheralId: device.peripheralId,
-      advertisedName: device.advertisedName,
-      alias,
-      lastConnectedAt: new Date().toISOString(),
-      pairingPin: resolvedPin,
-    });
+    if (useTrustedStore) {
+      await upsertTrustedDeviceCredential({
+        peripheralId: device.peripheralId,
+        advertisedName: device.advertisedName,
+        alias,
+        lastConnectedAt: new Date().toISOString(),
+        pairingPin: resolvedPin,
+      });
+    }
 
     return {
       sessionId: session.sessionId,
@@ -645,7 +677,7 @@ function configuredAdvertisingName(name: string): string | null {
 }
 
 function validatePairingPin(pin: string): void {
-  if (!/^[0-9]{6}$/.test(pin)) throw new Error("蓝牙配对码必须为 6 位数字");
+  if (!/^[0-9]{6}$/.test(pin)) throw new Error("蓝牙配对码格式不正确");
 }
 
 async function trustedCredential(

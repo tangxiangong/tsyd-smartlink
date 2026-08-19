@@ -58,6 +58,11 @@ export function scanLanWifiDevices(): Promise<LanWifiDevice[]> {
   return invoke<LanWifiDevice[]>("wifi_scan_lan");
 }
 
+/** Device ids of the trusted WiFi devices reachable at their saved address. */
+export function scanTrustedWifiPresence(): Promise<string[]> {
+  return invoke<string[]>("wifi_trusted_presence");
+}
+
 export function loadTrustedWifiDevices(): Promise<TrustedWifiDevice[]> {
   return invoke<TrustedWifiDevice[]>("wifi_trusted_devices");
 }

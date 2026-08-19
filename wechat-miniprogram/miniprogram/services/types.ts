@@ -119,6 +119,10 @@ export interface DeviceSession {
   liveLogs: MachineLog[];
   storedLogs: MachineLog[];
   lastSync: string;
+  /** Arrival time of the last telemetry sample, used for WiFi staleness. */
+  lastSampleAtMs: number | null;
+  /** Arrival time of the last sample that actually carried SpO2 or pulse rate. */
+  lastPulseOxSampleAtMs: number | null;
 }
 
 export interface WifiNetwork {
