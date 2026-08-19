@@ -6,6 +6,7 @@ import {
   decodeHelloAckPayload,
   decodeLogDayPayload,
   decodeLogEventPayload,
+  decodeSessionClosing,
   decodeStatusPayload,
   decodeStoredLogPayload,
   decodeStreamSamplePayload,
@@ -29,6 +30,11 @@ import {
   type TrustedDeviceCredential,
 } from "../services/trusted-device-store";
 import { emitTransportEvent } from "./transport-events";
+import {
+  activeTransportClose,
+  beginTransportClose,
+  type PendingTransportClose,
+} from "./session-close";
 
 const SERVICE_UUID = "55535343-FE7D-4AE5-8FA9-9FAFD205E455";
 const TX_UUID = "49535343-8841-43F4-A8D4-ECBE34729BB3";
@@ -43,6 +49,7 @@ const WIFI_PASSWORD_MAX_LEN = 32;
 const WIFI_CREDENTIAL_CHUNK_LEN = 11;
 const BLE_WRITE_CHUNK_LEN = 20;
 const HISTORY_LIMIT_MAX = 200;
+const DEVICE_FRAME_IDLE_TIMEOUT_MS = 4_000;
 interface PendingResponse {
   seq: number;
   expected: readonly FrameTypeValue[];
@@ -68,6 +75,9 @@ interface BleSession {
   frameListeners: Set<FrameListener>;
   writeQueue: Promise<void>;
   active: boolean;
+  telemetryWatchdogEnabled: boolean;
+  watchdogTimer: ReturnType<typeof setTimeout> | null;
+  pendingClose: PendingTransportClose | null;
 }
 
 const sessions = new Map<string, BleSession>();
@@ -199,6 +209,9 @@ async function establishBleLink(
       frameListeners: new Set(),
       writeQueue: Promise.resolve(),
       active: true,
+      telemetryWatchdogEnabled: useTrustedStore,
+      watchdogTimer: null,
+      pendingClose: null,
     };
     sessions.set(device.peripheralId, session);
 
@@ -232,6 +245,7 @@ async function establishBleLink(
     }
     const hello = await request(session, FrameType.Hello, [], [FrameType.HelloAck]);
     const info = decodeHelloAckPayload(hello.payload);
+    armBleWatchdog(session);
 
     if (useTrustedStore) {
       await upsertTrustedDeviceCredential({
@@ -281,6 +295,7 @@ export async function disconnectBleDevice(peripheralId: string): Promise<void> {
   sessions.delete(peripheralId);
   if (session) {
     session.active = false;
+    clearBleWatchdog(session);
     rejectPending(session, new Error("蓝牙连接已断开"));
     rejectFrameListeners(session, new Error("蓝牙连接已断开"));
   }
@@ -457,15 +472,17 @@ function installListeners(): void {
     if (event.connected) return;
     const session = sessions.get(event.deviceId);
     if (!session) return;
-    sessions.delete(event.deviceId);
-    session.active = false;
-    rejectPending(session, new Error("蓝牙连接已断开"));
-    rejectFrameListeners(session, new Error("蓝牙连接已断开"));
-    emitTransportEvent({ type: "disconnected", sessionId: session.sessionId, message: "蓝牙设备已断开" });
+    const closing = activeTransportClose(session.pendingClose);
+    terminateBleSession(
+      session,
+      closing?.message ?? "蓝牙设备已断开",
+      closing?.reason ?? "linkLost",
+    );
   });
 }
 
 function dispatchFrame(session: BleSession, frame: CprFrame): void {
+  armBleWatchdog(session);
   for (const listener of [...session.frameListeners]) listener(frame);
   for (const pending of [...session.pending]) {
     if (pending.seq !== frame.seq) continue;
@@ -493,6 +510,13 @@ function dispatchFrame(session: BleSession, frame: CprFrame): void {
             message: `无法确认设备日志：${toError(error).message}`,
           });
         });
+    } else if (frame.frameType === FrameType.SessionClosing) {
+      const closing = decodeSessionClosing(frame.payload);
+      session.pendingClose = beginTransportClose(closing.message, closing.reason);
+      void enqueueWrite(
+        session,
+        encodeCprFrame(createCprFrame(FrameType.Ack, frame.seq)),
+      ).catch(() => undefined);
     }
   } catch (error) {
     emitTransportEvent({
@@ -501,6 +525,36 @@ function dispatchFrame(session: BleSession, frame: CprFrame): void {
       message: error instanceof Error ? error.message : String(error),
     });
   }
+}
+
+function armBleWatchdog(session: BleSession): void {
+  clearBleWatchdog(session);
+  if (!session.telemetryWatchdogEnabled) return;
+  session.watchdogTimer = setTimeout(() => {
+    if (!session.active || sessions.get(session.deviceId) !== session) return;
+    const closing = activeTransportClose(session.pendingClose);
+    terminateBleSession(
+      session,
+      closing?.message ?? "长时间未收到设备数据，蓝牙连接已断开",
+      closing?.reason ?? "linkLost",
+    );
+  }, DEVICE_FRAME_IDLE_TIMEOUT_MS);
+}
+
+function clearBleWatchdog(session: BleSession): void {
+  if (session.watchdogTimer !== null) clearTimeout(session.watchdogTimer);
+  session.watchdogTimer = null;
+}
+
+function terminateBleSession(session: BleSession, message: string, reason: string): void {
+  if (sessions.get(session.deviceId) !== session) return;
+  sessions.delete(session.deviceId);
+  session.active = false;
+  clearBleWatchdog(session);
+  rejectPending(session, new Error(message));
+  rejectFrameListeners(session, new Error(message));
+  emitTransportEvent({ type: "disconnected", sessionId: session.sessionId, message, reason });
+  void wx.closeBLEConnection({ deviceId: session.deviceId }).catch(() => undefined);
 }
 
 async function command(session: BleSession, frameType: FrameTypeValue): Promise<void> {

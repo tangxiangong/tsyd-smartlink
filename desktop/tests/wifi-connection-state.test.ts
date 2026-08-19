@@ -10,6 +10,15 @@ describe("reduceWifiConnectionState", () => {
     })).toBe("connected");
   });
 
+  test("a closing notice keeps the session until the transport disconnects", () => {
+    expect(reduceWifiConnectionState("connected", {
+      state: "closing",
+      endpoint: "192.168.4.1:18080",
+      message: "设备 WiFi 已关闭",
+      reason: "wifiDisabled",
+    })).toBe("connected");
+  });
+
   test("a healthy connection event after a warning remains connected", () => {
     const afterWarning = reduceWifiConnectionState("connected", {
       state: "warning",

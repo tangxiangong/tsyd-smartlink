@@ -89,19 +89,28 @@ export interface CurrentWifiNetwork {
 }
 
 export interface BleConnectionStateEvent {
-  state: 'connecting' | 'connected' | 'disconnected' | 'error';
+  state: 'connecting' | 'connected' | 'closing' | 'disconnected' | 'error';
   peripheralId: string | null;
   message: string | null;
+  reason?: SessionCloseReason | null;
 }
 
 export interface WifiConnectionStateEvent {
-  state: 'connecting' | 'connected' | 'disconnected' | 'warning' | 'error';
+  state: 'connecting' | 'connected' | 'closing' | 'disconnected' | 'warning' | 'error';
   endpoint: string | null;
   message: string | null;
+  reason?: SessionCloseReason | null;
 }
 
+export type SessionCloseReason =
+  | "shutdown"
+  | "bluetoothDisabled"
+  | "wifiDisabled"
+  | "radioRestart"
+  | "linkLost";
+
 export function isBleConnectionTerminalState(state: BleConnectionStateEvent["state"]): boolean {
-  return state === "disconnected" || state === "error";
+  return state === "disconnected";
 }
 
 export interface BleStatusEvent {

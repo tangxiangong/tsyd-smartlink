@@ -53,6 +53,7 @@ export const FrameType = {
   SetupAuthResult: 0x14,
   WifiProvisionAck: 0x15,
   WifiOnboardingCancel: 0x16,
+  SessionClosing: 0x17,
   StreamSample: 0x20,
   Targets: 0x21,
   LogEvent: 0x30,
@@ -65,6 +66,26 @@ export const FrameType = {
 } as const;
 
 export type FrameType = (typeof FrameType)[keyof typeof FrameType];
+
+export type SessionCloseReason =
+  | "shutdown"
+  | "bluetoothDisabled"
+  | "wifiDisabled"
+  | "radioRestart";
+
+export function decodeSessionClosing(payload: ArrayLike<number>): {
+  reason: SessionCloseReason;
+  message: string;
+} {
+  const bytes = exactBytes(payload, 1);
+  switch (bytes[0]) {
+    case 0x01: return { reason: "shutdown", message: "设备已关机" };
+    case 0x02: return { reason: "bluetoothDisabled", message: "设备蓝牙已关闭" };
+    case 0x03: return { reason: "wifiDisabled", message: "设备 WiFi 已关闭" };
+    case 0x04: return { reason: "radioRestart", message: "设备无线模块正在重启" };
+    default: return invalid();
+  }
+}
 
 export interface CprFrame {
   frameType: FrameType;

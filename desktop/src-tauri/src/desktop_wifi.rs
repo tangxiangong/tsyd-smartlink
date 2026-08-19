@@ -21,8 +21,8 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::{
     cpr_protocol::{
         CPR_PROFILE_ID, CprFrame, CprMode, DeviceRunState, FrameType, HelloAckPayload,
-        LogDayPayload, LogEventPayload, LogLevel, StatusPayload, StoredLogPayload,
-        StreamSamplePayload, TargetsPayload,
+        LogDayPayload, LogEventPayload, LogLevel, SessionCloseReason, StatusPayload,
+        StoredLogPayload, StreamSamplePayload, TargetsPayload,
     },
     device_protocol::{DeviceFrame, DeviceFrameEvent},
     network_interfaces::Ipv4Interface,
@@ -31,6 +31,7 @@ use crate::{
 };
 
 const TCP_CONNECT_TIMEOUT_MS: u64 = 3_000;
+const DEVICE_FRAME_IDLE_TIMEOUT: Duration = Duration::from_secs(4);
 const RESPONSE_TIMEOUT_MS: u64 = 1_500;
 const HISTORY_LOG_LIMIT_MAX: usize = 200;
 const REQUEST_SEQ_MIN: u8 = 0x01;
@@ -97,6 +98,7 @@ struct WifiConnectionStateEvent {
     state: &'static str,
     endpoint: Option<String>,
     message: Option<String>,
+    reason: Option<&'static str>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -1191,8 +1193,8 @@ fn spawn_reader(
         let mut buf = [0u8; 256];
 
         loop {
-            match reader.read(&mut buf).await {
-                Ok(0) => {
+            match timeout(DEVICE_FRAME_IDLE_TIMEOUT, reader.read(&mut buf)).await {
+                Ok(Ok(0)) => {
                     crate::diagnostic_log::event(
                         "WARN",
                         "telemetry.tcp.eof",
@@ -1202,7 +1204,7 @@ fn spawn_reader(
                     let _ = emit_connection_state(&app, "disconnected", Some(&endpoint), None);
                     return;
                 }
-                Ok(read_len) => {
+                Ok(Ok(read_len)) => {
                     for decoded in parser.push_bytes(&buf[..read_len]) {
                         match decoded {
                             Ok(frame) => {
@@ -1244,18 +1246,33 @@ fn spawn_reader(
                         }
                     }
                 }
-                Err(raw_error) => {
+                Ok(Err(raw_error)) => {
                     crate::diagnostic_log::event(
                         "ERROR",
                         "telemetry.tcp.reader_failed",
                         &format!("endpoint={endpoint} raw_error={raw_error:?}"),
                     );
                     clear_wifi_connection(&inner, &endpoint).await;
-                    let _ = emit_connection_state(
+                    let _ = emit_remote_disconnect(
                         &app,
-                        "error",
                         Some(&endpoint),
-                        Some("WiFi 连接已中断，请重新连接设备"),
+                        "linkLost",
+                        "WiFi 连接已中断，请重新连接设备",
+                    );
+                    return;
+                }
+                Err(_) => {
+                    crate::diagnostic_log::event(
+                        "WARN",
+                        "telemetry.tcp.idle_timeout",
+                        &format!("endpoint={endpoint} timeout_ms=4000"),
+                    );
+                    clear_wifi_connection(&inner, &endpoint).await;
+                    let _ = emit_remote_disconnect(
+                        &app,
+                        Some(&endpoint),
+                        "linkLost",
+                        "长时间未收到设备数据，WiFi 连接已断开",
                     );
                     return;
                 }
@@ -1413,6 +1430,31 @@ async fn emit_decoded_frame(
                     "warning",
                     Some(endpoint),
                     Some("设备日志数据格式不正确"),
+                );
+            }
+        },
+        FrameType::SessionClosing => match SessionCloseReason::decode(frame.payload()) {
+            Ok(reason) => {
+                if let Ok(ack) = CprFrame::new(FrameType::Ack, frame.seq(), &[]) {
+                    let _ = timeout(
+                        Duration::from_millis(250),
+                        write_encoded_frame(writer, ack.to_device_frame()),
+                    )
+                    .await;
+                }
+                let _ = emit_remote_closing(
+                    app,
+                    Some(endpoint),
+                    reason.event_reason(),
+                    reason.message(),
+                );
+            }
+            Err(_) => {
+                let _ = emit_connection_state(
+                    app,
+                    "warning",
+                    Some(endpoint),
+                    Some("设备关闭原因格式不正确"),
                 );
             }
         },
@@ -1574,9 +1616,46 @@ fn emit_connection_state(
             state,
             endpoint: endpoint.map(str::to_string),
             message: message.map(str::to_string),
+            reason: None,
         },
     )
     .map_err(|error| format!("无法发送 WiFi 连接事件：{error}"))
+}
+
+fn emit_remote_disconnect(
+    app: &AppHandle,
+    endpoint: Option<&str>,
+    reason: &'static str,
+    message: &str,
+) -> Result<(), String> {
+    app.emit(
+        "wifi-connection-state",
+        WifiConnectionStateEvent {
+            state: "disconnected",
+            endpoint: endpoint.map(str::to_string),
+            message: Some(message.to_string()),
+            reason: Some(reason),
+        },
+    )
+    .map_err(|error| format!("无法发送 WiFi 断开事件：{error}"))
+}
+
+fn emit_remote_closing(
+    app: &AppHandle,
+    endpoint: Option<&str>,
+    reason: &'static str,
+    message: &str,
+) -> Result<(), String> {
+    app.emit(
+        "wifi-connection-state",
+        WifiConnectionStateEvent {
+            state: "closing",
+            endpoint: endpoint.map(str::to_string),
+            message: Some(message.to_string()),
+            reason: Some(reason),
+        },
+    )
+    .map_err(|error| format!("无法发送 WiFi 关闭事件：{error}"))
 }
 
 #[cfg(test)]

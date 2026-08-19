@@ -53,6 +53,11 @@ import { historicalLogToMachineLog } from "$lib/historical-logs";
 import { resolveLocalizedText, type LocalizedText } from "$lib/i18n";
 import { useI18n } from "$lib/i18n-react";
 import {
+  beginSessionClose,
+  resolveSessionDisconnectMessage,
+  type PendingSessionClose,
+} from "$lib/session-close";
+import {
   recordTelemetryDiagnosticEvent,
   recordWifiSampleDiagnosticEvent,
 } from "$lib/tauri-commands";
@@ -62,7 +67,17 @@ import type {
   WifiOnboardingStartResult,
 } from "$lib/wifi-onboarding-client";
 import { WifiStreamHealth } from "$lib/wifi-stream-health";
-import type { BleDevice, ConnectionKind, CurrentWifiNetwork, LanWifiDevice, PageKey, ThemeMode, TrustedBleDevice, TrustedWifiDevice } from "$lib/types";
+import {
+  isBleConnectionTerminalState,
+  type BleDevice,
+  type ConnectionKind,
+  type CurrentWifiNetwork,
+  type LanWifiDevice,
+  type PageKey,
+  type ThemeMode,
+  type TrustedBleDevice,
+  type TrustedWifiDevice,
+} from "$lib/types";
 
 function upsertSession(sessions: DeviceSession[], session: DeviceSession) {
   const index = sessions.findIndex((item) => item.profile.sessionId === session.profile.sessionId);
@@ -89,6 +104,7 @@ export default function App() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
   const [disconnectingSessionId, setDisconnectingSessionId] = useState<string | null>(null);
+  const [sessionNotice, setSessionNotice] = useState("");
   const [connectionFeedback, dispatchConnectionFeedback] = useReducer(
     reduceConnectionFeedback,
     initialConnectionFeedback,
@@ -97,11 +113,15 @@ export default function App() {
   const bluetoothScanRequestIdRef = useRef(0);
   const connectingRef = useRef(false);
   const selectedKindRef = useRef<ConnectionKind>(selectedKind);
+  const activeSessionIdRef = useRef<string | null>(activeSessionId);
   const knownSessionIdsRef = useRef(new Set<string>());
   const connectionAttemptEventsRef = useRef(new ConnectionAttemptEvents<DeviceEvent>());
   const wifiStreamHealthRef = useRef(new WifiStreamHealth());
   const wifiPulseOxTraceRef = useRef(new Map<string, string>());
   const displayedPulseOxRef = useRef(new Map<string, ReturnType<typeof cprPulseOxReadings>>());
+  const pendingSessionCloseRef = useRef(
+    new Map<string, PendingSessionClose>(),
+  );
 
   const effectiveTheme = useMemo(
     () => (themeMode === "system" ? (systemPrefersDark ? "dark" : "light") : themeMode) === "dark" ? "cpr-dark" : "cpr-light",
@@ -124,6 +144,10 @@ export default function App() {
   useEffect(() => {
     selectedKindRef.current = selectedKind;
   }, [selectedKind]);
+
+  useEffect(() => {
+    activeSessionIdRef.current = activeSessionId;
+  }, [activeSessionId]);
 
   useEffect(() => {
     if (selectedKind === "wifi") void refreshCurrentWifiNetwork();
@@ -159,7 +183,40 @@ export default function App() {
     wifiStreamHealthRef.current.remove(sessionId);
     wifiPulseOxTraceRef.current.delete(sessionId);
     displayedPulseOxRef.current.delete(sessionId);
+    pendingSessionCloseRef.current.delete(sessionId);
   }
+
+  function terminateRemoteSession(sessionId: string, message: string | null) {
+    const pendingClose = pendingSessionCloseRef.current.get(sessionId);
+    const resolvedMessage = resolveSessionDisconnectMessage(
+      pendingClose,
+      message ?? "设备连接已断开",
+    );
+    unregisterSession(sessionId);
+    setSessions((current) => current.filter((session) => session.profile.sessionId !== sessionId));
+    if (activeSessionIdRef.current === sessionId) {
+      activeSessionIdRef.current = null;
+      setActiveSessionId(null);
+      setActivePage("overview");
+    }
+    setSessionNotice(resolvedMessage);
+    void refresh();
+  }
+
+  function noteRemoteClosing(sessionId: string, message: string | null) {
+    const resolvedMessage = message ?? "设备正在关闭连接";
+    pendingSessionCloseRef.current.set(
+      sessionId,
+      beginSessionClose(resolvedMessage),
+    );
+    setSessionNotice(resolvedMessage);
+  }
+
+  useEffect(() => {
+    if (!sessionNotice) return;
+    const timer = window.setTimeout(() => setSessionNotice(""), 4_000);
+    return () => window.clearTimeout(timer);
+  }, [sessionNotice]);
 
   function resetConnectionFeedback() {
     const generation = connectionFeedbackGenerationRef.current + 1;
@@ -240,7 +297,26 @@ export default function App() {
           listenBleConnectionState((event) => {
             if (!event.peripheralId) return;
             const sessionId = `ble:${event.peripheralId}`;
-            setSessions((current) => current.map((session) => session.profile.sessionId === sessionId ? { ...session, connectionState: event.state === "error" ? "failed" : event.state } : session));
+            if (event.state === "closing") {
+              if (knownSessionIdsRef.current.has(sessionId)) {
+                noteRemoteClosing(sessionId, event.message);
+              }
+              return;
+            }
+            if (isBleConnectionTerminalState(event.state)) {
+              if (!knownSessionIdsRef.current.has(sessionId)) return;
+              terminateRemoteSession(sessionId, event.message);
+              return;
+            }
+            setSessions((current) => current.map((session) => session.profile.sessionId === sessionId ? {
+              ...session,
+              connectionState:
+                event.state === "error"
+                  ? "failed"
+                  : event.state === "closing"
+                    ? session.connectionState
+                    : event.state,
+            } : session));
             if (event.state === "error") {
               dispatchConnectionFeedback({
                 type: "report",
@@ -253,6 +329,17 @@ export default function App() {
           listenWifiConnectionState((event) => {
             if (!event.endpoint) return;
             const sessionId = `wifi:${event.endpoint}`;
+            if (event.state === "closing") {
+              if (knownSessionIdsRef.current.has(sessionId)) {
+                noteRemoteClosing(sessionId, event.message);
+              }
+              return;
+            }
+            if (event.state === "disconnected") {
+              if (!knownSessionIdsRef.current.has(sessionId)) return;
+              terminateRemoteSession(sessionId, event.message);
+              return;
+            }
             setSessions((current) => current.map((session) => session.profile.sessionId === sessionId ? {
               ...session,
               connectionState: reduceWifiConnectionState(session.connectionState, event),
@@ -324,6 +411,7 @@ export default function App() {
   }
 
   function openSession(sessionId: string) {
+    activeSessionIdRef.current = sessionId;
     setActiveSessionId(sessionId);
     setActivePage("device");
   }
@@ -944,6 +1032,11 @@ export default function App() {
           <DeviceTabRail sessions={sessions} activePage={activePage} activeSessionId={activeSessionId} onOpenHome={() => setActivePage("overview")} onSelectSession={openSession} />
         )}
         <main id="main-content" className="min-h-0 min-w-0 flex-1 overflow-y-auto px-3 py-3 sm:px-5 sm:py-5" aria-live="polite">
+          {sessionNotice && (
+            <div className="alert alert-info mx-auto mb-3 w-full max-w-7xl text-sm font-semibold" role="status">
+              {sessionNotice}
+            </div>
+          )}
           <div key={`${activePage}-${activeSessionId ?? "none"}`} className="page-enter mx-auto w-full max-w-7xl">
             {activePage === "overview" ? (
               <OverviewPage

@@ -19,8 +19,8 @@ use uuid::Uuid;
 
 use crate::cpr_protocol::{
     CPR_PROFILE_ID, CprFrame, CprMode, DeviceRunState, FrameType, HelloAckPayload, LogDayPayload,
-    LogEventPayload, LogLevel, StatusPayload, StoredLogPayload, StreamSamplePayload,
-    TargetsPayload,
+    LogEventPayload, LogLevel, SessionCloseReason, StatusPayload, StoredLogPayload,
+    StreamSamplePayload, TargetsPayload,
 };
 use crate::device_protocol::{
     DeviceFrame, DeviceFrameEvent, DeviceFrameStreamDecoder, MIN_FRAME_LEN,
@@ -34,6 +34,8 @@ const LINK_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 const LINK_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const SERVICE_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(8);
 const NOTIFICATION_SETUP_TIMEOUT: Duration = Duration::from_secs(8);
+const DEVICE_FRAME_IDLE_TIMEOUT: Duration = Duration::from_secs(4);
+const ONBOARDING_NOTIFICATION_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(1);
 const RESPONSE_RETRIES: usize = 2;
 const RESPONSE_CHANNEL_CAPACITY: usize = 32;
@@ -148,6 +150,7 @@ struct BleConnectionStateEvent {
     state: &'static str,
     peripheral_id: Option<String>,
     message: Option<String>,
+    reason: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -601,6 +604,11 @@ impl DesktopBleSession {
         let notify_peripheral_id = request.peripheral_id.clone();
         let notify_peripheral = peripheral.clone();
         let notify_rx_characteristic = rx_characteristic.clone();
+        let notification_idle_timeout = if request.remember_trust {
+            DEVICE_FRAME_IDLE_TIMEOUT
+        } else {
+            ONBOARDING_NOTIFICATION_IDLE_TIMEOUT
+        };
 
         let generation = {
             let mut inner = self.inner.lock().await;
@@ -616,7 +624,12 @@ impl DesktopBleSession {
 
         let notify_task = tauri::async_runtime::spawn(async move {
             let mut frame_decoder = DeviceFrameStreamDecoder::default();
-            while let Some(notification) = notifications.next().await {
+            loop {
+                let notification =
+                    match timeout(notification_idle_timeout, notifications.next()).await {
+                        Ok(Some(notification)) => notification,
+                        Ok(None) | Err(_) => break,
+                    };
                 for decoded in frame_decoder.push(&notification.value) {
                     match decoded {
                         Ok(frame) => {
@@ -1606,6 +1619,33 @@ async fn emit_decoded_frame(
                 );
             }
         },
+        FrameType::SessionClosing => match SessionCloseReason::decode(frame.payload()) {
+            Ok(reason) => {
+                if let Ok(ack) = CprFrame::new(FrameType::Ack, frame.seq(), &[]) {
+                    let encoded = ack.encode();
+                    let _ = timeout(
+                        Duration::from_millis(250),
+                        peripheral.write(rx_characteristic, &encoded, write_type),
+                    )
+                    .await;
+                }
+                let peripheral_id = peripheral.id().to_string();
+                let _ = emit_remote_closing(
+                    app,
+                    Some(&peripheral_id),
+                    reason.event_reason(),
+                    reason.message(),
+                );
+            }
+            Err(error) => {
+                let _ = emit_connection_state(
+                    app,
+                    "error",
+                    None,
+                    Some(&format!("无法解码设备关闭通知：{error:?}")),
+                );
+            }
+        },
         _ => {}
     }
 }
@@ -1774,9 +1814,28 @@ fn emit_connection_state(
             state,
             peripheral_id: peripheral_id.map(str::to_string),
             message: message.map(str::to_string),
+            reason: None,
         },
     )
     .map_err(|error| format!("无法发送蓝牙连接事件：{error}"))
+}
+
+fn emit_remote_closing(
+    app: &AppHandle,
+    peripheral_id: Option<&str>,
+    reason: &'static str,
+    message: &str,
+) -> Result<(), String> {
+    app.emit(
+        "ble-connection-state",
+        BleConnectionStateEvent {
+            state: "closing",
+            peripheral_id: peripheral_id.map(str::to_string),
+            message: Some(message.to_string()),
+            reason: Some(reason),
+        },
+    )
+    .map_err(|error| format!("无法发送蓝牙关闭事件：{error}"))
 }
 
 async fn clear_connection_if_current(
@@ -1953,8 +2012,7 @@ mod tests {
             &connect_request(false),
             &[trusted_record()]
         ));
-        let error =
-            block_on(resolve_pairing_pin(&connect_request(false), false)).unwrap_err();
+        let error = block_on(resolve_pairing_pin(&connect_request(false), false)).unwrap_err();
         assert!(error.starts_with("PAIRING_PIN_REQUIRED:"));
     }
 

@@ -112,6 +112,7 @@ pub enum FrameType {
     SetupAuthResult = 0x14,
     WifiProvisionAck = 0x15,
     WifiOnboardingCancel = 0x16,
+    SessionClosing = 0x17,
     StreamSample = 0x20,
     Targets = 0x21,
     LogEvent = 0x30,
@@ -150,6 +151,7 @@ impl TryFrom<u8> for FrameType {
             0x14 => Ok(Self::SetupAuthResult),
             0x15 => Ok(Self::WifiProvisionAck),
             0x16 => Ok(Self::WifiOnboardingCancel),
+            0x17 => Ok(Self::SessionClosing),
             0x20 => Ok(Self::StreamSample),
             0x21 => Ok(Self::Targets),
             0x30 => Ok(Self::LogEvent),
@@ -160,6 +162,44 @@ impl TryFrom<u8> for FrameType {
             0x35 => Ok(Self::StoredLog),
             0x7F => Ok(Self::Error),
             _ => Err(ProtocolError::UnknownFrameType),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionCloseReason {
+    Shutdown,
+    BluetoothDisabled,
+    WifiDisabled,
+    RadioRestart,
+}
+
+impl SessionCloseReason {
+    pub fn decode(payload: &[u8]) -> Result<Self, ProtocolError> {
+        match payload {
+            [0x01] => Ok(Self::Shutdown),
+            [0x02] => Ok(Self::BluetoothDisabled),
+            [0x03] => Ok(Self::WifiDisabled),
+            [0x04] => Ok(Self::RadioRestart),
+            _ => Err(ProtocolError::InvalidPayload),
+        }
+    }
+
+    pub const fn event_reason(self) -> &'static str {
+        match self {
+            Self::Shutdown => "shutdown",
+            Self::BluetoothDisabled => "bluetoothDisabled",
+            Self::WifiDisabled => "wifiDisabled",
+            Self::RadioRestart => "radioRestart",
+        }
+    }
+
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::Shutdown => "设备已关机",
+            Self::BluetoothDisabled => "设备蓝牙已关闭",
+            Self::WifiDisabled => "设备 WiFi 已关闭",
+            Self::RadioRestart => "设备无线模块正在重启",
         }
     }
 }
@@ -1100,6 +1140,19 @@ mod tests {
         assert_eq!(status.runtime_seconds, 42);
         assert_eq!(status.battery_percent, Some(82));
         assert_eq!(status.fault_code, 0);
+    }
+
+    #[test]
+    fn session_closing_reason_is_strict_and_readable() {
+        let reason = SessionCloseReason::decode(&[0x03]).unwrap();
+
+        assert_eq!(reason, SessionCloseReason::WifiDisabled);
+        assert_eq!(reason.event_reason(), "wifiDisabled");
+        assert_eq!(reason.message(), "设备 WiFi 已关闭");
+        assert_eq!(
+            SessionCloseReason::decode(&[0x05]),
+            Err(ProtocolError::InvalidPayload)
+        );
     }
 
     #[test]

@@ -10,6 +10,7 @@ import {
   decodeSetupAuthChallenge,
   decodeLogDayPayload,
   decodeLogEventPayload,
+  decodeSessionClosing,
   decodeStatusPayload,
   decodeStoredLogPayload,
   decodeStreamSamplePayload,
@@ -94,6 +95,14 @@ test("stream sample validity flags keep missing readings null", () => {
   assert.equal(sample.etco2Mmhg, 35.5);
   assert.equal(sample.spo2Percent, 98);
   assert.equal(sample.pulseRateBpm, 75);
+});
+
+test("session closing reason is strict and readable", () => {
+  assert.deepEqual(decodeSessionClosing([0x01]), {
+    reason: "shutdown",
+    message: "设备已关机",
+  });
+  assert.throws(() => decodeSessionClosing([0x05]), CprProtocolError);
 });
 
 test("HelloAck accepts factory numbers longer than sixteen bytes", () => {

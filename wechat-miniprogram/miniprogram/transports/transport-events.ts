@@ -5,7 +5,7 @@ export type TransportEvent =
   | { type: "sample"; payload: StreamSampleEvent }
   | { type: "targets"; payload: TargetsEvent }
   | { type: "log"; payload: LogEvent }
-  | { type: "disconnected"; sessionId: string; message: string }
+  | { type: "disconnected"; sessionId: string; message: string; reason?: string }
   | { type: "error"; sessionId: string | null; message: string };
 
 type Listener = (event: TransportEvent) => void;

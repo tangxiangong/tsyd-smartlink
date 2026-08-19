@@ -2,9 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { isBleConnectionTerminalState, shouldApplyBleScanResult } from "../src/lib/types";
 
 describe("isBleConnectionTerminalState", () => {
-  test("treats disconnect and error as telemetry-ending states", () => {
+  test("treats only a physical disconnect as a telemetry-ending state", () => {
     expect(isBleConnectionTerminalState("disconnected")).toBe(true);
-    expect(isBleConnectionTerminalState("error")).toBe(true);
+    expect(isBleConnectionTerminalState("error")).toBe(false);
+    expect(isBleConnectionTerminalState("closing")).toBe(false);
   });
 
   test("keeps active connection transitions non-terminal", () => {

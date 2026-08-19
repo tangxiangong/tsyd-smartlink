@@ -6,6 +6,7 @@ import {
   decodeHelloAckPayload,
   decodeLogDayPayload,
   decodeLogEventPayload,
+  decodeSessionClosing,
   decodeStatusPayload,
   decodeStoredLogPayload,
   decodeStreamSamplePayload,
@@ -27,6 +28,11 @@ import { bindSocketToWifi, type LanTcpSocket as TcpSocket } from "../services/wi
 import { emitTransportEvent } from "./transport-events";
 import { takeWifiRequestSequence } from "./wifi-request-sequence";
 import { matchWifiPendingResponse } from "./wifi-response-matcher";
+import {
+  activeTransportClose,
+  beginTransportClose,
+  type PendingTransportClose,
+} from "./session-close";
 
 interface PendingResponse {
   seq: number;
@@ -44,11 +50,14 @@ interface WifiSession {
   pending: PendingResponse[];
   seq: number;
   connected: boolean;
+  watchdogTimer: ReturnType<typeof setTimeout> | null;
+  pendingClose: PendingTransportClose | null;
 }
 
 const sessions = new Map<string, WifiSession>();
 const RESPONSE_TIMEOUT_MS = 1_500;
 const HISTORY_LIMIT_MAX = 200;
+const DEVICE_FRAME_IDLE_TIMEOUT_MS = 4_000;
 
 export async function connectWifiDevice(
   host: string,
@@ -71,6 +80,8 @@ export async function connectWifiDevice(
     pending: [],
     seq: 1,
     connected: false,
+    watchdogTimer: null,
+    pendingClose: null,
   };
   sessions.set(endpoint, session);
   bindSocket(session);
@@ -81,6 +92,7 @@ export async function connectWifiDevice(
       socket.onConnect(() => {
         clearTimeout(timer);
         session.connected = true;
+        armWifiWatchdog(session);
         resolve();
       });
       socket.onError((error) => {
@@ -124,6 +136,7 @@ export async function disconnectWifiDevice(endpoint: string): Promise<void> {
   sessions.delete(endpoint);
   if (!session) return;
   session.connected = false;
+  clearWifiWatchdog(session);
   rejectPending(session, new Error("WiFi 连接已断开"));
   session.socket.close();
 }
@@ -177,10 +190,12 @@ function bindSocket(session: WifiSession): void {
   });
   session.socket.onClose(() => {
     if (!sessions.has(session.endpoint)) return;
-    sessions.delete(session.endpoint);
-    session.connected = false;
-    rejectPending(session, new Error("WiFi 连接已断开"));
-    emitTransportEvent({ type: "disconnected", sessionId: session.sessionId, message: "WiFi 设备已断开" });
+    const closing = activeTransportClose(session.pendingClose);
+    terminateWifiSession(
+      session,
+      closing?.message ?? "WiFi 设备已断开",
+      closing?.reason ?? "linkLost",
+    );
   });
   session.socket.onError((error) => {
     emitTransportEvent({
@@ -194,6 +209,7 @@ function bindSocket(session: WifiSession): void {
 function dispatchFrame(session: WifiSession, generic: DeviceFrame): void {
   if (generic.profileId !== CPR_PROFILE_ID) return;
   const frame = createCprFrame(generic.opcode as FrameTypeValue, generic.seq, generic.payload);
+  armWifiWatchdog(session);
   for (const pending of [...session.pending]) {
     const responseMatch = matchWifiPendingResponse(
       pending.seq,
@@ -217,6 +233,10 @@ function dispatchFrame(session: WifiSession, generic: DeviceFrame): void {
     } else if (frame.frameType === FrameType.LogEvent) {
       emitTransportEvent({ type: "log", payload: decodeLogEventPayload(frame.payload, session.sessionId) });
       writeFrame(session, createCprFrame(FrameType.LogAck, frame.seq));
+    } else if (frame.frameType === FrameType.SessionClosing) {
+      const closing = decodeSessionClosing(frame.payload);
+      session.pendingClose = beginTransportClose(closing.message, closing.reason);
+      writeFrame(session, createCprFrame(FrameType.Ack, frame.seq));
     }
   } catch (error) {
     emitTransportEvent({
@@ -225,6 +245,34 @@ function dispatchFrame(session: WifiSession, generic: DeviceFrame): void {
       message: error instanceof Error ? error.message : String(error),
     });
   }
+}
+
+function armWifiWatchdog(session: WifiSession): void {
+  clearWifiWatchdog(session);
+  session.watchdogTimer = setTimeout(() => {
+    if (!session.connected || sessions.get(session.endpoint) !== session) return;
+    const closing = activeTransportClose(session.pendingClose);
+    terminateWifiSession(
+      session,
+      closing?.message ?? "长时间未收到设备数据，WiFi 连接已断开",
+      closing?.reason ?? "linkLost",
+    );
+  }, DEVICE_FRAME_IDLE_TIMEOUT_MS);
+}
+
+function clearWifiWatchdog(session: WifiSession): void {
+  if (session.watchdogTimer !== null) clearTimeout(session.watchdogTimer);
+  session.watchdogTimer = null;
+}
+
+function terminateWifiSession(session: WifiSession, message: string, reason: string): void {
+  if (sessions.get(session.endpoint) !== session) return;
+  sessions.delete(session.endpoint);
+  session.connected = false;
+  clearWifiWatchdog(session);
+  rejectPending(session, new Error(message));
+  emitTransportEvent({ type: "disconnected", sessionId: session.sessionId, message, reason });
+  session.socket.close();
 }
 
 async function command(session: WifiSession, type: FrameTypeValue): Promise<void> {
