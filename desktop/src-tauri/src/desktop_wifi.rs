@@ -774,6 +774,15 @@ pub async fn wifi_scan_lan(app: AppHandle) -> Result<Vec<LanWifiDeviceDto>, Stri
 pub async fn wifi_trusted_presence(app: AppHandle) -> Result<Vec<String>, String> {
     let trusted = crate::trusted_wifi_device_store(&app)?.list_trusted()?;
     let total = trusted.len();
+    // Records that a subnet sweep could still identify if the saved address fails.
+    let numbered: Vec<(String, String)> = trusted
+        .iter()
+        .filter_map(|record| {
+            let product_number = record.product_number.as_deref()?.trim();
+            (!product_number.is_empty())
+                .then(|| (product_number.to_string(), record.device_id.clone()))
+        })
+        .collect();
     // One probe per trusted device, not a 254-address sweep, so it gets the same
     // patience the trusted reconnect gives the saved address. The sweep timeout
     // is tuned to fail fast on empty addresses and reports a real but slow-to-
@@ -803,6 +812,49 @@ pub async fn wifi_trusted_presence(app: AppHandle) -> Result<Vec<String>, String
             reachable.push(device_id);
         }
     }
+
+    // Second tier, mirroring `discover_trusted_device`: a numbered device whose
+    // lease moved is still connectable through a sweep, so presence has to find
+    // it too. Otherwise a disabled connect button would hide a working path.
+    let missing_numbered: Vec<_> = numbered
+        .into_iter()
+        .filter(|(_, device_id)| !reachable.contains(device_id))
+        .collect();
+    if !missing_numbered.is_empty() {
+        let interfaces =
+            tokio::task::spawn_blocking(crate::network_interfaces::enumerate_ipv4_interfaces)
+                .await
+                .map_err(|_| "无法枚举当前局域网".to_string())??;
+        let candidates = lan_discovery_candidates(&interfaces, DEVICE_TCP_PORT, None);
+        let wanted: HashMap<_, _> = missing_numbered.into_iter().collect();
+        let mut sweep = stream::iter(candidates)
+            .map(|candidate| async move {
+                probe_lan_device(
+                    candidate,
+                    Duration::from_millis(TRUSTED_PROBE_CONNECT_TIMEOUT_MS),
+                )
+                .await
+                .ok()
+            })
+            .buffer_unordered(TRUSTED_PROBE_CONCURRENCY);
+        while let Some(result) = sweep.next().await {
+            let Some(connected) = result else { continue };
+            let Some(product_number) = connected
+                .product_number
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            else {
+                continue;
+            };
+            if let Some(device_id) = wanted.get(product_number)
+                && !reachable.contains(device_id)
+            {
+                reachable.push(device_id.clone());
+            }
+        }
+    }
+
     reachable.sort();
     crate::diagnostic_log::event(
         "INFO",
@@ -905,9 +957,9 @@ async fn probe_lan_device(
     connect_timeout: Duration,
 ) -> Result<WifiConnectedDto, String> {
     let mut stream = timeout(connect_timeout, TcpStream::connect(addr))
-    .await
-    .map_err(|_| "局域网设备探测超时".to_string())?
-    .map_err(|_| "局域网地址没有设备响应".to_string())?;
+        .await
+        .map_err(|_| "局域网设备探测超时".to_string())?
+        .map_err(|_| "局域网地址没有设备响应".to_string())?;
     stream
         .set_nodelay(true)
         .map_err(|_| "无法配置局域网设备探测连接".to_string())?;

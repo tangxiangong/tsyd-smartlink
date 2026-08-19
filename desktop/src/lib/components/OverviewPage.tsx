@@ -417,7 +417,7 @@ export default function OverviewPage(props: Props) {
                       >
                         <AppIcon name="trash" className="size-5" />
                       </button>
-                      {connected && session ? (
+                      {presence === "connected" && session ? (
                         <button
                           className="btn btn-primary btn-sm gap-1.5"
                           type="button"
@@ -428,13 +428,21 @@ export default function OverviewPage(props: Props) {
                         </button>
                       ) : (
                         <button
-                          className="btn btn-primary btn-sm gap-1.5"
+                          className={`btn btn-sm gap-1.5 ${
+                            presence === "online" ? "btn-primary" : "btn-ghost"
+                          }`}
                           type="button"
-                          disabled={props.isConnecting}
+                          disabled={presence !== "online" || props.isConnecting}
                           onClick={() => void quickConnectWifi(device)}
                         >
-                          {isQuickConnecting && <span className="loading loading-spinner loading-xs" />}
-                          {isQuickConnecting ? t("overview.connecting") : t("overview.quickConnect")}
+                          {isQuickConnecting && (
+                            <span className="loading loading-spinner loading-xs" />
+                          )}
+                          {isQuickConnecting
+                            ? t("overview.connecting")
+                            : presence === "online"
+                              ? t("overview.quickConnect")
+                              : t("overview.presence.offline")}
                         </button>
                       )}
                     </div>
