@@ -1,0 +1,207 @@
+# SmartLink Profile `0x0002` 接入说明
+
+新产品使用 `profile_id = 0x0002`。通用信封层（`AA 56` + 版本 + profile + opcode +
+seq + payload + CRC16-Modbus）与 TSYD CPR 完全一致，客户端的通用解析器不用改。
+
+客户端侧需要做三件事：新增一个 profile codec（第一节）、放宽通用层的编号长度
+上限（第二节）、等接入方补上 `STREAM_SAMPLE` 布局（第三节）。
+
+## 一、需要新增：profile `0x0002` codec
+
+基础 opcode 的编号与 CPR profile **完全一致**，可以直接复用现有的分派结构。
+
+### 与 CPR 相同的部分
+
+| opcode | 名称 | 方向 | payload |
+| ---: | --- | --- | --- |
+| `0x01` | `HELLO` | 客户端→设备 | 无 |
+| `0x02` | `HELLO_ACK` | 设备→客户端 | `fw_major, fw_minor, fw_patch, product_number_len, product_number[]` |
+| `0x03` | `GET_STATUS` | 客户端→设备 | 无 |
+| `0x04` | `STATUS` | 设备→客户端 | 9 字节，布局与 CPR 相同 |
+| `0x05` | `START_STREAM` | 客户端→设备 | 无 |
+| `0x06` | `ACK` | 双向 | 无 |
+| `0x07` | `NACK` | 设备→客户端 | 无 |
+| `0x08` | `STOP_STREAM` | 客户端→设备 | 无 |
+| `0x09` | `AUTH_REQUEST` | 客户端→设备 | 6 位 PIN |
+| `0x0A` | `AUTH_RESULT` | 设备→客户端 | 1 字节结果 |
+| `0x20` | `STREAM_SAMPLE` | 设备→客户端 | **接入方定义，见第三节** |
+| `0x21` | `TARGETS` | 设备→客户端 | **接入方定义**（可不用） |
+| `0x30` | `LOG_EVENT` | 设备→客户端 | 8 字节 |
+| `0x31` | `LOG_ACK` | 客户端→设备 | 无 |
+| `0x32`~`0x35` | 存储日志分页 | 双向 | 与 CPR 相同的请求 / 应答与分页行为 |
+| `0x7F` | `ERROR` | 设备→客户端 | 1 字节，回显未识别的 opcode |
+
+### 配网与会话相关
+
+| opcode | 名称 | 方向 | 说明 |
+| ---: | --- | --- | --- |
+| `0x0B` | `WIFI_SCAN_REQUEST` | 客户端→设备 | 仅 BLE 通路 |
+| `0x0C` | `WIFI_SCAN_RESULT` | 设备→客户端 | 分片：`status, total_len, offset, data[]`，单片数据 ≤ 9 字节 |
+| `0x0D` | `WIFI_PROV_BEGIN` | 客户端→设备 | `ssid_len, password_len`；SSID ≤ 20、密码 ≤ 32，越界回 `ERROR` |
+| `0x0E` | `WIFI_PROV_CHUNK` | 客户端→设备 | `offset, data[]`；单片数据仅受最大 payload 限制（≤ 31 字节） |
+| `0x0F` | `WIFI_PROV_COMMIT` | 客户端→设备 | 无 |
+| `0x10` | `WIFI_PROV_RESULT` | 设备→客户端 | 9 字节：结果、错误码、IPv4、端口 |
+| `0x11`~`0x14` | `SETUP_AUTH_*` | 双向 | SoftAP 配网的会话绑定，见下 |
+| `0x15` | `WIFI_PROV_ACK` | 客户端→设备 | `session_id_le32`；seq 与结果相同 |
+| `0x16` | `WIFI_ONBOARDING_CANCEL` | 客户端→设备 | `session_id_le32, reason` |
+| `0x17` | `SESSION_CLOSING` | 设备→客户端 | 1 字节关闭原因，见下 |
+
+凭据按 `ssid || password` 拼成一段连续字节，分片必须**按 `offset` 顺序连续送**：
+`offset` 不等于当前进度、或越过 `BEGIN` 声明的总长度，都回 `ERROR`。同一片重传
+（偏移落在已收区间且内容完全一致）是幂等的，设备照常 ACK 而不报错。
+
+配网从 `BEGIN` 到 `COMMIT` 的总时限是 120 秒；`COMMIT` 时若未收齐声明的长度，
+回 `ERROR`。
+
+BLE 配网的 COMMIT 会启动真实联网，设备在 `WIFI_GOT_IP` 后查询 `STAINFO`；只有
+`+STAINFO:3` 与格式完整的详情行同时成立、其中 IPv4 非零，且 `AT+WAUTOCONN=1`
+成功，才发送 9 字节成功结果：
+`result, error_code_le16, ipv4[4], port_le16`。
+
+SoftAP 的 COMMIT 使用当前整机相同的两阶段握手：第一帧只武装事务并回普通 ACK，
+客户端收到后再发第二帧，设备才提交凭据，避免客户端尚未确认收齐就拆掉热点链路。
+结果用第二帧 COMMIT 的 seq，每 1 秒重发、最多 40 次；客户端解析完整结果后发送
+同 seq 的 `WIFI_PROV_ACK`，payload 必须是当前 `session_id_le32`。错误 seq、旧 session
+或错误长度全部忽略，正确确认本身不再回普通 ACK。断线重连后客户端可用新 seq 重发
+COMMIT 续取同一终态，不会再次提交凭据。成功联网后原热点 TCP 已失效，客户端回到
+目标局域网后用 UDP 端口 `18080` 重新发现设备并完成上述续取；确认后设备退出 UDP
+透传、删除临时 UDP server，再恢复普通 TCP server。
+成功结果确认后退出 SoftAP；失败结果确认或发送超时后清理本次提交并重建 SoftAP，
+onboarding session id 继续有效，客户端重连并重新认证绑定后可再次发送
+`BEGIN/CHUNK/COMMIT`。`WIFI_ONBOARDING_CANCEL` 的 reason 仅接受
+1（用户取消）、2（WiFi 关闭）、3（超时）、4（无线恢复），合法取消会撤销待执行或
+在途的本次联网操作。
+
+### `SESSION_CLOSING`（1 字节）
+
+设备在主动关机或关闭当前无线链路前发出，客户端以**同序号 `ACK`** 确认并进入
+"正在关闭"提示。原因值：`1` 设备关机、`2` 蓝牙关闭、`3` WiFi 关闭、
+`4` 无线模块重启。
+
+设备最多等 1 秒；客户端不确认也必须继续执行关闭——软件响应不能成为设备安全
+状态的前置条件。异常掉电没有机会发这一帧，客户端仍须通过链路事件或遥测静默
+超时收敛。
+
+这条帧走设备主动帧的 seq 区间（WiFi 上是高半区），因此客户端回的 `ACK` 也带
+高半区 seq，是高半区丢弃规则的例外之一。
+
+### `SETUP_AUTH_*` 是会话绑定，不是密码学挑战应答
+
+PIN 已经由 `AUTH_REQUEST` 单独验证过。`SETUP_AUTH_BEGIN` 的应答只回填当前配网
+session id、其余字段清零，作用是把已通过的认证绑定到某一次 SoftAP 配网会话上，
+防止跨会话串用。其中没有 nonce 校验，也没有 HMAC 比对。
+
+SoftAP 配网会话期间，WiFi 通路只走配网握手：`HELLO` 也会被回 `ERROR`，
+PIN 未过时回的是 `SETUP_AUTH_RESULT` 而不是 `AUTH_RESULT`。
+
+### `STATUS`（9 字节，与 CPR 相同）
+
+| 偏移 | 长度 | 字段 |
+| ---: | ---: | --- |
+| 0 | 1 | `state`：0 待机、1 运行、2 暂停、3 故障 |
+| 1 | 1 | `mode`：仅运行态有效，其余固定 `0x00` |
+| 2 | 4 | `runtime_seconds` |
+| 6 | 1 | `battery_percent`，`0xFF` 未知 |
+| 7 | 2 | `fault_code` |
+
+### `AUTH_RESULT` 结果码
+
+`0x00` 通过、`0x01` PIN 错误、`0x02` 锁定、`0x03` 需要认证。
+
+未通过认证前，除 `AUTH_REQUEST` 外的任何 opcode 都会收到 `AUTH_RESULT=0x03`。
+连续 5 次 PIN 错误后锁定 30 秒，锁定期内即使 PIN 正确也回 `0x02`。
+
+**例外**：WiFi 通路上 `HELLO` 免认证应答，让客户端先确认这是不是自己要找的设备。
+BLE 通路上 `HELLO` 仍需先认证。
+
+## 二、需要修改：通用层的编号长度上限
+
+**这是唯一一处超出「只新增 profile codec」的改动。**
+
+完整出厂编号 = **型号前缀 + 8 位数字后缀**，前缀长度随产品变化：
+
+| 型号前缀 | 完整编号示例 | 长度 |
+| --- | --- | ---: |
+| `TS-3003E` | `TS-3003E20260001` | 16 |
+| `TS-1001AH` | `TS-1001AH20260001` | **17** |
+
+客户端此前把 `product_number_len > 16` 判为非法帧，17 字符编号的设备会**直接
+连不上**。上限须放宽到协议上限 `28`（最大 payload `32` − `HELLO_ACK` 固定头 `4`），
+并一律按 `product_number_len` 字段读取，不得假设固定长度。
+
+**发现列表的广播名也不得按固定长度切分**，前缀长度是变量。
+
+已在 `tsyd-smartlink` 仓库改好（提交 `da544c6`）：
+
+| 文件 | 改动 |
+| --- | --- |
+| `desktop/src-tauri/src/cpr_protocol.rs` | `HELLO_ACK_PRODUCT_NUMBER_MAX_LEN` 16 → 28 |
+| `wechat-miniprogram/miniprogram/protocol/cpr-protocol.ts` | 硬编码 `> 16` 改为导出常量 |
+| 两侧测试 | 接受 `TS-1001AH20260001`、拒绝 29 字节 |
+
+## 二·五、设备命名与 PIN（硬性标准）
+
+客户端按下列规则识别设备与计算 PIN，**规则由设备、客户端、产线三方共同遵守，
+任何一方都不得自行更改**。设备侧不下发名称，也不下发 PIN，两端各自从出厂编号推导。
+
+完整编号 = **型号前缀 + 8 位出厂后缀**，例如 `TS-3003E` + `20260001`：
+
+| 项 | 派生规则 | 示例 |
+| --- | --- | --- |
+| BLE 广播名 | **等于完整编号** | `TS-3003E20260001` |
+| SoftAP 热点名 | 完整编号 + `-SETUP` | `TS-3003E20260001-SETUP` |
+| SoftAP 热点密码 | `TSYD` + PIN | `TSYD260001` |
+| 配对 PIN | **出厂后缀的后 6 位** | `260001` |
+
+用户在设备列表里看到的就是机身上印的那串编号，需要输入的 PIN 就是该编号的后六位。
+
+**未写出厂编号的设备**：后缀不是恰好 8 位数字时一律视为未编号，此时广播名退化为
+型号前缀（如 `TS-3003E`），热点名为 `TS-3003E-SETUP`，PIN 为工厂默认 `123456`，
+热点密码为 `TSYD123456`。这是合法状态，客户端必须能正常连接这类设备。
+
+**长度不固定**：型号前缀随产品变化（`TS-3003E` 8 字符、`TS-1001AH` 9 字符），
+完整编号上限 24 字符。客户端解析编号与广播名时必须按长度字段读取，
+不得按固定长度切分——这正是第二节要放宽长度上限的原因。
+
+## 三、需要接入方补充：`STREAM_SAMPLE` 布局
+
+`0x20` 的 payload 由新产品定义，SDK 只负责封装与传输，不解释内容。
+接入方必须在此处补上字段表，客户端据此实现解码：
+
+> **待接入方填写**：字段偏移、长度、单位、无效值约定。
+> 建议沿用 CPR 的约定：无效 `u16` 用 `0xFFFF`，末字节用有效位掩码。
+
+## 四、传输层（无需改动）
+
+- **BLE**：GATT 透传，Service `55535343-fe7d-4ae5-8fa9-9fafd205e455`、
+  TX `49535343-8841-43f4-a8d4-ecbe34729bb3`（NOTIFY）、
+  RX `49535343-1e4d-4bd9-ba61-23c647249616`（WRITE）。与 CPR 完全相同。
+- **WiFi 常规会话**：`TSL1` + 两位十六进制长度 + 帧的十六进制文本，TCP 端口
+  `18080`。
+- **SoftAP 成功结果回程**：客户端回到目标局域网后向端口 `18080` 发 UDP 发现包，
+  设备以同一 `TSL1` 信封回传结果；ACK 后恢复普通 TCP。
+
+`TSL1` 信封是 ASCII，接收侧要认大小写十六进制，并处理半包、粘包、前导噪声。
+
+## 五、seq 分区（WiFi 通路）
+
+客户端请求用 `0..127`，设备主动帧（`STREAM_SAMPLE` / `LOG_EVENT` /
+`SESSION_CLOSING`）用 `128..255`。**客户端用高半区 seq 发的请求会被设备整帧
+丢弃、不作任何应答。**
+
+两个例外：`LOG_ACK` 与 `SESSION_CLOSING` 的 `ACK`，它们本来就要回带设备发出的
+高半区 seq。
+
+BLE 通路没有这个划分，设备主动帧从 1 开始循环。
+
+## 六、连接流程
+
+1. 建立 GATT 连接并订阅 TX（或建立 TCP 连接）。
+2. 发 `AUTH_REQUEST`，PIN 按第二·五节的硬性标准计算：出厂编号的后 6 位；
+   未编号设备用 `123456`。
+3. 收到 `AUTH_RESULT=0x00` 后发 `HELLO`。（WiFi 上可以先发 `HELLO` 确认设备身份。）
+4. 从 `HELLO_ACK` 读固件版本与出厂编号。
+5. 发 `START_STREAM`，收到同序号 `ACK` 后开始接收 `STREAM_SAMPLE`。
+6. 收到 `LOG_EVENT` 时回同序号 `LOG_ACK`，否则设备会重传 3 次后丢弃。
+7. 收到 `SESSION_CLOSING` 时回同序号 `ACK`，然后按原因提示用户；实时会话在
+   BLE/TCP 真实断开后才结束。
