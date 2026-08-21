@@ -8,7 +8,7 @@ import type { MachineLog } from "../src/lib/types";
 
 describe("CPR log localization", () => {
   test("provides a complete English facade for every supported device event", () => {
-    expect(SUPPORTED_CPR_LOG_CODES).toHaveLength(37);
+    expect(SUPPORTED_CPR_LOG_CODES).toHaveLength(39);
 
     for (const code of SUPPORTED_CPR_LOG_CODES) {
       const description = describeCprLog(code, 0x2a01, 0x6404, "en");
@@ -73,6 +73,20 @@ describe("CPR log localization", () => {
     });
   });
 
+  test("describes confirmed wireless and peripheral state edges", () => {
+    expect(describeCprLog(0x0501, 0x0101, 0x0101, "zh-CN")).toMatchObject({
+      event: "无线链路状态",
+      summary: "WiFi已连接",
+    });
+    expect(describeCprLog(0x060a, 0x0405, 420, "zh-CN")).toMatchObject({
+      event: "外设状态",
+      summary: "通气风扇已开启",
+    });
+    expect(describeCprLog(0x0609, 2, 0, "en").summary).toBe(
+      "Safe shutdown was cancelled because logs could not be saved; the device continues running",
+    );
+  });
+
   test("relocalizes an existing realtime or historical record after a language change", () => {
     const log: MachineLog = {
       id: "stored-20260723-17",
@@ -111,7 +125,7 @@ describe("CPR log localization", () => {
       module: "系统",
       event: "既有历史事件",
       summary: "后端已解析的可读历史记录",
-      deviceEvent: { code: 0x0609, arg0: 0, arg1: 0 },
+      deviceEvent: { code: 0x060b, arg0: 0, arg1: 0 },
     };
 
     const localized = [supported, unsupported].map((log) => localizeCprLog(log, "en"));

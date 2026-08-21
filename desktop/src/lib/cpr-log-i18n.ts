@@ -7,7 +7,7 @@ export const SUPPORTED_CPR_LOG_CODES = [
   0x0301, 0x0302, 0x0303,
   0x0401, 0x0402, 0x0403,
   0x0501, 0x0502,
-  0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x0606, 0x0607, 0x0608,
+  0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x0606, 0x0607, 0x0608, 0x0609, 0x060a,
   0x0701, 0x0702, 0x0703, 0x0704, 0x0705, 0x0706, 0x0707,
 ] as const;
 
@@ -61,6 +61,8 @@ function eventLabel(code: number, arg0: number, arg1: number, locale: Locale): s
     case 0x0606: return english ? "Operator Action" : "用户操作";
     case 0x0607: return english ? "Log Storage Fault" : "日志存储故障";
     case 0x0608: return english ? "Operator Interface Fault" : "操作界面故障";
+    case 0x0609: return english ? "Safe Shutdown" : "安全关机";
+    case 0x060a: return english ? "Peripheral State" : "外设状态";
     case 0x0701: return english ? "Handle Hot-Swap" : "手柄热插拔";
     case 0x0702: return english ? "Handle Power Changed" : "手柄电源变更";
     case 0x0703: return english ? "Handle Settings" : "手柄参数设置";
@@ -161,6 +163,60 @@ function storageFaultSummary(arg0: number, arg1: number, english: boolean): stri
   }
 }
 
+function co2StateSummary(arg0: number, arg1: number, english: boolean): string {
+  const online = (arg0 & 0xff) !== 0;
+  const known = (arg0 & 0xff00) !== 0;
+  if (!known) return english ? "CO2 sensor state is not confirmed yet" : "二氧化碳传感器状态尚未确认";
+  if (online) return english ? "CO2 sensor is online" : "二氧化碳传感器已上线";
+  if (arg1 !== 0) return english ? `CO2 sensor is offline; reason ${arg1}` : `二氧化碳传感器已离线，原因 ${arg1}`;
+  return english ? "CO2 sensor is offline" : "二氧化碳传感器已离线";
+}
+
+function wirelessStateSummary(arg0: number, arg1: number, english: boolean): string {
+  const transport = arg0 & 0xff;
+  const target = (arg0 & 0xff00) !== 0;
+  const actual = (arg1 & 0xff) !== 0;
+  const connected = (arg1 & 0xff00) !== 0;
+  const labels: Record<number, [string, string]> = {
+    1: ["WiFi", "WiFi"],
+    2: ["桌面蓝牙", "desktop Bluetooth"],
+    3: ["PO50B血氧仪", "PO50B pulse oximeter"],
+  };
+  const label = labels[transport]?.[english ? 1 : 0] ?? (english ? "Wireless peripheral" : "无线外设");
+  if (connected) return english ? `${label} connected` : `${label}已连接`;
+  if (actual && transport === 3) return english ? `${label} is on and waiting for the oximeter` : `${label}已开启，正在等待血氧仪`;
+  if (actual) return english ? `${label} is on and waiting for a connection` : `${label}已开启，等待连接`;
+  if (target) return english ? `${label} is starting or recovering` : `${label}正在启动或恢复`;
+  return english ? `${label} is off` : `${label}已关闭`;
+}
+
+function peripheralStateSummary(arg0: number, arg1: number, english: boolean): string {
+  const id = arg0 & 0xff;
+  const state = (arg0 >> 8) & 0xff;
+  const labels: Record<number, [string, string]> = {
+    1: ["实时时钟", "Real-time clock"], 2: ["日志 Flash", "Log flash"],
+    3: ["操作屏", "Display"], 4: ["按压电机", "Compression motor"],
+    5: ["通气风扇", "Ventilation fan"], 6: ["气道阀", "Airway valve"],
+    7: ["A路光耦", "Optical channel A"], 8: ["B路光耦", "Optical channel B"],
+    9: ["A路 LED 板", "LED board A"], 10: ["B路 LED 板", "LED board B"],
+    11: ["电池电量计", "Battery gauge"], 12: ["从控板", "Slave controller"],
+    13: ["二氧化碳传感器", "CO2 sensor"], 14: ["WiFi", "WiFi"],
+    15: ["桌面蓝牙", "Desktop Bluetooth"], 16: ["PO50B血氧仪", "PO50B pulse oximeter"],
+    17: ["蜂鸣器", "Buzzer"], 18: ["有线手柄", "Wired handle"],
+    19: ["开关机键", "Power key"], 20: ["模拟量监测", "Analog monitor"],
+  };
+  const states: Record<number, [string, string]> = {
+    1: ["已初始化", " initialized"], 2: ["已上线", " online"], 3: ["已离线", " offline"],
+    4: ["已开启", " enabled"], 5: ["已关闭", " disabled"], 6: ["已连接", " connected"],
+    7: ["已断开", " disconnected"], 8: ["正在工作", " active"], 9: ["已空闲", " idle"],
+    10: ["发生故障", " fault"], 11: ["已恢复", " recovered"],
+  };
+  const peripheral = labels[id]?.[english ? 1 : 0] ?? (english ? "Peripheral" : "外设");
+  const stateText = states[state]?.[english ? 1 : 0] ?? (english ? " state invalid" : "状态异常");
+  if (state === 10 && arg1 !== 0) return english ? `${peripheral}${stateText}; reason ${arg1}` : `${peripheral}${stateText}，原因 ${arg1}`;
+  return `${peripheral}${stateText}`;
+}
+
 function eventSummary(code: number, arg0: number, arg1: number, locale: Locale): string {
   const english = locale === "en";
   const first = arg0 & 0xff;
@@ -190,8 +246,8 @@ function eventSummary(code: number, arg0: number, arg1: number, locale: Locale):
     case 0x0303: return english ? `Battery ${first} charging state changed; remaining charge ${second}%` : `${first}号电池充电状态发生变化，剩余电量 ${second}%`;
     case 0x0401: return english ? "CO2 sensor reported a fault" : "二氧化碳传感器报告故障";
     case 0x0402: return english ? "New CO2 monitoring data received" : "二氧化碳监测收到新数据";
-    case 0x0403: return english ? "CO2 monitoring state changed" : "二氧化碳监测状态发生变化";
-    case 0x0501: return english ? "Wireless connection state changed" : "无线连接状态发生变化";
+    case 0x0403: return co2StateSummary(arg0, arg1, english);
+    case 0x0501: return wirelessStateSummary(arg0, arg1, english);
     case 0x0502: {
       const targetMask = arg0 & 0xff;
       const failures = (arg0 >> 8) & 0xff;
@@ -219,6 +275,10 @@ function eventSummary(code: number, arg0: number, arg1: number, locale: Locale):
     case 0x0606: return english ? "The operator performed a device action" : "操作员执行了一项设备操作";
     case 0x0607: return storageFaultSummary(arg0, arg1, english);
     case 0x0608: return english ? "Operator interface action failed. Retry or check the display connection" : "操作界面执行失败，请重试或检查屏幕连接";
+    case 0x0609:
+      if (arg0 === 2) return english ? "Safe shutdown was cancelled because logs could not be saved; the device continues running" : "安全关机因日志保存失败而取消，设备继续运行";
+      return english ? "Safe shutdown confirmed; saving logs and turning peripherals off" : "设备已确认安全关机，正在保存日志并关闭外设";
+    case 0x060a: return peripheralStateSummary(arg0, arg1, english);
     case 0x0701:
       if (first === 0) return english ? "Wired handle disconnected" : "手柄已拔出";
       return english ? "Wired handle connected" : "手柄已接入";

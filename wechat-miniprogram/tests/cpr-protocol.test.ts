@@ -163,6 +163,7 @@ test("HelloAck, targets and logs decode like desktop", () => {
   const event = decodeLogEventPayload([2, 5, 1, 5, 0x34, 0x12, 0x78, 0x56], "session");
   assert.equal(event.module, "无线通信");
   assert.equal(event.eventName, "无线链路状态");
+  assert.equal(event.summary, "无线外设已连接");
   const wirelessFault = decodeLogEventPayload(
     [2, 5, 2, 5, 0x07, 0x03, 0x0a, 0x01],
     "session",
@@ -191,6 +192,14 @@ test("history payloads decode current desktop layout", () => {
   );
   assert.equal(stored.level, "INFO");
   assert.equal(stored.code, 0x0602);
+
+  const fanState = decodeStoredLogPayload(
+    [0x81, 0x4f, 0x78, 0x6a, 0, 6, 0x0a, 0x06, 0x05, 0x04, 0xa4, 0x01],
+    date,
+    1,
+  );
+  assert.equal(fanState.eventName, "外设状态");
+  assert.equal(fanState.summary, "通气风扇已开启");
 });
 
 test("log storage fault keeps a readable reason", () => {

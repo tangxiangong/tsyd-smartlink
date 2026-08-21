@@ -90,8 +90,8 @@ const STORED_LOG_ARG1_OFFSET: usize = 10;
 const SUPPORTED_LOG_EVENT_CODES: &[u16] = &[
     0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109, 0x010A, 0x010B, 0x0201,
     0x0202, 0x0203, 0x0301, 0x0302, 0x0303, 0x0401, 0x0402, 0x0403, 0x0501, 0x0502, 0x0601, 0x0602,
-    0x0603, 0x0604, 0x0605, 0x0606, 0x0607, 0x0608, 0x0701, 0x0702, 0x0703, 0x0704, 0x0705, 0x0706,
-    0x0707,
+    0x0603, 0x0604, 0x0605, 0x0606, 0x0607, 0x0608, 0x0609, 0x060A, 0x0701, 0x0702, 0x0703, 0x0704,
+    0x0705, 0x0706, 0x0707,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -895,8 +895,8 @@ fn log_event_summary(code: u16, arg0: u16, arg1: u16) -> String {
         0x0303 => format!("{}号电池充电状态发生变化，剩余电量 {}%", first, second),
         0x0401 => "二氧化碳传感器报告故障".into(),
         0x0402 => "二氧化碳监测收到新数据".into(),
-        0x0403 => "二氧化碳监测状态发生变化".into(),
-        0x0501 => "无线连接状态发生变化".into(),
+        0x0403 => co2_state_summary(arg0, arg1),
+        0x0501 => wireless_state_summary(arg0, arg1),
         0x0502 => wireless_module_fault_summary(arg0),
         0x0601 if arg0 > 0 => format!("系统初始化完成，用时 {} ms", arg0),
         0x0601 => "系统初始化已完成".into(),
@@ -910,6 +910,9 @@ fn log_event_summary(code: u16, arg0: u16, arg1: u16) -> String {
         0x0606 => "操作员执行了一项设备操作".into(),
         0x0607 => log_storage_fault_summary(arg0, arg1),
         0x0608 => "操作界面执行失败，请重试或检查屏幕连接".into(),
+        0x0609 if arg0 == 2 => "安全关机因日志保存失败而取消，设备继续运行".into(),
+        0x0609 => "设备已确认安全关机，正在保存日志并关闭外设".into(),
+        0x060A => peripheral_state_summary(arg0, arg1),
         0x0701 if first == 0 => "手柄已拔出".into(),
         0x0701 => "手柄已接入".into(),
         0x0702 if first == 0 => "手柄电源已关闭".into(),
@@ -936,6 +939,94 @@ fn wireless_module_fault_summary(arg0: u16) -> String {
         targets.join("、")
     };
     format!("{target_text}连续 {failures} 次启动失败，设备已断电并停止自动重试")
+}
+
+fn co2_state_summary(arg0: u16, arg1: u16) -> String {
+    let online = arg0 & 0x00FF != 0;
+    let known = arg0 & 0xFF00 != 0;
+
+    if !known {
+        "二氧化碳传感器状态尚未确认".into()
+    } else if online {
+        "二氧化碳传感器已上线".into()
+    } else if arg1 != 0 {
+        format!("二氧化碳传感器已离线，原因 {arg1}")
+    } else {
+        "二氧化碳传感器已离线".into()
+    }
+}
+
+fn wireless_state_summary(arg0: u16, arg1: u16) -> String {
+    let transport = (arg0 & 0x00FF) as u8;
+    let target = arg0 & 0xFF00 != 0;
+    let actual = arg1 & 0x00FF != 0;
+    let connected = arg1 & 0xFF00 != 0;
+    let label = match transport {
+        1 => "WiFi",
+        2 => "桌面蓝牙",
+        3 => "PO50B血氧仪",
+        _ => "无线外设",
+    };
+
+    if connected {
+        format!("{label}已连接")
+    } else if actual && transport == 3 {
+        format!("{label}已开启，正在等待血氧仪")
+    } else if actual {
+        format!("{label}已开启，等待连接")
+    } else if target {
+        format!("{label}正在启动或恢复")
+    } else {
+        format!("{label}已关闭")
+    }
+}
+
+fn peripheral_state_summary(arg0: u16, arg1: u16) -> String {
+    let id = (arg0 & 0x00FF) as u8;
+    let state = (arg0 >> 8) as u8;
+    let peripheral = match id {
+        1 => "实时时钟",
+        2 => "日志 Flash",
+        3 => "操作屏",
+        4 => "按压电机",
+        5 => "通气风扇",
+        6 => "气道阀",
+        7 => "A路光耦",
+        8 => "B路光耦",
+        9 => "A路 LED 板",
+        10 => "B路 LED 板",
+        11 => "电池电量计",
+        12 => "从控板",
+        13 => "二氧化碳传感器",
+        14 => "WiFi",
+        15 => "桌面蓝牙",
+        16 => "PO50B血氧仪",
+        17 => "蜂鸣器",
+        18 => "有线手柄",
+        19 => "开关机键",
+        20 => "模拟量监测",
+        _ => "外设",
+    };
+    let state_text = match state {
+        1 => "已初始化",
+        2 => "已上线",
+        3 => "已离线",
+        4 => "已开启",
+        5 => "已关闭",
+        6 => "已连接",
+        7 => "已断开",
+        8 => "正在工作",
+        9 => "已空闲",
+        10 => "发生故障",
+        11 => "已恢复",
+        _ => "状态异常",
+    };
+
+    if state == 10 && arg1 != 0 {
+        format!("{peripheral}{state_text}，原因 {arg1}")
+    } else {
+        format!("{peripheral}{state_text}")
+    }
 }
 
 fn log_storage_fault_summary(arg0: u16, arg1: u16) -> String {
@@ -996,6 +1087,8 @@ fn log_event_label(code: u16, arg0: u16, arg1: u16) -> &'static str {
         0x0606 => "用户操作",
         0x0607 => "日志存储故障",
         0x0608 => "操作界面故障",
+        0x0609 => "安全关机",
+        0x060A => "外设状态",
         0x0701 => "手柄热插拔",
         0x0702 => "手柄电源变更",
         0x0703 => "手柄参数设置",
@@ -1425,7 +1518,7 @@ mod tests {
         assert_eq!(log.arg1, 0x5678);
         assert_eq!(log.module_label(), "无线通信");
         assert_eq!(log.event_label(), "无线链路状态");
-        assert_eq!(log.summary(), "无线连接状态发生变化");
+        assert_eq!(log.summary(), "无线外设已连接");
 
         let fault =
             LogEventPayload::decode(&[0x02, 0x05, 0x02, 0x05, 0x07, 0x03, 0x0A, 0x01]).unwrap();
@@ -1464,7 +1557,7 @@ mod tests {
 
     #[test]
     fn every_supported_event_has_a_human_readable_facade_adapter() {
-        assert_eq!(SUPPORTED_LOG_EVENT_CODES.len(), 37);
+        assert_eq!(SUPPORTED_LOG_EVENT_CODES.len(), 39);
 
         for &code in SUPPORTED_LOG_EVENT_CODES {
             let label = log_event_label(code, 0, 0);

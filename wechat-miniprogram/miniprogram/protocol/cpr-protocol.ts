@@ -148,8 +148,8 @@ const supportedFaultCodes = new Set([0x0000, 0x0101, 0x0601]);
 const supportedLogCodes = new Set([
   0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109, 0x010a,
   0x010b, 0x0201, 0x0202, 0x0203, 0x0301, 0x0302, 0x0303, 0x0401, 0x0402, 0x0403,
-  0x0501, 0x0502, 0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x0606, 0x0607, 0x0608, 0x0701, 0x0702,
-  0x0703, 0x0704, 0x0705, 0x0706, 0x0707,
+  0x0501, 0x0502, 0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x0606, 0x0607, 0x0608, 0x0609, 0x060a,
+  0x0701, 0x0702, 0x0703, 0x0704, 0x0705, 0x0706, 0x0707,
 ]);
 
 export function createCprFrame(
@@ -499,6 +499,8 @@ function logEventLabel(code: number): string {
       0x0606: "用户操作",
       0x0607: "日志存储故障",
       0x0608: "操作界面故障",
+      0x0609: "安全关机",
+      0x060a: "外设状态",
       0x0701: "手柄热插拔",
       0x0702: "手柄电源变更",
       0x0703: "手柄参数设置",
@@ -535,8 +537,8 @@ function logEventSummary(code: number, arg0: number, arg1: number): string {
     case 0x0303: return `${first}号电池充电状态发生变化，剩余电量 ${second}%`;
     case 0x0401: return "二氧化碳传感器报告故障";
     case 0x0402: return "二氧化碳监测收到新数据";
-    case 0x0403: return "二氧化碳监测状态发生变化";
-    case 0x0501: return "无线连接状态发生变化";
+    case 0x0403: return co2StateSummary(arg0, arg1);
+    case 0x0501: return wirelessStateSummary(arg0, arg1);
     case 0x0502: {
       const targetMask = arg0 & 0xff;
       const failures = (arg0 >> 8) & 0xff;
@@ -554,6 +556,8 @@ function logEventSummary(code: number, arg0: number, arg1: number): string {
     case 0x0606: return "操作员执行了一项设备操作";
     case 0x0607: return logStorageFaultSummary(arg0, arg1);
     case 0x0608: return "操作界面执行失败，请重试或检查屏幕连接";
+    case 0x0609: return arg0 === 2 ? "安全关机因日志保存失败而取消，设备继续运行" : "设备已确认安全关机，正在保存日志并关闭外设";
+    case 0x060a: return peripheralStateSummary(arg0, arg1);
     case 0x0701: return first === 0 ? "手柄已拔出" : "手柄已接入";
     case 0x0702: return first === 0 ? "手柄电源已关闭" : "手柄电源已开启";
     case 0x0703: return `手柄已更新设置，频率 ${arg1} bpm`;
@@ -563,6 +567,45 @@ function logEventSummary(code: number, arg0: number, arg1: number): string {
     case 0x0707: return "手柄通信异常，请检查连接";
     default: return invalid();
   }
+}
+
+function co2StateSummary(arg0: number, arg1: number): string {
+  const online = (arg0 & 0xff) !== 0;
+  const known = (arg0 & 0xff00) !== 0;
+  if (!known) return "二氧化碳传感器状态尚未确认";
+  if (online) return "二氧化碳传感器已上线";
+  return arg1 !== 0 ? `二氧化碳传感器已离线，原因 ${arg1}` : "二氧化碳传感器已离线";
+}
+
+function wirelessStateSummary(arg0: number, arg1: number): string {
+  const transport = arg0 & 0xff;
+  const target = (arg0 & 0xff00) !== 0;
+  const actual = (arg1 & 0xff) !== 0;
+  const connected = (arg1 & 0xff00) !== 0;
+  const label = ({ 1: "WiFi", 2: "桌面蓝牙", 3: "PO50B血氧仪" } as Record<number, string>)[transport] ?? "无线外设";
+  if (connected) return `${label}已连接`;
+  if (actual && transport === 3) return `${label}已开启，正在等待血氧仪`;
+  if (actual) return `${label}已开启，等待连接`;
+  if (target) return `${label}正在启动或恢复`;
+  return `${label}已关闭`;
+}
+
+function peripheralStateSummary(arg0: number, arg1: number): string {
+  const id = arg0 & 0xff;
+  const state = (arg0 >> 8) & 0xff;
+  const peripheral = ({
+    1: "实时时钟", 2: "日志 Flash", 3: "操作屏", 4: "按压电机", 5: "通气风扇",
+    6: "气道阀", 7: "A路光耦", 8: "B路光耦", 9: "A路 LED 板", 10: "B路 LED 板",
+    11: "电池电量计", 12: "从控板", 13: "二氧化碳传感器", 14: "WiFi", 15: "桌面蓝牙",
+    16: "PO50B血氧仪", 17: "蜂鸣器", 18: "有线手柄", 19: "开关机键", 20: "模拟量监测",
+  } as Record<number, string>)[id] ?? "外设";
+  const stateText = ({
+    1: "已初始化", 2: "已上线", 3: "已离线", 4: "已开启", 5: "已关闭", 6: "已连接",
+    7: "已断开", 8: "正在工作", 9: "已空闲", 10: "发生故障", 11: "已恢复",
+  } as Record<number, string>)[state] ?? "状态异常";
+  return state === 10 && arg1 !== 0
+    ? `${peripheral}${stateText}，原因 ${arg1}`
+    : `${peripheral}${stateText}`;
 }
 
 function logStorageFaultSummary(arg0: number, arg1: number): string {
