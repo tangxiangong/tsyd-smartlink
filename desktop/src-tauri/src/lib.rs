@@ -3,6 +3,7 @@ mod desktop_ble;
 mod desktop_wifi;
 pub mod device_protocol;
 mod diagnostic_log;
+mod host_capabilities;
 mod host_wifi;
 mod network_interfaces;
 #[cfg(target_os = "linux")]
@@ -373,6 +374,7 @@ pub fn run() {
             trusted_wifi_devices::wifi_trust_device,
             trusted_wifi_devices::wifi_forget_trusted_device,
             host_wifi::current_wifi_network,
+            host_capabilities::host_link_capabilities,
             wifi_onboarding::wifi_onboarding_capabilities,
             softap_onboarding::wifi_onboarding_softap_scan,
             wifi_onboarding::wifi_onboarding_start,

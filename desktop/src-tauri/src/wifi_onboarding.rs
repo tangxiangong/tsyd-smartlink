@@ -14,7 +14,7 @@ use zeroize::Zeroize;
 
 use crate::{host_wifi, network_interfaces, softap_onboarding, wifi_provisioning};
 
-const CAPABILITY_PROBE_TIMEOUT: Duration = Duration::from_secs(1);
+pub(crate) const CAPABILITY_PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 const ONBOARDING_SESSION_TIMEOUT: Duration = Duration::from_secs(120);
 
 const fn onboarding_session_timeout_applies(method: WifiOnboardingMethod) -> bool {
@@ -938,7 +938,7 @@ pub async fn wifi_onboarding_cancel(
     }
 }
 
-async fn bluetooth_adapter_available() -> bool {
+pub(crate) async fn bluetooth_adapter_available() -> bool {
     let Ok(manager) = Manager::new().await else {
         return false;
     };

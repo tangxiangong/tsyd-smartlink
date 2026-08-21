@@ -3,6 +3,11 @@ import { createPortal } from "react-dom";
 import type { BleConnectAttemptResult } from "$lib/ble-client";
 import { disconnectBleDevice } from "$lib/ble-client";
 import { identifyDevice } from "$lib/device-identification";
+import {
+  bluetoothKindAvailable,
+  hostWifiAdapterMissing,
+  type HostLinkCapabilities,
+} from "$lib/host-capabilities";
 import { useI18n } from "$lib/i18n-react";
 import { scanLanWifiDevices } from "$lib/wifi-client";
 import type {
@@ -34,6 +39,7 @@ import SignalIndicator from "./SignalIndicator";
 type Props = {
   initialPairingDevice?: BleDevice | null;
   connectionKind: ConnectionKind;
+  hostCapabilities: HostLinkCapabilities | null;
   devices: BleDevice[];
   currentWifiNetwork: CurrentWifiNetwork | null;
   isWifiNetworkLoading: boolean;
@@ -128,6 +134,7 @@ export default function ConnectionPage(props: Props) {
     void controller.prepare();
   }, [controller, props.connectionKind]);
 
+  const bluetoothAvailable = bluetoothKindAvailable(props.hostCapabilities);
   const controllerBusy = isControllerBusy(onboarding);
   const controllerOwnsWork =
     controllerBusy || onboarding.isScanningSoftAp;
@@ -174,9 +181,20 @@ export default function ConnectionPage(props: Props) {
   useEffect(() => {
     if (autoScanKey === null || autoScannedKeyRef.current === autoScanKey) return;
     if (props.isRefreshing || isBusy) return;
+    // Waits for the probe: an unresolved one reads as available, which would
+    // start the one scan an adapterless machine can only fail. The parent probes
+    // at startup, so by the time this dialog opens the answer is normally in.
+    if (props.hostCapabilities === null || !bluetoothAvailable) return;
     autoScannedKeyRef.current = autoScanKey;
     props.onRefresh();
-  }, [autoScanKey, props.isRefreshing, isBusy, props.onRefresh]);
+  }, [
+    autoScanKey,
+    props.isRefreshing,
+    isBusy,
+    props.hostCapabilities,
+    bluetoothAvailable,
+    props.onRefresh,
+  ]);
 
   useEffect(() => {
     if (onboarding.phase !== "waitingForNetworkRestore") return;
@@ -517,13 +535,25 @@ export default function ConnectionPage(props: Props) {
 
       <div className="grid grid-cols-2 border-b border-base-300 bg-base-200/45 p-1.5">
         <button
-          className={`btn border-0 shadow-none ${props.connectionKind === "bluetooth" ? "bg-base-100 text-primary" : "btn-ghost"}`}
+          className={`btn border-0 shadow-none ${bluetoothAvailable ? "" : "h-auto flex-col gap-0 py-1.5"} ${props.connectionKind === "bluetooth" ? "bg-base-100 text-primary" : "btn-ghost"}`}
           type="button"
-          disabled={isBusy}
+          disabled={isBusy || !bluetoothAvailable}
+          title={
+            bluetoothAvailable
+              ? undefined
+              : t("connection.wifiCapabilityBluetoothUnavailable")
+          }
           onClick={() => props.onKindChange("bluetooth")}
         >
-          <AppIcon name="bluetooth" className="size-5" />
-          {t("status.bluetooth")}
+          <span className="flex items-center gap-2">
+            <AppIcon name="bluetooth" className="size-5" />
+            {t("status.bluetooth")}
+          </span>
+          {!bluetoothAvailable && (
+            <span className="text-[11px] font-semibold text-warning">
+              {t("connection.wifiCapabilityBluetoothUnavailable")}
+            </span>
+          )}
         </button>
         <button
           className={`btn border-0 shadow-none ${props.connectionKind === "wifi" ? "bg-base-100 text-primary" : "btn-ghost"}`}
@@ -585,6 +615,19 @@ export default function ConnectionPage(props: Props) {
       <div className="grid gap-4 p-5">
         {props.connectionKind === "wifi" && (
           <>
+            {hostWifiAdapterMissing(props.hostCapabilities) && (
+              <div className="alert alert-warning items-start text-sm" role="status">
+                <AppIcon name="wifi" className="mt-0.5 size-5 shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <strong className="block font-extrabold">
+                    {t("connection.hostWifiAdapterUnavailable")}
+                  </strong>
+                  <span className="mt-1 block text-xs opacity-70">
+                    {t("connection.hostWifiAdapterUnavailableDescription")}
+                  </span>
+                </div>
+              </div>
+            )}
             <section className="grid gap-3 rounded-xl border border-base-300 bg-base-100 p-4">
               <div className="flex items-center justify-between gap-3">
                 <div>

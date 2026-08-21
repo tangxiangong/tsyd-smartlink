@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import type { BleDevice, TrustedBleDevice } from "../src/lib/types";
-import { buildTrustedDeviceAvailability } from "../src/lib/trusted-device-status";
+import {
+  buildTrustedDeviceAvailability,
+  trustedBluetoothBlockReason,
+} from "../src/lib/trusted-device-status";
 
 const trustedDevices: TrustedBleDevice[] = [
   {
@@ -63,5 +66,39 @@ describe("buildTrustedDeviceAvailability", () => {
     );
 
     expect(result.presence).toBe("connected");
+  });
+});
+
+describe("trusted Bluetooth quick connect", () => {
+  const noAdapter = {
+    bluetoothAdapterAvailable: false,
+    wifiAdapterAvailable: true,
+  };
+  const adapter = {
+    bluetoothAdapterAvailable: true,
+    wifiAdapterAvailable: true,
+  };
+
+  test("blames the missing adapter rather than the device for being out of reach", () => {
+    expect(trustedBluetoothBlockReason("offline", noAdapter)).toBe(
+      "adapterUnavailable",
+    );
+    expect(trustedBluetoothBlockReason("online", noAdapter)).toBe(
+      "adapterUnavailable",
+    );
+  });
+
+  test("reports a device the host simply has not discovered as offline", () => {
+    expect(trustedBluetoothBlockReason("offline", adapter)).toBe("offline");
+    expect(trustedBluetoothBlockReason("offline", null)).toBe("offline");
+  });
+
+  test("does not block a device the host can reach", () => {
+    expect(trustedBluetoothBlockReason("online", adapter)).toBe(null);
+    expect(trustedBluetoothBlockReason("connected", adapter)).toBe(null);
+  });
+
+  test("leaves a live session alone even without an adapter, so it can still be opened", () => {
+    expect(trustedBluetoothBlockReason("connected", noAdapter)).toBe(null);
   });
 });

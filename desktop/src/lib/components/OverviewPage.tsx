@@ -1,10 +1,16 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { BleConnectAttemptResult } from "$lib/ble-client";
 import type { DeviceSession } from "$lib/device-kernel";
 import { identifyDevice } from "$lib/device-identification";
 import { useI18n } from "$lib/i18n-react";
 import {
+  fallbackConnectionKind,
+  probeHostLinkCapabilities,
+  type HostLinkCapabilities,
+} from "$lib/host-capabilities";
+import {
   buildTrustedDeviceAvailability,
+  trustedBluetoothBlockReason,
   type TrustedDevicePresence,
 } from "$lib/trusted-device-status";
 import type { BleDevice, ConnectionKind, CurrentWifiNetwork, LanWifiDevice, TrustedBleDevice, TrustedWifiDevice } from "$lib/types";
@@ -75,6 +81,30 @@ export default function OverviewPage(props: Props) {
   const [quickConnectingId, setQuickConnectingId] = useState<string | null>(null);
   const [initialPairingDevice, setInitialPairingDevice] = useState<BleDevice | null>(null);
   const [wifiOnboardingBusy, setWifiOnboardingBusy] = useState(false);
+  const [hostCapabilities, setHostCapabilities] =
+    useState<HostLinkCapabilities | null>(null);
+
+  // Re-probed whenever the connection dialog opens or closes, so a Bluetooth
+  // dongle plugged in mid-session is picked up without restarting the app. The
+  // fallback only moves the selection while the dialog is open: outside it the
+  // kind is the user's standing choice, not a tab they are looking at.
+  useEffect(() => {
+    let cancelled = false;
+    void probeHostLinkCapabilities().then((capabilities) => {
+      if (cancelled) return;
+      setHostCapabilities(capabilities);
+      if (!adding) return;
+      const fallback = fallbackConnectionKind(
+        props.connectionKind,
+        capabilities,
+      );
+      if (fallback !== null) props.onKindChange(fallback);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [adding]);
   const online = props.sessions.filter((session) => session.connectionState === "connected");
   const trustedDeviceAvailability = useMemo(() => {
     const connectedSessions = new Map<string, string>();
@@ -211,26 +241,35 @@ export default function OverviewPage(props: Props) {
               );
               const isQuickConnecting =
                 quickConnectingId === trustedDevice.peripheralId;
+              const blockReason = trustedBluetoothBlockReason(
+                presence,
+                hostCapabilities,
+              );
+              // A scan list outlives the radio it came from, so a device can
+              // still read as online right after the adapter went away. Present
+              // it as out of reach, or the card contradicts its own badge.
+              const displayPresence: TrustedDevicePresence =
+                blockReason === "adapterUnavailable" ? "offline" : presence;
               const presenceTone =
-                presence === "connected"
+                displayPresence === "connected"
                   ? "badge-success"
-                  : presence === "online"
+                  : displayPresence === "online"
                     ? "badge-info"
                     : "badge-ghost";
               return (
                 <article
                   key={trustedDevice.peripheralId}
                   className={`group relative overflow-hidden rounded-xl border p-4 transition-[border-color,box-shadow,transform] ${
-                    presence === "offline"
+                    displayPresence === "offline"
                       ? "border-base-300 bg-base-200/35"
                       : "border-primary/25 bg-base-100 hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-md"
                   }`}
                 >
                   <span
                     className={`absolute inset-y-0 left-0 w-1 ${
-                      presence === "connected"
+                      displayPresence === "connected"
                         ? "bg-success"
-                        : presence === "online"
+                        : displayPresence === "online"
                           ? "bg-info"
                           : "bg-base-300"
                     }`}
@@ -238,7 +277,7 @@ export default function OverviewPage(props: Props) {
                   <div className="flex items-start gap-3">
                     <span
                       className={`grid size-11 shrink-0 place-items-center rounded-xl ${
-                        presence === "offline"
+                        displayPresence === "offline"
                           ? "bg-base-300/60 text-base-content/35"
                           : "bg-primary/10 text-primary"
                       }`}
@@ -251,7 +290,9 @@ export default function OverviewPage(props: Props) {
                           {trustedDevice.alias || presentation.displayName}
                         </h3>
                         <span className={`badge badge-soft badge-sm shrink-0 ${presenceTone}`}>
-                          {t(`overview.presence.${presence}` as never)}
+                          {blockReason === "adapterUnavailable"
+                            ? t("overview.presence.adapterUnavailable")
+                            : t(`overview.presence.${displayPresence}` as never)}
                         </span>
                       </div>
                       <p className="m-0 mt-1 truncate text-xs font-semibold text-base-content/45">
@@ -305,7 +346,7 @@ export default function OverviewPage(props: Props) {
                           }`}
                           type="button"
                           disabled={
-                            presence !== "online" ||
+                            blockReason !== null ||
                             !scannedDevice ||
                             props.isConnecting
                           }
@@ -320,9 +361,11 @@ export default function OverviewPage(props: Props) {
                           )}
                           {isQuickConnecting
                             ? t("overview.connecting")
-                            : presence === "online"
-                              ? t("overview.quickConnect")
-                              : t("overview.presence.offline")}
+                            : blockReason === "adapterUnavailable"
+                              ? t("overview.presence.adapterUnavailable")
+                              : blockReason === "offline"
+                                ? t("overview.presence.offline")
+                                : t("overview.quickConnect")}
                         </button>
                       )}
                     </div>
@@ -540,6 +583,7 @@ export default function OverviewPage(props: Props) {
             <ConnectionPage
               initialPairingDevice={initialPairingDevice}
               connectionKind={props.connectionKind}
+              hostCapabilities={hostCapabilities}
               devices={props.devices}
               currentWifiNetwork={props.currentWifiNetwork}
               isWifiNetworkLoading={props.isWifiNetworkLoading}
