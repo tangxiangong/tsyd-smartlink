@@ -3,6 +3,7 @@ import {
   connectBleForWifiOnboarding,
   disconnectBleDevice,
   getBleStatus,
+  getBleBattery,
   loadBleHistory,
   provisionWifiOverBle,
   scanBleDevices,
@@ -13,6 +14,7 @@ import {
   connectWifiDevice,
   disconnectWifiDevice,
   getWifiStatus,
+  getWifiBattery,
   loadWifiHistory,
   startWifiStream,
   stopWifiStream,
@@ -163,6 +165,12 @@ export async function establishWifiEndpointSession(
 }
 
 export { PairingPinRequiredError };
+
+export function getBatteryDetails(profile: Pick<DeviceProfile, "transport" | "address">) {
+  return profile.transport === "bluetooth"
+    ? getBleBattery(profile.address)
+    : getWifiBattery(profile.address);
+}
 
 /**
  * Reconnects a device that was provisioned earlier, finding it again on the LAN.

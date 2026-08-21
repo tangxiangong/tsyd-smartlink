@@ -20,9 +20,9 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     cpr_protocol::{
-        CPR_PROFILE_ID, CprFrame, CprMode, DeviceRunState, FrameType, HelloAckPayload,
-        LogDayPayload, LogEventPayload, LogLevel, SessionCloseReason, StatusPayload,
-        StoredLogPayload, StreamSamplePayload, TargetsPayload,
+        BatteryPayload, CPR_PROFILE_ID, CprFrame, CprMode, DeviceRunState, FrameType,
+        HelloAckPayload, LogDayPayload, LogEventPayload, LogLevel, SessionCloseReason,
+        StatusPayload, StoredLogPayload, StreamSamplePayload, TargetsPayload,
     },
     device_protocol::{DeviceFrame, DeviceFrameEvent},
     network_interfaces::Ipv4Interface,
@@ -110,6 +110,15 @@ pub struct TelemetryStatusEvent {
     runtime_seconds: u32,
     battery_percent: Option<u8>,
     fault_code: u16,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct TelemetryBatteryDetails {
+    state_of_health_percent: Option<u8>,
+    cycle_count: Option<u16>,
+    remaining_capacity_mah: Option<u16>,
+    full_charge_capacity_mah: Option<u16>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -326,6 +335,17 @@ impl DesktopWifiState {
             .cloned()
             .ok_or_else(|| "WiFi 设备会话不存在".to_string())?;
         session.get_status(endpoint).await
+    }
+
+    async fn get_battery(&self, endpoint: &str) -> Result<TelemetryBatteryDetails, String> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(endpoint)
+            .cloned()
+            .ok_or_else(|| "WiFi 设备会话不存在".to_string())?;
+        session.get_battery().await
     }
 
     async fn load_history(
@@ -643,6 +663,16 @@ impl DesktopWifiSession {
         Ok(status_event(endpoint, status))
     }
 
+    async fn get_battery(&self) -> Result<TelemetryBatteryDetails, String> {
+        let _operation = self.operation.lock().await;
+        let response = self
+            .request(FrameType::GetBattery, &[], &[FrameType::Battery])
+            .await?;
+        let battery = BatteryPayload::decode(response.payload())
+            .map_err(|_| "设备电池详情响应格式不正确".to_string())?;
+        Ok(battery_details(battery))
+    }
+
     async fn load_history(&self, limit: usize) -> Result<Vec<HistoricalLogDto>, String> {
         let _operation = self.operation.lock().await;
         let limit = limit.min(HISTORY_LOG_LIMIT_MAX);
@@ -898,6 +928,14 @@ pub async fn wifi_get_status(
     request: WifiSessionRequest,
 ) -> Result<TelemetryStatusEvent, String> {
     state.get_status(&request.endpoint).await
+}
+
+#[tauri::command]
+pub async fn wifi_get_battery(
+    state: State<'_, DesktopWifiState>,
+    request: WifiSessionRequest,
+) -> Result<TelemetryBatteryDetails, String> {
+    state.get_battery(&request.endpoint).await
 }
 
 #[tauri::command]
@@ -1567,6 +1605,15 @@ fn status_event(endpoint: &str, status: StatusPayload) -> TelemetryStatusEvent {
         runtime_seconds: status.runtime_seconds,
         battery_percent: status.battery_percent,
         fault_code: status.fault_code,
+    }
+}
+
+fn battery_details(battery: BatteryPayload) -> TelemetryBatteryDetails {
+    TelemetryBatteryDetails {
+        state_of_health_percent: battery.state_of_health_percent,
+        cycle_count: battery.cycle_count,
+        remaining_capacity_mah: battery.remaining_capacity_mah,
+        full_charge_capacity_mah: battery.full_charge_capacity_mah,
     }
 }
 

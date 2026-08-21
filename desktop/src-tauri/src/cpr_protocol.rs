@@ -16,6 +16,11 @@ const STATUS_BATTERY_PERCENT_OFFSET: usize = 6;
 const STATUS_FAULT_CODE_OFFSET: usize = 7;
 const BATTERY_PERCENT_UNKNOWN: u8 = 255;
 const BATTERY_PERCENT_MAX: u8 = 100;
+const BATTERY_PAYLOAD_LEN: usize = 7;
+const BATTERY_SOH_OFFSET: usize = 0;
+const BATTERY_CYCLE_COUNT_OFFSET: usize = 1;
+const BATTERY_REMAINING_CAPACITY_OFFSET: usize = 3;
+const BATTERY_FULL_CHARGE_CAPACITY_OFFSET: usize = 5;
 
 const HELLO_ACK_MIN_PAYLOAD_LEN: usize = 4;
 const HELLO_ACK_FIRMWARE_MAJOR_OFFSET: usize = 0;
@@ -116,6 +121,8 @@ pub enum FrameType {
     SessionClosing = 0x17,
     StreamSample = 0x20,
     Targets = 0x21,
+    GetBattery = 0x22,
+    Battery = 0x23,
     LogEvent = 0x30,
     LogAck = 0x31,
     LogDayRequest = 0x32,
@@ -155,6 +162,8 @@ impl TryFrom<u8> for FrameType {
             0x17 => Ok(Self::SessionClosing),
             0x20 => Ok(Self::StreamSample),
             0x21 => Ok(Self::Targets),
+            0x22 => Ok(Self::GetBattery),
+            0x23 => Ok(Self::Battery),
             0x30 => Ok(Self::LogEvent),
             0x31 => Ok(Self::LogAck),
             0x32 => Ok(Self::LogDayRequest),
@@ -418,6 +427,39 @@ impl StatusPayload {
             runtime_seconds: read_u32_le(payload, STATUS_RUNTIME_SECONDS_OFFSET),
             battery_percent,
             fault_code,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BatteryPayload {
+    pub state_of_health_percent: Option<u8>,
+    pub cycle_count: Option<u16>,
+    pub remaining_capacity_mah: Option<u16>,
+    pub full_charge_capacity_mah: Option<u16>,
+}
+
+impl BatteryPayload {
+    pub fn decode(payload: &[u8]) -> Result<Self, ProtocolError> {
+        if payload.len() != BATTERY_PAYLOAD_LEN {
+            return Err(ProtocolError::InvalidPayload);
+        }
+
+        let state_of_health_percent = match payload[BATTERY_SOH_OFFSET] {
+            BATTERY_PERCENT_UNKNOWN => None,
+            percent if percent <= BATTERY_PERCENT_MAX => Some(percent),
+            _ => return Err(ProtocolError::InvalidPayload),
+        };
+        let optional_u16 = |offset| match read_u16_le(payload, offset) {
+            OPTIONAL_U16_INVALID => None,
+            value => Some(value),
+        };
+
+        Ok(Self {
+            state_of_health_percent,
+            cycle_count: optional_u16(BATTERY_CYCLE_COUNT_OFFSET),
+            remaining_capacity_mah: optional_u16(BATTERY_REMAINING_CAPACITY_OFFSET),
+            full_charge_capacity_mah: optional_u16(BATTERY_FULL_CHARGE_CAPACITY_OFFSET),
         })
     }
 }
@@ -1158,6 +1200,33 @@ mod tests {
         assert_eq!(status.runtime_seconds, 42);
         assert_eq!(status.battery_percent, Some(82));
         assert_eq!(status.fault_code, 0);
+    }
+
+    #[test]
+    fn decodes_on_demand_battery_payload() {
+        let payload = [93, 0x7F, 0x00, 0xD8, 0x0E, 0x88, 0x13];
+
+        let battery = BatteryPayload::decode(&payload).unwrap();
+
+        assert_eq!(battery.state_of_health_percent, Some(93));
+        assert_eq!(battery.cycle_count, Some(127));
+        assert_eq!(battery.remaining_capacity_mah, Some(3_800));
+        assert_eq!(battery.full_charge_capacity_mah, Some(5_000));
+    }
+
+    #[test]
+    fn battery_payload_preserves_unknown_fields() {
+        let battery = BatteryPayload::decode(&[0xFF; BATTERY_PAYLOAD_LEN]).unwrap();
+
+        assert_eq!(
+            battery,
+            BatteryPayload {
+                state_of_health_percent: None,
+                cycle_count: None,
+                remaining_capacity_mah: None,
+                full_charge_capacity_mah: None,
+            }
+        );
     }
 
     #[test]

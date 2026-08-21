@@ -16,6 +16,7 @@ import type {
   LogLevel,
   RunState,
   StatusEvent,
+  BatteryDetails,
   StreamSampleEvent,
   TargetsEvent,
 } from "../services/types";
@@ -56,6 +57,8 @@ export const FrameType = {
   SessionClosing: 0x17,
   StreamSample: 0x20,
   Targets: 0x21,
+  GetBattery: 0x22,
+  Battery: 0x23,
   LogEvent: 0x30,
   LogAck: 0x31,
   LogDayRequest: 0x32,
@@ -292,6 +295,23 @@ export function decodeStatusPayload(payload: ArrayLike<number>, sessionId: strin
     runtimeSeconds: readU32Le(bytes, 2),
     batteryPercent: battery === 0xff ? null : battery,
     faultCode,
+  };
+}
+
+export function decodeBatteryPayload(payload: ArrayLike<number>): BatteryDetails {
+  const bytes = exactBytes(payload, 7);
+  const stateOfHealth = bytes[0];
+  if (stateOfHealth !== 0xff && stateOfHealth > 100) invalid();
+  const optionalU16 = (offset: number) => {
+    const value = readU16Le(bytes, offset);
+    return value === 0xffff ? null : value;
+  };
+
+  return {
+    stateOfHealthPercent: stateOfHealth === 0xff ? null : stateOfHealth,
+    cycleCount: optionalU16(1),
+    remainingCapacityMah: optionalU16(3),
+    fullChargeCapacityMah: optionalU16(5),
   };
 }
 

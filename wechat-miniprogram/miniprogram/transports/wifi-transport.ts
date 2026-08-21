@@ -3,6 +3,7 @@ import {
   CPR_PROFILE_ID,
   FrameType,
   createCprFrame,
+  decodeBatteryPayload,
   decodeHelloAckPayload,
   decodeLogDayPayload,
   decodeLogEventPayload,
@@ -153,6 +154,12 @@ export async function getWifiStatus(endpoint: string) {
   const session = requireSession(endpoint);
   const frame = await request(session, FrameType.GetStatus, [], [FrameType.Status]);
   return decodeStatusPayload(frame.payload, session.sessionId);
+}
+
+export async function getWifiBattery(endpoint: string) {
+  const session = requireSession(endpoint);
+  const frame = await request(session, FrameType.GetBattery, [], [FrameType.Battery]);
+  return decodeBatteryPayload(frame.payload);
 }
 
 export async function loadWifiHistory(endpoint: string, limit = 50): Promise<HistoricalLogRecord[]> {

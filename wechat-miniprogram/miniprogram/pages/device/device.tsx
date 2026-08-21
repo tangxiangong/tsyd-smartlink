@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Button, ScrollView, Text, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
 import { AppChrome } from "../../components/app-chrome/app-chrome";
 import { AppIcon } from "../../components/app-icon/app-icon";
 import { MetricChart } from "../../components/metric-chart/metric-chart";
-import type { DeviceSession, RunState } from "../../services/types";
+import type { BatteryDetails, DeviceSession, RunState } from "../../services/types";
+import { getBatteryDetails } from "../../services/device-controller";
 import { getAlarmCount, setActiveSession } from "../../state/app-store";
 import { useAppStore } from "../../state/use-app-store";
 import "./device.css";
@@ -58,6 +59,13 @@ function DeviceWorkspace({
   onToggleAlarms: () => void;
 }) {
   const status = session.status;
+  const batteryTransport = session.profile.transport;
+  const batteryAddress = session.profile.address;
+  const [activeTab, setActiveTab] = useState<"monitor" | "battery">("monitor");
+  const [batteryDetails, setBatteryDetails] = useState<BatteryDetails | null>(null);
+  const [batteryLoading, setBatteryLoading] = useState(false);
+  const [batteryError, setBatteryError] = useState<string | null>(null);
+  const batteryRequestGeneration = useRef(0);
   const sample = session.sample;
   const targets = session.targets;
   const runState = status?.state ?? "idle";
@@ -90,6 +98,31 @@ function DeviceWorkspace({
     [sample, targets],
   );
 
+  const loadBattery = useCallback(async () => {
+    const generation = ++batteryRequestGeneration.current;
+    setBatteryLoading(true);
+    setBatteryError(null);
+    setBatteryDetails(null);
+    try {
+      const details = await getBatteryDetails({ transport: batteryTransport, address: batteryAddress });
+      if (batteryRequestGeneration.current === generation) setBatteryDetails(details);
+    } catch (error) {
+      if (batteryRequestGeneration.current === generation) {
+        setBatteryError(error instanceof Error ? error.message : String(error));
+      }
+    } finally {
+      if (batteryRequestGeneration.current === generation) setBatteryLoading(false);
+    }
+  }, [batteryAddress, batteryTransport]);
+
+  useEffect(() => {
+    if (activeTab !== "battery") return;
+    void loadBattery();
+    return () => {
+      batteryRequestGeneration.current += 1;
+    };
+  }, [activeTab, loadBattery]);
+
   return (
     <View className="workspace">
       <View className="workspace-header">
@@ -106,6 +139,12 @@ function DeviceWorkspace({
         </View>
       </View>
 
+      <View className="workspace-tabs">
+        <Button className={`workspace-tab ${activeTab === "monitor" ? "workspace-tab-active" : ""}`} onClick={() => setActiveTab("monitor")}>监护</Button>
+        <Button className={`workspace-tab ${activeTab === "battery" ? "workspace-tab-active" : ""}`} onClick={() => setActiveTab("battery")}>电池</Button>
+      </View>
+
+      {activeTab === "monitor" ? <>
       <View className={`run-panel surface run-${runState}`}>
         <View className="run-copy">
           <View className="run-badges">
@@ -267,6 +306,14 @@ function DeviceWorkspace({
           ))}
         </View>
       </View>
+      </> : (
+        <BatteryDetailsPanel
+          details={batteryDetails}
+          loading={batteryLoading}
+          error={batteryError}
+          onRefresh={() => void loadBattery()}
+        />
+      )}
     </View>
   );
 }
@@ -287,6 +334,72 @@ function Battery({ percent }: { percent: number | null }) {
         <View className="battery-fill" style={{ width: `${percent ?? 0}%` }} />
       </View>
       <Text>{percent === null ? "--" : `${percent}%`}</Text>
+    </View>
+  );
+}
+
+function BatteryDetailsPanel({
+  details,
+  loading,
+  error,
+  onRefresh,
+}: {
+  details: BatteryDetails | null;
+  loading: boolean;
+  error: string | null;
+  onRefresh: () => void;
+}) {
+  const health = details?.stateOfHealthPercent ?? null;
+  const remaining = details?.remainingCapacityMah ?? null;
+  const fullCharge = details?.fullChargeCapacityMah ?? null;
+  const capacityRatio = remaining !== null && fullCharge !== null && fullCharge > 0
+    ? Math.min(100, Math.max(0, Math.round((remaining / fullCharge) * 100)))
+    : 0;
+
+  return (
+    <View className="battery-page">
+      <View className="battery-page-header surface">
+        <View>
+          <Text className="battery-page-title">电池状态</Text>
+          <Text className="battery-page-description">进入页面时读取一次电量计详情，不占用实时监护带宽。</Text>
+        </View>
+        <Button className="battery-refresh-button" disabled={loading} onClick={onRefresh}>
+          <AppIcon name="refresh" />
+          <Text>{loading ? "读取中…" : "刷新"}</Text>
+        </Button>
+      </View>
+
+      {error && <Text className="battery-error">电池详情读取失败：{error}</Text>}
+
+      <View className="battery-detail-grid">
+        <View className="battery-health-card surface">
+          <View className="battery-health-ring" style={{ "--health": `${health ?? 0}%` } as CSSProperties}>
+            <View className="battery-health-core">
+              <Text className="battery-health-value">{health ?? "--"}<Text className="battery-health-unit">%</Text></Text>
+              <Text className="battery-detail-label">健康度</Text>
+            </View>
+          </View>
+          <Text className="battery-health-caption">{health === null ? "等待设备数据" : health >= 80 ? "状态良好" : health >= 60 ? "建议关注" : "建议维护"}</Text>
+        </View>
+
+        <View className="battery-detail-card surface">
+          <Text className="battery-detail-label">循环次数</Text>
+          <Text className="battery-cycle-value">{details?.cycleCount ?? "--"}<Text className="battery-detail-unit"> 次</Text></Text>
+        </View>
+
+        <View className="battery-detail-card battery-capacity-card surface">
+          <Text className="battery-detail-label">容量</Text>
+          <View className="battery-capacity-row">
+            <Text>当前容量</Text>
+            <Text className="battery-capacity-value">{remaining ?? "--"} <Text>mAh</Text></Text>
+          </View>
+          <View className="battery-capacity-track"><View className="battery-capacity-fill" style={{ width: `${capacityRatio}%` }} /></View>
+          <View className="battery-capacity-row battery-capacity-muted">
+            <Text>满充容量</Text>
+            <Text>{fullCharge ?? "--"} mAh</Text>
+          </View>
+        </View>
+      </View>
     </View>
   );
 }

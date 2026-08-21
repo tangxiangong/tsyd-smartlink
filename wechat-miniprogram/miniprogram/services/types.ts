@@ -44,6 +44,13 @@ export interface StatusEvent {
   faultCode: number;
 }
 
+export interface BatteryDetails {
+  stateOfHealthPercent: number | null;
+  cycleCount: number | null;
+  remainingCapacityMah: number | null;
+  fullChargeCapacityMah: number | null;
+}
+
 export interface StreamSampleEvent {
   sessionId: string;
   depthMm: number | null;

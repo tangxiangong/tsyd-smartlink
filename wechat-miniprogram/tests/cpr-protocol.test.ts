@@ -12,6 +12,7 @@ import {
   decodeLogEventPayload,
   decodeSessionClosing,
   decodeStatusPayload,
+  decodeBatteryPayload,
   decodeStoredLogPayload,
   decodeStreamSamplePayload,
   decodeTargetsPayload,
@@ -69,6 +70,24 @@ test("status decoder preserves unknown battery as null", () => {
   assert.equal(status.runtimeSeconds, 42);
   assert.equal(status.batteryPercent, null);
   assert.equal(status.faultCode, 0);
+});
+
+test("battery decoder reads health, cycles, and capacities on demand", () => {
+  assert.deepEqual(decodeBatteryPayload([93, 127, 0, 0xd8, 0x0e, 0x88, 0x13]), {
+    stateOfHealthPercent: 93,
+    cycleCount: 127,
+    remainingCapacityMah: 3_800,
+    fullChargeCapacityMah: 5_000,
+  });
+});
+
+test("battery decoder preserves unavailable gauge fields as null", () => {
+  assert.deepEqual(decodeBatteryPayload([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]), {
+    stateOfHealthPercent: null,
+    cycleCount: null,
+    remainingCapacityMah: null,
+    fullChargeCapacityMah: null,
+  });
 });
 
 test("status decoder accepts only firmware-supported facade fault codes", () => {

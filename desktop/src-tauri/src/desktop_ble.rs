@@ -18,8 +18,8 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::cpr_protocol::{
-    CPR_PROFILE_ID, CprFrame, CprMode, DeviceRunState, FrameType, HelloAckPayload, LogDayPayload,
-    LogEventPayload, LogLevel, SessionCloseReason, StatusPayload, StoredLogPayload,
+    BatteryPayload, CPR_PROFILE_ID, CprFrame, CprMode, DeviceRunState, FrameType, HelloAckPayload,
+    LogDayPayload, LogEventPayload, LogLevel, SessionCloseReason, StatusPayload, StoredLogPayload,
     StreamSamplePayload, TargetsPayload,
 };
 use crate::device_protocol::{
@@ -220,6 +220,15 @@ pub struct BleStatusEvent {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct BleBatteryDetails {
+    state_of_health_percent: Option<u8>,
+    cycle_count: Option<u16>,
+    remaining_capacity_mah: Option<u16>,
+    full_charge_capacity_mah: Option<u16>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HistoricalLogDto {
     date_yyyymmdd: u32,
     record_index: u32,
@@ -364,6 +373,17 @@ impl DesktopBleState {
             .cloned()
             .ok_or_else(|| "蓝牙设备会话不存在".to_string())?;
         session.get_status(peripheral_id).await
+    }
+
+    async fn get_battery(&self, peripheral_id: &str) -> Result<BleBatteryDetails, String> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(peripheral_id)
+            .cloned()
+            .ok_or_else(|| "蓝牙设备会话不存在".to_string())?;
+        session.get_battery(peripheral_id).await
     }
 
     async fn load_history(
@@ -897,6 +917,16 @@ impl DesktopBleSession {
         let status = StatusPayload::decode(response.payload())
             .map_err(|error| format!("无法解码状态响应：{error:?}"))?;
         Ok(status_event(&format!("ble:{peripheral_id}"), status))
+    }
+
+    pub async fn get_battery(&self, _peripheral_id: &str) -> Result<BleBatteryDetails, String> {
+        let _lifecycle = self.lifecycle.lock().await;
+        let response = self
+            .send_frame_and_wait(FrameType::GetBattery, &[FrameType::Battery])
+            .await?;
+        let battery = BatteryPayload::decode(response.payload())
+            .map_err(|error| format!("无法解码电池详情响应：{error:?}"))?;
+        Ok(battery_details(battery))
     }
 
     pub async fn load_history(&self, limit: usize) -> Result<Vec<HistoricalLogDto>, String> {
@@ -1480,6 +1510,14 @@ pub async fn ble_get_status(
 }
 
 #[tauri::command]
+pub async fn ble_get_battery(
+    state: State<'_, DesktopBleState>,
+    request: BleSessionRequest,
+) -> Result<BleBatteryDetails, String> {
+    state.get_battery(&request.peripheral_id).await
+}
+
+#[tauri::command]
 pub async fn ble_load_history(
     state: State<'_, DesktopBleState>,
     request: BleHistoryRequest,
@@ -1745,6 +1783,15 @@ fn status_event(session_id: &str, status: StatusPayload) -> BleStatusEvent {
         runtime_seconds: status.runtime_seconds,
         battery_percent: status.battery_percent,
         fault_code: status.fault_code,
+    }
+}
+
+fn battery_details(battery: BatteryPayload) -> BleBatteryDetails {
+    BleBatteryDetails {
+        state_of_health_percent: battery.state_of_health_percent,
+        cycle_count: battery.cycle_count,
+        remaining_capacity_mah: battery.remaining_capacity_mah,
+        full_charge_capacity_mah: battery.full_charge_capacity_mah,
     }
 }
 

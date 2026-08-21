@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   BleConnectedDevice,
+  BatteryDetails,
   BleConnectionStateEvent,
   BleDevice,
   BleLogEvent,
@@ -153,6 +154,10 @@ export function stopBleStream(peripheralId: string): Promise<void> {
 
 export function getBleStatus(peripheralId: string): Promise<BleStatusEvent> {
   return invoke<BleStatusEvent>("ble_get_status", { request: { peripheralId } });
+}
+
+export function getBleBattery(peripheralId: string): Promise<BatteryDetails> {
+  return invoke<BatteryDetails>("ble_get_battery", { request: { peripheralId } });
 }
 
 export function loadBleHistory(

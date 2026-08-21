@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import RealtimePage from "$lib/components/RealtimePage";
 import LogsPage from "$lib/components/LogsPage";
+import BatteryPage from "$lib/components/BatteryPage";
 import AppIcon from "$lib/components/AppIcon";
 import BatteryIndicator from "$lib/components/BatteryIndicator";
 import DeviceVersionInfo from "$lib/components/DeviceVersionInfo";
@@ -8,8 +9,10 @@ import { localizeCprLog } from "$lib/cpr-log-i18n";
 import { useI18n } from "$lib/i18n-react";
 import { buildTelemetryTrendPoint } from "$lib/telemetry";
 import { describeCprFault } from "$lib/cpr-faults";
+import { getBleBattery } from "$lib/ble-client";
+import { getWifiBattery } from "$lib/wifi-client";
 import type { Locale } from "$lib/i18n";
-import type { BleStatusEvent, MachineLog, RealtimeMetric, RealtimeState, TrendPoint } from "$lib/types";
+import type { BatteryDetails, BleStatusEvent, MachineLog, RealtimeMetric, RealtimeState, TrendPoint } from "$lib/types";
 import type { DeviceEvent, DeviceModule, DeviceModuleUpdate, DeviceModuleViewProps, DeviceSummary } from "$lib/device-kernel/types";
 
 type CprModuleState = {
@@ -299,8 +302,39 @@ function CprView({
   disconnecting,
 }: DeviceModuleViewProps) {
   const { locale, t } = useI18n();
-  const [activeTab, setActiveTab] = useState<"monitor" | "logs">("monitor");
+  const [activeTab, setActiveTab] = useState<"monitor" | "battery" | "logs">("monitor");
+  const [batteryDetails, setBatteryDetails] = useState<BatteryDetails | null>(null);
+  const [batteryLoading, setBatteryLoading] = useState(false);
+  const [batteryError, setBatteryError] = useState<string | null>(null);
+  const batteryRequestGeneration = useRef(0);
   const state = isCprState(rawState) ? rawState : initialState();
+
+  const loadBattery = useCallback(async () => {
+    const generation = ++batteryRequestGeneration.current;
+    setBatteryLoading(true);
+    setBatteryError(null);
+    setBatteryDetails(null);
+    try {
+      const details = profile.transport === "bluetooth"
+        ? await getBleBattery(profile.address)
+        : await getWifiBattery(profile.address);
+      if (batteryRequestGeneration.current === generation) setBatteryDetails(details);
+    } catch (error) {
+      if (batteryRequestGeneration.current === generation) {
+        setBatteryError(error instanceof Error ? error.message : String(error));
+      }
+    } finally {
+      if (batteryRequestGeneration.current === generation) setBatteryLoading(false);
+    }
+  }, [profile.address, profile.transport]);
+
+  useEffect(() => {
+    if (activeTab !== "battery") return;
+    void loadBattery();
+    return () => {
+      batteryRequestGeneration.current += 1;
+    };
+  }, [activeTab, loadBattery]);
   const localizedLiveLogs = useMemo(
     () => state.liveLogs.map((log) => localizeCprLog(log, locale)),
     [locale, state.liveLogs],
@@ -376,7 +410,7 @@ function CprView({
           </div>
           <div className="flex flex-wrap items-center justify-end gap-3">
             <BatteryIndicator percent={state.status?.batteryPercent ?? null} />
-            <div role="tablist" className="grid min-w-[15rem] grid-cols-2 rounded-xl border border-base-300 bg-base-200 p-1">
+            <div role="tablist" className="grid min-w-[21rem] grid-cols-3 rounded-xl border border-base-300 bg-base-200 p-1">
               <button
                 role="tab"
                 className={`min-h-10 rounded-lg px-4 text-sm font-bold transition-colors ${
@@ -388,6 +422,18 @@ function CprView({
                 onClick={() => setActiveTab("monitor")}
               >
                 {t("device.monitorTab")}
+              </button>
+              <button
+                role="tab"
+                className={`min-h-10 rounded-lg px-4 text-sm font-bold transition-colors ${
+                  activeTab === "battery"
+                    ? "bg-base-100 text-primary shadow-sm"
+                    : "text-base-content/55 hover:text-base-content"
+                }`}
+                aria-selected={activeTab === "battery"}
+                onClick={() => setActiveTab("battery")}
+              >
+                {t("device.batteryTab")}
               </button>
               <button
                 role="tab"
@@ -429,6 +475,14 @@ function CprView({
           pulseRateBpm={state.sample?.pulseRateBpm ?? null}
         />
       </div>
+      {activeTab === "battery" && (
+        <BatteryPage
+          details={batteryDetails}
+          loading={batteryLoading}
+          error={batteryError}
+          onRefresh={() => void loadBattery()}
+        />
+      )}
       {activeTab === "logs" && <LogsPage logs={localizedLogs} />}
     </div>
   );

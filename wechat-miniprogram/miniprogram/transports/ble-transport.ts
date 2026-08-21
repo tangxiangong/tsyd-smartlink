@@ -3,6 +3,7 @@ import {
   FrameType,
   createCprFrame,
   decodeAuthResult,
+  decodeBatteryPayload,
   decodeHelloAckPayload,
   decodeLogDayPayload,
   decodeLogEventPayload,
@@ -288,6 +289,12 @@ export async function getBleStatus(peripheralId: string) {
   const session = requireSession(peripheralId);
   const frame = await request(session, FrameType.GetStatus, [], [FrameType.Status]);
   return decodeStatusPayload(frame.payload, session.sessionId);
+}
+
+export async function getBleBattery(peripheralId: string) {
+  const session = requireSession(peripheralId);
+  const frame = await request(session, FrameType.GetBattery, [], [FrameType.Battery]);
+  return decodeBatteryPayload(frame.payload);
 }
 
 export async function disconnectBleDevice(peripheralId: string): Promise<void> {

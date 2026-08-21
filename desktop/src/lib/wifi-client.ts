@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  BatteryDetails,
   BleLogEvent,
   BleStatusEvent,
   BleStreamSampleEvent,
@@ -174,6 +175,10 @@ async function establishConnectedWifiSession(
 
 export function getWifiStatus(endpoint: string): Promise<BleStatusEvent> {
   return invoke<BleStatusEvent>("wifi_get_status", { request: { endpoint } });
+}
+
+export function getWifiBattery(endpoint: string): Promise<BatteryDetails> {
+  return invoke<BatteryDetails>("wifi_get_battery", { request: { endpoint } });
 }
 
 export function loadWifiHistory(

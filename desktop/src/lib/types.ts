@@ -122,6 +122,13 @@ export interface BleStatusEvent {
   faultCode: number;
 }
 
+export interface BatteryDetails {
+  stateOfHealthPercent: number | null;
+  cycleCount: number | null;
+  remainingCapacityMah: number | null;
+  fullChargeCapacityMah: number | null;
+}
+
 export interface BleStreamSampleEvent {
   sessionId: string;
   depthMm: number | null;

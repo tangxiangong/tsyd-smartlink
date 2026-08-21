@@ -69,8 +69,10 @@ TSL1LL<UPPERCASE_HEX_FRAME>
 | `0E` | `WIFI_PROVISION_CHUNK` | Client → Device | CPR 自定义分片数据 |
 | `0F` | `WIFI_PROVISION_COMMIT` | Client → Device | CPR 自定义提交数据 |
 | `10` | `WIFI_PROVISION_RESULT` | Device → Client | CPR 自定义结果数据 |
-| `20` | `STREAM_SAMPLE` | Device → Client | 固定 12 字节 |
+| `20` | `STREAM_SAMPLE` | Device → Client | 固定 14 字节 |
 | `21` | `TARGETS` | Device → Client | 固定 6 字节 |
+| `22` | `GET_BATTERY` | Client → Device | 空 |
+| `23` | `BATTERY` | Device → Client | 固定 7 字节 |
 | `30` | `LOG_EVENT` | Device → Client | 固定 8 字节 |
 | `31` | `LOG_ACK` | Client → Device | 空 |
 | `32` | `LOG_DAY_REQUEST` | Client → Device | 存储日志日期查询 |
@@ -81,6 +83,11 @@ TSL1LL<UPPERCASE_HEX_FRAME>
 
 CPR Profile 内的多字节字段统一使用 little-endian。实时日志等级只定义
 `1=Warn`、`2=Error`；模块编号 `7` 为 Handle。
+
+电池详情不进入周期 `STATUS` 或 `STREAM_SAMPLE`。用户打开电池页或点击手动刷新时，
+客户端发送一次 `GET_BATTERY`，设备返回同序号 `BATTERY`：`soh_percent(u8),
+cycle_count(u16), remaining_capacity_mah(u16), full_charge_capacity_mah(u16)`。
+SOH 的未知值为 `0xFF`，三个 `u16` 字段的未知值为 `0xFFFF`。
 
 ## 5. 会话与产品路由
 
