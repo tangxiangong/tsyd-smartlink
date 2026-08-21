@@ -19,11 +19,19 @@ type CprLogDescription = {
   summary: string;
 };
 
+const MODULE_LABELS = {
+  en: ["", "Compression Control", "Ventilation Control", "Battery Management", "CO2 Monitoring", "Wireless Communication", "System", "Wired Handle"],
+  "zh-CN": ["", "按压控制", "通气控制", "电池管理", "CO2监测", "无线通信", "系统", "有线手柄"],
+} as const;
+
+/** 规范日志模块目录的显示名；`moduleId` 从 1 起，与固件 `module_id` 一致。 */
+export function logModuleLabel(moduleId: number, locale: Locale): string {
+  const labels = locale === "en" ? MODULE_LABELS.en : MODULE_LABELS["zh-CN"];
+  return labels[moduleId] ?? "";
+}
+
 function moduleLabel(code: number, locale: Locale): string {
-  const labels = locale === "en"
-    ? ["", "Compression Control", "Ventilation Control", "Battery Management", "CO2 Monitoring", "Wireless Communication", "System", "Wired Handle"]
-    : ["", "按压控制", "通气控制", "电池管理", "CO2监测", "无线通信", "系统", "有线手柄"];
-  const label = labels[(code >> 8) & 0xff];
+  const label = logModuleLabel((code >> 8) & 0xff, locale);
   if (!label) throw new Error(`Unsupported CPR log module for code ${code}`);
   return label;
 }

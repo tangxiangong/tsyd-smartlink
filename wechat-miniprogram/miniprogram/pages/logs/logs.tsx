@@ -3,6 +3,7 @@ import { Button, Input, Picker, ScrollView, Text, View } from "@tarojs/component
 import Taro from "@tarojs/taro";
 import { AppChrome } from "../../components/app-chrome/app-chrome";
 import { AppIcon } from "../../components/app-icon/app-icon";
+import { LogStorageBar } from "../../components/log-storage-bar/log-storage-bar";
 import { paginateLogs, paginationItems } from "../../services/log-view";
 import type { LogLevel, MachineLog } from "../../services/types";
 import { getSessionLogs } from "../../state/app-store";
@@ -37,6 +38,16 @@ export default function LogsPage() {
     return sessions
       .flatMap(getSessionLogs)
       .sort((left, right) => `${right.date} ${right.time}`.localeCompare(`${left.date} ${left.time}`));
+  }, [snapshot.activeSessionId, snapshot.sessions]);
+  // 容量条只能描述一台设备。未选中设备时列表会混合多台设备的日志，
+  // 只有恰好一台在线才能确定这条占用条属于谁，否则不显示。
+  const storageSession = useMemo(() => {
+    if (snapshot.activeSessionId === null) {
+      return snapshot.sessions.length === 1 ? snapshot.sessions[0] : null;
+    }
+    return (
+      snapshot.sessions.find((item) => item.profile.sessionId === snapshot.activeSessionId) ?? null
+    );
   }, [snapshot.activeSessionId, snapshot.sessions]);
   const modules = useMemo(() => ["all", ...new Set(logs.map((log) => log.module))], [logs]);
   const events = useMemo(() => ["all", ...new Set(logs.map((log) => log.event))], [logs]);
@@ -120,6 +131,11 @@ export default function LogsPage() {
             <Text>导出</Text>
           </Button>
         </View>
+
+        <LogStorageBar
+          storage={storageSession?.logStorage ?? null}
+          status={storageSession?.logStorageStatus ?? "ready"}
+        />
 
         <View className="log-search-row">
           <View className="filter-input-shell">

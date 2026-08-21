@@ -65,6 +65,10 @@ export const FrameType = {
   LogDay: 0x33,
   StoredLogRequest: 0x34,
   StoredLog: 0x35,
+  LogStorageRequest: 0x36,
+  LogStorage: 0x37,
+  LogModuleUsageRequest: 0x38,
+  LogModuleUsage: 0x39,
   Error: 0x7f,
 } as const;
 
@@ -108,6 +112,19 @@ export interface LogDayPayload {
   valid: boolean;
   dateYyyymmdd: number;
   recordCount: number;
+}
+
+/** 规范日志模块目录的条目数，与固件 `LOG_LFS_MODULE_COUNT` 一致。 */
+export const LOG_MODULE_COUNT = 7;
+
+export interface LogStoragePayload {
+  online: boolean;
+  mounted: boolean;
+  hadWriteError: boolean;
+  capacityBytes: number;
+  totalRecords: number;
+  recordSlotSize: number;
+  totalDays: number;
 }
 
 export interface SetupAuthChallengePayload {
@@ -376,6 +393,34 @@ export function decodeLogDayPayload(payload: ArrayLike<number>): LogDayPayload {
     dateYyyymmdd: readU32Le(bytes, 3),
     recordCount: readU32Le(bytes, 7),
   };
+}
+
+const LOG_STORAGE_FLAG_ONLINE = 1 << 0;
+const LOG_STORAGE_FLAG_MOUNTED = 1 << 1;
+const LOG_STORAGE_FLAG_WRITE_ERROR = 1 << 2;
+
+export function decodeLogStoragePayload(payload: ArrayLike<number>): LogStoragePayload {
+  const bytes = exactBytes(payload, 13);
+  const flags = bytes[0];
+  return {
+    online: (flags & LOG_STORAGE_FLAG_ONLINE) !== 0,
+    mounted: (flags & LOG_STORAGE_FLAG_MOUNTED) !== 0,
+    hadWriteError: (flags & LOG_STORAGE_FLAG_WRITE_ERROR) !== 0,
+    capacityBytes: readU32Le(bytes, 1),
+    totalRecords: readU32Le(bytes, 5),
+    recordSlotSize: readU16Le(bytes, 9),
+    totalDays: readU16Le(bytes, 11),
+  };
+}
+
+/** 按日志模块分类的记录条数，下标 `i` 对应 `moduleId = i + 1`。 */
+export function decodeLogModuleUsagePayload(payload: ArrayLike<number>): number[] {
+  const bytes = exactBytes(payload, LOG_MODULE_COUNT * 4);
+  const records: number[] = [];
+  for (let index = 0; index < LOG_MODULE_COUNT; index += 1) {
+    records.push(readU32Le(bytes, index * 4));
+  }
+  return records;
 }
 
 export function decodeStoredLogPayload(

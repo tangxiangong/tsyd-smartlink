@@ -118,6 +118,22 @@ export interface TrendPoint {
   anomaly?: string;
 }
 
+/** 设备日志分区占用的原始上报值；字节换算与分段留给 `log-storage.ts`。 */
+export interface LogStorageInfo {
+  online: boolean;
+  mounted: boolean;
+  hadWriteError: boolean;
+  capacityBytes: number;
+  totalRecords: number;
+  recordSlotSize: number;
+  totalDays: number;
+  /** 按日志模块分类的条数，下标 `i` 对应 `moduleId = i + 1`。 */
+  moduleRecords: number[];
+}
+
+/** 设备日志占用查询的生命周期，界面据此在读取中显示骨架条。 */
+export type LogStorageStatus = "loading" | "ready" | "failed";
+
 export interface DeviceSession {
   profile: DeviceProfile;
   connectionState: ConnectionState;
@@ -127,6 +143,8 @@ export interface DeviceSession {
   points: TrendPoint[];
   liveLogs: MachineLog[];
   storedLogs: MachineLog[];
+  logStorage: LogStorageInfo | null;
+  logStorageStatus: LogStorageStatus;
   lastSync: string;
   /** Arrival time of the last telemetry sample, used for WiFi staleness. */
   lastSampleAtMs: number | null;

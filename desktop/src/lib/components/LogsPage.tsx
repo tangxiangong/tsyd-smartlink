@@ -17,20 +17,29 @@ import {
 import { logLevelClass } from "$lib/format";
 import { resolveLocalizedText, type LocalizedText } from "$lib/i18n";
 import { useI18n } from "$lib/i18n-react";
+import type { LogStorageStatus } from "$lib/device-kernel/types";
 import { paginateLogs, paginationItems } from "$lib/log-view";
 import { exportMachineLogs, type ExportProgress } from "$lib/tauri-commands";
-import type { LogLevel, MachineLog } from "$lib/types";
+import type { LogLevel, LogStorageInfo, MachineLog } from "$lib/types";
 import DateField from "./DateField";
 import IconLabel from "./IconLabel";
+import LogStorageBar from "./LogStorageBar";
 
 type LevelFilter = LogLevel | "all";
 
 type Props = {
   logs: MachineLog[];
+  storage?: LogStorageInfo | null;
+  storageStatus?: LogStorageStatus;
   showHeading?: boolean;
 };
 
-export default function LogsPage({ logs, showHeading = true }: Props) {
+export default function LogsPage({
+  logs,
+  storage = null,
+  storageStatus = "ready",
+  showHeading = true,
+}: Props) {
   const { locale, t } = useI18n();
   const [query, setQuery] = useState("");
   const [startDate, setStartDate] = useState("");
@@ -234,6 +243,8 @@ export default function LogsPage({ logs, showHeading = true }: Props) {
           </div>
         </div>
       )}
+
+      <LogStorageBar storage={storage} status={storageStatus} />
 
       <section className={`grid grid-cols-12 items-end gap-3 p-3.5 sm:p-4 ${softSurface}`} aria-label={t("logs.filters")}>
         <label className={`${fieldLabel} col-span-12 lg:col-span-4`}>

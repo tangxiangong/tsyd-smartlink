@@ -81,6 +81,18 @@ const LOG_DAY_DATE_OFFSET: usize = 3;
 const LOG_DAY_RECORD_COUNT_OFFSET: usize = 7;
 
 const STORED_LOG_PAYLOAD_LEN: usize = 12;
+/// 规范日志模块目录的条目数，与固件 `LOG_LFS_MODULE_COUNT` 一致。
+pub const LOG_MODULE_COUNT: usize = 7;
+const LOG_STORAGE_PAYLOAD_LEN: usize = 13;
+const LOG_STORAGE_FLAGS_OFFSET: usize = 0;
+const LOG_STORAGE_CAPACITY_OFFSET: usize = 1;
+const LOG_STORAGE_TOTAL_RECORDS_OFFSET: usize = 5;
+const LOG_STORAGE_SLOT_SIZE_OFFSET: usize = 9;
+const LOG_STORAGE_TOTAL_DAYS_OFFSET: usize = 11;
+const LOG_STORAGE_FLAG_ONLINE: u8 = 1 << 0;
+const LOG_STORAGE_FLAG_MOUNTED: u8 = 1 << 1;
+const LOG_STORAGE_FLAG_WRITE_ERROR: u8 = 1 << 2;
+const LOG_MODULE_USAGE_PAYLOAD_LEN: usize = LOG_MODULE_COUNT * 4;
 const STORED_LOG_TIMESTAMP_OFFSET: usize = 0;
 const STORED_LOG_LEVEL_OFFSET: usize = 4;
 const STORED_LOG_MODULE_OFFSET: usize = 5;
@@ -130,6 +142,10 @@ pub enum FrameType {
     LogDay = 0x33,
     StoredLogRequest = 0x34,
     StoredLog = 0x35,
+    LogStorageRequest = 0x36,
+    LogStorage = 0x37,
+    LogModuleUsageRequest = 0x38,
+    LogModuleUsage = 0x39,
     Error = 0x7F,
 }
 
@@ -171,6 +187,10 @@ impl TryFrom<u8> for FrameType {
             0x33 => Ok(Self::LogDay),
             0x34 => Ok(Self::StoredLogRequest),
             0x35 => Ok(Self::StoredLog),
+            0x36 => Ok(Self::LogStorageRequest),
+            0x37 => Ok(Self::LogStorage),
+            0x38 => Ok(Self::LogModuleUsageRequest),
+            0x39 => Ok(Self::LogModuleUsage),
             0x7F => Ok(Self::Error),
             _ => Err(ProtocolError::UnknownFrameType),
         }
@@ -776,6 +796,55 @@ impl LogDayPayload {
             date_yyyymmdd: read_u32_le(payload, LOG_DAY_DATE_OFFSET),
             record_count: read_u32_le(payload, LOG_DAY_RECORD_COUNT_OFFSET),
         })
+    }
+}
+
+/// W25Q128 日志分区的整体占用。设备只上报原始条数与容量，字节换算留给客户端。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LogStoragePayload {
+    pub online: bool,
+    pub mounted: bool,
+    pub had_write_error: bool,
+    pub capacity_bytes: u32,
+    pub total_records: u32,
+    pub record_slot_size: u16,
+    pub total_days: u16,
+}
+
+impl LogStoragePayload {
+    pub fn decode(payload: &[u8]) -> Result<Self, ProtocolError> {
+        if payload.len() != LOG_STORAGE_PAYLOAD_LEN {
+            return Err(ProtocolError::InvalidPayload);
+        }
+        let flags = payload[LOG_STORAGE_FLAGS_OFFSET];
+        Ok(Self {
+            online: flags & LOG_STORAGE_FLAG_ONLINE != 0,
+            mounted: flags & LOG_STORAGE_FLAG_MOUNTED != 0,
+            had_write_error: flags & LOG_STORAGE_FLAG_WRITE_ERROR != 0,
+            capacity_bytes: read_u32_le(payload, LOG_STORAGE_CAPACITY_OFFSET),
+            total_records: read_u32_le(payload, LOG_STORAGE_TOTAL_RECORDS_OFFSET),
+            record_slot_size: read_u16_le(payload, LOG_STORAGE_SLOT_SIZE_OFFSET),
+            total_days: read_u16_le(payload, LOG_STORAGE_TOTAL_DAYS_OFFSET),
+        })
+    }
+}
+
+/// 按日志模块分类的记录条数，下标 `i` 对应 `module_id = i + 1`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LogModuleUsagePayload {
+    pub module_records: [u32; LOG_MODULE_COUNT],
+}
+
+impl LogModuleUsagePayload {
+    pub fn decode(payload: &[u8]) -> Result<Self, ProtocolError> {
+        if payload.len() != LOG_MODULE_USAGE_PAYLOAD_LEN {
+            return Err(ProtocolError::InvalidPayload);
+        }
+        let mut module_records = [0u32; LOG_MODULE_COUNT];
+        for (index, slot) in module_records.iter_mut().enumerate() {
+            *slot = read_u32_le(payload, index * 4);
+        }
+        Ok(Self { module_records })
     }
 }
 
@@ -1543,6 +1612,58 @@ mod tests {
                 date_yyyymmdd: 20260707,
                 record_count: 42,
             }
+        );
+    }
+
+    #[test]
+    fn decodes_log_storage_payload() {
+        let mut payload = [0u8; LOG_STORAGE_PAYLOAD_LEN];
+        payload[0] = LOG_STORAGE_FLAG_ONLINE | LOG_STORAGE_FLAG_MOUNTED;
+        payload[1..5].copy_from_slice(&(16u32 * 1024 * 1024).to_le_bytes());
+        payload[5..9].copy_from_slice(&1234u32.to_le_bytes());
+        payload[9..11].copy_from_slice(&56u16.to_le_bytes());
+        payload[11..13].copy_from_slice(&7u16.to_le_bytes());
+
+        let storage = LogStoragePayload::decode(&payload).unwrap();
+
+        assert_eq!(
+            storage,
+            LogStoragePayload {
+                online: true,
+                mounted: true,
+                had_write_error: false,
+                capacity_bytes: 16 * 1024 * 1024,
+                total_records: 1234,
+                record_slot_size: 56,
+                total_days: 7,
+            }
+        );
+        assert!(LogStoragePayload::decode(&payload[..12]).is_err());
+    }
+
+    #[test]
+    fn decodes_log_module_usage_payload() {
+        let mut payload = [0u8; LOG_MODULE_USAGE_PAYLOAD_LEN];
+        for (index, records) in [700u32, 0, 34, 0, 0, 500, 0].into_iter().enumerate() {
+            payload[index * 4..index * 4 + 4].copy_from_slice(&records.to_le_bytes());
+        }
+
+        let usage = LogModuleUsagePayload::decode(&payload).unwrap();
+
+        assert_eq!(usage.module_records, [700, 0, 34, 0, 0, 500, 0]);
+        assert!(LogModuleUsagePayload::decode(&payload[..24]).is_err());
+    }
+
+    #[test]
+    fn log_storage_frames_stay_inside_the_generic_payload_limit() {
+        // 两个应答分成两帧，正是因为通用帧只有 32 字节 Payload。
+        assert!(LOG_STORAGE_PAYLOAD_LEN <= MAX_PAYLOAD_LEN);
+        assert!(LOG_MODULE_USAGE_PAYLOAD_LEN <= MAX_PAYLOAD_LEN);
+        assert!(LOG_STORAGE_PAYLOAD_LEN + LOG_MODULE_USAGE_PAYLOAD_LEN > MAX_PAYLOAD_LEN);
+        assert_eq!(FrameType::try_from(0x37).unwrap(), FrameType::LogStorage);
+        assert_eq!(
+            FrameType::try_from(0x39).unwrap(),
+            FrameType::LogModuleUsage
         );
     }
 

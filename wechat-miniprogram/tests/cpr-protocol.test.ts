@@ -10,6 +10,8 @@ import {
   decodeSetupAuthChallenge,
   decodeLogDayPayload,
   decodeLogEventPayload,
+  decodeLogModuleUsagePayload,
+  decodeLogStoragePayload,
   decodeSessionClosing,
   decodeStatusPayload,
   decodeBatteryPayload,
@@ -224,4 +226,35 @@ test("WiFi auth results map the device codes to WiFi-specific messages", () => {
   assert.throws(() => decodeWifiAuthResult([3]), /WiFi 配对认证/);
   assert.throws(() => decodeWifiAuthResult([4]), /无效/);
   assert.throws(() => decodeWifiAuthResult([]), CprProtocolError);
+});
+
+test("log storage payloads decode the desktop golden vectors", () => {
+  const storage = [0x03, 0, 0, 0, 1, 0xd2, 0x04, 0, 0, 0x38, 0, 7, 0];
+  assert.deepEqual(decodeLogStoragePayload(storage), {
+    online: true,
+    mounted: true,
+    hadWriteError: false,
+    capacityBytes: 16 * 1024 * 1024,
+    totalRecords: 1234,
+    recordSlotSize: 56,
+    totalDays: 7,
+  });
+  assert.throws(() => decodeLogStoragePayload(storage.slice(0, 12)), CprProtocolError);
+
+  const usage: number[] = [];
+  for (const records of [700, 0, 34, 0, 0, 500, 0]) {
+    usage.push(
+      records & 0xff,
+      (records >>> 8) & 0xff,
+      (records >>> 16) & 0xff,
+      (records >>> 24) & 0xff,
+    );
+  }
+  assert.deepEqual(decodeLogModuleUsagePayload(usage), [700, 0, 34, 0, 0, 500, 0]);
+  assert.throws(() => decodeLogModuleUsagePayload(usage.slice(0, 24)), CprProtocolError);
+
+  // 两个应答分成两帧，正是因为通用帧只有 32 字节 Payload。
+  assert.ok(storage.length + usage.length > 32);
+  assert.equal(FrameType.LogStorage, 0x37);
+  assert.equal(FrameType.LogModuleUsage, 0x39);
 });

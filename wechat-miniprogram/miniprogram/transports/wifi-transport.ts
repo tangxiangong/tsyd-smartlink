@@ -7,6 +7,8 @@ import {
   decodeHelloAckPayload,
   decodeLogDayPayload,
   decodeLogEventPayload,
+  decodeLogModuleUsagePayload,
+  decodeLogStoragePayload,
   decodeSessionClosing,
   decodeStatusPayload,
   decodeStoredLogPayload,
@@ -24,7 +26,7 @@ import {
   type DeviceFrame,
 } from "../protocol/device-protocol";
 import { encodeWifiEnvelope, WifiEnvelopeParser } from "../protocol/wifi-envelope";
-import type { DeviceProfile, HistoricalLogRecord } from "../services/types";
+import type { DeviceProfile, HistoricalLogRecord, LogStorageInfo } from "../services/types";
 import { bindSocketToWifi, type LanTcpSocket as TcpSocket } from "../services/wifi-interface";
 import { emitTransportEvent } from "./transport-events";
 import { takeWifiRequestSequence } from "./wifi-request-sequence";
@@ -162,6 +164,8 @@ export async function getWifiBattery(endpoint: string) {
   return decodeBatteryPayload(frame.payload);
 }
 
+const EMPTY_PAYLOAD = new Uint8Array(0);
+
 export async function loadWifiHistory(endpoint: string, limit = 50): Promise<HistoricalLogRecord[]> {
   const session = requireSession(endpoint);
   const targetLimit = Math.min(limit, HISTORY_LIMIT_MAX);
@@ -183,6 +187,18 @@ export async function loadWifiHistory(endpoint: string, limit = 50): Promise<His
     dayIndex += 1;
   }
   return logs;
+}
+
+export async function loadWifiLogStorage(endpoint: string): Promise<LogStorageInfo> {
+  const session = requireSession(endpoint);
+  const storageFrame = await request(session, FrameType.LogStorageRequest, EMPTY_PAYLOAD, [
+    FrameType.LogStorage,
+  ]);
+  const storage = decodeLogStoragePayload(storageFrame.payload);
+  const usageFrame = await request(session, FrameType.LogModuleUsageRequest, EMPTY_PAYLOAD, [
+    FrameType.LogModuleUsage,
+  ]);
+  return { ...storage, moduleRecords: decodeLogModuleUsagePayload(usageFrame.payload) };
 }
 
 function bindSocket(session: WifiSession): void {

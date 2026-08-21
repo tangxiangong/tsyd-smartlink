@@ -7,6 +7,8 @@ import type {
   DeviceSession,
   HistoricalLogRecord,
   LogEvent,
+  LogStorageInfo,
+  LogStorageStatus,
   MachineLog,
   StatusEvent,
   StreamSampleEvent,
@@ -95,6 +97,8 @@ export function addSession(profile: DeviceProfile, status: StatusEvent | null = 
     points: [],
     liveLogs: [],
     storedLogs: [],
+    logStorage: null,
+    logStorageStatus: "loading",
     lastSync: status ? nowTime() : "--",
     lastSampleAtMs: null,
     lastPulseOxSampleAtMs: null,
@@ -130,6 +134,18 @@ export function mergeSessionHistory(sessionId: string, records: HistoricalLogRec
       ].slice(0, 50),
     };
   });
+}
+
+export function setSessionLogStorage(
+  sessionId: string,
+  status: LogStorageStatus,
+  info: LogStorageInfo | null = null,
+): void {
+  updateSession(sessionId, (session) => ({
+    ...session,
+    logStorage: info ?? session.logStorage,
+    logStorageStatus: status,
+  }));
 }
 
 export function getSessionLogs(session: DeviceSession): MachineLog[] {
@@ -365,6 +381,7 @@ function cloneSession(session: DeviceSession): DeviceSession {
     points: session.points.map((point) => ({ ...point })),
     liveLogs: session.liveLogs.map((log) => ({ ...log })),
     storedLogs: session.storedLogs.map((log) => ({ ...log })),
+    logStorage: session.logStorage ? { ...session.logStorage } : null,
   };
 }
 

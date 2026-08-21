@@ -7,6 +7,7 @@ import type {
   BleTargetsEvent,
   ConnectionKind,
   ConnectionState,
+  LogStorageInfo,
   MachineLog,
 } from "$lib/types";
 
@@ -28,7 +29,15 @@ export type DeviceEvent =
   | { type: "sample"; payload: BleStreamSampleEvent; receivedAt: Date }
   | { type: "targets"; payload: BleTargetsEvent; receivedAt: Date }
   | { type: "log"; payload: BleLogEvent; receivedAt: Date }
-  | { type: "history"; payload: MachineLog[]; receivedAt: Date };
+  | { type: "history"; payload: MachineLog[]; receivedAt: Date }
+  | {
+      type: "log-storage";
+      payload: { status: LogStorageStatus; info: LogStorageInfo | null };
+      receivedAt: Date;
+    };
+
+/** 设备日志占用查询的生命周期，界面据此在读取中显示骨架条。 */
+export type LogStorageStatus = "loading" | "ready" | "failed";
 
 export type DeviceSummary = {
   runState: "idle" | "running" | "paused" | "fault" | "unknown";

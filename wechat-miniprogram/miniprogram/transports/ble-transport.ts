@@ -7,6 +7,8 @@ import {
   decodeHelloAckPayload,
   decodeLogDayPayload,
   decodeLogEventPayload,
+  decodeLogModuleUsagePayload,
+  decodeLogStoragePayload,
   decodeSessionClosing,
   decodeStatusPayload,
   decodeStoredLogPayload,
@@ -21,6 +23,7 @@ import type {
   BleDevice,
   DeviceProfile,
   HistoricalLogRecord,
+  LogStorageInfo,
   WifiNetwork,
   WifiProvisionResult,
 } from "../services/types";
@@ -309,6 +312,8 @@ export async function disconnectBleDevice(peripheralId: string): Promise<void> {
   await wx.closeBLEConnection({ deviceId: peripheralId }).catch(() => undefined);
 }
 
+const EMPTY_PAYLOAD = new Uint8Array(0);
+
 export async function loadBleHistory(
   peripheralId: string,
   limit = 50,
@@ -345,6 +350,18 @@ export async function loadBleHistory(
     dayIndex += 1;
   }
   return logs;
+}
+
+export async function loadBleLogStorage(peripheralId: string): Promise<LogStorageInfo> {
+  const session = requireSession(peripheralId);
+  const storageFrame = await request(session, FrameType.LogStorageRequest, EMPTY_PAYLOAD, [
+    FrameType.LogStorage,
+  ]);
+  const storage = decodeLogStoragePayload(storageFrame.payload);
+  const usageFrame = await request(session, FrameType.LogModuleUsageRequest, EMPTY_PAYLOAD, [
+    FrameType.LogModuleUsage,
+  ]);
+  return { ...storage, moduleRecords: decodeLogModuleUsagePayload(usageFrame.payload) };
 }
 
 export async function scanWifiOverBle(peripheralId: string): Promise<WifiNetwork[]> {

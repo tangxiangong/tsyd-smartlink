@@ -10,6 +10,17 @@ page {
   --warning: #b7791f;
   --error: #c0271a;
   --info: #2563eb;
+  /* 日志占用条分段配色：0..6 对应日志模块，7 为未分类。 */
+  --usage-0: #0e827d;
+  --usage-1: #0891a6;
+  --usage-2: #15803d;
+  --usage-3: #7c5ce0;
+  --usage-4: #2563eb;
+  --usage-5: #b7791f;
+  --usage-6: #c2417f;
+  --usage-7: #93a5a8;
+  --usage-free: #dce7e8;
+  --usage-seam: #ffffff;
   min-height: 100%;
   background: var(--base-200);
   color: var(--base-content);

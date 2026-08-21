@@ -18,6 +18,7 @@ import {
   listenBleTargets,
   loadTrustedBleDevices,
   loadBleHistory,
+  loadBleLogStorage,
   scanBleDevices,
 } from "$lib/ble-client";
 import {
@@ -41,6 +42,7 @@ import {
   listenWifiStreamSample,
   listenWifiTargets,
   loadWifiHistory,
+  loadWifiLogStorage,
   loadTrustedWifiDevices,
   scanTrustedWifiPresence,
   startWifiStream,
@@ -73,6 +75,7 @@ import {
   type ConnectionKind,
   type CurrentWifiNetwork,
   type LanWifiDevice,
+  type LogStorageInfo,
   type PageKey,
   type ThemeMode,
   type TrustedBleDevice,
@@ -164,6 +167,32 @@ export default function App() {
     }
     setSessions((current) => current.map((session) => session.profile.sessionId === sessionId ? reduceDeviceSession(session, event, deviceRegistry) : session));
     return true;
+  }
+
+  function loadLogStorageInto(
+    sessionId: string,
+    load: () => Promise<LogStorageInfo>,
+    transportLabel: string,
+  ) {
+    dispatch(sessionId, {
+      type: "log-storage",
+      payload: { status: "loading", info: null },
+      receivedAt: new Date(),
+    });
+    void load()
+      .then((info) => dispatch(sessionId, {
+        type: "log-storage",
+        payload: { status: "ready", info },
+        receivedAt: new Date(),
+      }))
+      .catch((error) => {
+        console.warn(`Unable to load ${transportLabel} device log storage`, error);
+        dispatch(sessionId, {
+          type: "log-storage",
+          payload: { status: "failed", info: null },
+          receivedAt: new Date(),
+        });
+      });
   }
 
   function registerSession(session: DeviceSession, generation: number) {
@@ -649,6 +678,7 @@ export default function App() {
           receivedAt: new Date(),
         }))
         .catch((error) => console.warn("Unable to load WiFi device history", error));
+      loadLogStorageInto(profile.sessionId, () => loadWifiLogStorage(connected.endpoint), "WiFi");
       return true;
     } catch (error) {
       if (connectionAttempt !== null) {
@@ -843,6 +873,7 @@ export default function App() {
           receivedAt: new Date(),
         }))
         .catch((error) => console.warn("Unable to load WiFi device history", error));
+      loadLogStorageInto(profile.sessionId, () => loadWifiLogStorage(connected.endpoint), "WiFi");
       return true;
     } catch (error) {
       if (connectedEndpoint !== null) {
@@ -929,6 +960,11 @@ export default function App() {
           receivedAt: new Date(),
         }))
         .catch((error) => console.warn("Unable to load Bluetooth device history", error));
+      loadLogStorageInto(
+        profile.sessionId,
+        () => loadBleLogStorage(connected.peripheralId),
+        "Bluetooth",
+      );
       return "connected" as const;
     } catch (error) {
       connectionAttemptEventsRef.current.cancel(pendingSessionId, connectionGeneration);

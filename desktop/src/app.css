@@ -103,6 +103,18 @@
     --warn: #b7791f;
     --danger: #c0271a;
     --info: #2563eb;
+
+    /* 日志占用条分段配色：0..6 对应日志模块，7 为未分类。 */
+    --usage-0: #0e827d;
+    --usage-1: #0891a6;
+    --usage-2: #15803d;
+    --usage-3: #7c5ce0;
+    --usage-4: #2563eb;
+    --usage-5: #b7791f;
+    --usage-6: #c2417f;
+    --usage-7: #93a5a8;
+    --usage-free: #d9e4e6;
+    --usage-seam: #f7fafa;
   }
 
   [data-theme="cpr-dark"] {
@@ -118,6 +130,18 @@
     --warn: #f0b84f;
     --danger: #ff8175;
     --info: #7fb2ff;
+
+    /* 日志占用条分段配色：0..6 对应日志模块，7 为未分类。 */
+    --usage-0: #2bb6ac;
+    --usage-1: #37c2d4;
+    --usage-2: #56cf72;
+    --usage-3: #a78bfa;
+    --usage-4: #7fb2ff;
+    --usage-5: #f0b84f;
+    --usage-6: #f083b6;
+    --usage-7: #6d8286;
+    --usage-free: #28393f;
+    --usage-seam: #16252a;
   }
 
   * {
@@ -260,4 +284,114 @@
 
 .skip-link:focus {
   transform: translateY(0);
+}
+
+/* ── 日志占用条（设备 W25Q128 按模块分段） ─────────────────────────── */
+/* 不能用 overflow: hidden 做圆角——那会连带裁掉分段悬停气泡。 */
+.storage-bar {
+  position: relative;
+  display: flex;
+  height: 1.5rem;
+  border-radius: 0.4rem;
+  background: var(--usage-free);
+}
+
+.storage-seg {
+  position: relative;
+  height: 100%;
+  min-width: 2px;
+  box-shadow:
+    1px 0 0 0 var(--usage-seam) inset,
+    -1px 0 0 0 var(--usage-seam) inset;
+}
+
+.storage-seg:first-child {
+  border-top-left-radius: 0.4rem;
+  border-bottom-left-radius: 0.4rem;
+  box-shadow: -1px 0 0 0 var(--usage-seam) inset;
+}
+
+.storage-seg:last-child {
+  border-top-right-radius: 0.4rem;
+  border-bottom-right-radius: 0.4rem;
+}
+
+.storage-free {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 0.5rem;
+  border-top-right-radius: 0.4rem;
+  border-bottom-right-radius: 0.4rem;
+  background: var(--usage-free);
+  box-shadow: none;
+}
+
+/* 占比条：只表示已用空间的模块构成，因此没有剩余轨道，恒满宽。 */
+.storage-bar-composition {
+  height: 1rem;
+}
+
+.storage-watermark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: color-mix(in srgb, var(--app-ink) 30%, transparent);
+}
+
+.storage-seg[data-tip]:hover::after,
+.storage-watermark[data-tip]:hover::after {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  z-index: 5;
+  padding: 0.35rem 0.55rem;
+  border: 1px solid var(--app-border);
+  border-radius: 0.45rem;
+  background: var(--surface);
+  box-shadow: 0 8px 22px -14px rgb(0 0 0 / 55%);
+  color: var(--app-ink);
+  content: attr(data-tip);
+  font-size: 0.6875rem;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.storage-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+}
+
+.usage-0 { background: var(--usage-0); }
+.usage-1 { background: var(--usage-1); }
+.usage-2 { background: var(--usage-2); }
+.usage-3 { background: var(--usage-3); }
+.usage-4 { background: var(--usage-4); }
+.usage-5 { background: var(--usage-5); }
+.usage-6 { background: var(--usage-6); }
+.usage-7 { background: var(--usage-7); }
+
+/* 读取设备存储状态时的占位动画；全局 prefers-reduced-motion 规则会把它停掉。 */
+.storage-bar-loading {
+  background-image: linear-gradient(
+    90deg,
+    var(--usage-free) 0%,
+    color-mix(in srgb, var(--usage-free) 55%, var(--surface)) 50%,
+    var(--usage-free) 100%
+  );
+  background-size: 200% 100%;
+  animation: storage-bar-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes storage-bar-shimmer {
+  0% {
+    background-position: 150% 0;
+  }
+
+  100% {
+    background-position: -50% 0;
+  }
 }

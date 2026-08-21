@@ -31,6 +31,8 @@ function session(sessionId: string, overrides: Partial<DeviceSession> = {}): Dev
     points: [],
     liveLogs: [],
     storedLogs: [],
+    logStorage: null,
+    logStorageStatus: "ready",
     lastSync: "--",
     lastSampleAtMs: null,
     lastPulseOxSampleAtMs: null,

@@ -7,6 +7,7 @@ import type {
   BleStreamSampleEvent,
   BleTargetsEvent,
   HistoricalLogRecord,
+  LogStorageInfo,
   LanWifiDevice,
   TrustedWifiDevice,
   WifiConnectedDevice,
@@ -188,6 +189,10 @@ export function loadWifiHistory(
   return invoke<HistoricalLogRecord[]>("wifi_load_history", {
     request: { endpoint, limit },
   });
+}
+
+export function loadWifiLogStorage(endpoint: string): Promise<LogStorageInfo> {
+  return invoke<LogStorageInfo>("wifi_load_log_storage", { request: { endpoint } });
 }
 
 export function listenWifiConnectionState(

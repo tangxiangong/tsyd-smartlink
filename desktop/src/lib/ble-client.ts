@@ -13,6 +13,7 @@ import type {
   BleWifiProvisionResult,
   CurrentWifiNetwork,
   HistoricalLogRecord,
+  LogStorageInfo,
   TrustedBleDevice,
 } from "./types";
 
@@ -167,6 +168,10 @@ export function loadBleHistory(
   return invoke<HistoricalLogRecord[]>("ble_load_history", {
     request: { peripheralId, limit },
   });
+}
+
+export function loadBleLogStorage(peripheralId: string): Promise<LogStorageInfo> {
+  return invoke<LogStorageInfo>("ble_load_log_storage", { request: { peripheralId } });
 }
 
 export function listenBleStatus(listener: (event: BleStatusEvent) => void): Promise<UnlistenFn> {

@@ -90,6 +90,16 @@
   --base-300: rgba(255, 255, 255, 0.1);
   --base-content: #f5fbf9;
   --muted: #b6c9c6;
+  --usage-0: #2bb6ac;
+  --usage-1: #37c2d4;
+  --usage-2: #56cf72;
+  --usage-3: #a78bfa;
+  --usage-4: #7fb2ff;
+  --usage-5: #f0b84f;
+  --usage-6: #f083b6;
+  --usage-7: #6d8286;
+  --usage-free: rgba(255, 255, 255, 0.12);
+  --usage-seam: #18363d;
 }
 
 .theme-dark .topbar {

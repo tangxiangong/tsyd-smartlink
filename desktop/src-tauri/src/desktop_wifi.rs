@@ -21,8 +21,9 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::{
     cpr_protocol::{
         BatteryPayload, CPR_PROFILE_ID, CprFrame, CprMode, DeviceRunState, FrameType,
-        HelloAckPayload, LogDayPayload, LogEventPayload, LogLevel, SessionCloseReason,
-        StatusPayload, StoredLogPayload, StreamSamplePayload, TargetsPayload,
+        HelloAckPayload, LogDayPayload, LogEventPayload, LogLevel, LogModuleUsagePayload,
+        LogStoragePayload, SessionCloseReason, StatusPayload, StoredLogPayload,
+        StreamSamplePayload, TargetsPayload,
     },
     device_protocol::{DeviceFrame, DeviceFrameEvent},
     network_interfaces::Ipv4Interface,
@@ -171,6 +172,33 @@ pub struct HistoricalLogDto {
     arg0: u16,
     arg1: u16,
     summary: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogStorageDto {
+    online: bool,
+    mounted: bool,
+    had_write_error: bool,
+    capacity_bytes: u32,
+    total_records: u32,
+    record_slot_size: u16,
+    total_days: u16,
+    /// 按日志模块分类的条数，下标 `i` 对应 `module_id = i + 1`。
+    module_records: Vec<u32>,
+}
+
+fn log_storage_dto(storage: LogStoragePayload, usage: LogModuleUsagePayload) -> LogStorageDto {
+    LogStorageDto {
+        online: storage.online,
+        mounted: storage.mounted,
+        had_write_error: storage.had_write_error,
+        capacity_bytes: storage.capacity_bytes,
+        total_records: storage.total_records,
+        record_slot_size: storage.record_slot_size,
+        total_days: storage.total_days,
+        module_records: usage.module_records.to_vec(),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -362,6 +390,17 @@ impl DesktopWifiState {
             .cloned()
             .ok_or_else(|| "WiFi 设备会话不存在".to_string())?;
         session.load_history(limit).await
+    }
+
+    async fn load_log_storage(&self, endpoint: &str) -> Result<LogStorageDto, String> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(endpoint)
+            .cloned()
+            .ok_or_else(|| "WiFi 设备会话不存在".to_string())?;
+        session.load_log_storage().await
     }
 }
 
@@ -719,6 +758,25 @@ impl DesktopWifiSession {
 
         Ok(logs)
     }
+
+    async fn load_log_storage(&self) -> Result<LogStorageDto, String> {
+        let _operation = self.operation.lock().await;
+        let response = self
+            .request(FrameType::LogStorageRequest, &[], &[FrameType::LogStorage])
+            .await?;
+        let storage = LogStoragePayload::decode(response.payload())
+            .map_err(|_| "设备日志存储响应格式不正确".to_string())?;
+        let response = self
+            .request(
+                FrameType::LogModuleUsageRequest,
+                &[],
+                &[FrameType::LogModuleUsage],
+            )
+            .await?;
+        let usage = LogModuleUsagePayload::decode(response.payload())
+            .map_err(|_| "设备日志模块占用响应格式不正确".to_string())?;
+        Ok(log_storage_dto(storage, usage))
+    }
 }
 
 #[tauri::command]
@@ -945,6 +1003,14 @@ pub async fn wifi_load_history(
     request: WifiHistoryRequest,
 ) -> Result<Vec<HistoricalLogDto>, String> {
     state.load_history(&request.endpoint, request.limit).await
+}
+
+#[tauri::command]
+pub async fn wifi_load_log_storage(
+    state: State<'_, DesktopWifiState>,
+    request: WifiSessionRequest,
+) -> Result<LogStorageDto, String> {
+    state.load_log_storage(&request.endpoint).await
 }
 
 #[tauri::command]

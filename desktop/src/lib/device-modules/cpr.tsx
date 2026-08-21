@@ -12,8 +12,8 @@ import { describeCprFault } from "$lib/cpr-faults";
 import { getBleBattery } from "$lib/ble-client";
 import { getWifiBattery } from "$lib/wifi-client";
 import type { Locale } from "$lib/i18n";
-import type { BatteryDetails, BleStatusEvent, MachineLog, RealtimeMetric, RealtimeState, TrendPoint } from "$lib/types";
-import type { DeviceEvent, DeviceModule, DeviceModuleUpdate, DeviceModuleViewProps, DeviceSummary } from "$lib/device-kernel/types";
+import type { BatteryDetails, BleStatusEvent, LogStorageInfo, MachineLog, RealtimeMetric, RealtimeState, TrendPoint } from "$lib/types";
+import type { DeviceEvent, DeviceModule, DeviceModuleUpdate, DeviceModuleViewProps, DeviceSummary, LogStorageStatus } from "$lib/device-kernel/types";
 
 type CprModuleState = {
   status: Extract<DeviceEvent, { type: "status" }>["payload"] | null;
@@ -24,6 +24,8 @@ type CprModuleState = {
   points: TrendPoint[];
   liveLogs: MachineLog[];
   storedLogs: MachineLog[];
+  logStorage: LogStorageInfo | null;
+  logStorageStatus: LogStorageStatus;
   lastSync: string;
 };
 
@@ -60,6 +62,8 @@ function initialState(): CprModuleState {
     points: [],
     liveLogs: [],
     storedLogs: [],
+    logStorage: null,
+    logStorageStatus: "loading",
     lastSync: "--",
   };
 }
@@ -237,6 +241,17 @@ export function reduceCprState(value: unknown, event: DeviceEvent): DeviceModule
         ...state.storedLogs,
       ].slice(0, 50),
       lastSync: nowTime(event.receivedAt),
+    };
+    return { state: next, summary: summary(next) };
+  }
+
+  if (event.type === "log-storage") {
+    // loading 是本地发起的，failed 意味着设备没有应答；两者都不算一次同步。
+    const next = {
+      ...state,
+      logStorage: event.payload.info ?? state.logStorage,
+      logStorageStatus: event.payload.status,
+      lastSync: event.payload.status === "ready" ? nowTime(event.receivedAt) : state.lastSync,
     };
     return { state: next, summary: summary(next) };
   }
@@ -486,7 +501,13 @@ function CprView({
           onRefresh={() => void loadBattery()}
         />
       )}
-      {activeTab === "logs" && <LogsPage logs={localizedLogs} />}
+      {activeTab === "logs" && (
+        <LogsPage
+          logs={localizedLogs}
+          storage={state.logStorage}
+          storageStatus={state.logStorageStatus}
+        />
+      )}
     </div>
   );
 }

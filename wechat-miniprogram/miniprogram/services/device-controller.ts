@@ -5,6 +5,7 @@ import {
   getBleStatus,
   getBleBattery,
   loadBleHistory,
+  loadBleLogStorage,
   provisionWifiOverBle,
   scanBleDevices,
   startBleStream,
@@ -16,12 +17,14 @@ import {
   getWifiStatus,
   getWifiBattery,
   loadWifiHistory,
+  loadWifiLogStorage,
   startWifiStream,
   stopWifiStream,
 } from "../transports/wifi-transport";
 import {
   addSession,
   mergeSessionHistory,
+  setSessionLogStorage,
   removeSession,
   setConnectionState,
   setDiscoveredDevices,
@@ -63,6 +66,12 @@ export async function establishBluetoothSession(
     void loadBleHistory(profile.address, 50)
       .then((records) => mergeSessionHistory(profile!.sessionId, records))
       .catch((error) => console.warn("读取蓝牙历史日志失败", error));
+    void loadBleLogStorage(profile.address)
+      .then((info) => setSessionLogStorage(profile!.sessionId, "ready", info))
+      .catch((error) => {
+        console.warn("读取蓝牙日志占用失败", error);
+        setSessionLogStorage(profile!.sessionId, "failed");
+      });
     return profile;
   } catch (error) {
     if (profile) await disconnectBleDevice(profile.address).catch(() => undefined);
@@ -155,6 +164,12 @@ export async function establishWifiEndpointSession(
     void loadWifiHistory(profile.address, 50)
       .then((records) => mergeSessionHistory(profile!.sessionId, records))
       .catch((error) => console.warn("读取 WiFi 历史日志失败", error));
+    void loadWifiLogStorage(profile.address)
+      .then((info) => setSessionLogStorage(profile!.sessionId, "ready", info))
+      .catch((error) => {
+        console.warn("读取 WiFi 日志占用失败", error);
+        setSessionLogStorage(profile!.sessionId, "failed");
+      });
     return profile;
   } catch (error) {
     if (profile) await disconnectWifiDevice(profile.address).catch(() => undefined);

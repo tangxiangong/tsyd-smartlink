@@ -19,8 +19,8 @@ use uuid::Uuid;
 
 use crate::cpr_protocol::{
     BatteryPayload, CPR_PROFILE_ID, CprFrame, CprMode, DeviceRunState, FrameType, HelloAckPayload,
-    LogDayPayload, LogEventPayload, LogLevel, SessionCloseReason, StatusPayload, StoredLogPayload,
-    StreamSamplePayload, TargetsPayload,
+    LogDayPayload, LogEventPayload, LogLevel, LogModuleUsagePayload, LogStoragePayload,
+    SessionCloseReason, StatusPayload, StoredLogPayload, StreamSamplePayload, TargetsPayload,
 };
 use crate::device_protocol::{
     DeviceFrame, DeviceFrameEvent, DeviceFrameStreamDecoder, MIN_FRAME_LEN,
@@ -245,6 +245,33 @@ pub struct HistoricalLogDto {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct LogStorageDto {
+    online: bool,
+    mounted: bool,
+    had_write_error: bool,
+    capacity_bytes: u32,
+    total_records: u32,
+    record_slot_size: u16,
+    total_days: u16,
+    /// 按日志模块分类的条数，下标 `i` 对应 `module_id = i + 1`。
+    module_records: Vec<u32>,
+}
+
+fn log_storage_dto(storage: LogStoragePayload, usage: LogModuleUsagePayload) -> LogStorageDto {
+    LogStorageDto {
+        online: storage.online,
+        mounted: storage.mounted,
+        had_write_error: storage.had_write_error,
+        capacity_bytes: storage.capacity_bytes,
+        total_records: storage.total_records,
+        record_slot_size: storage.record_slot_size,
+        total_days: storage.total_days,
+        module_records: usage.module_records.to_vec(),
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct BleStreamSampleEvent {
     session_id: String,
     depth_mm: Option<f32>,
@@ -400,6 +427,17 @@ impl DesktopBleState {
             .cloned()
             .ok_or_else(|| "蓝牙设备会话不存在".to_string())?;
         session.load_history(limit).await
+    }
+
+    async fn load_log_storage(&self, peripheral_id: &str) -> Result<LogStorageDto, String> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(peripheral_id)
+            .cloned()
+            .ok_or_else(|| "蓝牙设备会话不存在".to_string())?;
+        session.load_log_storage().await
     }
 
     async fn wifi_scan(&self, peripheral_id: &str) -> Result<Vec<BleWifiNetworkDto>, String> {
@@ -978,6 +1016,31 @@ impl DesktopBleSession {
         Ok(logs)
     }
 
+    pub async fn load_log_storage(&self) -> Result<LogStorageDto, String> {
+        let _lifecycle = self.lifecycle.lock().await;
+        let response = self
+            .send_frame_with_payload_and_wait(
+                FrameType::LogStorageRequest,
+                &[],
+                &[FrameType::LogStorage],
+                RESPONSE_RETRIES,
+            )
+            .await?;
+        let storage = LogStoragePayload::decode(response.payload())
+            .map_err(|error| format!("无法解码日志存储响应：{error:?}"))?;
+        let response = self
+            .send_frame_with_payload_and_wait(
+                FrameType::LogModuleUsageRequest,
+                &[],
+                &[FrameType::LogModuleUsage],
+                RESPONSE_RETRIES,
+            )
+            .await?;
+        let usage = LogModuleUsagePayload::decode(response.payload())
+            .map_err(|error| format!("无法解码日志模块占用响应：{error:?}"))?;
+        Ok(log_storage_dto(storage, usage))
+    }
+
     pub async fn wifi_scan(&self) -> Result<Vec<BleWifiNetworkDto>, String> {
         let _lifecycle = self.lifecycle.lock().await;
         let seq = self.next_seq().await;
@@ -1526,6 +1589,14 @@ pub async fn ble_load_history(
     state
         .load_history(&request.peripheral_id, request.limit)
         .await
+}
+
+#[tauri::command]
+pub async fn ble_load_log_storage(
+    state: State<'_, DesktopBleState>,
+    request: BleSessionRequest,
+) -> Result<LogStorageDto, String> {
+    state.load_log_storage(&request.peripheral_id).await
 }
 
 #[tauri::command]

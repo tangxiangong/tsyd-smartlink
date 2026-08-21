@@ -174,6 +174,19 @@ export interface HistoricalLogRecord {
   summary: string;
 }
 
+/** 设备日志分区占用的原始上报值；字节换算与分段留给 `log-storage.ts`。 */
+export interface LogStorageInfo {
+  online: boolean;
+  mounted: boolean;
+  hadWriteError: boolean;
+  capacityBytes: number;
+  totalRecords: number;
+  recordSlotSize: number;
+  totalDays: number;
+  /** 按日志模块分类的条数，下标 `i` 对应 `moduleId = i + 1`。 */
+  moduleRecords: number[];
+}
+
 export interface DeviceState {
   connectionState: ConnectionState;
   connectionKind: ConnectionKind | null;
