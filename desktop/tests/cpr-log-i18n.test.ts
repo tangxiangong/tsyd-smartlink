@@ -64,12 +64,12 @@ describe("CPR log localization", () => {
     expect(describeCprLog(0x0502, 0x0307, 0x010a, "zh-CN")).toEqual({
       module: "无线通信",
       event: "无线模组故障",
-      summary: "WiFi、桌面蓝牙、PO50B连续 3 次启动失败，设备已断电并停止自动重试",
+      summary: "Wi-Fi、桌面蓝牙、PO50B连续 3 次启动失败，设备已断电并停止自动重试",
     });
     expect(describeCprLog(0x0502, 0x0307, 0x010a, "en")).toEqual({
       module: "Wireless Communication",
       event: "Wireless Module Fault",
-      summary: "WiFi, desktop Bluetooth, PO50B failed to start 3 consecutive times. The device powered it off and stopped automatic retries",
+      summary: "Wi-Fi, desktop Bluetooth, PO50B failed to start 3 consecutive times. The device powered it off and stopped automatic retries",
     });
   });
 

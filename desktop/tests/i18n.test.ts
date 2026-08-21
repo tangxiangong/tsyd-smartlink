@@ -28,6 +28,12 @@ describe("i18n", () => {
     expect(Object.keys(dictionaries.en).sort()).toEqual(Object.keys(dictionaries["zh-CN"]).sort());
   });
 
+  test("uses the standard Wi-Fi spelling in every UI translation", () => {
+    for (const dictionary of Object.values(dictionaries)) {
+      expect(Object.values(dictionary).some((text) => text.includes("WiFi"))).toBe(false);
+    }
+  });
+
   test("localizes about contact labels", () => {
     expect(translate("zh-CN", "about.phone")).toBe("电话");
     expect(translate("zh-CN", "about.website")).toBe("官网");
@@ -49,11 +55,12 @@ describe("i18n", () => {
     );
   });
 
-  test("resolves app-owned localized messages at render time while preserving raw messages", () => {
+  test("resolves app-owned messages and standardizes raw Wi-Fi terminology", () => {
     const appOwnedMessage = { key: "logs.exportNoRecords" } as const;
 
     expect(resolveLocalizedText("zh-CN", appOwnedMessage)).toBe("没有可导出的记录");
     expect(resolveLocalizedText("en", appOwnedMessage)).toBe("No records to export");
     expect(resolveLocalizedText("en", "adapter timeout")).toBe("adapter timeout");
+    expect(resolveLocalizedText("zh-CN", "设备 WiFi 已关闭")).toBe("设备 Wi-Fi 已关闭");
   });
 });

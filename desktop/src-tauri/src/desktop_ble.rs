@@ -27,7 +27,10 @@ use crate::device_protocol::{
 };
 use crate::host_wifi;
 use crate::trusted_devices::TrustedDeviceRecord;
-use crate::wifi_onboarding::valid_device_ipv4;
+use crate::wifi_onboarding::{
+    WifiOnboardingErrorCode, WifiOnboardingErrorDto, WifiOnboardingErrorField,
+    device_wifi_provision_error, valid_device_ipv4,
+};
 
 const SCAN_DURATION: Duration = Duration::from_secs(2);
 const LINK_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
@@ -117,6 +120,57 @@ pub struct BleWifiProvisionRequest {
 pub struct BleWifiProvisionResultDto {
     pub host: String,
     pub port: u16,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum BleWifiProvisionError {
+    HostCredentials(String),
+    DeviceReported(u16),
+    TimedOut,
+    Transport(String),
+}
+
+impl BleWifiProvisionError {
+    pub(crate) fn into_onboarding_error(self) -> WifiOnboardingErrorDto {
+        match self {
+            Self::HostCredentials(_) => WifiOnboardingErrorDto::new(
+                WifiOnboardingErrorCode::HostWifiCredentialsUnavailable,
+                Some(WifiOnboardingErrorField::TargetPassword),
+                true,
+            ),
+            Self::DeviceReported(error_code) => device_wifi_provision_error(error_code),
+            Self::TimedOut => WifiOnboardingErrorDto::new(
+                WifiOnboardingErrorCode::TimedOut,
+                Some(WifiOnboardingErrorField::Timeout),
+                true,
+            ),
+            Self::Transport(_) => {
+                WifiOnboardingErrorDto::new(WifiOnboardingErrorCode::DeviceNotReceived, None, true)
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for BleWifiProvisionError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::HostCredentials(message) | Self::Transport(message) => {
+                formatter.write_str(message)
+            }
+            Self::DeviceReported(error_code) => write!(
+                formatter,
+                "设备连接 WiFi 失败：{}",
+                wifi_provision_error_message(*error_code)
+            ),
+            Self::TimedOut => formatter.write_str("等待设备连接 WiFi 超时"),
+        }
+    }
+}
+
+impl From<String> for BleWifiProvisionError {
+    fn from(message: String) -> Self {
+        Self::Transport(message)
+    }
 }
 
 struct DesktopBleSession {
@@ -344,6 +398,7 @@ impl DesktopBleState {
     ) -> Result<BleWifiProvisionResultDto, String> {
         self.wifi_provision_credentials(&request.peripheral_id, &request.ssid, &request.password)
             .await
+            .map_err(|error| error.to_string())
     }
 
     async fn wifi_provision_credentials(
@@ -351,14 +406,14 @@ impl DesktopBleState {
         peripheral_id: &str,
         ssid: &str,
         password: &str,
-    ) -> Result<BleWifiProvisionResultDto, String> {
+    ) -> Result<BleWifiProvisionResultDto, BleWifiProvisionError> {
         let session = self
             .sessions
             .lock()
             .await
             .get(peripheral_id)
             .cloned()
-            .ok_or_else(|| "蓝牙设备会话不存在".to_string())?;
+            .ok_or_else(|| BleWifiProvisionError::Transport("蓝牙设备会话不存在".to_string()))?;
         session.wifi_provision(ssid, password).await
     }
 
@@ -366,8 +421,10 @@ impl DesktopBleState {
         &self,
         app: &AppHandle,
         peripheral_id: &str,
-    ) -> Result<BleWifiProvisionResultDto, String> {
-        let credentials = host_wifi::current_wifi_credentials(app).await?;
+    ) -> Result<BleWifiProvisionResultDto, BleWifiProvisionError> {
+        let credentials = host_wifi::current_wifi_credentials(app)
+            .await
+            .map_err(BleWifiProvisionError::HostCredentials)?;
         self.wifi_provision_credentials(
             peripheral_id,
             &credentials.ssid,
@@ -939,7 +996,7 @@ impl DesktopBleSession {
         &self,
         ssid: &str,
         password: &str,
-    ) -> Result<BleWifiProvisionResultDto, String> {
+    ) -> Result<BleWifiProvisionResultDto, BleWifiProvisionError> {
         let _lifecycle = self.lifecycle.lock().await;
         let ssid = ssid.as_bytes();
         let password = password.as_bytes();
@@ -980,7 +1037,7 @@ impl DesktopBleSession {
             wait_for_response(&mut responses, seq, &[FrameType::WifiProvisionResult]),
         )
         .await
-        .map_err(|_| "等待设备连接 WiFi 超时".to_string())??;
+        .map_err(|_| BleWifiProvisionError::TimedOut)??;
         parse_wifi_provision_result(response.payload())
     }
 
@@ -1255,27 +1312,34 @@ fn parse_wifi_scan_payload(payload: &[u8]) -> Result<Vec<BleWifiNetworkDto>, Str
     Ok(networks)
 }
 
-fn parse_wifi_provision_result(payload: &[u8]) -> Result<BleWifiProvisionResultDto, String> {
+fn parse_wifi_provision_result(
+    payload: &[u8],
+) -> Result<BleWifiProvisionResultDto, BleWifiProvisionError> {
     if payload.len() != 9 {
-        return Err("设备返回的 WiFi 配网结果长度无效".to_string());
+        return Err(BleWifiProvisionError::Transport(
+            "设备返回的 WiFi 配网结果长度无效".to_string(),
+        ));
     }
     if payload[0] > 1 {
-        return Err("设备返回的 WiFi 配网结果状态无效".to_string());
+        return Err(BleWifiProvisionError::Transport(
+            "设备返回的 WiFi 配网结果状态无效".to_string(),
+        ));
     }
     let error_code = u16::from_le_bytes([payload[1], payload[2]]);
     if payload[0] != 0 {
-        return Err(format!(
-            "设备连接 WiFi 失败：{}",
-            wifi_provision_error_message(error_code)
-        ));
+        return Err(BleWifiProvisionError::DeviceReported(error_code));
     }
     let address = Ipv4Addr::new(payload[3], payload[4], payload[5], payload[6]);
     if !valid_device_ipv4(address) {
-        return Err("设备未返回有效的 WiFi 地址".to_string());
+        return Err(BleWifiProvisionError::Transport(
+            "设备未返回有效的 WiFi 地址".to_string(),
+        ));
     }
     let port = u16::from_le_bytes([payload[7], payload[8]]);
     if port == 0 {
-        return Err("设备返回的 WiFi 服务端口无效".to_string());
+        return Err(BleWifiProvisionError::Transport(
+            "设备返回的 WiFi 服务端口无效".to_string(),
+        ));
     }
     Ok(BleWifiProvisionResultDto {
         host: address.to_string(),
@@ -1391,6 +1455,7 @@ pub async fn ble_wifi_provision_current(
     state
         .wifi_provision_current(&app, &request.peripheral_id)
         .await
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -2069,27 +2134,28 @@ mod tests {
     fn wifi_provision_result_explains_missing_target_network() {
         let error = parse_wifi_provision_result(&[1, 69, 0, 0, 0, 0, 0, 0, 0]).unwrap_err();
 
-        assert_eq!(
-            error,
-            "设备连接 WiFi 失败：设备未扫描到目标 WiFi，请确认热点已开启 2.4 GHz 或兼容模式"
-        );
+        assert_eq!(error, BleWifiProvisionError::DeviceReported(69));
+    }
+
+    #[test]
+    fn onboarding_preserves_missing_target_network_from_ble_result() {
+        let error = BleWifiProvisionError::DeviceReported(69).into_onboarding_error();
+
+        assert_eq!(error.code, WifiOnboardingErrorCode::TargetWifiNotFound);
     }
 
     #[test]
     fn wifi_provision_result_explains_association_failure() {
         let error = parse_wifi_provision_result(&[1, 66, 0, 0, 0, 0, 0, 0, 0]).unwrap_err();
 
-        assert_eq!(
-            error,
-            "设备连接 WiFi 失败：WiFi 关联失败，请确认热点密码或热点兼容性"
-        );
+        assert_eq!(error, BleWifiProvisionError::DeviceReported(66));
     }
 
     #[test]
     fn wifi_provision_result_hides_unknown_raw_error_code() {
         let error = parse_wifi_provision_result(&[1, 0xEF, 0xBE, 0, 0, 0, 0, 0, 0]).unwrap_err();
 
-        assert_eq!(error, "设备连接 WiFi 失败：设备 WiFi 模组报告连接失败");
+        assert_eq!(error, BleWifiProvisionError::DeviceReported(0xBEEF));
     }
 
     #[test]

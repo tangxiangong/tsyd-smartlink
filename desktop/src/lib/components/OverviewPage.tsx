@@ -495,7 +495,7 @@ export default function OverviewPage(props: Props) {
                     </div>
                   </div>
                   <div className="mt-4 flex items-center justify-between gap-2 border-t border-base-200 pt-3">
-                    <span className="truncate text-xs font-semibold text-base-content/40">{session.profile.transport === "wifi" ? "WiFi" : t("status.bluetooth")}</span>
+                    <span className="truncate text-xs font-semibold text-base-content/40">{session.profile.transport === "wifi" ? "Wi-Fi" : t("status.bluetooth")}</span>
                     <div className="flex items-center gap-1">
                       <button
                         className="btn btn-ghost btn-sm btn-square"

@@ -199,7 +199,7 @@ impl SessionCloseReason {
         match self {
             Self::Shutdown => "设备已关机",
             Self::BluetoothDisabled => "设备蓝牙已关闭",
-            Self::WifiDisabled => "设备 WiFi 已关闭",
+            Self::WifiDisabled => "设备 Wi-Fi 已关闭",
             Self::RadioRestart => "设备无线模块正在重启",
         }
     }
@@ -851,7 +851,7 @@ fn log_event_summary(code: u16, arg0: u16, arg1: u16) -> String {
 fn wireless_module_fault_summary(arg0: u16) -> String {
     let target_mask = arg0 as u8;
     let failures = (arg0 >> 8) as u8;
-    let targets = [(0x01, "WiFi"), (0x02, "桌面蓝牙"), (0x04, "PO50B")]
+    let targets = [(0x01, "Wi-Fi"), (0x02, "桌面蓝牙"), (0x04, "PO50B")]
         .into_iter()
         .filter_map(|(mask, label)| (target_mask & mask != 0).then_some(label))
         .collect::<Vec<_>>();
@@ -1166,7 +1166,7 @@ mod tests {
 
         assert_eq!(reason, SessionCloseReason::WifiDisabled);
         assert_eq!(reason.event_reason(), "wifiDisabled");
-        assert_eq!(reason.message(), "设备 WiFi 已关闭");
+        assert_eq!(reason.message(), "设备 Wi-Fi 已关闭");
         assert_eq!(
             SessionCloseReason::decode(&[0x05]),
             Err(ProtocolError::InvalidPayload)
@@ -1323,7 +1323,7 @@ mod tests {
         assert_eq!(fault.event_label(), "无线模组故障");
         assert_eq!(
             fault.summary(),
-            "WiFi、桌面蓝牙、PO50B连续 3 次启动失败，设备已断电并停止自动重试"
+            "Wi-Fi、桌面蓝牙、PO50B连续 3 次启动失败，设备已断电并停止自动重试"
         );
     }
 

@@ -68,6 +68,16 @@ pub enum WifiOnboardingErrorCode {
     WifiCredentialsRejected,
     HostWifiCredentialsUnavailable,
     TargetWifiBandUnsupported,
+    TargetWifiNotFound,
+    DeviceWifiScanFailed,
+    WifiAuthenticationFailed,
+    WifiAssociationFailed,
+    WifiDhcpFailed,
+    WifiSecurityUnsupported,
+    WifiModuleUnavailable,
+    WifiModeUnsupported,
+    WifiProvisionSuperseded,
+    WifiModuleError,
     SoftApJoinFailed,
     DeviceNetworkUnreachable,
     NetworkRestoreFailed,
@@ -116,6 +126,42 @@ impl WifiOnboardingErrorDto {
     pub fn cancelled() -> Self {
         Self::new(WifiOnboardingErrorCode::CancelFailed, None, true)
     }
+}
+
+pub(crate) fn device_wifi_provision_error(error_code: u16) -> WifiOnboardingErrorDto {
+    let (code, field, retryable) = match error_code {
+        45 => (
+            WifiOnboardingErrorCode::WifiAuthenticationFailed,
+            Some(WifiOnboardingErrorField::TargetPassword),
+            true,
+        ),
+        64 => (WifiOnboardingErrorCode::WifiModuleUnavailable, None, true),
+        65 => (WifiOnboardingErrorCode::WifiModeUnsupported, None, false),
+        66 | 0x0106 => (
+            WifiOnboardingErrorCode::WifiAssociationFailed,
+            Some(WifiOnboardingErrorField::TargetPassword),
+            true,
+        ),
+        67 => (WifiOnboardingErrorCode::WifiDhcpFailed, None, true),
+        68 => (
+            WifiOnboardingErrorCode::WifiSecurityUnsupported,
+            Some(WifiOnboardingErrorField::TargetSsid),
+            false,
+        ),
+        69 => (
+            WifiOnboardingErrorCode::TargetWifiNotFound,
+            Some(WifiOnboardingErrorField::TargetSsid),
+            true,
+        ),
+        70 => (
+            WifiOnboardingErrorCode::DeviceWifiScanFailed,
+            Some(WifiOnboardingErrorField::TargetSsid),
+            true,
+        ),
+        0x0107 => (WifiOnboardingErrorCode::WifiProvisionSuperseded, None, true),
+        _ => (WifiOnboardingErrorCode::WifiModuleError, None, true),
+    };
+    WifiOnboardingErrorDto::new(code, field, retryable)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -650,11 +696,7 @@ pub async fn wifi_onboarding_start(
                         "onboarding.ble.provision.failed",
                         &format!("generation={generation} raw_error={raw_error:?}"),
                     );
-                    Err(WifiOnboardingErrorDto::new(
-                        WifiOnboardingErrorCode::DeviceNetworkUnreachable,
-                        None,
-                        true,
-                    ))
+                    Err(raw_error.into_onboarding_error())
                 }
             },
             WifiOnboardingStartRequest::Softap {
@@ -1017,5 +1059,19 @@ mod tests {
             serde_json::to_string(&error).unwrap(),
             r#"{"code":"hostWifiCredentialsUnavailable","field":"targetPassword","retryable":true}"#
         );
+    }
+
+    #[test]
+    fn missing_target_wifi_has_its_own_user_facing_error() {
+        let error = device_wifi_provision_error(69);
+
+        assert_eq!(error.code, WifiOnboardingErrorCode::TargetWifiNotFound);
+    }
+
+    #[test]
+    fn device_scan_failure_is_distinct_from_missing_target_wifi() {
+        let error = device_wifi_provision_error(70);
+
+        assert_eq!(error.code, WifiOnboardingErrorCode::DeviceWifiScanFailed);
     }
 }

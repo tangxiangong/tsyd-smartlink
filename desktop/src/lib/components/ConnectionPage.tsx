@@ -222,6 +222,26 @@ export default function ConnectionPage(props: Props) {
         return t("connection.wifiOnboardingHostCredentialsUnavailable");
       case "targetWifiBandUnsupported":
         return t("connection.wifiOnboardingTargetBandUnsupported");
+      case "targetWifiNotFound":
+        return t("connection.wifiOnboardingTargetNotFound");
+      case "deviceWifiScanFailed":
+        return t("connection.wifiOnboardingDeviceScanFailed");
+      case "wifiAuthenticationFailed":
+        return t("connection.wifiOnboardingAuthenticationFailed");
+      case "wifiAssociationFailed":
+        return t("connection.wifiOnboardingAssociationFailed");
+      case "wifiDhcpFailed":
+        return t("connection.wifiOnboardingDhcpFailed");
+      case "wifiSecurityUnsupported":
+        return t("connection.wifiOnboardingSecurityUnsupported");
+      case "wifiModuleUnavailable":
+        return t("connection.wifiOnboardingModuleUnavailable");
+      case "wifiModeUnsupported":
+        return t("connection.wifiOnboardingModeUnsupported");
+      case "wifiProvisionSuperseded":
+        return t("connection.wifiOnboardingSuperseded");
+      case "wifiModuleError":
+        return t("connection.wifiOnboardingModuleError");
       case "softApJoinFailed":
         return t("connection.wifiOnboardingSoftApJoinFailed");
       case "deviceNetworkUnreachable":
@@ -515,7 +535,7 @@ export default function ConnectionPage(props: Props) {
           onClick={() => props.onKindChange("wifi")}
         >
           <AppIcon name="wifi" className="size-5" />
-          WiFi
+          Wi-Fi
         </button>
       </div>
 
@@ -636,7 +656,7 @@ export default function ConnectionPage(props: Props) {
             <div className="divider my-0 text-xs font-bold text-base-content/40">
               {t("connection.wifiProvisionNewDevice")}
             </div>
-            <section className="grid gap-2" aria-label="WiFi">
+            <section className="grid gap-2" aria-label="Wi-Fi">
               <div className="grid grid-cols-2 gap-2" role="radiogroup">
                 {(
                   [

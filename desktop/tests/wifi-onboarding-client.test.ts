@@ -82,6 +82,16 @@ describe("wifi onboarding client", () => {
     expect(unknown).not.toHaveProperty("cause");
   });
 
+  test("preserves the target-not-found error from the backend", () => {
+    const error = normalizeWifiOnboardingError({
+      code: "targetWifiNotFound",
+      field: "targetSsid",
+      retryable: true,
+    });
+
+    expect(error.code).toBe("targetWifiNotFound");
+  });
+
   test("uses a cancel-specific fallback without preserving raw errors", async () => {
     const client = createWifiOnboardingClient(async () => {
       throw new Error("system command included a secret");

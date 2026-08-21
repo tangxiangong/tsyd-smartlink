@@ -196,7 +196,7 @@ function eventSummary(code: number, arg0: number, arg1: number, locale: Locale):
       const targetMask = arg0 & 0xff;
       const failures = (arg0 >> 8) & 0xff;
       const targets = [
-        [0x01, english ? "WiFi" : "WiFi"],
+        [0x01, "Wi-Fi"],
         [0x02, english ? "desktop Bluetooth" : "桌面蓝牙"],
         [0x04, english ? "PO50B" : "PO50B"],
       ].filter(([mask]) => (targetMask & Number(mask)) !== 0).map(([, label]) => label);

@@ -530,7 +530,7 @@ export default function App() {
       let lastError: unknown;
       const attempts = retryUntilReady ? 8 : 1;
       for (let attempt = 0; attempt < attempts; attempt += 1) {
-        if (isCancelled()) throw new Error("已取消 WiFi 配网");
+        if (isCancelled()) throw new Error("已取消 Wi-Fi 配网");
         const sessionId = `wifi:${host.trim()}:${port}`;
         wifiStreamHealthRef.current.remove(sessionId);
         const wasKnown = knownSessionIdsRef.current.has(sessionId);
@@ -578,15 +578,15 @@ export default function App() {
           }
           if (attempt + 1 < attempts) {
             await new Promise((resolve) => window.setTimeout(resolve, 750));
-            if (isCancelled()) throw new Error("已取消 WiFi 配网");
+            if (isCancelled()) throw new Error("已取消 Wi-Fi 配网");
           }
         }
       }
       if (!bootstrap || connectionAttempt === null) {
-        throw lastError ?? new Error("无法连接 WiFi 设备");
+        throw lastError ?? new Error("无法连接 Wi-Fi 设备");
       }
       const { connected, status } = bootstrap;
-      if (isCancelled()) throw new Error("已取消 WiFi 配网");
+      if (isCancelled()) throw new Error("已取消 Wi-Fi 配网");
       const trustedWifi = control?.trustedWifi
         ? await trustWifiDevice({
             advertisedName: control.trustedWifi.advertisedName,
@@ -635,9 +635,9 @@ export default function App() {
           connectionAttempt.sessionId,
           connectionAttempt.generation,
         );
-        throw new Error("WiFi 会话地址与连接结果不一致");
+        throw new Error("Wi-Fi 会话地址与连接结果不一致");
       }
-      if (isCancelled()) throw new Error("已取消 WiFi 配网");
+      if (isCancelled()) throw new Error("已取消 Wi-Fi 配网");
       registerSession(session, connectionAttempt.generation);
       connectionAttempt = null;
       setActiveSessionId(profile.sessionId);
@@ -775,7 +775,7 @@ export default function App() {
     const separator = target.endpoint.lastIndexOf(":");
     const port = Number(target.endpoint.slice(separator + 1));
     if (separator <= 0 || !Number.isInteger(port) || port <= 0) {
-      reportConnectionError(resetConnectionFeedback(), "WiFi 设备地址无效");
+      reportConnectionError(resetConnectionFeedback(), "Wi-Fi 设备地址无效");
       return false;
     }
     return connectWifi(

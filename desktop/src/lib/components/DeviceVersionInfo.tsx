@@ -9,7 +9,7 @@ type Props = {
 
 export default function DeviceVersionInfo({ profile }: Props) {
   const { t } = useI18n();
-  const transport = profile.transport === "wifi" ? "WiFi" : t("status.bluetooth");
+  const transport = profile.transport === "wifi" ? "Wi-Fi" : t("status.bluetooth");
   const fields = [
     [t("device.reportedFirmware"), profile.firmware || "--"],
     [t("device.protocol"), `V${profile.protocolVersion}`],

@@ -776,12 +776,9 @@ fn parse_provision_result(
     }
     if payload[0] != 0 {
         let error_code = u16::from_le_bytes([payload[1], payload[2]]);
-        let code = match error_code {
-            45 | 66 | 68 | 0x0106 => WifiOnboardingErrorCode::WifiCredentialsRejected,
-            69 | 70 => WifiOnboardingErrorCode::DeviceNotReceived,
-            _ => WifiOnboardingErrorCode::DeviceNetworkUnreachable,
-        };
-        return Err(WifiOnboardingErrorDto::new(code, None, true));
+        return Err(crate::wifi_onboarding::device_wifi_provision_error(
+            error_code,
+        ));
     }
     let address = Ipv4Addr::new(payload[3], payload[4], payload[5], payload[6]);
     if !valid_device_ipv4(address) {
@@ -826,15 +823,25 @@ mod tests {
     }
 
     #[test]
-    fn provision_result_rejects_invalid_addresses_and_maps_credentials() {
+    fn provision_result_rejects_invalid_addresses_and_maps_authentication() {
         assert_eq!(
             parse_provision_result(&[1, 45, 0, 0, 0, 0, 0, 0, 0])
                 .unwrap_err()
                 .code,
-            WifiOnboardingErrorCode::WifiCredentialsRejected
+            WifiOnboardingErrorCode::WifiAuthenticationFailed
         );
         assert!(parse_provision_result(&[0, 0, 0, 0, 0, 0, 0, 160, 70]).is_err());
         assert!(parse_provision_result(&[2, 0, 0, 192, 168, 1, 42, 160, 70]).is_err());
+    }
+
+    #[test]
+    fn provision_result_preserves_missing_target_wifi() {
+        assert_eq!(
+            parse_provision_result(&[1, 69, 0, 0, 0, 0, 0, 0, 0])
+                .unwrap_err()
+                .code,
+            WifiOnboardingErrorCode::TargetWifiNotFound
+        );
     }
 
     #[test]

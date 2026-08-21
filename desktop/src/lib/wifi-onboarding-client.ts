@@ -29,6 +29,16 @@ export type WifiOnboardingErrorCode =
   | "wifiCredentialsRejected"
   | "hostWifiCredentialsUnavailable"
   | "targetWifiBandUnsupported"
+  | "targetWifiNotFound"
+  | "deviceWifiScanFailed"
+  | "wifiAuthenticationFailed"
+  | "wifiAssociationFailed"
+  | "wifiDhcpFailed"
+  | "wifiSecurityUnsupported"
+  | "wifiModuleUnavailable"
+  | "wifiModeUnsupported"
+  | "wifiProvisionSuperseded"
+  | "wifiModuleError"
   | "softApJoinFailed"
   | "deviceNetworkUnreachable"
   | "networkRestoreFailed"
@@ -156,6 +166,16 @@ const errorCodes = new Set<WifiOnboardingErrorCode>([
   "wifiCredentialsRejected",
   "hostWifiCredentialsUnavailable",
   "targetWifiBandUnsupported",
+  "targetWifiNotFound",
+  "deviceWifiScanFailed",
+  "wifiAuthenticationFailed",
+  "wifiAssociationFailed",
+  "wifiDhcpFailed",
+  "wifiSecurityUnsupported",
+  "wifiModuleUnavailable",
+  "wifiModeUnsupported",
+  "wifiProvisionSuperseded",
+  "wifiModuleError",
   "softApJoinFailed",
   "deviceNetworkUnreachable",
   "networkRestoreFailed",
