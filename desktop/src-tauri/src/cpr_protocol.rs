@@ -8,12 +8,13 @@ pub use crate::device_protocol::{
 
 pub const CPR_PROFILE_ID: u16 = 1;
 
-const STATUS_PAYLOAD_LEN: usize = 9;
+const STATUS_PAYLOAD_LEN: usize = 10;
 const STATUS_STATE_OFFSET: usize = 0;
 const STATUS_MODE_OFFSET: usize = 1;
 const STATUS_RUNTIME_SECONDS_OFFSET: usize = 2;
 const STATUS_BATTERY_PERCENT_OFFSET: usize = 6;
 const STATUS_FAULT_CODE_OFFSET: usize = 7;
+const STATUS_CHARGE_STATE_OFFSET: usize = 9;
 const BATTERY_PERCENT_UNKNOWN: u8 = 255;
 const BATTERY_PERCENT_MAX: u8 = 100;
 const BATTERY_PAYLOAD_LEN: usize = 7;
@@ -367,6 +368,36 @@ impl TryFrom<u8> for DeviceRunState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BatteryChargeState {
+    NotCharging,
+    Charging,
+    Complete,
+}
+
+impl BatteryChargeState {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NotCharging => "notCharging",
+            Self::Charging => "charging",
+            Self::Complete => "complete",
+        }
+    }
+}
+
+impl TryFrom<u8> for BatteryChargeState {
+    type Error = ProtocolError;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self::NotCharging),
+            1 => Ok(Self::Charging),
+            2 => Ok(Self::Complete),
+            _ => Err(ProtocolError::InvalidPayload),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CprMode {
     Unknown,
     ContinuousCompression,
@@ -403,6 +434,7 @@ pub struct StatusPayload {
     pub runtime_seconds: u32,
     pub battery_percent: Option<u8>,
     pub fault_code: u16,
+    pub charge_state: BatteryChargeState,
 }
 
 impl StatusPayload {
@@ -427,6 +459,7 @@ impl StatusPayload {
             runtime_seconds: read_u32_le(payload, STATUS_RUNTIME_SECONDS_OFFSET),
             battery_percent,
             fault_code,
+            charge_state: BatteryChargeState::try_from(payload[STATUS_CHARGE_STATE_OFFSET])?,
         })
     }
 }
@@ -1193,13 +1226,14 @@ mod tests {
 
     #[test]
     fn decodes_status_payload() {
-        let payload = [0x01, 0x04, 0x2A, 0x00, 0x00, 0x00, 82, 0x00, 0x00];
+        let payload = [0x01, 0x04, 0x2A, 0x00, 0x00, 0x00, 82, 0x00, 0x00, 0x01];
         let status = StatusPayload::decode(&payload).unwrap();
         assert_eq!(status.state, DeviceRunState::Running);
         assert_eq!(status.mode, CprMode::Cpr30_2);
         assert_eq!(status.runtime_seconds, 42);
         assert_eq!(status.battery_percent, Some(82));
         assert_eq!(status.fault_code, 0);
+        assert_eq!(status.charge_state, BatteryChargeState::Charging);
     }
 
     #[test]
@@ -1247,14 +1281,20 @@ mod tests {
         assert_eq!(SUPPORTED_STATUS_FAULT_CODES, &[0x0000, 0x0101, 0x0601]);
 
         for &fault_code in SUPPORTED_STATUS_FAULT_CODES {
-            let mut payload = [0x01, 0x04, 0x2A, 0x00, 0x00, 0x00, 82, 0, 0];
+            let mut payload = [0x01, 0x04, 0x2A, 0x00, 0x00, 0x00, 82, 0, 0, 0];
             payload[7..9].copy_from_slice(&fault_code.to_le_bytes());
             assert!(StatusPayload::decode(&payload).is_ok());
         }
 
-        let invalid = [0x01, 0x04, 0x2A, 0x00, 0x00, 0x00, 82, 0x34, 0x12];
+        let invalid = [0x01, 0x04, 0x2A, 0x00, 0x00, 0x00, 82, 0x34, 0x12, 0];
         assert_eq!(
             StatusPayload::decode(&invalid),
+            Err(ProtocolError::InvalidPayload)
+        );
+
+        let invalid_charge = [0x01, 0x04, 0x2A, 0x00, 0x00, 0x00, 82, 0, 0, 3];
+        assert_eq!(
+            StatusPayload::decode(&invalid_charge),
             Err(ProtocolError::InvalidPayload)
         );
     }

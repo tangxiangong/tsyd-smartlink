@@ -128,6 +128,7 @@
 }
 
 .battery-shell {
+  position: relative;
   width: 46rpx;
   height: 22rpx;
   padding: 3rpx;
@@ -140,6 +141,51 @@
   height: 100%;
   border-radius: 2rpx;
   background: var(--success);
+}
+
+@keyframes battery-charge-flow {
+  from { background-position: 180% 0; }
+  to { background-position: -80% 0; }
+}
+
+@keyframes battery-charge-mark {
+  0%, 100% { opacity: 0.72; transform: translate(-50%, -50%) scale(0.9); }
+  50% { opacity: 1; transform: translate(-50%, -50%) scale(1.08); }
+}
+
+.battery-charging {
+  color: var(--primary);
+}
+
+.battery-charging .battery-fill {
+  background-color: var(--primary);
+  background-image: linear-gradient(105deg, transparent 0 32%, rgba(255, 255, 255, 0.72) 48%, transparent 64% 100%);
+  background-position: 180% 0;
+  background-size: 230% 100%;
+  animation: battery-charge-flow 1.35s linear infinite;
+}
+
+.battery-state-mark {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  color: #ffffff;
+  font-size: 17rpx;
+  line-height: 1;
+  font-weight: 900;
+  transform: translate(-50%, -50%);
+  animation: battery-charge-mark 1.35s ease-in-out infinite;
+}
+
+.battery-state-complete {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .battery-charging .battery-fill,
+  .battery-state-mark {
+    animation: none;
+  }
 }
 
 .workspace-log-button {

@@ -17,7 +17,7 @@ seq + payload + CRC16-Modbus）与 TSYD CPR 完全一致，客户端的通用解
 | `0x01` | `HELLO` | 客户端→设备 | 无 |
 | `0x02` | `HELLO_ACK` | 设备→客户端 | `fw_major, fw_minor, fw_patch, product_number_len, product_number[]` |
 | `0x03` | `GET_STATUS` | 客户端→设备 | 无 |
-| `0x04` | `STATUS` | 设备→客户端 | 9 字节，布局与 CPR 相同 |
+| `0x04` | `STATUS` | 设备→客户端 | 10 字节，布局与 CPR 相同 |
 | `0x05` | `START_STREAM` | 客户端→设备 | 无 |
 | `0x06` | `ACK` | 双向 | 无 |
 | `0x07` | `NACK` | 设备→客户端 | 无 |
@@ -94,7 +94,7 @@ session id、其余字段清零，作用是把已通过的认证绑定到某一�
 SoftAP 配网会话期间，WiFi 通路只走配网握手：`HELLO` 也会被回 `ERROR`，
 PIN 未过时回的是 `SETUP_AUTH_RESULT` 而不是 `AUTH_RESULT`。
 
-### `STATUS`（9 字节，与 CPR 相同）
+### `STATUS`（10 字节，与 CPR 相同）
 
 | 偏移 | 长度 | 字段 |
 | ---: | ---: | --- |
@@ -103,6 +103,7 @@ PIN 未过时回的是 `SETUP_AUTH_RESULT` 而不是 `AUTH_RESULT`。
 | 2 | 4 | `runtime_seconds` |
 | 6 | 1 | `battery_percent`，`0xFF` 未知 |
 | 7 | 2 | `fault_code` |
+| 9 | 1 | `charge_state`：0 未充电、1 充电中、2 已充满 |
 
 ### `AUTH_RESULT` 结果码
 

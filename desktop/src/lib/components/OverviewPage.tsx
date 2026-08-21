@@ -262,14 +262,13 @@ export default function OverviewPage(props: Props) {
                   <div className="mt-3 flex items-center justify-between gap-2 border-t border-base-300/70 pt-3">
                     <span className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-base-content/40">
                       <AppIcon name="bluetooth" className="size-3.5 shrink-0" />
-                      {scannedDevice?.rssi !== undefined ? (
-                        <SignalIndicator rssi={scannedDevice.rssi} />
-                      ) : (
-                        <span className="min-w-0">
-                          {t("overview.lastConnected", {
-                            time: formatLastConnected(trustedDevice.lastConnectedAt),
-                          })}
-                        </span>
+                      <span className="min-w-0 truncate">
+                        {t("overview.lastConnected", {
+                          time: formatLastConnected(trustedDevice.lastConnectedAt),
+                        })}
+                      </span>
+                      {scannedDevice?.rssi !== undefined && (
+                        <SignalIndicator rssi={scannedDevice.rssi} className="size-4" />
                       )}
                     </span>
                     <div className="flex shrink-0 items-center gap-1">

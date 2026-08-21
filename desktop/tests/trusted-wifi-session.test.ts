@@ -17,6 +17,7 @@ const status: BleStatusEvent = {
   runtimeSeconds: 0,
   batteryPercent: null,
   faultCode: 0,
+  chargeState: "notCharging",
 };
 
 describe("trusted WiFi telemetry session", () => {

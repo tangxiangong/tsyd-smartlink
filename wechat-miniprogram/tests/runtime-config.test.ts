@@ -42,6 +42,7 @@ test("protocol UI preserves unknown data instead of inventing zero", () => {
   const protocol = readFileSync("miniprogram/protocol/cpr-protocol.ts", "utf8");
   const device = readFileSync("miniprogram/pages/device/device.tsx", "utf8");
   assert.match(protocol, /batteryPercent: battery === 0xff \? null/);
+  assert.match(protocol, /chargeState/);
   assert.match(device, /return "--"/);
 });
 

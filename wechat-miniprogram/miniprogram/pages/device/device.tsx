@@ -4,7 +4,7 @@ import Taro from "@tarojs/taro";
 import { AppChrome } from "../../components/app-chrome/app-chrome";
 import { AppIcon } from "../../components/app-icon/app-icon";
 import { MetricChart } from "../../components/metric-chart/metric-chart";
-import type { BatteryDetails, DeviceSession, RunState } from "../../services/types";
+import type { BatteryChargeState, BatteryDetails, DeviceSession, RunState } from "../../services/types";
 import { getBatteryDetails } from "../../services/device-controller";
 import { getAlarmCount, setActiveSession } from "../../state/app-store";
 import { useAppStore } from "../../state/use-app-store";
@@ -131,7 +131,10 @@ function DeviceWorkspace({
           <Text className="workspace-title">心肺复苏机监护</Text>
         </View>
         <View className="workspace-tools">
-          <Battery percent={status?.batteryPercent ?? null} />
+          <Battery
+            percent={status?.batteryPercent ?? null}
+            chargeState={status?.chargeState ?? null}
+          />
           <Button className="workspace-log-button" onClick={() => void Taro.redirectTo({ url: "/pages/logs/logs" })}>
             <AppIcon name="clipboard-list" />
             <Text>设备日志</Text>
@@ -327,11 +330,24 @@ function SectionTitle({ title }: { title: string }) {
   );
 }
 
-function Battery({ percent }: { percent: number | null }) {
+function Battery({
+  percent,
+  chargeState,
+}: {
+  percent: number | null;
+  chargeState: BatteryChargeState | null;
+}) {
+  const charging = chargeState === "charging";
+  const complete = chargeState === "complete";
   return (
-    <View className="battery">
+    <View className={`battery ${charging ? "battery-charging" : ""}`}>
       <View className="battery-shell">
         <View className="battery-fill" style={{ width: `${percent ?? 0}%` }} />
+        {(charging || complete) && (
+          <Text className={`battery-state-mark ${complete ? "battery-state-complete" : ""}`}>
+            {complete ? "✓" : "ϟ"}
+          </Text>
+        )}
       </View>
       <Text>{percent === null ? "--" : `${percent}%`}</Text>
     </View>

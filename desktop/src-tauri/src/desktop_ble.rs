@@ -216,6 +216,7 @@ pub struct BleStatusEvent {
     runtime_seconds: u32,
     battery_percent: Option<u8>,
     fault_code: u16,
+    charge_state: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1783,6 +1784,7 @@ fn status_event(session_id: &str, status: StatusPayload) -> BleStatusEvent {
         runtime_seconds: status.runtime_seconds,
         battery_percent: status.battery_percent,
         fault_code: status.fault_code,
+        charge_state: status.charge_state.as_str(),
     }
 }
 

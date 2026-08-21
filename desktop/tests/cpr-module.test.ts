@@ -37,6 +37,7 @@ function status(state: BleStatusEvent["state"]): BleStatusEvent {
     runtimeSeconds: 0,
     batteryPercent: null,
     faultCode: state === "fault" ? 0x0101 : 0,
+    chargeState: "notCharging",
   };
 }
 

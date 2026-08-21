@@ -33,6 +33,7 @@ const initialStatus: BleStatusEvent = {
   runtimeSeconds: 0,
   batteryPercent: 82,
   faultCode: 0,
+  chargeState: "charging",
 };
 
 describe("establishBleTelemetrySession", () => {

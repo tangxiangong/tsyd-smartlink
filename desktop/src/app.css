@@ -211,6 +211,43 @@
   animation: page-enter 0.22s ease-out;
 }
 
+@keyframes battery-charge-flow {
+  from {
+    background-position: 180% 0;
+  }
+  to {
+    background-position: -80% 0;
+  }
+}
+
+@keyframes battery-charge-bolt {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: translate(-50%, -50%) scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.08);
+  }
+}
+
+.battery-charge-flow {
+  background-image: linear-gradient(
+    105deg,
+    transparent 0 32%,
+    rgb(255 255 255 / 72%) 48%,
+    transparent 64% 100%
+  );
+  background-position: 180% 0;
+  background-size: 230% 100%;
+  animation: battery-charge-flow 1.35s linear infinite;
+}
+
+.battery-charge-bolt {
+  animation: battery-charge-bolt 1.35s ease-in-out infinite;
+}
+
 /* Accessible skip link — visually hidden until focused. */
 .skip-link {
   position: fixed;

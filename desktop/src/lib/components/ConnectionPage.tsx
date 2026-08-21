@@ -394,11 +394,8 @@ export default function ConnectionPage(props: Props) {
       return;
     }
     if (!/^\d{6}$/.test(pairingPinDraft)) return;
-    const alias =
-      props.connectionKind === "wifi"
-        ? aliasDraft.trim()
-        : pendingDevice.alias ?? pendingDevice.advertisedName;
-    if (props.connectionKind === "wifi" && alias.length === 0) return;
+    const alias = aliasDraft.trim();
+    if (alias.length === 0) return;
     if (
       props.connectionKind === "wifi" &&
       wifiProvisionMethod === "ble"
@@ -872,43 +869,20 @@ export default function ConnectionPage(props: Props) {
                   {progressText()}
                 </div>
               )}
-              {props.connectionKind === "wifi" ? (
-                <div className="grid gap-4">
-                  <label className="grid gap-1.5">
-                    <span className="text-xs font-bold text-base-content/55">
-                      {t("connection.deviceAlias")}
-                    </span>
-                    <input
-                      className={inputBase}
-                      value={aliasDraft}
-                      maxLength={64}
-                      autoFocus
-                      disabled={isBusy}
-                      onChange={(event) => setAliasDraft(event.target.value)}
-                    />
-                  </label>
-                  <label className="grid gap-1.5">
-                    <span className="text-xs font-bold text-base-content/55">
-                      {t("connection.bluetoothPairingPin")}
-                    </span>
-                    <input
-                      className={inputBase}
-                      value={pairingPinDraft}
-                      type="password"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      maxLength={6}
-                      pattern="[0-9]{6}"
-                      disabled={isBusy}
-                      onChange={(event) =>
-                        setPairingPinDraft(
-                          event.target.value.replace(/\D/g, "").slice(0, 6),
-                        )
-                      }
-                    />
-                  </label>
-                </div>
-              ) : (
+              <div className="grid gap-4">
+                <label className="grid gap-1.5">
+                  <span className="text-xs font-bold text-base-content/55">
+                    {t("connection.deviceAlias")}
+                  </span>
+                  <input
+                    className={inputBase}
+                    value={aliasDraft}
+                    maxLength={64}
+                    autoFocus
+                    disabled={isBusy}
+                    onChange={(event) => setAliasDraft(event.target.value)}
+                  />
+                </label>
                 <label className="grid gap-1.5">
                   <span className="text-xs font-bold text-base-content/55">
                     {t("connection.bluetoothPairingPin")}
@@ -921,7 +895,6 @@ export default function ConnectionPage(props: Props) {
                     autoComplete="one-time-code"
                     maxLength={6}
                     pattern="[0-9]{6}"
-                    autoFocus
                     disabled={isBusy}
                     onChange={(event) =>
                       setPairingPinDraft(
@@ -932,7 +905,7 @@ export default function ConnectionPage(props: Props) {
                     }
                   />
                 </label>
-              )}
+              </div>
               <div className="modal-action mt-0">
                 <button
                   className="btn btn-ghost"
@@ -947,13 +920,13 @@ export default function ConnectionPage(props: Props) {
                   type="submit"
                   disabled={
                     isBusy ||
-                    (props.connectionKind === "wifi"
-                      ? aliasDraft.trim().length === 0 ||
-                        !/^\d{6}$/.test(pairingPinDraft) ||
+                    (aliasDraft.trim().length === 0 ||
+                      (props.connectionKind === "wifi"
+                        ? !/^\d{6}$/.test(pairingPinDraft) ||
                         (!pendingLanDevice &&
                           wifiProvisionMethod === "softap" &&
                           !props.currentWifiNetwork?.ssid)
-                      : !/^\d{6}$/.test(pairingPinDraft))
+                        : !/^\d{6}$/.test(pairingPinDraft)))
                   }
                 >
                   {isBusy && (

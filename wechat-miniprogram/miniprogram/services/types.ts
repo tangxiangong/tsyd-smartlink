@@ -4,6 +4,7 @@ export type ConnectionState = "disconnected" | "discovering" | "connecting" | "c
 export type LogLevel = "INFO" | "WARN" | "ERROR" | "DEBUG";
 export type LogIntegrity = "已校验" | "未校验" | "需复核";
 export type RunState = "idle" | "running" | "paused" | "fault";
+export type BatteryChargeState = "notCharging" | "charging" | "complete";
 export type CprMode =
   | "unknown"
   | "continuousCompression"
@@ -42,6 +43,7 @@ export interface StatusEvent {
   runtimeSeconds: number;
   batteryPercent: number | null;
   faultCode: number;
+  chargeState: BatteryChargeState;
 }
 
 export interface BatteryDetails {

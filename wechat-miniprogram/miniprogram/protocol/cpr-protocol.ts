@@ -282,11 +282,13 @@ export function decodeWifiProvisionResult(
 }
 
 export function decodeStatusPayload(payload: ArrayLike<number>, sessionId: string): StatusEvent {
-  const bytes = exactBytes(payload, 9);
+  const bytes = exactBytes(payload, 10);
   const faultCode = readU16Le(bytes, 7);
   if (!supportedFaultCodes.has(faultCode)) invalid();
   const battery = bytes[6];
   if (battery !== 0xff && battery > 100) invalid();
+  const chargeState = (["notCharging", "charging", "complete"] as const)[bytes[9]];
+  if (chargeState === undefined) invalid();
 
   return {
     sessionId,
@@ -295,6 +297,7 @@ export function decodeStatusPayload(payload: ArrayLike<number>, sessionId: strin
     runtimeSeconds: readU32Le(bytes, 2),
     batteryPercent: battery === 0xff ? null : battery,
     faultCode,
+    chargeState,
   };
 }
 

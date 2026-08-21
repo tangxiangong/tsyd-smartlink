@@ -110,6 +110,7 @@ pub struct TelemetryStatusEvent {
     runtime_seconds: u32,
     battery_percent: Option<u8>,
     fault_code: u16,
+    charge_state: &'static str,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -1605,6 +1606,7 @@ fn status_event(endpoint: &str, status: StatusPayload) -> TelemetryStatusEvent {
         runtime_seconds: status.runtime_seconds,
         battery_percent: status.battery_percent,
         fault_code: status.fault_code,
+        charge_state: status.charge_state.as_str(),
     }
 }
 

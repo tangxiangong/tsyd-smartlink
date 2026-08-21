@@ -63,13 +63,14 @@ test("SoftAP onboarding frame numbers and payloads match desktop", () => {
   });
 });
 
-test("status decoder preserves unknown battery as null", () => {
-  const status = decodeStatusPayload([1, 4, 42, 0, 0, 0, 0xff, 0, 0], "session");
+test("status decoder preserves unknown battery and charging state", () => {
+  const status = decodeStatusPayload([1, 4, 42, 0, 0, 0, 0xff, 0, 0, 1], "session");
   assert.equal(status.state, "running");
   assert.equal(status.mode, "30:2");
   assert.equal(status.runtimeSeconds, 42);
   assert.equal(status.batteryPercent, null);
   assert.equal(status.faultCode, 0);
+  assert.equal(status.chargeState, "charging");
 });
 
 test("battery decoder reads health, cycles, and capacities on demand", () => {
@@ -93,12 +94,16 @@ test("battery decoder preserves unavailable gauge fields as null", () => {
 test("status decoder accepts only firmware-supported facade fault codes", () => {
   for (const fault of [0x0000, 0x0101, 0x0601]) {
     assert.equal(
-      decodeStatusPayload([1, 4, 42, 0, 0, 0, 82, fault & 0xff, fault >> 8], "session").faultCode,
+      decodeStatusPayload([1, 4, 42, 0, 0, 0, 82, fault & 0xff, fault >> 8, 0], "session").faultCode,
       fault,
     );
   }
   assert.throws(
-    () => decodeStatusPayload([1, 4, 42, 0, 0, 0, 82, 0x34, 0x12], "session"),
+    () => decodeStatusPayload([1, 4, 42, 0, 0, 0, 82, 0x34, 0x12, 0], "session"),
+    (error) => error instanceof CprProtocolError && error.code === "invalid-payload",
+  );
+  assert.throws(
+    () => decodeStatusPayload([1, 4, 42, 0, 0, 0, 82, 0, 0, 3], "session"),
     (error) => error instanceof CprProtocolError && error.code === "invalid-payload",
   );
 });

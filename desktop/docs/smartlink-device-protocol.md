@@ -56,7 +56,7 @@ TSL1LL<UPPERCASE_HEX_FRAME>
 | `01` | `HELLO` | Client → Device | 空 |
 | `02` | `HELLO_ACK` | Device → Client | `fw_major, fw_minor, fw_patch, product_number_len, product_number` |
 | `03` | `GET_STATUS` | Client → Device | 空 |
-| `04` | `STATUS` | Device → Client | 固定 9 字节 |
+| `04` | `STATUS` | Device → Client | 固定 10 字节：末字节为 `charge_state`（0 未充电、1 充电中、2 已充满） |
 | `05` | `START_STREAM` | Client → Device | 空 |
 | `06` | `ACK` | Device → Client | 空 |
 | `07` | `NACK` | Device → Client | 空 |

@@ -60,6 +60,7 @@ function status(sessionId: string, overrides: Partial<StatusEvent> = {}): Status
     runtimeSeconds: 0,
     batteryPercent: 80,
     faultCode: 0,
+    chargeState: "notCharging",
     ...overrides,
   };
 }

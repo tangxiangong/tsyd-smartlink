@@ -3,6 +3,7 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 export type ConnectionKind = 'wifi' | 'bluetooth';
 export type ConnectionState = 'disconnected' | 'discovering' | 'connecting' | 'connected' | 'failed';
 export type SignalStrength = 'strong' | 'medium' | 'weak';
+export type BatteryChargeState = 'notCharging' | 'charging' | 'complete';
 export type LogLevel = 'INFO' | 'WARN' | 'ERROR' | 'DEBUG';
 export type LogIntegrity = '已校验' | '未校验' | '需复核';
 
@@ -120,6 +121,7 @@ export interface BleStatusEvent {
   runtimeSeconds: number;
   batteryPercent: number | null;
   faultCode: number;
+  chargeState: BatteryChargeState;
 }
 
 export interface BatteryDetails {

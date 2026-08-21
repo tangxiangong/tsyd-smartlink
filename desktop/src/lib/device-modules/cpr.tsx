@@ -409,7 +409,10 @@ function CprView({
             <h1 className="m-0 mt-1.5 text-2xl font-extrabold tracking-[-0.025em]">{t("device.cprWorkspace")}</h1>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-3">
-            <BatteryIndicator percent={state.status?.batteryPercent ?? null} />
+            <BatteryIndicator
+              percent={state.status?.batteryPercent ?? null}
+              chargeState={state.status?.chargeState ?? null}
+            />
             <div role="tablist" className="grid min-w-[21rem] grid-cols-3 rounded-xl border border-base-300 bg-base-200 p-1">
               <button
                 role="tab"
