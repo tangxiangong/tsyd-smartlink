@@ -32,7 +32,9 @@ use crate::{
 };
 
 const TCP_CONNECT_TIMEOUT_MS: u64 = 3_000;
-const DEVICE_FRAME_IDLE_TIMEOUT: Duration = Duration::from_secs(4);
+/// 日志查询期间设备可能暂时不输出任何 TCP 数据；空闲断开必须明显长于日志查询超时，
+/// 否则刷新容量时会把仍然健康的连接误判为丢失。
+const DEVICE_FRAME_IDLE_TIMEOUT: Duration = Duration::from_secs(12);
 const RESPONSE_TIMEOUT_MS: u64 = 1_500;
 /// 日志查询要走 Task_Log 委托并扫 LittleFS 目录，固件自己按 `WDG_LOG_QUERY_GRACE_MS`
 /// （3 s）放宽看门狗，因此这类请求不能用通用超时，否则设备还在正常应答就被判失败。
@@ -1312,8 +1314,9 @@ fn probe_wifi_auth_result(payload: &[u8]) -> Result<(), String> {
     match payload {
         [0] => Ok(()),
         [2] => Err("WIFI_PAIRING_LOCKED:WiFi 配对暂时锁定".to_string()),
-        [1] | [3] => Err("WIFI_PAIRING_INVALID:保存的 WiFi PIN 已失效".to_string()),
-        _ => Err("WIFI_PAIRING_INVALID:设备返回了无效的 WiFi 配对结果".to_string()),
+        [1] => Err("WIFI_PAIRING_INVALID:保存的 WiFi PIN 已失效".to_string()),
+        [3] => Err("WIFI_PAIRING_REQUIRED:设备仍要求完成 WiFi 配对认证".to_string()),
+        _ => Err("WIFI_PAIRING_RESPONSE_INVALID:设备返回了无效的 WiFi 配对结果".to_string()),
     }
 }
 
@@ -1444,7 +1447,10 @@ fn spawn_reader(
                     crate::diagnostic_log::event(
                         "WARN",
                         "telemetry.tcp.idle_timeout",
-                        &format!("endpoint={endpoint} timeout_ms=4000"),
+                        &format!(
+                            "endpoint={endpoint} timeout_ms={}",
+                            DEVICE_FRAME_IDLE_TIMEOUT.as_millis()
+                        ),
                     );
                     clear_wifi_connection(&inner, &endpoint).await;
                     let _ = emit_remote_disconnect(
@@ -1860,11 +1866,12 @@ fn emit_remote_closing(
 mod tests {
 
     use super::{
-        CprFrame, Duration, ErrorKind, FrameType, Ipv4Addr, Ipv4Interface, LOG_QUERY_TIMEOUT_MS,
-        PulseOxSampleTrace, REQUEST_SEQ_MAX, REQUEST_SEQ_MIN, RESPONSE_TIMEOUT_MS, SocketAddr,
-        TelemetryStreamSampleEvent, TrustedWifiDeviceRecord, WifiConnectedDto, broadcast, io,
-        lan_discovery_candidates, take_request_seq, trusted_identity_matches, wait_for_response,
-        wifi_auth_result, wifi_connect_error,
+        CprFrame, DEVICE_FRAME_IDLE_TIMEOUT, Duration, ErrorKind, FrameType, Ipv4Addr,
+        Ipv4Interface, LOG_QUERY_TIMEOUT_MS, PulseOxSampleTrace, REQUEST_SEQ_MAX, REQUEST_SEQ_MIN,
+        RESPONSE_TIMEOUT_MS, SocketAddr, TelemetryStreamSampleEvent, TrustedWifiDeviceRecord,
+        WifiConnectedDto, broadcast, io, lan_discovery_candidates, probe_wifi_auth_result,
+        take_request_seq, trusted_identity_matches, wait_for_response, wifi_auth_result,
+        wifi_connect_error,
     };
 
     /// 固件 `WDG_LOG_QUERY_GRACE_MS = 3000`：日志查询走 Task_Log 委托并扫 LittleFS 目录，
@@ -1878,6 +1885,7 @@ mod tests {
             Duration::from_millis(RESPONSE_TIMEOUT_MS)
                 < Duration::from_millis(LOG_QUERY_TIMEOUT_MS)
         );
+        assert!(DEVICE_FRAME_IDLE_TIMEOUT > Duration::from_millis(LOG_QUERY_TIMEOUT_MS));
     }
 
     #[test]
@@ -1905,6 +1913,30 @@ mod tests {
         assert!(wifi_auth_result(&[2]).unwrap_err().contains("30 秒"));
         assert!(wifi_auth_result(&[3]).unwrap_err().contains("认证"));
         assert!(wifi_auth_result(&[]).is_err());
+    }
+
+    #[test]
+    fn trusted_wifi_forgets_only_an_explicitly_wrong_pin() {
+        assert!(
+            probe_wifi_auth_result(&[1])
+                .unwrap_err()
+                .starts_with("WIFI_PAIRING_INVALID:")
+        );
+        assert!(
+            !probe_wifi_auth_result(&[2])
+                .unwrap_err()
+                .starts_with("WIFI_PAIRING_INVALID:")
+        );
+        assert!(
+            !probe_wifi_auth_result(&[3])
+                .unwrap_err()
+                .starts_with("WIFI_PAIRING_INVALID:")
+        );
+        assert!(
+            !probe_wifi_auth_result(&[])
+                .unwrap_err()
+                .starts_with("WIFI_PAIRING_INVALID:")
+        );
     }
 
     #[test]

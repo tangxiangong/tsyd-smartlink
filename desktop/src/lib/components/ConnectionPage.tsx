@@ -30,6 +30,7 @@ import {
 } from "$lib/wifi-onboarding-controller";
 import {
   autoScannedList,
+  pairingDialogRequiresAlias,
   requiresPairingDialog,
 } from "$lib/device-selection";
 import AppIcon from "./AppIcon";
@@ -101,7 +102,11 @@ export default function ConnectionPage(props: Props) {
   const [onboarding, setOnboarding] =
     useState<WifiOnboardingControllerState>(controller.snapshot());
   const [pairingPinDraft, setPairingPinDraft] = useState("");
-  const [aliasDraft, setAliasDraft] = useState("");
+  const [aliasDraft, setAliasDraft] = useState(
+    props.initialPairingDevice?.alias ??
+      props.initialPairingDevice?.advertisedName ??
+      "",
+  );
   const [softApSsidDraft, setSoftApSsidDraft] = useState("");
   const [pendingDevice, setPendingDevice] = useState<BleDevice | null>(
     props.initialPairingDevice ?? null,
@@ -171,6 +176,11 @@ export default function ConnectionPage(props: Props) {
     ? onboardingErrorText(onboarding.error.code)
     : "";
   const connectionError = props.connectionError || localError;
+  const aliasRequired = pairingDialogRequiresAlias(
+    props.connectionKind,
+    pendingDevice,
+    pendingLanDevice !== null,
+  );
 
   // Scan on open, and again when switching to a method that shows this list, so
   // the user never picks from a cache left over from app start.
@@ -913,19 +923,21 @@ export default function ConnectionPage(props: Props) {
                 </div>
               )}
               <div className="grid gap-4">
-                <label className="grid gap-1.5">
-                  <span className="text-xs font-bold text-base-content/55">
-                    {t("connection.deviceAlias")}
-                  </span>
-                  <input
-                    className={inputBase}
-                    value={aliasDraft}
-                    maxLength={64}
-                    autoFocus
-                    disabled={isBusy}
-                    onChange={(event) => setAliasDraft(event.target.value)}
-                  />
-                </label>
+                {aliasRequired && (
+                  <label className="grid gap-1.5">
+                    <span className="text-xs font-bold text-base-content/55">
+                      {t("connection.deviceAlias")}
+                    </span>
+                    <input
+                      className={inputBase}
+                      value={aliasDraft}
+                      maxLength={64}
+                      autoFocus
+                      disabled={isBusy}
+                      onChange={(event) => setAliasDraft(event.target.value)}
+                    />
+                  </label>
+                )}
                 <label className="grid gap-1.5">
                   <span className="text-xs font-bold text-base-content/55">
                     {t("connection.bluetoothPairingPin")}
@@ -963,7 +975,7 @@ export default function ConnectionPage(props: Props) {
                   type="submit"
                   disabled={
                     isBusy ||
-                    (aliasDraft.trim().length === 0 ||
+                    ((aliasRequired && aliasDraft.trim().length === 0) ||
                       (props.connectionKind === "wifi"
                         ? !/^\d{6}$/.test(pairingPinDraft) ||
                         (!pendingLanDevice &&

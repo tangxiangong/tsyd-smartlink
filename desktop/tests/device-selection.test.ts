@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   autoScannedList,
+  pairingDialogRequiresAlias,
   requiresPairingDialog,
 } from "../src/lib/device-selection";
 
@@ -16,6 +17,18 @@ describe("requiresPairingDialog", () => {
   test("WiFi onboarding never borrows Bluetooth trust to skip the dialog", () => {
     expect(requiresPairingDialog("wifi", { trusted: true })).toBe(true);
     expect(requiresPairingDialog("wifi", { trusted: false })).toBe(true);
+  });
+});
+
+describe("pairingDialogRequiresAlias", () => {
+  test("trusted Bluetooth credential recovery keeps the saved alias", () => {
+    expect(pairingDialogRequiresAlias("bluetooth", { trusted: true })).toBe(false);
+  });
+
+  test("first pairing and every WiFi pairing still collect an alias", () => {
+    expect(pairingDialogRequiresAlias("bluetooth", { trusted: false })).toBe(true);
+    expect(pairingDialogRequiresAlias("wifi", { trusted: true })).toBe(true);
+    expect(pairingDialogRequiresAlias("bluetooth", { trusted: true }, true)).toBe(true);
   });
 });
 

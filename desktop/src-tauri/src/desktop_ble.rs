@@ -37,7 +37,9 @@ const LINK_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 const LINK_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const SERVICE_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(8);
 const NOTIFICATION_SETUP_TIMEOUT: Duration = Duration::from_secs(8);
-const DEVICE_FRAME_IDLE_TIMEOUT: Duration = Duration::from_secs(4);
+/// 正常设备空闲检测必须覆盖一次日志查询的完整重试窗口。日志查询会阻塞设备侧的通知输出，
+/// 若这里和单次查询同为 4 s，刷新容量时两个超时会竞赛并把健康链路误判成断开。
+const DEVICE_FRAME_IDLE_TIMEOUT: Duration = Duration::from_secs(12);
 const ONBOARDING_NOTIFICATION_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(1);
 const RESPONSE_RETRIES: usize = 2;
@@ -201,6 +203,33 @@ struct DesktopBleInner {
 enum PairingPinSource {
     Provided,
     EncryptedStore,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum BleAuthenticationError {
+    InvalidPin,
+    Locked,
+    PairingRequired,
+    InvalidResponse,
+    Transport(String),
+}
+
+impl BleAuthenticationError {
+    fn invalidates_stored_pin(&self) -> bool {
+        matches!(self, Self::InvalidPin)
+    }
+}
+
+impl std::fmt::Display for BleAuthenticationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidPin => formatter.write_str("蓝牙配对码错误"),
+            Self::Locked => formatter.write_str("蓝牙配对失败次数过多，请 30 秒后重试"),
+            Self::PairingRequired => formatter.write_str("设备要求先完成蓝牙配对认证"),
+            Self::InvalidResponse => formatter.write_str("设备返回了无效的蓝牙配对结果"),
+            Self::Transport(message) => formatter.write_str(message),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -818,14 +847,17 @@ impl DesktopBleSession {
 
         let connection_result = match self.authenticate(pairing_pin.as_str()).await {
             Ok(()) => self.hello(&request).await,
-            Err(error) if pairing_pin_source == PairingPinSource::EncryptedStore => {
+            Err(error)
+                if pairing_pin_source == PairingPinSource::EncryptedStore
+                    && error.invalidates_stored_pin() =>
+            {
                 let _ =
                     crate::trusted_credentials::delete_pairing_pin(&request.peripheral_id).await;
                 Err(pairing_pin_required(format!(
                     "保存的加密凭据已失效，请重新输入 PIN：{error}"
                 )))
             }
-            Err(error) => Err(error),
+            Err(error) => Err(error.to_string()),
         };
         let connected = match connection_result {
             Ok(connected) => connected,
@@ -1203,7 +1235,7 @@ impl DesktopBleSession {
         connected_dto_from_hello_ack(request, &response)
     }
 
-    async fn authenticate(&self, pairing_pin: &str) -> Result<(), String> {
+    async fn authenticate(&self, pairing_pin: &str) -> Result<(), BleAuthenticationError> {
         let response = self
             .send_frame_with_payload_and_wait(
                 FrameType::AuthRequest,
@@ -1211,15 +1243,10 @@ impl DesktopBleSession {
                 &[FrameType::AuthResult],
                 0,
             )
-            .await?;
+            .await
+            .map_err(BleAuthenticationError::Transport)?;
 
-        match response.payload() {
-            [0] => Ok(()),
-            [1] => Err("蓝牙配对码错误".to_string()),
-            [2] => Err("蓝牙配对失败次数过多，请 30 秒后重试".to_string()),
-            [3] => Err("设备要求先完成蓝牙配对认证".to_string()),
-            _ => Err("设备返回了无效的蓝牙配对结果".to_string()),
-        }
+        decode_authentication_result(response.payload())
     }
 
     async fn send_frame_and_wait(
@@ -1324,6 +1351,16 @@ impl DesktopBleSession {
             inner.next_seq = 1;
         }
         seq
+    }
+}
+
+fn decode_authentication_result(payload: &[u8]) -> Result<(), BleAuthenticationError> {
+    match payload {
+        [0] => Ok(()),
+        [1] => Err(BleAuthenticationError::InvalidPin),
+        [2] => Err(BleAuthenticationError::Locked),
+        [3] => Err(BleAuthenticationError::PairingRequired),
+        _ => Err(BleAuthenticationError::InvalidResponse),
     }
 }
 
@@ -2090,9 +2127,27 @@ mod tests {
     #[test]
     fn log_queries_outlast_the_firmware_watchdog_grace() {
         const FIRMWARE_LOG_QUERY_GRACE: Duration = Duration::from_secs(3);
+        const LOG_QUERY_RETRY_WINDOW: Duration =
+            Duration::from_secs(LOG_QUERY_TIMEOUT.as_secs() * (LOG_QUERY_RETRIES as u64 + 1));
 
         assert!(LOG_QUERY_TIMEOUT > FIRMWARE_LOG_QUERY_GRACE);
         assert!(RESPONSE_TIMEOUT < LOG_QUERY_TIMEOUT);
+        assert!(DEVICE_FRAME_IDLE_TIMEOUT > LOG_QUERY_RETRY_WINDOW);
+    }
+
+    #[test]
+    fn only_an_explicit_wrong_pin_invalidates_stored_trust() {
+        let wrong_pin = decode_authentication_result(&[1]).unwrap_err();
+        let locked = decode_authentication_result(&[2]).unwrap_err();
+        let pairing_required = decode_authentication_result(&[3]).unwrap_err();
+        let invalid_response = decode_authentication_result(&[]).unwrap_err();
+        let transport = BleAuthenticationError::Transport("等待蓝牙响应超时".to_string());
+
+        assert!(wrong_pin.invalidates_stored_pin());
+        assert!(!locked.invalidates_stored_pin());
+        assert!(!pairing_required.invalidates_stored_pin());
+        assert!(!invalid_response.invalidates_stored_pin());
+        assert!(!transport.invalidates_stored_pin());
     }
 
     #[test]

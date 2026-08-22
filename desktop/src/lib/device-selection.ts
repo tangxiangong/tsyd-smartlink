@@ -17,6 +17,19 @@ export function requiresPairingDialog(
 }
 
 /**
+ * A trusted Bluetooth recovery already has a persisted alias. If the operating
+ * system credential vault lost only the PIN, do not make the user rename the
+ * device while repairing that credential.
+ */
+export function pairingDialogRequiresAlias(
+  connectionKind: ConnectionKind,
+  device: { trusted: boolean } | null,
+  isLanDevice = false,
+): boolean {
+  return isLanDevice || connectionKind === "wifi" || !device?.trusted;
+}
+
+/**
  * Which scan list the connection page shows, or null when it shows none that
  * auto-scans. Bluetooth discovery is a local radio scan, cheap enough to run on
  * open so the list is never a stale cache from app start. SoftAP scanning needs
