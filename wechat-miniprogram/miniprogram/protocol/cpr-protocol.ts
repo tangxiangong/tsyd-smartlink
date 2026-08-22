@@ -563,7 +563,7 @@ function logEventSummary(code: number, arg0: number, arg1: number): string {
   const third = arg1 & 0xff;
   const fourth = arg1 >> 8;
   switch (code) {
-    case 0x0101: return `按压机构异常：目标深度 ${second} mm，实际深度 ${third} mm`;
+    case 0x0101: return pressFaultSummary(first, second, third, fourth);
     case 0x0102: return `按压参数异常：目标深度 ${second} mm，实际深度 ${third} mm`;
     case 0x0103: return `按压深度已由 ${second} mm 调整为 ${third} mm`;
     case 0x0104: return `本次按压：目标 ${first} mm，实际 ${second} mm；目标频率 ${third} bpm，实际 ${fourth} bpm`;
@@ -618,8 +618,34 @@ function co2StateSummary(arg0: number, arg1: number): string {
   const online = (arg0 & 0xff) !== 0;
   const known = (arg0 & 0xff00) !== 0;
   if (!known) return "二氧化碳传感器状态尚未确认";
+  if (arg1 !== 0) {
+    const reason = co2ErrorReason(arg1);
+    return online
+      ? `二氧化碳传感器在线，但通信数据异常：${reason}`
+      : `二氧化碳传感器已离线：${reason}`;
+  }
   if (online) return "二氧化碳传感器已上线";
-  return arg1 !== 0 ? `二氧化碳传感器已离线，原因 ${arg1}` : "二氧化碳传感器已离线";
+  return "二氧化碳传感器已离线";
+}
+
+function co2ErrorReason(code: number): string {
+  return ({
+    0x0001: "串口接收失败", 0x0002: "串口发送失败", 0x0004: "串口帧接收超时",
+    0x0008: "连续 3 秒未收到完整有效数据", 0x0201: "通信缓冲区不足",
+    0x0202: "数据帧长度异常", 0x0203: "数据帧校验失败", 0x0204: "参数编号异常",
+    0x0205: "收到未知数据帧",
+  } as Record<number, string>)[code] ?? "未识别的通信异常";
+}
+
+function pressFaultSummary(first: number, second: number, third: number, fourth: number): string {
+  if (first !== 0xff) return `按压机构异常：目标深度 ${second} mm，实际深度 ${third} mm`;
+  switch (second) {
+    case 1: return "启动被拒绝：光耦传感器故障，电机未启动";
+    case 2: return "启动被拒绝：光耦传感器离线，电机未启动";
+    case 12: return "启动被拒绝：按压电机通信异常，电机未启动";
+    case 13: return `启动被拒绝：初始位置不安全（当前 ${fourth} mm），电机未启动`;
+    default: return "启动被拒绝，电机未启动";
+  }
 }
 
 function wirelessStateSummary(arg0: number, arg1: number): string {

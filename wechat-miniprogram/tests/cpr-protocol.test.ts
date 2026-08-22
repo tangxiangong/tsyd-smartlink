@@ -210,6 +210,14 @@ test("log storage fault keeps a readable reason", () => {
   assert.equal(event.summary, "日志文件系统元数据损坏，已停止持久化并保留现场数据");
 });
 
+test("optical start rejection and CO2 silence keep readable reasons", () => {
+  const optical = decodeLogEventPayload([2, 1, 1, 1, 0xff, 0x02, 0x1e, 0], "session");
+  assert.equal(optical.summary, "启动被拒绝：光耦传感器离线，电机未启动");
+
+  const co2 = decodeLogEventPayload([1, 4, 3, 4, 0, 1, 8, 0], "session");
+  assert.equal(co2.summary, "二氧化碳传感器已离线：连续 3 秒未收到完整有效数据");
+});
+
 test("stream decoder reassembles split CPR frame", () => {
   const encoded = encodeCprFrame(createCprFrame(FrameType.Status, 7, new Uint8Array(9)));
   const decoder = new CprFrameStreamDecoder();

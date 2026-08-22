@@ -87,6 +87,16 @@ describe("CPR log localization", () => {
     );
   });
 
+  test("describes optical start rejection and CO2 silence without raw reason codes", () => {
+    expect(describeCprLog(0x0101, 0x02ff, 0x001e, "zh-CN").summary).toBe(
+      "启动被拒绝：光耦传感器离线，电机未启动",
+    );
+    expect(describeCprLog(0x0403, 0x0100, 0x0008, "zh-CN").summary).toBe(
+      "二氧化碳传感器已离线：连续 3 秒未收到完整有效数据",
+    );
+    expect(describeCprLog(0x0403, 0x0100, 0x0008, "en").summary).not.toContain("reason 8");
+  });
+
   test("relocalizes an existing realtime or historical record after a language change", () => {
     const log: MachineLog = {
       id: "stored-20260723-17",

@@ -935,10 +935,7 @@ fn log_event_summary(code: u16, arg0: u16, arg1: u16) -> String {
     let fourth = (arg1 >> 8) as u8;
 
     match code {
-        0x0101 => format!(
-            "按压机构异常：目标深度 {} mm，实际深度 {} mm",
-            second, third
-        ),
+        0x0101 => press_fault_summary(first, second, third, fourth),
         0x0102 => format!(
             "按压参数异常：目标深度 {} mm，实际深度 {} mm",
             second, third
@@ -995,6 +992,31 @@ fn log_event_summary(code: u16, arg0: u16, arg1: u16) -> String {
     }
 }
 
+fn press_fault_summary(
+    marker_or_mode: u8,
+    reason_or_depth: u8,
+    target_or_actual: u8,
+    actual: u8,
+) -> String {
+    if marker_or_mode != 0xFF {
+        return format!(
+            "按压机构异常：目标深度 {} mm，实际深度 {} mm",
+            reason_or_depth, target_or_actual
+        );
+    }
+
+    match reason_or_depth {
+        1 => "启动被拒绝：光耦传感器故障，电机未启动".into(),
+        2 => "启动被拒绝：光耦传感器离线，电机未启动".into(),
+        12 => "启动被拒绝：按压电机通信异常，电机未启动".into(),
+        13 => format!(
+            "启动被拒绝：初始位置不安全（当前 {} mm），电机未启动",
+            actual
+        ),
+        _ => "启动被拒绝，电机未启动".into(),
+    }
+}
+
 fn wireless_module_fault_summary(arg0: u16) -> String {
     let target_mask = arg0 as u8;
     let failures = (arg0 >> 8) as u8;
@@ -1016,12 +1038,32 @@ fn co2_state_summary(arg0: u16, arg1: u16) -> String {
 
     if !known {
         "二氧化碳传感器状态尚未确认".into()
+    } else if arg1 != 0 {
+        let reason = co2_error_reason(arg1);
+        if online {
+            format!("二氧化碳传感器在线，但通信数据异常：{reason}")
+        } else {
+            format!("二氧化碳传感器已离线：{reason}")
+        }
     } else if online {
         "二氧化碳传感器已上线".into()
-    } else if arg1 != 0 {
-        format!("二氧化碳传感器已离线，原因 {arg1}")
     } else {
         "二氧化碳传感器已离线".into()
+    }
+}
+
+fn co2_error_reason(code: u16) -> &'static str {
+    match code {
+        0x0001 => "串口接收失败",
+        0x0002 => "串口发送失败",
+        0x0004 => "串口帧接收超时",
+        0x0008 => "连续 3 秒未收到完整有效数据",
+        0x0201 => "通信缓冲区不足",
+        0x0202 => "数据帧长度异常",
+        0x0203 => "数据帧校验失败",
+        0x0204 => "参数编号异常",
+        0x0205 => "收到未知数据帧",
+        _ => "未识别的通信异常",
     }
 }
 
@@ -1674,6 +1716,18 @@ mod tests {
 
         assert_eq!(log.level, StoredLogLevel::Info);
         assert_eq!(log.code, 0x0602);
+    }
+
+    #[test]
+    fn optical_start_reject_and_co2_silence_are_readable() {
+        assert_eq!(
+            log_event_summary(0x0101, 0x02FF, 0x001E),
+            "启动被拒绝：光耦传感器离线，电机未启动"
+        );
+        assert_eq!(
+            log_event_summary(0x0403, 0x0100, 0x0008),
+            "二氧化碳传感器已离线：连续 3 秒未收到完整有效数据"
+        );
     }
 
     #[test]

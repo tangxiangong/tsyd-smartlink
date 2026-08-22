@@ -175,9 +175,43 @@ function co2StateSummary(arg0: number, arg1: number, english: boolean): string {
   const online = (arg0 & 0xff) !== 0;
   const known = (arg0 & 0xff00) !== 0;
   if (!known) return english ? "CO2 sensor state is not confirmed yet" : "二氧化碳传感器状态尚未确认";
+  if (arg1 !== 0) {
+    const reason = co2ErrorReason(arg1, english);
+    if (online) return english ? `CO2 sensor is online, but communication data is abnormal: ${reason}` : `二氧化碳传感器在线，但通信数据异常：${reason}`;
+    return english ? `CO2 sensor is offline: ${reason}` : `二氧化碳传感器已离线：${reason}`;
+  }
   if (online) return english ? "CO2 sensor is online" : "二氧化碳传感器已上线";
-  if (arg1 !== 0) return english ? `CO2 sensor is offline; reason ${arg1}` : `二氧化碳传感器已离线，原因 ${arg1}`;
   return english ? "CO2 sensor is offline" : "二氧化碳传感器已离线";
+}
+
+function co2ErrorReason(code: number, english: boolean): string {
+  const reasons: Record<number, [string, string]> = {
+    0x0001: ["串口接收失败", "UART receive failed"],
+    0x0002: ["串口发送失败", "UART transmit failed"],
+    0x0004: ["串口帧接收超时", "UART frame receive timed out"],
+    0x0008: ["连续 3 秒未收到完整有效数据", "no complete valid data was received for 3 seconds"],
+    0x0201: ["通信缓冲区不足", "communication buffer is too small"],
+    0x0202: ["数据帧长度异常", "frame length is invalid"],
+    0x0203: ["数据帧校验失败", "frame checksum failed"],
+    0x0204: ["参数编号异常", "parameter identifier is invalid"],
+    0x0205: ["收到未知数据帧", "an unknown frame was received"],
+  };
+  return reasons[code]?.[english ? 1 : 0] ?? (english ? "unrecognized communication fault" : "未识别的通信异常");
+}
+
+function pressFaultSummary(first: number, second: number, third: number, fourth: number, english: boolean): string {
+  if (first !== 0xff) {
+    return english
+      ? `Compression mechanism fault: target depth ${second} mm, actual depth ${third} mm`
+      : `按压机构异常：目标深度 ${second} mm，实际深度 ${third} mm`;
+  }
+  switch (second) {
+    case 1: return english ? "Start rejected: optical sensor fault; the motor did not start" : "启动被拒绝：光耦传感器故障，电机未启动";
+    case 2: return english ? "Start rejected: optical sensor offline; the motor did not start" : "启动被拒绝：光耦传感器离线，电机未启动";
+    case 12: return english ? "Start rejected: compression motor communication fault; the motor did not start" : "启动被拒绝：按压电机通信异常，电机未启动";
+    case 13: return english ? `Start rejected: initial position is unsafe (${fourth} mm); the motor did not start` : `启动被拒绝：初始位置不安全（当前 ${fourth} mm），电机未启动`;
+    default: return english ? "Start rejected; the motor did not start" : "启动被拒绝，电机未启动";
+  }
 }
 
 function wirelessStateSummary(arg0: number, arg1: number, english: boolean): string {
@@ -233,7 +267,7 @@ function eventSummary(code: number, arg0: number, arg1: number, locale: Locale):
   const fourth = (arg1 >> 8) & 0xff;
 
   switch (code) {
-    case 0x0101: return english ? `Compression mechanism fault: target depth ${second} mm, actual depth ${third} mm` : `按压机构异常：目标深度 ${second} mm，实际深度 ${third} mm`;
+    case 0x0101: return pressFaultSummary(first, second, third, fourth, english);
     case 0x0102: return english ? `Invalid compression parameters: target depth ${second} mm, actual depth ${third} mm` : `按压参数异常：目标深度 ${second} mm，实际深度 ${third} mm`;
     case 0x0103: return english ? `Compression depth changed from ${second} mm to ${third} mm` : `按压深度已由 ${second} mm 调整为 ${third} mm`;
     case 0x0104: return english ? `Compression cycle: target ${first} mm, actual ${second} mm; target rate ${third} bpm, actual ${fourth} bpm` : `本次按压：目标 ${first} mm，实际 ${second} mm；目标频率 ${third} bpm，实际 ${fourth} bpm`;
