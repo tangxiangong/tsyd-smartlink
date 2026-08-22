@@ -7,6 +7,9 @@ import type {
   BleStreamSampleEvent,
   BleTargetsEvent,
   HistoricalLogRecord,
+  HistoryCursor,
+  HistoryFilters,
+  HistoryPage,
   LogStorageInfo,
   LanWifiDevice,
   TrustedWifiDevice,
@@ -188,6 +191,19 @@ export function loadWifiHistory(
 ): Promise<HistoricalLogRecord[]> {
   return invoke<HistoricalLogRecord[]>("wifi_load_history", {
     request: { endpoint, limit },
+  });
+}
+
+export function loadWifiHistoryPage(
+  endpoint: string,
+  requestId: number,
+  cursor: HistoryCursor | null,
+  filters: HistoryFilters,
+  pageSize = 10,
+  scanSize = pageSize,
+): Promise<HistoryPage> {
+  return invoke<HistoryPage>("wifi_load_history_page", {
+    request: { endpoint, requestId, cursor, filters, pageSize, scanSize },
   });
 }
 

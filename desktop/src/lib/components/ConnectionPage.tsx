@@ -2,7 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { BleConnectAttemptResult } from "$lib/ble-client";
 import { disconnectBleDevice } from "$lib/ble-client";
-import { identifyDevice } from "$lib/device-identification";
+import {
+  defaultDeviceAlias,
+  identifyDevice,
+} from "$lib/device-identification";
 import {
   bluetoothKindAvailable,
   hostWifiAdapterMissing,
@@ -17,6 +20,8 @@ import type {
   LanWifiDevice,
 } from "$lib/types";
 import { inputBase } from "$lib/ui";
+import { recordUiErrorDiagnosticEvent } from "$lib/tauri-commands";
+import { userFacingErrorText } from "$lib/user-facing-error";
 import {
   wifiOnboardingClient,
   type WifiOnboardingEndpoint,
@@ -103,9 +108,13 @@ export default function ConnectionPage(props: Props) {
     useState<WifiOnboardingControllerState>(controller.snapshot());
   const [pairingPinDraft, setPairingPinDraft] = useState("");
   const [aliasDraft, setAliasDraft] = useState(
-    props.initialPairingDevice?.alias ??
-      props.initialPairingDevice?.advertisedName ??
-      "",
+    props.initialPairingDevice
+      ? defaultDeviceAlias(
+          props.initialPairingDevice.advertisedName,
+          locale,
+          props.initialPairingDevice.alias,
+        )
+      : "",
   );
   const [softApSsidDraft, setSoftApSsidDraft] = useState("");
   const [pendingDevice, setPendingDevice] = useState<BleDevice | null>(
@@ -337,14 +346,18 @@ export default function ConnectionPage(props: Props) {
   function openPairingDialog(device: BleDevice, aliasDefault?: string) {
     setPendingLanDevice(null);
     setPendingDevice(device);
-    setAliasDraft(aliasDefault ?? device.alias ?? device.advertisedName);
+    setAliasDraft(
+      device.alias ??
+        aliasDefault ??
+        defaultDeviceAlias(device.advertisedName, locale),
+    );
     setPairingPinDraft("");
   }
 
   function openLanPairingDialog(device: LanWifiDevice) {
     setPendingDevice(null);
     setPendingLanDevice(device);
-    setAliasDraft(device.alias ?? device.advertisedName);
+    setAliasDraft(defaultDeviceAlias(device.advertisedName, locale, device.alias));
     setPairingPinDraft("");
   }
 
@@ -487,7 +500,8 @@ export default function ConnectionPage(props: Props) {
       }
     } catch (error) {
       setLanDevices([]);
-      setLanScanError(error instanceof Error ? error.message : String(error));
+      void recordUiErrorDiagnosticEvent("wifiScan", error);
+      setLanScanError(userFacingErrorText(locale, error, "wifiScan"));
     } finally {
       setIsScanningLan(false);
     }

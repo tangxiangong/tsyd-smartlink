@@ -20,10 +20,9 @@ mod wifi_onboarding;
 mod wifi_provisioning;
 
 use std::{
-    fs::File,
+    fs::{File, OpenOptions},
     io::{BufWriter, Write},
     path::PathBuf,
-    thread,
     time::Duration,
 };
 
@@ -49,6 +48,28 @@ struct ExportLogsRequest {
     path: String,
     logs: Vec<ExportLogRecord>,
     locale: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportStartRequest {
+    path: String,
+    locale: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportAppendRequest {
+    path: String,
+    logs: Vec<ExportLogRecord>,
+    locale: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportFinishRequest {
+    path: String,
+    record_count: usize,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -102,6 +123,13 @@ struct WifiSampleDiagnosticEventRequest {
     routed: Option<bool>,
     spo2_percent: Option<u8>,
     pulse_rate_bpm: Option<u16>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UiErrorDiagnosticEventRequest {
+    context: String,
+    raw_error: String,
 }
 
 #[tauri::command]
@@ -163,6 +191,48 @@ fn record_wifi_sample_diagnostic_event(
     Ok(())
 }
 
+#[tauri::command]
+fn record_ui_error_diagnostic_event(request: UiErrorDiagnosticEventRequest) -> Result<(), String> {
+    const CONTEXTS: &[&str] = &[
+        "general",
+        "bluetoothScan",
+        "bluetoothConnect",
+        "wifiScan",
+        "wifiPresence",
+        "wifiNetwork",
+        "wifiConnect",
+        "batteryRead",
+        "logStorage",
+        "logHistory",
+        "logExport",
+        "deviceDisconnect",
+        "deviceForget",
+        "updateCheck",
+        "updateInstall",
+    ];
+    if !CONTEXTS.contains(&request.context.as_str()) {
+        return Err("invalid UI error diagnostic context".to_string());
+    }
+    let raw_error: String = request
+        .raw_error
+        .chars()
+        .take(2_048)
+        .map(|character| {
+            if matches!(character, '\r' | '\n' | '\t') {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect();
+    diagnostic_log::event(
+        "ERROR",
+        "ui.operation.error",
+        &format!("context={} raw_error={raw_error:?}", request.context),
+    );
+    Ok(())
+}
+
 pub fn trusted_device_store(
     app: &AppHandle,
 ) -> Result<trusted_devices::TrustedDeviceStore, String> {
@@ -213,38 +283,11 @@ fn export_machine_logs(
     app: AppHandle,
     request: ExportLogsRequest,
 ) -> Result<ExportLogsResult, String> {
-    let path = PathBuf::from(&request.path);
     let total = request.logs.len();
     emit_export_progress(&app, ExportPhase::Preparing, 0, total, &request.path)?;
-
-    let file = File::create(&path).map_err(|error| format!("无法创建导出文件：{error}"))?;
-    let mut writer = BufWriter::new(file);
-
-    let header = if request.locale == "en" {
-        "\u{feff}Date,Time,Level,Module,Event,Summary,Verification\n"
-    } else {
-        "\u{feff}日期,时间,级别,模块,事件,说明,校验状态\n"
-    };
-    writer
-        .write_all(header.as_bytes())
-        .map_err(|error| format!("无法写入导出表头：{error}"))?;
-
-    for (index, log) in request.logs.iter().enumerate() {
-        let line = csv_record_line(log, &request.locale)?;
-
-        writer
-            .write_all(line.as_bytes())
-            .and_then(|_| writer.write_all(b"\n"))
-            .map_err(|error| format!("无法写入日志记录：{error}"))?;
-
-        let written = index + 1;
-        emit_export_progress(&app, ExportPhase::Writing, written, total, &request.path)?;
-        thread::sleep(Duration::from_millis(80));
-    }
-
-    writer
-        .flush()
-        .map_err(|error| format!("无法完成导出文件写入：{error}"))?;
+    create_export_file(&request.path, &request.locale)?;
+    append_export_records(&request.path, &request.logs, &request.locale)?;
+    emit_export_progress(&app, ExportPhase::Writing, total, total, &request.path)?;
 
     emit_export_progress(&app, ExportPhase::Finished, total, total, &request.path)?;
 
@@ -252,6 +295,64 @@ fn export_machine_logs(
         path: request.path,
         record_count: total,
     })
+}
+
+#[tauri::command]
+fn start_machine_log_export(request: ExportStartRequest) -> Result<(), String> {
+    create_export_file(&request.path, &request.locale)
+}
+
+#[tauri::command]
+fn append_machine_log_export(request: ExportAppendRequest) -> Result<usize, String> {
+    append_export_records(&request.path, &request.logs, &request.locale)?;
+    Ok(request.logs.len())
+}
+
+#[tauri::command]
+fn finish_machine_log_export(request: ExportFinishRequest) -> Result<ExportLogsResult, String> {
+    Ok(ExportLogsResult {
+        path: request.path,
+        record_count: request.record_count,
+    })
+}
+
+fn create_export_file(path: &str, locale: &str) -> Result<(), String> {
+    let file =
+        File::create(PathBuf::from(path)).map_err(|error| format!("无法创建导出文件：{error}"))?;
+    let mut writer = BufWriter::new(file);
+    writer
+        .write_all(export_header(locale).as_bytes())
+        .and_then(|_| writer.flush())
+        .map_err(|error| format!("无法写入导出表头：{error}"))
+}
+
+fn append_export_records(path: &str, logs: &[ExportLogRecord], locale: &str) -> Result<(), String> {
+    if logs.is_empty() {
+        return Ok(());
+    }
+    let file = OpenOptions::new()
+        .append(true)
+        .open(PathBuf::from(path))
+        .map_err(|error| format!("无法打开导出文件：{error}"))?;
+    let mut writer = BufWriter::new(file);
+    for log in logs {
+        let line = csv_record_line(log, locale)?;
+        writer
+            .write_all(line.as_bytes())
+            .and_then(|_| writer.write_all(b"\n"))
+            .map_err(|error| format!("无法写入日志记录：{error}"))?;
+    }
+    writer
+        .flush()
+        .map_err(|error| format!("无法完成导出文件写入：{error}"))
+}
+
+fn export_header(locale: &str) -> &'static str {
+    if locale == "en" {
+        "\u{feff}Date,Time,Level,Module,Event,Summary,Verification\n"
+    } else {
+        "\u{feff}日期,时间,级别,模块,事件,说明,校验状态\n"
+    }
 }
 
 fn emit_export_progress(
@@ -345,8 +446,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             latest_release_info,
             export_machine_logs,
+            start_machine_log_export,
+            append_machine_log_export,
+            finish_machine_log_export,
             record_telemetry_diagnostic_event,
             record_wifi_sample_diagnostic_event,
+            record_ui_error_diagnostic_event,
             desktop_ble::ble_scan,
             desktop_ble::ble_trusted_devices,
             desktop_ble::ble_connect,
@@ -360,6 +465,7 @@ pub fn run() {
             desktop_ble::ble_get_status,
             desktop_ble::ble_get_battery,
             desktop_ble::ble_load_history,
+            desktop_ble::ble_load_history_page,
             desktop_ble::ble_load_log_storage,
             desktop_wifi::wifi_connect,
             desktop_wifi::wifi_scan_lan,
@@ -370,6 +476,7 @@ pub fn run() {
             desktop_wifi::wifi_get_status,
             desktop_wifi::wifi_get_battery,
             desktop_wifi::wifi_load_history,
+            desktop_wifi::wifi_load_history_page,
             desktop_wifi::wifi_load_log_storage,
             desktop_wifi::wifi_connect_trusted,
             trusted_wifi_devices::wifi_trusted_devices,
@@ -410,6 +517,7 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use uuid::Uuid;
 
     #[test]
     fn csv_record_line_includes_date_and_escapes_quotes() {
@@ -460,5 +568,32 @@ mod tests {
         };
 
         assert!(csv_record_line(&log, "zh-CN").is_err());
+    }
+
+    #[test]
+    fn streaming_csv_export_appends_batches_after_one_header() {
+        let path = std::env::temp_dir().join(format!(
+            "tsyd-smartlink-stream-export-{}.csv",
+            Uuid::new_v4()
+        ));
+        let path_text = path.to_string_lossy();
+        let log = ExportLogRecord {
+            date: "2026-08-22".to_string(),
+            time: "12:08:31".to_string(),
+            level: "INFO".to_string(),
+            module: "系统".to_string(),
+            event: "开机".to_string(),
+            summary: "设备已开机".to_string(),
+            integrity: "已校验".to_string(),
+        };
+
+        create_export_file(&path_text, "zh-CN").unwrap();
+        append_export_records(&path_text, std::slice::from_ref(&log), "zh-CN").unwrap();
+        append_export_records(&path_text, std::slice::from_ref(&log), "zh-CN").unwrap();
+        let exported = std::fs::read_to_string(&path).unwrap();
+
+        assert_eq!(exported.matches("\u{feff}日期,时间").count(), 1);
+        assert_eq!(exported.lines().count(), 3);
+        std::fs::remove_file(path).unwrap();
     }
 }

@@ -174,6 +174,23 @@ export interface HistoricalLogRecord {
   summary: string;
 }
 
+export type HistoryCursor = {
+  dayIndex: number;
+  recordOffset: number;
+  dateYyyymmdd?: number | null;
+  snapshotRecordCount?: number | null;
+  beforeDateYyyymmdd?: number | null;
+};
+export type HistoryFilters = {
+  query: string; startDate: string; endDate: string; level: string;
+  moduleId?: number; eventCode?: number;
+};
+export type HistoryPage = {
+  records: HistoricalLogRecord[];
+  nextCursor: HistoryCursor | null;
+  scannedRecords: number;
+};
+
 /** 设备日志分区占用的原始上报值；字节换算与分段留给 `log-storage.ts`。 */
 export interface LogStorageInfo {
   online: boolean;

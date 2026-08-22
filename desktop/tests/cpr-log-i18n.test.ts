@@ -18,6 +18,14 @@ describe("CPR log localization", () => {
     }
   });
 
+  test("keeps the event catalog grouped under the seven firmware module IDs", () => {
+    const counts = Array.from({ length: 7 }, (_, index) =>
+      SUPPORTED_CPR_LOG_CODES.filter((code) => (code >> 8) === index + 1).length,
+    );
+
+    expect(counts).toEqual([11, 3, 3, 3, 2, 10, 7]);
+  });
+
   test("rebuilds variable event text in the selected locale", () => {
     expect(describeCprLog(0x0301, 0x1801, 0, "zh-CN")).toEqual({
       module: "电池管理",

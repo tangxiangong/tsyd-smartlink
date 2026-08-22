@@ -17,7 +17,6 @@ import {
   listenBleStreamSample,
   listenBleTargets,
   loadTrustedBleDevices,
-  loadBleHistory,
   loadBleLogStorage,
   scanBleDevices,
 } from "$lib/ble-client";
@@ -41,7 +40,6 @@ import {
   listenWifiStatus,
   listenWifiStreamSample,
   listenWifiTargets,
-  loadWifiHistory,
   loadWifiLogStorage,
   loadTrustedWifiDevices,
   scanTrustedWifiPresence,
@@ -51,8 +49,7 @@ import {
 import { createDeviceSession, deviceRegistry, reduceDeviceSession, refreshDeviceSession, type DeviceEvent, type DeviceProfile, type DeviceSession } from "$lib/device-kernel";
 import { cprPulseOxReadings } from "$lib/device-modules/cpr";
 import { forgetTrustedDeviceConnections } from "$lib/forget-device";
-import { historicalLogToMachineLog } from "$lib/historical-logs";
-import { resolveLocalizedText, type LocalizedText } from "$lib/i18n";
+import { resolveLocalizedText, translate, type LocalizedText } from "$lib/i18n";
 import { useI18n } from "$lib/i18n-react";
 import {
   beginSessionClose,
@@ -61,8 +58,10 @@ import {
 } from "$lib/session-close";
 import {
   recordTelemetryDiagnosticEvent,
+  recordUiErrorDiagnosticEvent,
   recordWifiSampleDiagnosticEvent,
 } from "$lib/tauri-commands";
+import { userFacingErrorText, type UserFacingErrorContext } from "$lib/user-facing-error";
 import { reduceWifiConnectionState } from "$lib/wifi-connection-state";
 import type {
   WifiOnboardingEndpoint,
@@ -77,6 +76,7 @@ import {
   type LanWifiDevice,
   type LogStorageInfo,
   type PageKey,
+  type SessionCloseReason,
   type ThemeMode,
   type TrustedBleDevice,
   type TrustedWifiDevice,
@@ -116,6 +116,7 @@ export default function App() {
   const bluetoothScanRequestIdRef = useRef(0);
   const connectingRef = useRef(false);
   const selectedKindRef = useRef<ConnectionKind>(selectedKind);
+  const localeRef = useRef(locale);
   const activeSessionIdRef = useRef<string | null>(activeSessionId);
   const knownSessionIdsRef = useRef(new Set<string>());
   const connectionAttemptEventsRef = useRef(new ConnectionAttemptEvents<DeviceEvent>());
@@ -147,6 +148,10 @@ export default function App() {
   useEffect(() => {
     selectedKindRef.current = selectedKind;
   }, [selectedKind]);
+
+  useEffect(() => {
+    localeRef.current = locale;
+  }, [locale]);
 
   useEffect(() => {
     activeSessionIdRef.current = activeSessionId;
@@ -186,7 +191,8 @@ export default function App() {
         receivedAt: new Date(),
       }))
       .catch((error) => {
-        console.warn(`Unable to load ${transportLabel} device log storage`, error);
+        void recordUiErrorDiagnosticEvent("logStorage", error);
+        console.warn(`Unable to load ${transportLabel} device log storage`);
         dispatch(sessionId, {
           type: "log-storage",
           payload: { status: "failed", info: null },
@@ -215,11 +221,25 @@ export default function App() {
     pendingSessionCloseRef.current.delete(sessionId);
   }
 
-  function terminateRemoteSession(sessionId: string, message: string | null) {
+  function sessionCloseText(reason: SessionCloseReason | null | undefined, closing: boolean) {
+    switch (reason) {
+      case "shutdown": return translate(localeRef.current, "connection.sessionClosed.shutdown");
+      case "bluetoothDisabled": return translate(localeRef.current, "connection.sessionClosed.bluetoothDisabled");
+      case "wifiDisabled": return translate(localeRef.current, "connection.sessionClosed.wifiDisabled");
+      case "radioRestart": return translate(localeRef.current, "connection.sessionClosed.radioRestart");
+      case "linkLost": return translate(localeRef.current, "connection.sessionClosed.linkLost");
+      default: return translate(localeRef.current, closing ? "connection.sessionClosing" : "connection.sessionClosed");
+    }
+  }
+
+  function terminateRemoteSession(
+    sessionId: string,
+    reason: SessionCloseReason | null | undefined,
+  ) {
     const pendingClose = pendingSessionCloseRef.current.get(sessionId);
     const resolvedMessage = resolveSessionDisconnectMessage(
       pendingClose,
-      message ?? "设备连接已断开",
+      sessionCloseText(reason, false),
     );
     unregisterSession(sessionId);
     setSessions((current) => current.filter((session) => session.profile.sessionId !== sessionId));
@@ -232,8 +252,11 @@ export default function App() {
     void refresh();
   }
 
-  function noteRemoteClosing(sessionId: string, message: string | null) {
-    const resolvedMessage = message ?? "设备正在关闭连接";
+  function noteRemoteClosing(
+    sessionId: string,
+    reason: SessionCloseReason | null | undefined,
+  ) {
+    const resolvedMessage = sessionCloseText(reason, true);
     pendingSessionCloseRef.current.set(
       sessionId,
       beginSessionClose(resolvedMessage),
@@ -266,10 +289,18 @@ export default function App() {
     });
   }
 
+  function presentError(error: unknown, context: UserFacingErrorContext) {
+    void recordUiErrorDiagnosticEvent(context, error);
+    return userFacingErrorText(localeRef.current, error, context);
+  }
+
   function restartWifiStreamIfDue(sessionId: string, endpoint: string | null) {
     if (endpoint === null) return;
     void startWifiStream(endpoint)
-      .catch((error) => console.warn("Unable to restart WiFi telemetry stream", error))
+      .catch((error) => {
+        void recordUiErrorDiagnosticEvent("wifiConnect", error);
+        console.warn("Unable to restart Wi-Fi telemetry stream");
+      })
       .finally(() => wifiStreamHealthRef.current.finishRestart(sessionId));
   }
 
@@ -328,13 +359,13 @@ export default function App() {
             const sessionId = `ble:${event.peripheralId}`;
             if (event.state === "closing") {
               if (knownSessionIdsRef.current.has(sessionId)) {
-                noteRemoteClosing(sessionId, event.message);
+                noteRemoteClosing(sessionId, event.reason);
               }
               return;
             }
             if (isBleConnectionTerminalState(event.state)) {
               if (!knownSessionIdsRef.current.has(sessionId)) return;
-              terminateRemoteSession(sessionId, event.message);
+              terminateRemoteSession(sessionId, event.reason);
               return;
             }
             setSessions((current) => current.map((session) => session.profile.sessionId === sessionId ? {
@@ -347,11 +378,15 @@ export default function App() {
                     : event.state,
             } : session));
             if (event.state === "error") {
+              const visibleError = presentError(
+                event.message ?? "Bluetooth session error",
+                "bluetoothConnect",
+              );
               dispatchConnectionFeedback({
                 type: "report",
                 generation: connectionFeedbackGenerationRef.current,
                 source: "session",
-                message: event.message ?? { key: "connection.bluetoothFailed" },
+                message: visibleError,
               });
             }
           }),
@@ -360,13 +395,13 @@ export default function App() {
             const sessionId = `wifi:${event.endpoint}`;
             if (event.state === "closing") {
               if (knownSessionIdsRef.current.has(sessionId)) {
-                noteRemoteClosing(sessionId, event.message);
+                noteRemoteClosing(sessionId, event.reason);
               }
               return;
             }
             if (event.state === "disconnected") {
               if (!knownSessionIdsRef.current.has(sessionId)) return;
-              terminateRemoteSession(sessionId, event.message);
+              terminateRemoteSession(sessionId, event.reason);
               return;
             }
             setSessions((current) => current.map((session) => session.profile.sessionId === sessionId ? {
@@ -378,11 +413,15 @@ export default function App() {
               return;
             }
             if (event.state === "error") {
+              const visibleError = presentError(
+                event.message ?? "Wi-Fi session error",
+                "wifiConnect",
+              );
               dispatchConnectionFeedback({
                 type: "report",
                 generation: connectionFeedbackGenerationRef.current,
                 source: "session",
-                message: event.message ?? { key: "connection.wifiFailed" },
+                message: visibleError,
               });
             }
           }),
@@ -390,7 +429,8 @@ export default function App() {
         if (disposed) listeners.forEach((unlisten) => unlisten());
         else unlisteners.push(...listeners);
       } catch (error) {
-        console.warn("Device event listeners unavailable", error);
+        void recordUiErrorDiagnosticEvent("general", error);
+        console.warn("Device event listeners unavailable");
       }
     }
     void subscribe();
@@ -474,7 +514,7 @@ export default function App() {
         .catch((error) => {
           if (requestId !== bluetoothScanRequestIdRef.current) return;
           setReachableWifiDeviceIds([]);
-          setWifiPresenceError(error instanceof Error ? error.message : String(error));
+          setWifiPresenceError(presentError(error, "wifiPresence"));
         });
       const [devices] = await Promise.all([
         scanBleDevices(),
@@ -490,7 +530,7 @@ export default function App() {
       if (requestId === bluetoothScanRequestIdRef.current) {
         reportConnectionError(
           feedbackGeneration,
-          error instanceof Error ? error.message : String(error),
+          presentError(error, "bluetoothScan"),
         );
       }
     } finally {
@@ -509,7 +549,7 @@ export default function App() {
       setCurrentWifiNetwork(null);
       reportConnectionError(
         feedbackGeneration,
-        error instanceof Error ? error.message : String(error),
+        presentError(error, "wifiNetwork"),
       );
     } finally {
       setIsWifiNetworkLoading(false);
@@ -671,13 +711,6 @@ export default function App() {
       connectionAttempt = null;
       setActiveSessionId(profile.sessionId);
       setActivePage("device");
-      void loadWifiHistory(connected.endpoint)
-        .then((records) => dispatch(profile.sessionId, {
-          type: "history",
-          payload: records.map(historicalLogToMachineLog),
-          receivedAt: new Date(),
-        }))
-        .catch((error) => console.warn("Unable to load WiFi device history", error));
       loadLogStorageInto(profile.sessionId, () => loadWifiLogStorage(connected.endpoint), "WiFi");
       return true;
     } catch (error) {
@@ -701,13 +734,12 @@ export default function App() {
         }
       }
       if (!isCancelled()) {
+        const visibleError = presentError(error, "wifiConnect");
         reportConnectionError(
           feedbackGeneration,
           error instanceof WifiStreamStartError
             ? { key: "connection.streamUnavailable" }
-            : error instanceof Error
-              ? error.message
-              : String(error),
+            : visibleError,
         );
       }
       return false;
@@ -759,7 +791,7 @@ export default function App() {
       }
       reportConnectionError(
         feedbackGeneration,
-        error instanceof Error ? error.message : String(error),
+        presentError(error, "wifiConnect"),
       );
       return "failed" as const;
     } finally {
@@ -805,7 +837,7 @@ export default function App() {
     const separator = target.endpoint.lastIndexOf(":");
     const port = Number(target.endpoint.slice(separator + 1));
     if (separator <= 0 || !Number.isInteger(port) || port <= 0) {
-      reportConnectionError(resetConnectionFeedback(), "Wi-Fi 设备地址无效");
+      reportConnectionError(resetConnectionFeedback(), { key: "error.wifiConnect" });
       return false;
     }
     return connectWifi(
@@ -866,13 +898,6 @@ export default function App() {
       ]);
       setActiveSessionId(profile.sessionId);
       setActivePage("device");
-      void loadWifiHistory(connected.endpoint)
-        .then((records) => dispatch(profile.sessionId, {
-          type: "history",
-          payload: records.map(historicalLogToMachineLog),
-          receivedAt: new Date(),
-        }))
-        .catch((error) => console.warn("Unable to load WiFi device history", error));
       loadLogStorageInto(profile.sessionId, () => loadWifiLogStorage(connected.endpoint), "WiFi");
       return true;
     } catch (error) {
@@ -884,16 +909,15 @@ export default function App() {
         }
       }
       if (error instanceof WifiPairingPinRequiredError) {
-        reportConnectionError(feedbackGeneration, error.message);
+        reportConnectionError(feedbackGeneration, presentError(error, "wifiConnect"));
         return false;
       }
+      const visibleError = presentError(error, "wifiConnect");
       reportConnectionError(
         feedbackGeneration,
         error instanceof WifiStreamStartError
           ? { key: "connection.streamUnavailable" }
-          : error instanceof Error
-            ? error.message
-            : String(error),
+          : visibleError,
       );
       return false;
     } finally {
@@ -953,13 +977,6 @@ export default function App() {
       ]);
       setActiveSessionId(profile.sessionId);
       setActivePage("device");
-      void loadBleHistory(connected.peripheralId)
-        .then((records) => dispatch(profile.sessionId, {
-          type: "history",
-          payload: records.map(historicalLogToMachineLog),
-          receivedAt: new Date(),
-        }))
-        .catch((error) => console.warn("Unable to load Bluetooth device history", error));
       loadLogStorageInto(
         profile.sessionId,
         () => loadBleLogStorage(connected.peripheralId),
@@ -977,13 +994,12 @@ export default function App() {
         resetConnectionFeedback();
         return "pairing-required" as const;
       }
+      const visibleError = presentError(error, "bluetoothConnect");
       reportConnectionError(
         feedbackGeneration,
         error instanceof BleStreamStartError
           ? { key: "connection.streamUnavailable" }
-          : error instanceof Error
-            ? error.message
-            : String(error),
+          : visibleError,
       );
       return "failed" as const;
     } finally {
@@ -1009,12 +1025,10 @@ export default function App() {
       }
       void refresh();
     } catch (error) {
-      reportConnectionError(feedbackGeneration, {
-        key: "device.disconnectFailed",
-        values: {
-          message: error instanceof Error ? error.message : String(error),
-        },
-      });
+      reportConnectionError(
+        feedbackGeneration,
+        presentError(error, "deviceDisconnect"),
+      );
     } finally {
       setDisconnectingSessionId((current) => current === sessionId ? null : current);
     }

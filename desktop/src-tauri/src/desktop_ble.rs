@@ -1,7 +1,10 @@
 use std::{
     collections::{HashMap, HashSet},
     net::Ipv4Addr,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -14,13 +17,14 @@ use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::{Mutex, broadcast};
-use tokio::time::timeout;
+use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
 use crate::cpr_protocol::{
     BatteryPayload, CPR_PROFILE_ID, CprFrame, CprMode, DeviceRunState, FrameType, HelloAckPayload,
     LogDayPayload, LogEventPayload, LogLevel, LogModuleUsagePayload, LogStoragePayload,
-    SessionCloseReason, StatusPayload, StoredLogPayload, StreamSamplePayload, TargetsPayload,
+    SUPPORTED_LOG_EVENT_CODES, SessionCloseReason, StatusPayload, StoredLogPayload,
+    StreamSamplePayload, TargetsPayload,
 };
 use crate::device_protocol::{
     DeviceFrame, DeviceFrameEvent, DeviceFrameStreamDecoder, MIN_FRAME_LEN,
@@ -35,15 +39,17 @@ use crate::wifi_onboarding::{
 const SCAN_DURATION: Duration = Duration::from_secs(2);
 const LINK_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 const LINK_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+const LINK_DISCONNECT_SETTLE_DELAY: Duration = Duration::from_millis(300);
+const LINK_DISCONNECT_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const SERVICE_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(8);
 const NOTIFICATION_SETUP_TIMEOUT: Duration = Duration::from_secs(8);
-/// 正常设备空闲检测必须覆盖一次日志查询的完整重试窗口。日志查询会阻塞设备侧的通知输出，
-/// 若这里和单次查询同为 4 s，刷新容量时两个超时会竞赛并把健康链路误判成断开。
-const DEVICE_FRAME_IDLE_TIMEOUT: Duration = Duration::from_secs(12);
+/// 静默时只按这个周期向 CoreBluetooth 查询物理连接状态；静默本身不是断链证据。
+/// 周期仍覆盖一次日志查询重试窗口，避免查询尚未完成就产生无意义的健康探测。
+const DEVICE_FRAME_HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(12);
 const ONBOARDING_NOTIFICATION_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(1);
 const RESPONSE_RETRIES: usize = 2;
-/// 日志查询要走 Task_Log 委托并扫 LittleFS 目录，固件自己按 `WDG_LOG_QUERY_GRACE_MS`
+/// 日志查询要走 Task_Log 委托并访问日志存储，固件自己按 `WDG_LOG_QUERY_GRACE_MS`
 /// （3 s）放宽看门狗，因此这类请求不能用 1 s 的通用超时，否则设备还在正常应答就被判失败。
 const LOG_QUERY_TIMEOUT: Duration = Duration::from_secs(4);
 /// 固件在预算内答得出就答得出，重试只用来兜掉丢包，不必叠满通用重试次数。
@@ -56,6 +62,7 @@ const WIFI_PASSWORD_MAX_LEN: usize = 32;
 const BLE_TRANSPARENT_WRITE_MAX_LEN: usize = 20;
 const WIFI_CREDENTIAL_CHUNK_LEN: usize = BLE_TRANSPARENT_WRITE_MAX_LEN - MIN_FRAME_LEN - 1;
 const HISTORY_LOG_LIMIT_MAX: usize = 200;
+const HISTORY_SCAN_BATCH_MAX: u32 = 50;
 
 const DEVICE_NAME_PREFIXES: [&str; 3] = ["通盛易达-", "TSYD-", "TS-"];
 const TRANSPARENT_SERVICE_UUID: &str = "55535343-fe7d-4ae5-8fa9-9fafd205e455";
@@ -184,6 +191,7 @@ struct DesktopBleSession {
     inner: Arc<Mutex<DesktopBleInner>>,
     lifecycle: Mutex<()>,
     responses: broadcast::Sender<DeviceFrame>,
+    history_request_id: AtomicU64,
 }
 
 struct DesktopBleInner {
@@ -191,6 +199,7 @@ struct DesktopBleInner {
     adapter: Option<Adapter>,
     peripheral: Option<Peripheral>,
     peripheral_id: Option<String>,
+    notify_characteristic: Option<Characteristic>,
     rx_characteristic: Option<Characteristic>,
     rx_write_type: Option<WriteType>,
     notify_task: Option<tauri::async_runtime::JoinHandle<()>>,
@@ -353,6 +362,104 @@ pub struct BleHistoryRequest {
     pub limit: usize,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryCursorDto {
+    day_index: u16,
+    record_offset: u32,
+    date_yyyymmdd: Option<u32>,
+    snapshot_record_count: Option<u32>,
+    before_date_yyyymmdd: Option<u32>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryFiltersDto {
+    query: String,
+    start_date: String,
+    end_date: String,
+    level: String,
+    module_id: Option<u8>,
+    event_code: Option<u16>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BleHistoryPageRequest {
+    peripheral_id: String,
+    request_id: u64,
+    cursor: Option<HistoryCursorDto>,
+    page_size: usize,
+    scan_size: u32,
+    #[serde(default)]
+    filters: HistoryFiltersDto,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryPageDto {
+    records: Vec<HistoricalLogDto>,
+    next_cursor: Option<HistoryCursorDto>,
+    scanned_records: u32,
+}
+
+fn validate_history_filters(filters: &HistoryFiltersDto) -> Result<(), String> {
+    if !matches!(
+        filters.level.as_str(),
+        "" | "all" | "INFO" | "WARN" | "ERROR" | "DEBUG"
+    ) {
+        return Err("日志级别筛选值无效".to_string());
+    }
+    if filters
+        .module_id
+        .is_some_and(|module| !(1..=7).contains(&module))
+    {
+        return Err("日志模块筛选值无效".to_string());
+    }
+    if filters
+        .event_code
+        .is_some_and(|code| !SUPPORTED_LOG_EVENT_CODES.contains(&code))
+    {
+        return Err("日志事件筛选值无效".to_string());
+    }
+    if let (Some(module), Some(code)) = (filters.module_id, filters.event_code)
+        && module != (code >> 8) as u8
+    {
+        return Err("日志模块与事件筛选不一致".to_string());
+    }
+    if !valid_history_date(&filters.start_date) || !valid_history_date(&filters.end_date) {
+        return Err("日志日期筛选值无效".to_string());
+    }
+    if !filters.start_date.is_empty()
+        && !filters.end_date.is_empty()
+        && filters.start_date > filters.end_date
+    {
+        return Err("日志开始日期不能晚于结束日期".to_string());
+    }
+    Ok(())
+}
+
+fn valid_history_date(value: &str) -> bool {
+    if value.is_empty() {
+        return true;
+    }
+    let bytes = value.as_bytes();
+    if bytes.len() != 10
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes
+            .iter()
+            .enumerate()
+            .any(|(index, byte)| index != 4 && index != 7 && !byte.is_ascii_digit())
+    {
+        return false;
+    }
+    let year = value[0..4].parse::<u16>().unwrap_or(0);
+    let month = value[5..7].parse::<u8>().unwrap_or(0);
+    let day = value[8..10].parse::<u8>().unwrap_or(0);
+    (2024..=2099).contains(&year) && (1..=12).contains(&month) && (1..=31).contains(&day)
+}
+
 pub struct DesktopBleState {
     scanner: DesktopBleSession,
     sessions: Mutex<HashMap<String, Arc<DesktopBleSession>>>,
@@ -463,6 +570,21 @@ impl DesktopBleState {
         session.load_history(limit).await
     }
 
+    async fn load_history_page(
+        &self,
+        request: BleHistoryPageRequest,
+    ) -> Result<HistoryPageDto, String> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(&request.peripheral_id)
+            .cloned()
+            .ok_or_else(|| "蓝牙设备未连接".to_string())?;
+        session.begin_history_request(request.request_id);
+        session.load_history_page(request).await
+    }
+
     async fn load_log_storage(&self, peripheral_id: &str) -> Result<LogStorageDto, String> {
         let session = self
             .sessions
@@ -536,6 +658,7 @@ impl Default for DesktopBleSession {
                 adapter: None,
                 peripheral: None,
                 peripheral_id: None,
+                notify_characteristic: None,
                 rx_characteristic: None,
                 rx_write_type: None,
                 notify_task: None,
@@ -545,11 +668,21 @@ impl Default for DesktopBleSession {
             })),
             lifecycle: Mutex::new(()),
             responses,
+            history_request_id: AtomicU64::new(0),
         }
     }
 }
 
 impl DesktopBleSession {
+    fn begin_history_request(&self, request_id: u64) {
+        self.history_request_id
+            .fetch_max(request_id, Ordering::AcqRel);
+    }
+
+    fn history_request_is_current(&self, request_id: u64) -> bool {
+        self.history_request_id.load(Ordering::Acquire) == request_id
+    }
+
     pub async fn scan(&self, app: AppHandle) -> Result<Vec<BleDeviceDto>, String> {
         let _operation = self.lifecycle.lock().await;
         #[cfg(debug_assertions)]
@@ -683,30 +816,79 @@ impl DesktopBleSession {
             Some(&request.peripheral_id),
             Some("正在连接蓝牙设备"),
         )?;
+        crate::diagnostic_log::event(
+            "INFO",
+            "telemetry.ble.connect.started",
+            &format!("peripheral_id={}", request.peripheral_id),
+        );
 
         let adapter = self.adapter().await?;
         let peripheral = self
             .find_peripheral(&adapter, &request.peripheral_id)
             .await?;
 
+        // 新建 CoreBluetooth manager 后仍可能取到系统缓存的旧连接。直接再次 connect
+        // 会让 CoreBluetooth 或设备端保留半开会话，先完整释放再建立新链路。
+        match timeout(LINK_DISCONNECT_TIMEOUT, peripheral.is_connected()).await {
+            Ok(Ok(true)) => {
+                crate::diagnostic_log::event(
+                    "WARN",
+                    "telemetry.ble.connect.stale_link_detected",
+                    &format!("peripheral_id={}", request.peripheral_id),
+                );
+                disconnect_peripheral_confirmed(&peripheral).await?;
+                tokio::time::sleep(LINK_DISCONNECT_SETTLE_DELAY).await;
+            }
+            Ok(Ok(false)) => {}
+            Ok(Err(error)) => crate::diagnostic_log::event(
+                "WARN",
+                "telemetry.ble.connect.preflight_probe_failed",
+                &format!(
+                    "peripheral_id={} raw_error={error:?}",
+                    request.peripheral_id
+                ),
+            ),
+            Err(_) => crate::diagnostic_log::event(
+                "WARN",
+                "telemetry.ble.connect.preflight_probe_timeout",
+                &format!("peripheral_id={}", request.peripheral_id),
+            ),
+        }
+
         match timeout(LINK_CONNECT_TIMEOUT, peripheral.connect()).await {
-            Ok(Ok(())) => {}
+            Ok(Ok(())) => crate::diagnostic_log::event(
+                "INFO",
+                "telemetry.ble.connect.link_connected",
+                &format!("peripheral_id={}", request.peripheral_id),
+            ),
             Ok(Err(error)) => {
+                log_ble_connect_failure(&request.peripheral_id, "link", &format!("{error:?}"));
                 disconnect_peripheral_bounded(&peripheral).await;
                 return Err(format!("无法连接蓝牙设备：{error}"));
             }
             Err(_) => {
+                log_ble_connect_failure(&request.peripheral_id, "link", "timeout");
                 disconnect_peripheral_bounded(&peripheral).await;
                 return Err("蓝牙链路连接超时，请确认设备蓝牙已开启".to_string());
             }
         }
         match timeout(SERVICE_DISCOVERY_TIMEOUT, peripheral.discover_services()).await {
-            Ok(Ok(())) => {}
+            Ok(Ok(())) => crate::diagnostic_log::event(
+                "INFO",
+                "telemetry.ble.connect.services_discovered",
+                &format!("peripheral_id={}", request.peripheral_id),
+            ),
             Ok(Err(error)) => {
+                log_ble_connect_failure(
+                    &request.peripheral_id,
+                    "service_discovery",
+                    &format!("{error:?}"),
+                );
                 disconnect_peripheral_bounded(&peripheral).await;
                 return Err(format!("无法发现蓝牙服务：{error}"));
             }
             Err(_) => {
+                log_ble_connect_failure(&request.peripheral_id, "service_discovery", "timeout");
                 disconnect_peripheral_bounded(&peripheral).await;
                 return Err("蓝牙服务发现超时，请重新连接设备".to_string());
             }
@@ -715,6 +897,11 @@ impl DesktopBleSession {
             match discover_transparent_characteristics(&peripheral) {
                 Ok(characteristics) => characteristics,
                 Err(error) => {
+                    log_ble_connect_failure(
+                        &request.peripheral_id,
+                        "characteristic_discovery",
+                        &error,
+                    );
                     disconnect_peripheral_bounded(&peripheral).await;
                     return Err(error);
                 }
@@ -724,10 +911,20 @@ impl DesktopBleSession {
             match timeout(NOTIFICATION_SETUP_TIMEOUT, peripheral.notifications()).await {
                 Ok(Ok(notifications)) => notifications,
                 Ok(Err(error)) => {
+                    log_ble_connect_failure(
+                        &request.peripheral_id,
+                        "notification_stream",
+                        &format!("{error:?}"),
+                    );
                     disconnect_peripheral_bounded(&peripheral).await;
                     return Err(format!("无法打开蓝牙通知流：{error}"));
                 }
                 Err(_) => {
+                    log_ble_connect_failure(
+                        &request.peripheral_id,
+                        "notification_stream",
+                        "timeout",
+                    );
                     disconnect_peripheral_bounded(&peripheral).await;
                     return Err("打开蓝牙通知流超时".to_string());
                 }
@@ -738,12 +935,26 @@ impl DesktopBleSession {
         )
         .await
         {
-            Ok(Ok(())) => {}
+            Ok(Ok(())) => crate::diagnostic_log::event(
+                "INFO",
+                "telemetry.ble.connect.notification_subscribed",
+                &format!("peripheral_id={}", request.peripheral_id),
+            ),
             Ok(Err(error)) => {
+                log_ble_connect_failure(
+                    &request.peripheral_id,
+                    "notification_subscribe",
+                    &format!("{error:?}"),
+                );
                 disconnect_peripheral_bounded(&peripheral).await;
                 return Err(format!("无法订阅蓝牙通知特征：{error}"));
             }
             Err(_) => {
+                log_ble_connect_failure(
+                    &request.peripheral_id,
+                    "notification_subscribe",
+                    "timeout",
+                );
                 disconnect_peripheral_bounded(&peripheral).await;
                 return Err("订阅蓝牙通知超时，请重新连接设备".to_string());
             }
@@ -753,9 +964,10 @@ impl DesktopBleSession {
         let notify_app = app.clone();
         let notify_peripheral_id = request.peripheral_id.clone();
         let notify_peripheral = peripheral.clone();
+        let notify_tx_characteristic = tx_characteristic.clone();
         let notify_rx_characteristic = rx_characteristic.clone();
         let notification_idle_timeout = if request.remember_trust {
-            DEVICE_FRAME_IDLE_TIMEOUT
+            DEVICE_FRAME_HEALTH_CHECK_INTERVAL
         } else {
             ONBOARDING_NOTIFICATION_IDLE_TIMEOUT
         };
@@ -765,6 +977,7 @@ impl DesktopBleSession {
             inner.generation = next_generation(inner.generation);
             inner.peripheral = Some(peripheral.clone());
             inner.peripheral_id = Some(request.peripheral_id.clone());
+            inner.notify_characteristic = Some(tx_characteristic);
             inner.rx_characteristic = Some(rx_characteristic);
             inner.rx_write_type = Some(rx_write_type);
             inner.notify_task = None;
@@ -774,12 +987,125 @@ impl DesktopBleSession {
 
         let notify_task = tauri::async_runtime::spawn(async move {
             let mut frame_decoder = DeviceFrameStreamDecoder::default();
-            loop {
-                let notification =
-                    match timeout(notification_idle_timeout, notifications.next()).await {
-                        Ok(Some(notification)) => notification,
-                        Ok(None) | Err(_) => break,
-                    };
+            let mut silent_intervals = 0u32;
+            let disconnect_message = loop {
+                let notification = match timeout(notification_idle_timeout, notifications.next())
+                    .await
+                {
+                    Ok(Some(notification)) => {
+                        silent_intervals = 0;
+                        notification
+                    }
+                    Ok(None) => {
+                        crate::diagnostic_log::event(
+                            "WARN",
+                            "telemetry.ble.notification_stream_ended",
+                            &format!("peripheral_id={notify_peripheral_id}"),
+                        );
+                        let connected =
+                            timeout(LINK_DISCONNECT_TIMEOUT, notify_peripheral.is_connected())
+                                .await;
+                        if matches!(connected, Ok(Ok(false))) {
+                            break "蓝牙设备已断开连接";
+                        }
+
+                        let reopened = timeout(
+                            NOTIFICATION_SETUP_TIMEOUT,
+                            notify_peripheral.notifications(),
+                        )
+                        .await;
+                        match reopened {
+                            Ok(Ok(next_notifications)) => {
+                                notifications = next_notifications;
+                                frame_decoder = DeviceFrameStreamDecoder::default();
+                                crate::diagnostic_log::event(
+                                    "INFO",
+                                    "telemetry.ble.notification_stream_reopened",
+                                    &format!("peripheral_id={notify_peripheral_id}"),
+                                );
+                                match timeout(
+                                    NOTIFICATION_SETUP_TIMEOUT,
+                                    notify_peripheral.subscribe(&notify_tx_characteristic),
+                                )
+                                .await
+                                {
+                                    Ok(Ok(())) => crate::diagnostic_log::event(
+                                        "INFO",
+                                        "telemetry.ble.notification_resubscribed",
+                                        &format!("peripheral_id={notify_peripheral_id}"),
+                                    ),
+                                    Ok(Err(error)) => crate::diagnostic_log::event(
+                                        "WARN",
+                                        "telemetry.ble.notification_resubscribe_failed",
+                                        &format!(
+                                            "peripheral_id={notify_peripheral_id} raw_error={error:?}"
+                                        ),
+                                    ),
+                                    Err(_) => crate::diagnostic_log::event(
+                                        "WARN",
+                                        "telemetry.ble.notification_resubscribe_timeout",
+                                        &format!("peripheral_id={notify_peripheral_id}"),
+                                    ),
+                                }
+                            }
+                            Ok(Err(error)) => crate::diagnostic_log::event(
+                                "WARN",
+                                "telemetry.ble.notification_reopen_failed",
+                                &format!(
+                                    "peripheral_id={notify_peripheral_id} raw_error={error:?}"
+                                ),
+                            ),
+                            Err(_) => crate::diagnostic_log::event(
+                                "WARN",
+                                "telemetry.ble.notification_reopen_timeout",
+                                &format!("peripheral_id={notify_peripheral_id}"),
+                            ),
+                        }
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        continue;
+                    }
+                    Err(_) => {
+                        silent_intervals = silent_intervals.saturating_add(1);
+                        match timeout(LINK_DISCONNECT_TIMEOUT, notify_peripheral.is_connected())
+                            .await
+                        {
+                            Ok(Ok(true)) => {
+                                if silent_intervals == 1 || silent_intervals.is_multiple_of(5) {
+                                    crate::diagnostic_log::event(
+                                        "WARN",
+                                        "telemetry.ble.idle_but_connected",
+                                        &format!(
+                                            "peripheral_id={notify_peripheral_id} silent_ms={} intervals={silent_intervals}",
+                                            notification_idle_timeout.as_millis()
+                                        ),
+                                    );
+                                }
+                                continue;
+                            }
+                            Ok(Ok(false)) => {
+                                break "蓝牙设备已断开连接";
+                            }
+                            Ok(Err(error)) => {
+                                crate::diagnostic_log::event(
+                                    "WARN",
+                                    "telemetry.ble.idle_probe_failed",
+                                    &format!(
+                                        "peripheral_id={notify_peripheral_id} raw_error={error:?}"
+                                    ),
+                                );
+                                continue;
+                            }
+                            Err(_) => {
+                                crate::diagnostic_log::event(
+                                    "WARN",
+                                    "telemetry.ble.idle_probe_timeout",
+                                    &format!("peripheral_id={notify_peripheral_id}"),
+                                );
+                                continue;
+                            }
+                        }
+                    }
+                };
                 for decoded in frame_decoder.push(&notification.value) {
                     match decoded {
                         Ok(frame) => {
@@ -819,16 +1145,21 @@ impl DesktopBleSession {
                         }
                     }
                 }
-            }
+            };
 
             if clear_connection_if_current(&notify_inner, &notify_peripheral_id, generation).await {
+                crate::diagnostic_log::event(
+                    "WARN",
+                    "telemetry.ble.disconnected",
+                    &format!("peripheral_id={notify_peripheral_id} message={disconnect_message:?}"),
+                );
                 disconnect_peripheral_bounded(&notify_peripheral).await;
 
                 let _ = emit_connection_state(
                     &notify_app,
                     "disconnected",
                     Some(&notify_peripheral_id),
-                    Some("蓝牙通知流已结束"),
+                    Some(disconnect_message),
                 );
             }
         });
@@ -862,6 +1193,7 @@ impl DesktopBleSession {
         let connected = match connection_result {
             Ok(connected) => connected,
             Err(error) => {
+                log_ble_connect_failure(&request.peripheral_id, "authentication_or_hello", &error);
                 let _ = self.disconnect_inner().await;
                 let _ = emit_connection_state(
                     &app,
@@ -908,6 +1240,11 @@ impl DesktopBleSession {
             Some(&connected.peripheral_id),
             Some("蓝牙设备已连接"),
         )?;
+        crate::diagnostic_log::event(
+            "INFO",
+            "telemetry.ble.connect.completed",
+            &format!("peripheral_id={}", connected.peripheral_id),
+        );
 
         Ok(connected)
     }
@@ -918,7 +1255,7 @@ impl DesktopBleSession {
     }
 
     async fn disconnect_inner(&self) -> Result<(), String> {
-        let (notify_task, peripheral, peripheral_id, app, had_connection) = {
+        let (notify_task, peripheral, peripheral_id, notify_characteristic, app, had_connection) = {
             let mut inner = self.inner.lock().await;
             let had_connection = inner.notify_task.is_some()
                 || inner.peripheral.is_some()
@@ -930,6 +1267,7 @@ impl DesktopBleSession {
                 inner.notify_task.take(),
                 inner.peripheral.clone(),
                 inner.peripheral_id.clone(),
+                inner.notify_characteristic.clone(),
                 inner.app.clone(),
                 had_connection,
             )
@@ -937,27 +1275,63 @@ impl DesktopBleSession {
 
         if let Some(task) = notify_task {
             task.abort();
+            // `abort()` 只发出取消请求。必须等待通知任务真正退出，避免它正在执行的
+            // notifications()/subscribe() 重开与下面的 unsubscribe()/disconnect() 交错。
+            let _ = timeout(LINK_DISCONNECT_TIMEOUT, task).await;
         }
 
         if let Some(peripheral) = peripheral.as_ref() {
-            match timeout(LINK_DISCONNECT_TIMEOUT, peripheral.is_connected()).await {
-                Ok(Ok(true)) => {
-                    match timeout(LINK_DISCONNECT_TIMEOUT, peripheral.disconnect()).await {
-                        Ok(Ok(())) => {}
-                        Ok(Err(error)) => return Err(format!("无法断开蓝牙设备：{error}")),
-                        Err(_) => return Err("断开蓝牙设备超时".to_string()),
-                    }
+            let diagnostic_id = peripheral_id.as_deref().unwrap_or("unknown");
+            crate::diagnostic_log::event(
+                "INFO",
+                "telemetry.ble.disconnect.started",
+                &format!("peripheral_id={diagnostic_id}"),
+            );
+            if let Some(characteristic) = notify_characteristic.as_ref()
+                && matches!(
+                    timeout(LINK_DISCONNECT_TIMEOUT, peripheral.is_connected()).await,
+                    Ok(Ok(true))
+                )
+            {
+                match timeout(
+                    LINK_DISCONNECT_TIMEOUT,
+                    peripheral.unsubscribe(characteristic),
+                )
+                .await
+                {
+                    Ok(Ok(())) => crate::diagnostic_log::event(
+                        "INFO",
+                        "telemetry.ble.notification_unsubscribed",
+                        &format!("peripheral_id={diagnostic_id}"),
+                    ),
+                    Ok(Err(error)) => crate::diagnostic_log::event(
+                        "WARN",
+                        "telemetry.ble.notification_unsubscribe_failed",
+                        &format!("peripheral_id={diagnostic_id} raw_error={error:?}"),
+                    ),
+                    Err(_) => crate::diagnostic_log::event(
+                        "WARN",
+                        "telemetry.ble.notification_unsubscribe_timeout",
+                        &format!("peripheral_id={diagnostic_id}"),
+                    ),
                 }
-                Ok(Ok(false)) => {}
-                Ok(Err(error)) => return Err(format!("无法确认蓝牙设备连接状态：{error}")),
-                Err(_) => return Err("确认蓝牙设备连接状态超时".to_string()),
             }
+            disconnect_peripheral_confirmed(peripheral).await?;
+            crate::diagnostic_log::event(
+                "INFO",
+                "telemetry.ble.disconnect.confirmed",
+                &format!("peripheral_id={diagnostic_id}"),
+            );
+            // CoreBluetooth 已确认物理断开后，给设备侧 BLE URC/广播恢复一个很短的
+            // 收敛窗口，避免用户紧接着重连时撞上旧连接状态。
+            tokio::time::sleep(LINK_DISCONNECT_SETTLE_DELAY).await;
         }
 
         {
             let mut inner = self.inner.lock().await;
             inner.peripheral = None;
             inner.peripheral_id = None;
+            inner.notify_characteristic = None;
             inner.rx_characteristic = None;
             inner.rx_write_type = None;
         }
@@ -1053,6 +1427,170 @@ impl DesktopBleSession {
         }
 
         Ok(logs)
+    }
+
+    pub async fn load_history_page(
+        &self,
+        request: BleHistoryPageRequest,
+    ) -> Result<HistoryPageDto, String> {
+        let _lifecycle = self.lifecycle.lock().await;
+        validate_history_filters(&request.filters)?;
+        if !self.history_request_is_current(request.request_id) {
+            return Err("日志查询已被新的请求取消".to_string());
+        }
+        let page_size = request.page_size.clamp(1, 50);
+        let scan_size = request.scan_size.clamp(1, HISTORY_SCAN_BATCH_MAX);
+        let mut cursor = request.cursor.unwrap_or_default();
+        let mut records = Vec::with_capacity(page_size);
+        let mut total_days = u16::MAX;
+        let mut scanned_records = 0u32;
+
+        'days: while cursor.day_index < total_days {
+            if !self.history_request_is_current(request.request_id) {
+                return Err("日志查询已被新的请求取消".to_string());
+            }
+            let mut day = self.request_history_day(cursor.day_index).await?;
+            if !self.history_request_is_current(request.request_id) {
+                return Err("日志查询已被新的请求取消".to_string());
+            }
+            total_days = day.total_days;
+            if cursor.date_yyyymmdd.is_none()
+                && let Some(before_date) = cursor.before_date_yyyymmdd
+                && (!day.valid || day.date_yyyymmdd >= before_date)
+            {
+                let mut found = None;
+                for day_index in 0..total_days {
+                    if !self.history_request_is_current(request.request_id) {
+                        return Err("日志查询已被新的请求取消".to_string());
+                    }
+                    let candidate = self.request_history_day(day_index).await?;
+                    if candidate.valid && candidate.date_yyyymmdd < before_date {
+                        found = Some((day_index, candidate));
+                        break;
+                    }
+                }
+                let Some((day_index, candidate)) = found else {
+                    break 'days;
+                };
+                cursor.day_index = day_index;
+                day = candidate;
+                total_days = day.total_days;
+            }
+            if let Some(expected_date) = cursor.date_yyyymmdd
+                && (!day.valid || day.date_yyyymmdd != expected_date)
+            {
+                let mut found = None;
+                for day_index in 0..total_days {
+                    if !self.history_request_is_current(request.request_id) {
+                        return Err("日志查询已被新的请求取消".to_string());
+                    }
+                    let candidate = self.request_history_day(day_index).await?;
+                    if candidate.valid && candidate.date_yyyymmdd == expected_date {
+                        found = Some((day_index, candidate));
+                        break;
+                    }
+                }
+                let Some((day_index, candidate)) = found else {
+                    return Err("日志分页位置已被设备保留策略移除，请重新查询".to_string());
+                };
+                cursor.day_index = day_index;
+                day = candidate;
+                total_days = day.total_days;
+            }
+            if !day.valid {
+                break;
+            }
+            if cursor.date_yyyymmdd.is_none() {
+                cursor.date_yyyymmdd = Some(day.date_yyyymmdd);
+                cursor.snapshot_record_count = Some(day.record_count);
+            }
+            let snapshot_record_count = cursor.snapshot_record_count.unwrap_or(day.record_count);
+            if day.record_count < snapshot_record_count {
+                return Err("日志日期内容已变化，请重新查询".to_string());
+            }
+            while cursor.record_offset < snapshot_record_count {
+                if !self.history_request_is_current(request.request_id) {
+                    return Err("日志查询已被新的请求取消".to_string());
+                }
+                let record_index = snapshot_record_count - 1 - cursor.record_offset;
+                let mut payload = [0u8; 8];
+                payload[..4].copy_from_slice(&day.date_yyyymmdd.to_le_bytes());
+                payload[4..].copy_from_slice(&record_index.to_le_bytes());
+                let response = self
+                    .send_frame_with_payload_timeout_and_wait(
+                        FrameType::StoredLogRequest,
+                        &payload,
+                        &[FrameType::StoredLog],
+                        RESPONSE_RETRIES,
+                        LOG_QUERY_TIMEOUT,
+                    )
+                    .await?;
+                if !self.history_request_is_current(request.request_id) {
+                    return Err("日志查询已被新的请求取消".to_string());
+                }
+                let stored = StoredLogPayload::decode(response.payload())
+                    .map_err(|error| format!("无法解码历史日志响应：{error:?}"))?;
+                cursor.record_offset += 1;
+                scanned_records = scanned_records.saturating_add(1);
+                let record = historical_log(day.date_yyyymmdd, record_index, stored);
+                if history_matches(&record, &request.filters) {
+                    records.push(record);
+                    if records.len() == page_size {
+                        if cursor.record_offset >= snapshot_record_count {
+                            cursor.day_index = cursor.day_index.saturating_add(1);
+                            cursor.record_offset = 0;
+                            cursor.date_yyyymmdd = None;
+                            cursor.snapshot_record_count = None;
+                            cursor.before_date_yyyymmdd = Some(day.date_yyyymmdd);
+                        }
+                        let has_more = cursor.day_index < total_days;
+                        return Ok(HistoryPageDto {
+                            records,
+                            next_cursor: has_more.then_some(cursor),
+                            scanned_records,
+                        });
+                    }
+                }
+                if scanned_records >= scan_size {
+                    if cursor.record_offset >= snapshot_record_count {
+                        cursor.day_index = cursor.day_index.saturating_add(1);
+                        cursor.record_offset = 0;
+                        cursor.date_yyyymmdd = None;
+                        cursor.snapshot_record_count = None;
+                        cursor.before_date_yyyymmdd = Some(day.date_yyyymmdd);
+                    }
+                    return Ok(HistoryPageDto {
+                        records,
+                        next_cursor: (cursor.day_index < total_days).then_some(cursor),
+                        scanned_records,
+                    });
+                }
+            }
+            cursor.day_index = cursor.day_index.saturating_add(1);
+            cursor.record_offset = 0;
+            cursor.date_yyyymmdd = None;
+            cursor.snapshot_record_count = None;
+            cursor.before_date_yyyymmdd = Some(day.date_yyyymmdd);
+        }
+        Ok(HistoryPageDto {
+            records,
+            next_cursor: None,
+            scanned_records,
+        })
+    }
+
+    async fn request_history_day(&self, day_index: u16) -> Result<LogDayPayload, String> {
+        let response = self
+            .send_frame_with_payload_timeout_and_wait(
+                FrameType::LogDayRequest,
+                &day_index.to_le_bytes(),
+                &[FrameType::LogDay],
+                RESPONSE_RETRIES,
+                LOG_QUERY_TIMEOUT,
+            )
+            .await?;
+        LogDayPayload::decode(response.payload())
+            .map_err(|error| format!("无法解码日志日期响应：{error:?}"))
     }
 
     pub async fn load_log_storage(&self) -> Result<LogStorageDto, String> {
@@ -1290,6 +1828,16 @@ impl DesktopBleSession {
         for attempt in 0..=response_retries {
             let mut responses = self.responses.subscribe();
             self.write_frame(&frame).await?;
+            crate::diagnostic_log::event(
+                "DEBUG",
+                "telemetry.ble.protocol.request",
+                &format!(
+                    "frame_type={:?} seq={seq} attempt={} expected={expected:?} timeout_ms={}",
+                    frame.frame_type(),
+                    attempt + 1,
+                    response_timeout.as_millis()
+                ),
+            );
 
             match timeout(
                 response_timeout,
@@ -1297,9 +1845,55 @@ impl DesktopBleSession {
             )
             .await
             {
-                Ok(result) => return result,
-                Err(_) if attempt < response_retries => continue,
+                Ok(Ok(response)) => {
+                    crate::diagnostic_log::event(
+                        "DEBUG",
+                        "telemetry.ble.protocol.response",
+                        &format!(
+                            "request_type={:?} response_type={:?} seq={seq} attempt={}",
+                            frame.frame_type(),
+                            response.frame_type(),
+                            attempt + 1
+                        ),
+                    );
+                    return Ok(response);
+                }
+                Ok(Err(error)) => {
+                    crate::diagnostic_log::event(
+                        "ERROR",
+                        "telemetry.ble.protocol.response_error",
+                        &format!(
+                            "frame_type={:?} seq={seq} attempt={} raw_error={error:?}",
+                            frame.frame_type(),
+                            attempt + 1
+                        ),
+                    );
+                    return Err(error);
+                }
+                Err(_) if attempt < response_retries => {
+                    crate::diagnostic_log::event(
+                        "WARN",
+                        "telemetry.ble.protocol.retry",
+                        &format!(
+                            "frame_type={:?} seq={seq} attempt={} timeout_ms={}",
+                            frame.frame_type(),
+                            attempt + 1,
+                            response_timeout.as_millis()
+                        ),
+                    );
+                    continue;
+                }
                 Err(_) => {
+                    crate::diagnostic_log::event(
+                        "ERROR",
+                        "telemetry.ble.protocol.timeout",
+                        &format!(
+                            "frame_type={:?} seq={seq} attempts={} timeout_ms={}",
+                            frame.frame_type(),
+                            response_retries + 1,
+                            response_timeout.as_millis()
+                        ),
+                    );
                     return Err(format!(
                         "等待蓝牙响应超时：{:?} seq={seq}",
                         frame.frame_type()
@@ -1656,6 +2250,14 @@ pub async fn ble_load_history(
 }
 
 #[tauri::command]
+pub async fn ble_load_history_page(
+    state: State<'_, DesktopBleState>,
+    request: BleHistoryPageRequest,
+) -> Result<HistoryPageDto, String> {
+    state.load_history_page(request).await
+}
+
+#[tauri::command]
 pub async fn ble_load_log_storage(
     state: State<'_, DesktopBleState>,
     request: BleSessionRequest,
@@ -1987,6 +2589,39 @@ fn historical_log(
     }
 }
 
+fn history_matches(record: &HistoricalLogDto, filters: &HistoryFiltersDto) -> bool {
+    let raw_date = format!("{:08}", record.date_yyyymmdd);
+    let date = if raw_date == "00000000" {
+        "--".to_string()
+    } else {
+        format!("{}-{}-{}", &raw_date[..4], &raw_date[4..6], &raw_date[6..8])
+    };
+    if (!filters.start_date.is_empty() && date.as_str() < filters.start_date.as_str())
+        || (!filters.end_date.is_empty() && date.as_str() > filters.end_date.as_str())
+        || (!filters.level.is_empty() && filters.level != "all" && record.level != filters.level)
+        || filters
+            .module_id
+            .is_some_and(|module| (record.code >> 8) as u8 != module)
+        || filters.event_code.is_some_and(|code| record.code != code)
+    {
+        return false;
+    }
+    let query = filters.query.trim().to_lowercase();
+    query.is_empty()
+        || format!(
+            "{} {} {} {} {} {} {:04x}",
+            date,
+            record.timestamp_sec,
+            record.level,
+            record.module,
+            record.event_name,
+            record.summary,
+            record.code
+        )
+        .to_lowercase()
+        .contains(&query)
+}
+
 fn run_state_name(state: DeviceRunState) -> &'static str {
     match state {
         DeviceRunState::Idle => "idle",
@@ -2069,6 +2704,14 @@ fn emit_connection_state(
     .map_err(|error| format!("无法发送蓝牙连接事件：{error}"))
 }
 
+fn log_ble_connect_failure(peripheral_id: &str, stage: &str, raw_error: &str) {
+    crate::diagnostic_log::event(
+        "ERROR",
+        "telemetry.ble.connect.failed",
+        &format!("peripheral_id={peripheral_id} stage={stage:?} raw_error={raw_error:?}"),
+    );
+}
+
 fn emit_remote_closing(
     app: &AppHandle,
     peripheral_id: Option<&str>,
@@ -2099,6 +2742,7 @@ async fn clear_connection_if_current(
 
     inner.peripheral = None;
     inner.peripheral_id = None;
+    inner.notify_characteristic = None;
     inner.rx_characteristic = None;
     inner.rx_write_type = None;
     inner.notify_task = None;
@@ -2107,7 +2751,67 @@ async fn clear_connection_if_current(
 }
 
 async fn disconnect_peripheral_bounded(peripheral: &Peripheral) {
-    let _ = timeout(LINK_DISCONNECT_TIMEOUT, peripheral.disconnect()).await;
+    let _ = disconnect_peripheral_confirmed(peripheral).await;
+}
+
+async fn disconnect_peripheral_confirmed(peripheral: &Peripheral) -> Result<(), String> {
+    match timeout(LINK_DISCONNECT_TIMEOUT, peripheral.is_connected()).await {
+        Ok(Ok(true)) => match timeout(LINK_DISCONNECT_TIMEOUT, peripheral.disconnect()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => return Err(format!("无法断开蓝牙设备：{error}")),
+            Err(_) => return Err("断开蓝牙设备超时".to_string()),
+        },
+        Ok(Ok(false)) => return Ok(()),
+        Ok(Err(error)) => return Err(format!("无法确认蓝牙设备连接状态：{error}")),
+        Err(_) => return Err("确认蓝牙设备连接状态超时".to_string()),
+    }
+
+    let deadline = Instant::now() + LINK_DISCONNECT_TIMEOUT;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err("蓝牙断开请求已返回，但物理连接仍未释放".to_string());
+        }
+        let probe_timeout = remaining.min(Duration::from_millis(250));
+        match timeout(probe_timeout, peripheral.is_connected()).await {
+            Ok(Ok(false)) => return Ok(()),
+            Ok(Ok(true)) | Err(_) => {}
+            Ok(Err(error)) => return Err(format!("无法确认蓝牙设备已经断开：{error}")),
+        }
+        match disconnect_confirmation_decision(true, Instant::now() >= deadline) {
+            DisconnectConfirmationDecision::Confirmed => return Ok(()),
+            DisconnectConfirmationDecision::TimedOut => {
+                return Err("蓝牙断开请求已返回，但物理连接仍未释放".to_string());
+            }
+            DisconnectConfirmationDecision::Wait => {
+                sleep(
+                    LINK_DISCONNECT_POLL_INTERVAL
+                        .min(deadline.saturating_duration_since(Instant::now())),
+                )
+                .await;
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DisconnectConfirmationDecision {
+    Confirmed,
+    Wait,
+    TimedOut,
+}
+
+fn disconnect_confirmation_decision(
+    is_connected: bool,
+    deadline_reached: bool,
+) -> DisconnectConfirmationDecision {
+    if !is_connected {
+        DisconnectConfirmationDecision::Confirmed
+    } else if deadline_reached {
+        DisconnectConfirmationDecision::TimedOut
+    } else {
+        DisconnectConfirmationDecision::Wait
+    }
 }
 
 fn next_generation(current: u64) -> u64 {
@@ -2122,7 +2826,7 @@ mod tests {
 
     use super::*;
 
-    /// 固件 `WDG_LOG_QUERY_GRACE_MS = 3000`：日志查询走 Task_Log 委托并扫 LittleFS 目录，
+    /// 固件 `WDG_LOG_QUERY_GRACE_MS = 3000`：日志查询走 Task_Log 委托并访问日志存储，
     /// 允许跑到 3 s。客户端超时必须比它长，否则设备还在正常应答就被判成读取失败。
     #[test]
     fn log_queries_outlast_the_firmware_watchdog_grace() {
@@ -2132,7 +2836,23 @@ mod tests {
 
         assert!(LOG_QUERY_TIMEOUT > FIRMWARE_LOG_QUERY_GRACE);
         assert!(RESPONSE_TIMEOUT < LOG_QUERY_TIMEOUT);
-        assert!(DEVICE_FRAME_IDLE_TIMEOUT > LOG_QUERY_RETRY_WINDOW);
+        assert!(DEVICE_FRAME_HEALTH_CHECK_INTERVAL > LOG_QUERY_RETRY_WINDOW);
+    }
+
+    #[test]
+    fn disconnect_confirmation_waits_while_the_link_is_still_converging() {
+        assert_eq!(
+            disconnect_confirmation_decision(true, false),
+            DisconnectConfirmationDecision::Wait
+        );
+    }
+
+    #[test]
+    fn disconnect_confirmation_times_out_only_after_the_deadline() {
+        assert_eq!(
+            disconnect_confirmation_decision(true, true),
+            DisconnectConfirmationDecision::TimedOut
+        );
     }
 
     #[test]
@@ -2148,6 +2868,90 @@ mod tests {
         assert!(!pairing_required.invalidates_stored_pin());
         assert!(!invalid_response.invalidates_stored_pin());
         assert!(!transport.invalidates_stored_pin());
+    }
+
+    #[test]
+    fn history_filters_apply_to_the_full_device_record_shape() {
+        let record = HistoricalLogDto {
+            date_yyyymmdd: 20260822,
+            record_index: 7,
+            timestamp_sec: 1_787_354_000,
+            level: "ERROR",
+            module: "系统".to_string(),
+            event_name: "看门狗复位".to_string(),
+            code: 0x0604,
+            arg0: 1,
+            arg1: 2,
+            summary: "系统发生看门狗复位".to_string(),
+        };
+        let filters = HistoryFiltersDto {
+            query: "看门狗".to_string(),
+            start_date: "2026-08-01".to_string(),
+            end_date: "2026-08-31".to_string(),
+            level: "ERROR".to_string(),
+            module_id: Some(6),
+            event_code: Some(0x0604),
+        };
+
+        assert!(history_matches(&record, &filters));
+        assert!(!history_matches(
+            &record,
+            &HistoryFiltersDto {
+                module_id: Some(5),
+                ..filters
+            }
+        ));
+    }
+
+    #[test]
+    fn history_filters_reject_values_outside_the_firmware_catalog() {
+        assert!(validate_history_filters(&HistoryFiltersDto::default()).is_ok());
+        assert!(
+            validate_history_filters(&HistoryFiltersDto {
+                module_id: Some(8),
+                ..HistoryFiltersDto::default()
+            })
+            .is_err()
+        );
+        assert!(
+            validate_history_filters(&HistoryFiltersDto {
+                module_id: Some(5),
+                event_code: Some(0x0602),
+                ..HistoryFiltersDto::default()
+            })
+            .is_err()
+        );
+        assert!(
+            validate_history_filters(&HistoryFiltersDto {
+                event_code: Some(0xFFFF),
+                ..HistoryFiltersDto::default()
+            })
+            .is_err()
+        );
+        assert!(
+            validate_history_filters(&HistoryFiltersDto {
+                start_date: "2026-09-01".to_string(),
+                end_date: "2026-08-01".to_string(),
+                ..HistoryFiltersDto::default()
+            })
+            .is_err()
+        );
+        assert!(!valid_history_date("2023-12-31"));
+        assert!(!valid_history_date("2026-13-01"));
+        assert!(valid_history_date("2026-08-22"));
+    }
+
+    #[test]
+    fn newer_history_request_cancels_older_generations() {
+        let session = DesktopBleSession::default();
+
+        session.begin_history_request(8);
+        assert!(session.history_request_is_current(8));
+        session.begin_history_request(7);
+        assert!(session.history_request_is_current(8));
+        session.begin_history_request(9);
+        assert!(!session.history_request_is_current(8));
+        assert!(session.history_request_is_current(9));
     }
 
     #[test]
@@ -2423,6 +3227,7 @@ mod tests {
             adapter: None,
             peripheral: None,
             peripheral_id: peripheral_id.map(str::to_string),
+            notify_characteristic: None,
             rx_characteristic: None,
             rx_write_type: None,
             notify_task: None,

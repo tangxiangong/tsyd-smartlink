@@ -1,0 +1,116 @@
+import type { I18nKey, Locale } from "./i18n";
+import { translate } from "./i18n";
+
+export type UserFacingErrorContext =
+  | "general"
+  | "bluetoothScan"
+  | "bluetoothConnect"
+  | "wifiScan"
+  | "wifiPresence"
+  | "wifiNetwork"
+  | "wifiConnect"
+  | "batteryRead"
+  | "logStorage"
+  | "logHistory"
+  | "logExport"
+  | "deviceDisconnect"
+  | "deviceForget"
+  | "updateCheck"
+  | "updateInstall";
+
+export function rawErrorText(error: unknown): string {
+  if (error instanceof Error) return `${error.name}: ${error.message}`;
+  if (typeof error === "string") return error;
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return String(error);
+  }
+}
+
+function isTimeout(error: unknown): boolean {
+  return /(?:超时|timed?\s*out|timeout)/i.test(rawErrorText(error));
+}
+
+function knownActionableErrorKey(
+  error: unknown,
+  context: UserFacingErrorContext,
+): I18nKey | null {
+  const raw = rawErrorText(error);
+  if (/(?:已取消|cancelled|canceled)/i.test(raw)) return "error.cancelled";
+  if (/(?:PIN|配对)/i.test(raw) && /(?:次数过多|暂时锁定|locked|too many)/i.test(raw)) {
+    return "error.pinLocked";
+  }
+  if (/(?:PIN|配对码)/i.test(raw) && /(?:错误|格式不正确|无效|失效|incorrect|invalid)/i.test(raw)) {
+    return "error.pinInvalid";
+  }
+  if (/(?:PIN|配对)/i.test(raw) && /(?:需要|要求|重新输入|尚未保存|认证|required|verify|saved)/i.test(raw)) {
+    return "error.pinRequired";
+  }
+  if (/(?:被其他|另一个).*(?:占用|连接)|(?:device|connection).*(?:busy|in use)/i.test(raw)) {
+    return "error.deviceBusy";
+  }
+  if (/(?:访客网络|AP\/?客户端隔离|client isolation|guest network)/i.test(raw)) {
+    return "error.wifiIsolation";
+  }
+  if (/(?:磁盘空间不足|no space left|disk full)/i.test(raw) && context === "logExport") {
+    return "error.exportDiskFull";
+  }
+  if (/(?:permission denied|not authorized|权限|授权|钥匙串|keychain)/i.test(raw)) {
+    if (context === "bluetoothScan" || context === "bluetoothConnect") {
+      return "error.bluetoothPermission";
+    }
+    if (context === "wifiScan" || context === "wifiPresence" || context === "wifiNetwork" || context === "wifiConnect") {
+      return "error.wifiPermission";
+    }
+    if (context === "logExport") return "error.exportPermission";
+  }
+  if (/(?:蓝牙适配器不可用|没有蓝牙适配器|bluetooth adapter unavailable|no bluetooth adapter)/i.test(raw)) {
+    return "error.bluetoothUnavailable";
+  }
+  if (
+    context === "bluetoothConnect"
+    || context === "wifiConnect"
+  ) {
+    if (/(?:没有设备响应|设备.*未就绪|设备.*不可连接|找不到.*设备|未发现.*设备|无法访问设备|同一局域网|connection refused|host unreachable|network unreachable|device not found|offline)/i.test(raw)) {
+      return "error.deviceOffline";
+    }
+  }
+  return null;
+}
+
+/**
+ * Converts implementation errors into the product-owned error facade.
+ *
+ * Raw transport, protocol and operating-system text must never be returned from
+ * this function. Callers may record `rawErrorText(error)` in the diagnostic log.
+ */
+export function userFacingErrorText(
+  locale: Locale,
+  error: unknown,
+  context: UserFacingErrorContext,
+): string {
+  const actionableKey = knownActionableErrorKey(error, context);
+  if (actionableKey) return translate(locale, actionableKey);
+  const timeout = isTimeout(error);
+  const key = (() => {
+    switch (context) {
+      case "bluetoothScan": return "error.bluetoothScan";
+      case "bluetoothConnect": return timeout ? "error.bluetoothConnectTimeout" : "error.bluetoothConnect";
+      case "wifiScan": return "error.wifiScan";
+      case "wifiPresence": return "error.wifiPresence";
+      case "wifiNetwork": return "error.wifiNetwork";
+      case "wifiConnect": return timeout ? "error.wifiConnectTimeout" : "error.wifiConnect";
+      case "batteryRead": return timeout ? "error.batteryReadTimeout" : "error.batteryRead";
+      case "logStorage": return timeout ? "error.logStorageTimeout" : "error.logStorage";
+      case "logHistory": return timeout ? "error.logHistoryTimeout" : "error.logHistory";
+      case "logExport": return timeout ? "error.logExportTimeout" : "error.logExport";
+      case "deviceDisconnect": return "error.deviceDisconnect";
+      case "deviceForget": return "error.deviceForget";
+      case "updateCheck": return "update.failed";
+      case "updateInstall": return "update.installFailed";
+      default: return timeout ? "error.generalTimeout" : "error.general";
+    }
+  })();
+  return translate(locale, key);
+}

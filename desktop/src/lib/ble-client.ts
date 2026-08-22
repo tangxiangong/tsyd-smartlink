@@ -13,6 +13,9 @@ import type {
   BleWifiProvisionResult,
   CurrentWifiNetwork,
   HistoricalLogRecord,
+  HistoryCursor,
+  HistoryFilters,
+  HistoryPage,
   LogStorageInfo,
   TrustedBleDevice,
 } from "./types";
@@ -167,6 +170,19 @@ export function loadBleHistory(
 ): Promise<HistoricalLogRecord[]> {
   return invoke<HistoricalLogRecord[]>("ble_load_history", {
     request: { peripheralId, limit },
+  });
+}
+
+export function loadBleHistoryPage(
+  peripheralId: string,
+  requestId: number,
+  cursor: HistoryCursor | null,
+  filters: HistoryFilters,
+  pageSize = 10,
+  scanSize = pageSize,
+): Promise<HistoryPage> {
+  return invoke<HistoryPage>("ble_load_history_page", {
+    request: { peripheralId, requestId, cursor, filters, pageSize, scanSize },
   });
 }
 

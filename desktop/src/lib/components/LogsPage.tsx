@@ -15,12 +15,22 @@ import {
   surface,
 } from "$lib/ui";
 import { logLevelClass } from "$lib/format";
+import { describeCprLog, logModuleLabel, SUPPORTED_CPR_LOG_CODES } from "$lib/cpr-log-i18n";
 import { resolveLocalizedText, type LocalizedText } from "$lib/i18n";
 import { useI18n } from "$lib/i18n-react";
 import type { LogStorageStatus } from "$lib/device-kernel/types";
 import { paginateLogs, paginationItems } from "$lib/log-view";
-import { exportMachineLogs, type ExportProgress } from "$lib/tauri-commands";
-import type { LogLevel, LogStorageInfo, MachineLog } from "$lib/types";
+import { machineLogMatchesKeyword } from "$lib/historical-logs";
+import {
+  appendMachineLogExport,
+  exportMachineLogs,
+  finishMachineLogExport,
+  recordUiErrorDiagnosticEvent,
+  startMachineLogExport,
+  type ExportProgress,
+} from "$lib/tauri-commands";
+import { userFacingErrorText } from "$lib/user-facing-error";
+import type { HistoryFilters, LogLevel, LogStorageInfo, MachineLog } from "$lib/types";
 import DateField from "./DateField";
 import IconLabel from "./IconLabel";
 import LogStorageBar from "./LogStorageBar";
@@ -34,6 +44,16 @@ type Props = {
   storageError?: string | null;
   onRefreshStorage?: () => void;
   showHeading?: boolean;
+  remoteHistory?: {
+    page: number; queryingPage: number; hasPrevious: boolean; hasNext: boolean; loading: boolean;
+    error: string | null;
+    onQuery: (filters: HistoryFilters, action: "reset" | "next" | "previous") => void | Promise<void>;
+    streamAll: (
+      filters: HistoryFilters,
+      onBatch: (logs: MachineLog[], scanned: number, matched: number) => Promise<void>,
+      onProgress: (scanned: number, matched: number) => void,
+    ) => Promise<{ scanned: number; matched: number }>;
+  };
 };
 
 export default function LogsPage({
@@ -43,6 +63,7 @@ export default function LogsPage({
   storageError = null,
   onRefreshStorage,
   showHeading = true,
+  remoteHistory,
 }: Props) {
   const { locale, t } = useI18n();
   const [query, setQuery] = useState("");
@@ -60,41 +81,86 @@ export default function LogsPage({
 
   const exportNoticeTimerRef = useRef<number | null>(null);
   const listStartRef = useRef<HTMLDivElement | null>(null);
+  const remoteQueryRef = useRef(remoteHistory?.onQuery);
+  remoteQueryRef.current = remoteHistory?.onQuery;
 
-  const moduleOptions = useMemo(() => Array.from(new Set(logs.map((log) => log.module))), [logs]);
-  const eventOptions = useMemo(() => Array.from(new Set(logs.map((log) => log.event))), [logs]);
+  const moduleOptions = useMemo(
+    () => Array.from({ length: 7 }, (_, index) => [String(index + 1), logModuleLabel(index + 1, locale)] as const),
+    [locale],
+  );
+  const eventOptions = useMemo(
+    () => SUPPORTED_CPR_LOG_CODES
+      .filter((code) => moduleFilter === "all" || (code >> 8) === Number(moduleFilter))
+      .map((code) => [String(code), describeCprLog(code, 0, 0, locale).event] as const),
+    [locale, moduleFilter],
+  );
   const normalizedQuery = query.trim().toLowerCase();
-
-  function matchesKeyword(log: MachineLog) {
-    if (!normalizedQuery) return true;
-    return [log.date, log.time, log.level, log.module, log.event, log.summary, log.integrity]
-      .join(" ")
-      .toLowerCase()
-      .includes(normalizedQuery);
-  }
-
-  function matchesDateRange(log: MachineLog) {
-    return (!startDate || log.date >= startDate) && (!endDate || log.date <= endDate);
-  }
-
-  function matchesFilters(log: MachineLog) {
-    return (
-      matchesKeyword(log) &&
-      matchesDateRange(log) &&
-      (levelFilter === "all" || log.level === levelFilter) &&
-      (moduleFilter === "all" || log.module === moduleFilter) &&
-      (eventFilter === "all" || log.event === eventFilter)
-    );
-  }
-
-  const filteredLogs = logs.filter((log) => matchesFilters(log));
-  const logPage = paginateLogs(filteredLogs, currentPage);
+  const historyFilters = useMemo<HistoryFilters>(() => ({
+    query: normalizedQuery,
+    startDate,
+    endDate,
+    level: levelFilter,
+    moduleId: moduleFilter === "all" ? undefined : Number(moduleFilter),
+    eventCode: eventFilter === "all" ? undefined : Number(eventFilter),
+  }), [normalizedQuery, startDate, endDate, levelFilter, moduleFilter, eventFilter]);
+  const filteredLogs = useMemo(
+    () => remoteHistory ? logs :
+      logs.filter((log) => {
+        return (
+          machineLogMatchesKeyword(log, normalizedQuery) &&
+          (!startDate || log.date >= startDate) &&
+          (!endDate || log.date <= endDate) &&
+          (levelFilter === "all" || log.level === levelFilter) &&
+          (moduleFilter === "all" || ((log.deviceEvent?.code ?? 0) >> 8) === Number(moduleFilter)) &&
+          (eventFilter === "all" || log.deviceEvent?.code === Number(eventFilter))
+        );
+      }),
+    [logs, normalizedQuery, startDate, endDate, levelFilter, moduleFilter, eventFilter, remoteHistory],
+  );
+  const logPage = useMemo(
+    () => paginateLogs(filteredLogs, currentPage),
+    [filteredLogs, currentPage],
+  );
   const visibleLogs = logPage.items;
-  const pageItems = paginationItems(logPage.page, logPage.totalPages);
+  const pageItems = useMemo(
+    () => paginationItems(logPage.page, logPage.totalPages),
+    [logPage.page, logPage.totalPages],
+  );
+
+  useEffect(() => {
+    if (!remoteHistory) return;
+    const timer = window.setTimeout(() => void remoteQueryRef.current?.(historyFilters, "reset"), 250);
+    return () => window.clearTimeout(timer);
+  }, [historyFilters, locale, Boolean(remoteHistory)]);
+
+  const historyQueryText = remoteHistory
+    ? t("logs.historyPageQuerying", {
+        page: remoteHistory.queryingPage,
+      })
+    : "";
 
   function exportProgressText(progress: ExportProgress) {
     if (progress.phase === "finished") return t("logs.exportFinishedCount", { total: progress.total });
+    if (progress.phase === "querying" && progress.total <= 0) {
+      return t("logs.exportQueryingUnknown", { scanned: progress.written });
+    }
+    if (progress.phase === "querying") return t("logs.exportQuerying", {
+      scanned: progress.written,
+      total: progress.total,
+      percent: progress.percent,
+    });
+    if (progress.phase === "streaming") return progress.total > 0
+      ? t("logs.exportStreaming", {
+          matched: progress.matched ?? 0,
+          percent: progress.percent,
+        })
+      : t("logs.exportStreamingUnknown", {
+          matched: progress.matched ?? 0,
+        });
     if (progress.phase === "preparing") return t("logs.exportPreparing");
+    if (progress.phase === "writing" && progress.total <= 0) {
+      return t("logs.exportWritingCount", { written: progress.written });
+    }
     return t("logs.exportWriting", {
       written: progress.written,
       total: progress.total,
@@ -109,6 +175,9 @@ export default function LogsPage({
     : exportProgress?.phase === "finished"
       ? t("logs.exportFinished")
       : t("logs.export");
+  const exportProgressDeterminate = exportProgress
+    ? exportProgress.total > 0
+    : false;
 
   function levelBadge(level: LogLevel) {
     return `badge badge-soft badge-sm min-w-[3.4rem] justify-center font-bold ${logLevelClass(level)}`;
@@ -170,12 +239,6 @@ export default function LogsPage({
   async function exportLogs() {
     setExportError(null);
 
-    if (filteredLogs.length === 0) {
-      setExportError({ key: "logs.exportNoRecords" });
-      setShowExportNotice(true);
-      return;
-    }
-
     try {
       const selectedPath = await save({
         defaultPath: defaultExportName(),
@@ -189,16 +252,72 @@ export default function LogsPage({
       setShowExportNotice(true);
       clearExportNoticeTimer();
       setExportProgress({
-        phase: "preparing",
+        phase: remoteHistory ? "querying" : "preparing",
         written: 0,
-        total: filteredLogs.length,
+        total: remoteHistory ? storage?.totalRecords ?? 0 : filteredLogs.length,
         percent: 0,
         path: selectedPath,
       });
 
+      if (remoteHistory) {
+        let exportStarted = false;
+        const result = await remoteHistory.streamAll(
+          historyFilters,
+          async (batch, scanned, matched) => {
+            if (!exportStarted) {
+              await startMachineLogExport(selectedPath, locale);
+              exportStarted = true;
+            }
+            await appendMachineLogExport(selectedPath, batch, locale);
+            const total = storage?.totalRecords ?? 0;
+            setExportProgress({
+              phase: "streaming",
+              written: scanned,
+              matched,
+              total,
+              percent: total > 0 ? Math.min(100, Math.round((scanned / total) * 100)) : 0,
+              path: selectedPath,
+            });
+          },
+          (scanned, matched) => {
+            const total = storage?.totalRecords ?? 0;
+            setExportProgress({
+              phase: "streaming",
+              written: scanned,
+              matched,
+              total,
+              percent: total > 0 ? Math.min(100, Math.round((scanned / total) * 100)) : 0,
+              path: selectedPath,
+            });
+          },
+        );
+        if (!exportStarted || result.matched === 0) {
+          setExportError({ key: "logs.exportNoRecords" });
+          setIsExporting(false);
+          return;
+        }
+        await finishMachineLogExport(selectedPath, result.matched);
+        setExportProgress({
+          phase: "finished",
+          written: result.matched,
+          total: result.matched,
+          percent: 100,
+          path: selectedPath,
+        });
+        setIsExporting(false);
+        scheduleExportNoticeHide();
+        return;
+      }
+
+      if (filteredLogs.length === 0) {
+        setExportError({ key: "logs.exportNoRecords" });
+        setIsExporting(false);
+        return;
+      }
       await exportMachineLogs(selectedPath, filteredLogs, locale);
     } catch (error) {
-      setExportError(error instanceof Error ? error.message : String(error));
+      void recordUiErrorDiagnosticEvent("logExport", error);
+      setExportError(userFacingErrorText(locale, error, "logExport"));
       setIsExporting(false);
       setShowExportNotice(true);
     }
@@ -222,7 +341,8 @@ export default function LogsPage({
         if (disposed) unlisten();
         else unlistenProgress = unlisten;
       } catch (error) {
-        console.warn("Log export progress listener unavailable", error);
+        void recordUiErrorDiagnosticEvent("logExport", error);
+        console.warn("Log export progress listener unavailable");
       }
     })();
 
@@ -262,6 +382,7 @@ export default function LogsPage({
             className={inputBase}
             type="search"
             value={query}
+            disabled={isExporting}
             onChange={(e) => {
               setQuery(e.target.value);
               setCurrentPage(1);
@@ -276,6 +397,7 @@ export default function LogsPage({
           label={t("logs.startDate")}
           ariaLabel={t("logs.startDateAria")}
           value={startDate}
+          disabled={isExporting}
           onChange={(value) => {
             setStartDate(value);
             setCurrentPage(1);
@@ -287,6 +409,7 @@ export default function LogsPage({
           label={t("logs.endDate")}
           ariaLabel={t("logs.endDateAria")}
           value={endDate}
+          disabled={isExporting}
           onChange={(value) => {
             setEndDate(value);
             setCurrentPage(1);
@@ -298,6 +421,7 @@ export default function LogsPage({
           <select
             className={selectBase}
             value={levelFilter}
+            disabled={isExporting}
             onChange={(e) => {
               setLevelFilter(e.target.value as LevelFilter);
               setCurrentPage(1);
@@ -317,16 +441,22 @@ export default function LogsPage({
           <select
             className={selectBase}
             value={moduleFilter}
+            disabled={isExporting}
             onChange={(e) => {
-              setModuleFilter(e.target.value);
+              const nextModule = e.target.value;
+              setModuleFilter(nextModule);
+              if (eventFilter !== "all" && nextModule !== "all"
+                  && (Number(eventFilter) >> 8) !== Number(nextModule)) {
+                setEventFilter("all");
+              }
               setCurrentPage(1);
             }}
             aria-label={t("logs.moduleAria")}
           >
             <option value="all">{t("logs.allModules")}</option>
-            {moduleOptions.map((module) => (
-              <option key={module} value={module}>
-                {module}
+            {moduleOptions.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
               </option>
             ))}
           </select>
@@ -337,6 +467,7 @@ export default function LogsPage({
           <select
             className={selectBase}
             value={eventFilter}
+            disabled={isExporting}
             onChange={(e) => {
               setEventFilter(e.target.value);
               setCurrentPage(1);
@@ -344,22 +475,24 @@ export default function LogsPage({
             aria-label={t("logs.eventAria")}
           >
             <option value="all">{t("logs.allEvents")}</option>
-            {eventOptions.map((event) => (
-              <option key={event} value={event}>
-                {event}
+            {eventOptions.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
               </option>
             ))}
           </select>
         </label>
 
-        <button className={`${buttonBase} col-span-4 sm:col-span-2 lg:col-span-2`} type="button" onClick={clearFilters}>
+        <button className={`${buttonBase} col-span-4 sm:col-span-2 lg:col-span-2`} type="button" disabled={isExporting} onClick={clearFilters}>
           <IconLabel icon="refresh" label={t("logs.clearFilters")} />
         </button>
       </section>
 
       <div ref={listStartRef} className="flex flex-wrap items-center justify-between gap-3 rounded-box border border-base-300 bg-base-100 px-3.5 py-2.5">
         <span className="text-xs font-semibold text-base-content/60">
-          {filteredLogs.length === 0
+          {remoteHistory
+            ? t("logs.remotePageRecordCount", { page: remoteHistory.page, count: filteredLogs.length })
+            : filteredLogs.length === 0
             ? t("logs.recordCount", { count: 0 })
             : t("logs.pageRecordCount", {
                 start: logPage.startIndex,
@@ -377,6 +510,21 @@ export default function LogsPage({
           <IconLabel icon="file-down" label={isExporting ? t("logs.exportingAction") : t("logs.exportAction")} />
         </button>
       </div>
+
+      {remoteHistory?.error && (
+        <div className="alert alert-error text-sm">
+          {userFacingErrorText(locale, remoteHistory.error, "logHistory")}
+        </div>
+      )}
+      {remoteHistory?.loading && (
+        <div className="grid gap-2 rounded-box border border-info/25 bg-info/10 px-4 py-3 text-sm text-info">
+          <span className="font-semibold">{historyQueryText}</span>
+          <progress
+            className="progress progress-info w-full"
+            max="100"
+          />
+        </div>
+      )}
 
       {filteredLogs.length === 0 ? (
         <section className={`grid min-h-72 place-content-center gap-2.5 p-4 text-center text-base-content/55 ${surface}`} aria-label={t("logs.eventList")}>
@@ -430,7 +578,7 @@ export default function LogsPage({
             ))}
           </ul>
 
-          {logPage.totalPages > 1 && (
+          {!remoteHistory && logPage.totalPages > 1 && (
             <nav
               className="flex flex-wrap items-center justify-between gap-3 rounded-box border border-base-300 bg-base-100 px-3 py-2.5"
               aria-label={t("logs.pagination")}
@@ -487,14 +635,30 @@ export default function LogsPage({
         </>
       )}
 
+      {remoteHistory && (remoteHistory.hasPrevious || remoteHistory.hasNext) && (
+        <nav className="flex items-center justify-between rounded-box border border-base-300 bg-base-100 px-3 py-2.5" aria-label={t("logs.pagination")}>
+          <span className="text-xs font-semibold">{t("logs.pageNumber", { page: remoteHistory.page })}</span>
+          <div className="join">
+            <button className="btn join-item btn-sm" disabled={!remoteHistory.hasPrevious || remoteHistory.loading || isExporting} onClick={() => void remoteHistory.onQuery(historyFilters, "previous")}>‹</button>
+            <button className="btn join-item btn-sm" disabled={!remoteHistory.hasNext || remoteHistory.loading || isExporting} onClick={() => void remoteHistory.onQuery(historyFilters, "next")}>›</button>
+          </div>
+        </nav>
+      )}
+
       {showExportNotice && (exportProgress || exportError) && (
         <div className="fixed bottom-5 right-5 z-30" aria-label={t("logs.export")}>
           <section className={`grid w-[min(20rem,calc(100vw-1.5rem))] gap-1.5 p-3 shadow-lg ${surface}`} aria-live="polite">
             <div className="flex min-w-0 items-center justify-between gap-3">
               <strong className="truncate text-sm font-bold text-base-content">{exportNoticeTitle}</strong>
-              {exportProgress && <span className="shrink-0 text-sm font-bold tabular-nums text-primary">{exportProgress.percent}%</span>}
+              {exportProgressDeterminate && exportProgress && <span className="shrink-0 text-sm font-bold tabular-nums text-primary">{exportProgress.percent}%</span>}
             </div>
-            {exportProgress && <progress className="progress progress-primary w-full" value={exportProgress.percent} max="100" />}
+            {exportProgress && (
+              <progress
+                className="progress progress-primary w-full"
+                value={exportProgressDeterminate ? exportProgress.percent : undefined}
+                max="100"
+              />
+            )}
             {exportPath && (
               <span className="truncate text-xs font-medium text-base-content/60" title={exportPath}>
                 {fileName(exportPath)}

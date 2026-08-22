@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { formatRuntime } from "$lib/format";
 import { useI18n } from "$lib/i18n-react";
@@ -50,6 +50,7 @@ export default function RealtimePage({
   );
   const [clearedAlarmIds, setClearedAlarmIds] = useState<string[]>([]);
   const [alarmHistoryOpen, setAlarmHistoryOpen] = useState(false);
+  const alarmTimersRef = useRef(new Map<string, number>());
 
   const metricsById = useMemo(
     () =>
@@ -88,6 +89,9 @@ export default function RealtimePage({
     .filter((alarm): alarm is MachineLog => Boolean(alarm));
 
   function dismissAlarm(id: string) {
+    const timer = alarmTimersRef.current.get(id);
+    if (timer !== undefined) window.clearTimeout(timer);
+    alarmTimersRef.current.delete(id);
     setActiveAlarmIds((prev) => prev.filter((alarmId) => alarmId !== id));
   }
 
@@ -103,22 +107,28 @@ export default function RealtimePage({
   }
 
   useEffect(() => {
-    const newAlarmIds = alarmHistory
+    const unseenAlarmIds = alarmHistory
       .filter((alarm) => !seenAlarmIds.includes(alarm.id))
-      .slice(0, 3)
       .map((alarm) => alarm.id);
 
-    if (newAlarmIds.length === 0) return;
+    if (unseenAlarmIds.length === 0) return;
 
-    setSeenAlarmIds((prev) => Array.from(new Set([...prev, ...newAlarmIds])));
+    const newAlarmIds = unseenAlarmIds.slice(0, 3);
+    setSeenAlarmIds((prev) => Array.from(new Set([...prev, ...unseenAlarmIds])));
     setActiveAlarmIds((prev) => Array.from(new Set([...newAlarmIds, ...prev])).slice(0, 3));
 
-    const timers = newAlarmIds.map((id) => window.setTimeout(() => dismissAlarm(id), 3000));
-    return () => {
-      timers.forEach((timer) => window.clearTimeout(timer));
-    };
+    newAlarmIds.forEach((id) => {
+      if (alarmTimersRef.current.has(id)) return;
+      const timer = window.setTimeout(() => dismissAlarm(id), 3000);
+      alarmTimersRef.current.set(id, timer);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alarmHistory]);
+
+  useEffect(() => () => {
+    alarmTimersRef.current.forEach((timer) => window.clearTimeout(timer));
+    alarmTimersRef.current.clear();
+  }, []);
 
   return (
     <section className="relative grid gap-4 sm:gap-5">
@@ -145,6 +155,15 @@ export default function RealtimePage({
             >
               <span className="badge badge-sm border-0 bg-black/10 font-bold">{alarmSeverityLabel(alarm.level, t)}</span>
               <span className="min-w-0 truncate text-sm font-semibold">{alarm.summary}</span>
+              <button
+                className="btn btn-ghost btn-xs btn-circle pointer-events-auto ml-auto shrink-0 text-current hover:bg-black/10"
+                type="button"
+                aria-label={t("realtime.dismissAlert", { summary: alarm.summary })}
+                title={t("realtime.dismissAlert", { summary: alarm.summary })}
+                onClick={() => dismissAlarm(alarm.id)}
+              >
+                ×
+              </button>
             </div>
           ))}
         </div>

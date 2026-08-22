@@ -36,3 +36,13 @@ export function historicalLogToMachineLog(log: HistoricalLogRecord): MachineLog 
     },
   };
 }
+
+/** 按用户当前看到的本地化字段匹配关键词，避免英文界面仍用中文后端文案筛选。 */
+export function machineLogMatchesKeyword(log: MachineLog, query: string): boolean {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return true;
+  return [log.date, log.time, log.level, log.module, log.event, log.summary, log.integrity]
+    .join(" ")
+    .toLowerCase()
+    .includes(normalized);
+}

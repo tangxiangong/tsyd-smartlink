@@ -3,6 +3,7 @@ import {
   buildStorageUsage,
   formatBytes,
   LOG_MODULE_COUNT,
+  storageSegmentColor,
   UNCLASSIFIED_INDEX,
 } from "../src/lib/log-storage";
 import type { LogStorageInfo } from "../src/lib/types";
@@ -88,5 +89,32 @@ describe("device log storage usage", () => {
     expect(formatBytes(512)).toBe("512 B");
     expect(formatBytes(56 * 100)).toBe("5.5 KiB");
     expect(formatBytes(16 * 1024 * 1024)).toBe("16.00 MiB");
+  });
+
+  test("uses the same stable color variable for composition segments and legend swatches", () => {
+    expect(Array.from({ length: LOG_MODULE_COUNT + 1 }, (_, index) => storageSegmentColor(index)))
+      .toEqual(Array.from({ length: LOG_MODULE_COUNT + 1 }, (_, index) => `var(--usage-${index})`));
+  });
+
+  test("keeps tiny sparse modules in firmware order with their own legend colors", () => {
+    const usage = buildStorageUsage(storage(3946, [30, 4, 0, 1, 30, 3300, 0]));
+
+    // 模拟现场截图：通气 4 条、CO2 1 条都远小于系统日志，但不能被合并或改色。
+    expect(usage!.segments.map(({ colorIndex, records }) => [colorIndex, records])).toEqual([
+      [0, 30],
+      [1, 4],
+      [3, 1],
+      [4, 30],
+      [5, 3300],
+      [UNCLASSIFIED_INDEX, 581],
+    ]);
+    expect(usage!.segments.map((segment) => storageSegmentColor(segment.colorIndex))).toEqual([
+      "var(--usage-0)",
+      "var(--usage-1)",
+      "var(--usage-3)",
+      "var(--usage-4)",
+      "var(--usage-5)",
+      "var(--usage-7)",
+    ]);
   });
 });

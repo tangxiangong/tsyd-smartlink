@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { recordUiErrorDiagnosticEvent } from "./tauri-commands";
 import {
   checkForUpdates,
   downloadInstallAndRestart,
@@ -73,7 +74,8 @@ export function useAppUpdater(version: string | null) {
         open: shouldOpenUpdateDialog(current.open, manual, result.updateAvailable),
         result,
       }));
-    } catch {
+    } catch (error) {
+      void recordUiErrorDiagnosticEvent("updateCheck", error);
       if (manual) {
         replaceResult(null);
         setState((current) => ({
@@ -108,7 +110,8 @@ export function useAppUpdater(version: string | null) {
       await downloadInstallAndRestart(update, (progress) => {
         setState((current) => ({ ...current, progress }));
       });
-    } catch {
+    } catch (error) {
+      void recordUiErrorDiagnosticEvent("updateInstall", error);
       setState((current) => ({
         ...current,
         downloading: false,

@@ -2,7 +2,10 @@ use std::{
     collections::{HashMap, HashSet},
     io::{self, ErrorKind},
     net::{Ipv4Addr, SocketAddr},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -11,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter, State};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpStream, tcp::OwnedWriteHalf},
     sync::{Mutex, broadcast},
     time::timeout,
@@ -22,8 +25,8 @@ use crate::{
     cpr_protocol::{
         BatteryPayload, CPR_PROFILE_ID, CprFrame, CprMode, DeviceRunState, FrameType,
         HelloAckPayload, LogDayPayload, LogEventPayload, LogLevel, LogModuleUsagePayload,
-        LogStoragePayload, SessionCloseReason, StatusPayload, StoredLogPayload,
-        StreamSamplePayload, TargetsPayload,
+        LogStoragePayload, SUPPORTED_LOG_EVENT_CODES, SessionCloseReason, StatusPayload,
+        StoredLogPayload, StreamSamplePayload, TargetsPayload,
     },
     device_protocol::{DeviceFrame, DeviceFrameEvent},
     network_interfaces::Ipv4Interface,
@@ -32,14 +35,16 @@ use crate::{
 };
 
 const TCP_CONNECT_TIMEOUT_MS: u64 = 3_000;
-/// 日志查询期间设备可能暂时不输出任何 TCP 数据；空闲断开必须明显长于日志查询超时，
-/// 否则刷新容量时会把仍然健康的连接误判为丢失。
-const DEVICE_FRAME_IDLE_TIMEOUT: Duration = Duration::from_secs(12);
+const TCP_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+/// 日志查询期间设备可能暂时不输出 TCP 数据；该周期只记录静默健康事件，不关闭 socket。
+/// TCP EOF 和真实读错误才是客户端移除会话的终止条件。
+const DEVICE_READ_HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(12);
 const RESPONSE_TIMEOUT_MS: u64 = 1_500;
-/// 日志查询要走 Task_Log 委托并扫 LittleFS 目录，固件自己按 `WDG_LOG_QUERY_GRACE_MS`
+/// 日志查询要走 Task_Log 委托并访问日志存储，固件自己按 `WDG_LOG_QUERY_GRACE_MS`
 /// （3 s）放宽看门狗，因此这类请求不能用通用超时，否则设备还在正常应答就被判失败。
 const LOG_QUERY_TIMEOUT_MS: u64 = 4_000;
 const HISTORY_LOG_LIMIT_MAX: usize = 200;
+const HISTORY_SCAN_BATCH_MAX: u32 = 50;
 const REQUEST_SEQ_MIN: u8 = 0x01;
 const REQUEST_SEQ_MAX: u8 = 0x7F;
 const TRUSTED_PROBE_CONNECT_TIMEOUT_MS: u64 = 350;
@@ -219,6 +224,104 @@ pub struct WifiHistoryRequest {
     limit: usize,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryCursorDto {
+    day_index: u16,
+    record_offset: u32,
+    date_yyyymmdd: Option<u32>,
+    snapshot_record_count: Option<u32>,
+    before_date_yyyymmdd: Option<u32>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryFiltersDto {
+    query: String,
+    start_date: String,
+    end_date: String,
+    level: String,
+    module_id: Option<u8>,
+    event_code: Option<u16>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WifiHistoryPageRequest {
+    endpoint: String,
+    request_id: u64,
+    cursor: Option<HistoryCursorDto>,
+    page_size: usize,
+    scan_size: u32,
+    #[serde(default)]
+    filters: HistoryFiltersDto,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryPageDto {
+    records: Vec<HistoricalLogDto>,
+    next_cursor: Option<HistoryCursorDto>,
+    scanned_records: u32,
+}
+
+fn validate_history_filters(filters: &HistoryFiltersDto) -> Result<(), String> {
+    if !matches!(
+        filters.level.as_str(),
+        "" | "all" | "INFO" | "WARN" | "ERROR" | "DEBUG"
+    ) {
+        return Err("日志级别筛选值无效".to_string());
+    }
+    if filters
+        .module_id
+        .is_some_and(|module| !(1..=7).contains(&module))
+    {
+        return Err("日志模块筛选值无效".to_string());
+    }
+    if filters
+        .event_code
+        .is_some_and(|code| !SUPPORTED_LOG_EVENT_CODES.contains(&code))
+    {
+        return Err("日志事件筛选值无效".to_string());
+    }
+    if let (Some(module), Some(code)) = (filters.module_id, filters.event_code)
+        && module != (code >> 8) as u8
+    {
+        return Err("日志模块与事件筛选不一致".to_string());
+    }
+    if !valid_history_date(&filters.start_date) || !valid_history_date(&filters.end_date) {
+        return Err("日志日期筛选值无效".to_string());
+    }
+    if !filters.start_date.is_empty()
+        && !filters.end_date.is_empty()
+        && filters.start_date > filters.end_date
+    {
+        return Err("日志开始日期不能晚于结束日期".to_string());
+    }
+    Ok(())
+}
+
+fn valid_history_date(value: &str) -> bool {
+    if value.is_empty() {
+        return true;
+    }
+    let bytes = value.as_bytes();
+    if bytes.len() != 10
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes
+            .iter()
+            .enumerate()
+            .any(|(index, byte)| index != 4 && index != 7 && !byte.is_ascii_digit())
+    {
+        return false;
+    }
+    let year = value[0..4].parse::<u16>().unwrap_or(0);
+    let month = value[5..7].parse::<u8>().unwrap_or(0);
+    let day = value[8..10].parse::<u8>().unwrap_or(0);
+    (2024..=2099).contains(&year) && (1..=12).contains(&month) && (1..=31).contains(&day)
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WifiTrustedConnectRequest {
@@ -250,9 +353,16 @@ impl DesktopWifiState {
             .filter(|pin| !pin.is_empty())
             .ok_or_else(|| pairing_pin_required("首次连接需要输入设备 PIN"))?;
         validate_pairing_pin(pairing_pin)?;
-        let previous = self.sessions.lock().await.remove(&endpoint);
+        let previous = self.sessions.lock().await.get(&endpoint).cloned();
         if let Some(previous) = previous {
             previous.disconnect(app.clone()).await?;
+            let mut sessions = self.sessions.lock().await;
+            if sessions
+                .get(&endpoint)
+                .is_some_and(|current| Arc::ptr_eq(current, &previous))
+            {
+                sessions.remove(&endpoint);
+            }
         }
 
         let session = Arc::new(DesktopWifiSession::default());
@@ -291,9 +401,16 @@ impl DesktopWifiState {
             ),
         );
 
-        let previous = self.sessions.lock().await.remove(&record.endpoint);
+        let previous = self.sessions.lock().await.get(&record.endpoint).cloned();
         if let Some(previous) = previous {
             previous.disconnect(app.clone()).await?;
+            let mut sessions = self.sessions.lock().await;
+            if sessions
+                .get(&record.endpoint)
+                .is_some_and(|current| Arc::ptr_eq(current, &previous))
+            {
+                sessions.remove(&record.endpoint);
+            }
         }
 
         let (endpoint, stream, connected) =
@@ -339,9 +456,17 @@ impl DesktopWifiState {
     }
 
     pub(crate) async fn disconnect(&self, app: AppHandle, endpoint: &str) -> Result<(), String> {
-        let session = self.sessions.lock().await.remove(endpoint);
+        let session = self.sessions.lock().await.get(endpoint).cloned();
         if let Some(session) = session {
-            session.disconnect(app).await?;
+            let result = session.disconnect(app).await;
+            let mut sessions = self.sessions.lock().await;
+            if sessions
+                .get(endpoint)
+                .is_some_and(|current| Arc::ptr_eq(current, &session))
+            {
+                sessions.remove(endpoint);
+            }
+            result?;
         }
         Ok(())
     }
@@ -397,6 +522,21 @@ impl DesktopWifiState {
         session.load_history(limit).await
     }
 
+    async fn load_history_page(
+        &self,
+        request: WifiHistoryPageRequest,
+    ) -> Result<HistoryPageDto, String> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(&request.endpoint)
+            .cloned()
+            .ok_or_else(|| "WiFi 设备未连接".to_string())?;
+        session.begin_history_request(request.request_id);
+        session.load_history_page(request).await
+    }
+
     async fn load_log_storage(&self, endpoint: &str) -> Result<LogStorageDto, String> {
         let session = self
             .sessions
@@ -413,6 +553,7 @@ struct DesktopWifiSession {
     inner: Arc<Mutex<DesktopWifiInner>>,
     responses: broadcast::Sender<DeviceFrame>,
     operation: Mutex<()>,
+    history_request_id: AtomicU64,
 }
 
 struct DesktopWifiInner {
@@ -434,11 +575,21 @@ impl Default for DesktopWifiSession {
             })),
             responses,
             operation: Mutex::new(()),
+            history_request_id: AtomicU64::new(0),
         }
     }
 }
 
 impl DesktopWifiSession {
+    fn begin_history_request(&self, request_id: u64) {
+        self.history_request_id
+            .fetch_max(request_id, Ordering::AcqRel);
+    }
+
+    fn history_request_is_current(&self, request_id: u64) -> bool {
+        self.history_request_id.load(Ordering::Acquire) == request_id
+    }
+
     async fn connect(
         &self,
         app: AppHandle,
@@ -638,20 +789,59 @@ impl DesktopWifiSession {
     }
 
     async fn disconnect_inner(&self) -> Option<String> {
-        let (task, endpoint) = {
+        let (writer, task, endpoint) = {
             let mut inner = self.inner.lock().await;
-            inner.writer = None;
-            inner
-                .endpoint
-                .take()
-                .map(|endpoint| {
-                    let task = inner.reader_task.take();
-                    (task, endpoint)
-                })
-                .unwrap_or((inner.reader_task.take(), String::new()))
+            (
+                inner.writer.take(),
+                inner.reader_task.take(),
+                inner.endpoint.take().unwrap_or_default(),
+            )
         };
+
+        if !endpoint.is_empty() {
+            crate::diagnostic_log::event(
+                "INFO",
+                "telemetry.tcp.disconnect.started",
+                &format!("endpoint={endpoint}"),
+            );
+        }
+
+        if let Some(writer) = writer.as_ref() {
+            match timeout(TCP_DISCONNECT_TIMEOUT, async {
+                let mut writer = writer.lock().await;
+                shutdown_write_half(&mut *writer).await
+            })
+            .await
+            {
+                Ok(Ok(())) => crate::diagnostic_log::event(
+                    "INFO",
+                    "telemetry.tcp.disconnect.write_shutdown",
+                    &format!("endpoint={endpoint}"),
+                ),
+                Ok(Err(raw_error)) => crate::diagnostic_log::event(
+                    "WARN",
+                    "telemetry.tcp.disconnect.write_shutdown_failed",
+                    &format!("endpoint={endpoint} raw_error={raw_error:?}"),
+                ),
+                Err(_) => crate::diagnostic_log::event(
+                    "WARN",
+                    "telemetry.tcp.disconnect.write_shutdown_timeout",
+                    &format!("endpoint={endpoint}"),
+                ),
+            }
+        }
         if let Some(task) = task {
             task.abort();
+            // 与 BLE 一样，取消只是请求；等待 reader 真正退出后才允许创建新 socket，
+            // 避免旧 reader 迟到清理掉同 endpoint 的新会话。
+            let _ = timeout(TCP_DISCONNECT_TIMEOUT, task).await;
+        }
+        if !endpoint.is_empty() {
+            crate::diagnostic_log::event(
+                "INFO",
+                "telemetry.tcp.disconnect.completed",
+                &format!("endpoint={endpoint}"),
+            );
         }
         if endpoint.is_empty() {
             None
@@ -777,6 +967,166 @@ impl DesktopWifiSession {
         Ok(logs)
     }
 
+    async fn load_history_page(
+        &self,
+        request: WifiHistoryPageRequest,
+    ) -> Result<HistoryPageDto, String> {
+        let _operation = self.operation.lock().await;
+        validate_history_filters(&request.filters)?;
+        if !self.history_request_is_current(request.request_id) {
+            return Err("日志查询已被新的请求取消".to_string());
+        }
+        let page_size = request.page_size.clamp(1, 50);
+        let scan_size = request.scan_size.clamp(1, HISTORY_SCAN_BATCH_MAX);
+        let mut cursor = request.cursor.unwrap_or_default();
+        let mut records = Vec::with_capacity(page_size);
+        let mut total_days = u16::MAX;
+        let mut scanned_records = 0u32;
+        'days: while cursor.day_index < total_days {
+            if !self.history_request_is_current(request.request_id) {
+                return Err("日志查询已被新的请求取消".to_string());
+            }
+            let mut day = self.request_history_day(cursor.day_index).await?;
+            if !self.history_request_is_current(request.request_id) {
+                return Err("日志查询已被新的请求取消".to_string());
+            }
+            total_days = day.total_days;
+            if cursor.date_yyyymmdd.is_none()
+                && let Some(before_date) = cursor.before_date_yyyymmdd
+                && (!day.valid || day.date_yyyymmdd >= before_date)
+            {
+                let mut found = None;
+                for day_index in 0..total_days {
+                    if !self.history_request_is_current(request.request_id) {
+                        return Err("日志查询已被新的请求取消".to_string());
+                    }
+                    let candidate = self.request_history_day(day_index).await?;
+                    if candidate.valid && candidate.date_yyyymmdd < before_date {
+                        found = Some((day_index, candidate));
+                        break;
+                    }
+                }
+                let Some((day_index, candidate)) = found else {
+                    break 'days;
+                };
+                cursor.day_index = day_index;
+                day = candidate;
+                total_days = day.total_days;
+            }
+            if let Some(expected_date) = cursor.date_yyyymmdd
+                && (!day.valid || day.date_yyyymmdd != expected_date)
+            {
+                let mut found = None;
+                for day_index in 0..total_days {
+                    if !self.history_request_is_current(request.request_id) {
+                        return Err("日志查询已被新的请求取消".to_string());
+                    }
+                    let candidate = self.request_history_day(day_index).await?;
+                    if candidate.valid && candidate.date_yyyymmdd == expected_date {
+                        found = Some((day_index, candidate));
+                        break;
+                    }
+                }
+                let Some((day_index, candidate)) = found else {
+                    return Err("日志分页位置已被设备保留策略移除，请重新查询".to_string());
+                };
+                cursor.day_index = day_index;
+                day = candidate;
+                total_days = day.total_days;
+            }
+            if !day.valid {
+                break;
+            }
+            if cursor.date_yyyymmdd.is_none() {
+                cursor.date_yyyymmdd = Some(day.date_yyyymmdd);
+                cursor.snapshot_record_count = Some(day.record_count);
+            }
+            let snapshot_record_count = cursor.snapshot_record_count.unwrap_or(day.record_count);
+            if day.record_count < snapshot_record_count {
+                return Err("日志日期内容已变化，请重新查询".to_string());
+            }
+            while cursor.record_offset < snapshot_record_count {
+                if !self.history_request_is_current(request.request_id) {
+                    return Err("日志查询已被新的请求取消".to_string());
+                }
+                let record_index = snapshot_record_count - 1 - cursor.record_offset;
+                let mut payload = [0u8; 8];
+                payload[..4].copy_from_slice(&day.date_yyyymmdd.to_le_bytes());
+                payload[4..].copy_from_slice(&record_index.to_le_bytes());
+                let response = self
+                    .request_with_timeout(
+                        FrameType::StoredLogRequest,
+                        &payload,
+                        &[FrameType::StoredLog],
+                        LOG_QUERY_TIMEOUT_MS,
+                    )
+                    .await?;
+                if !self.history_request_is_current(request.request_id) {
+                    return Err("日志查询已被新的请求取消".to_string());
+                }
+                let stored = StoredLogPayload::decode(response.payload())
+                    .map_err(|_| "设备历史日志响应格式不正确".to_string())?;
+                cursor.record_offset += 1;
+                scanned_records = scanned_records.saturating_add(1);
+                let record = historical_log(day.date_yyyymmdd, record_index, stored);
+                if history_matches(&record, &request.filters) {
+                    records.push(record);
+                    if records.len() == page_size {
+                        if cursor.record_offset >= snapshot_record_count {
+                            cursor.day_index = cursor.day_index.saturating_add(1);
+                            cursor.record_offset = 0;
+                            cursor.date_yyyymmdd = None;
+                            cursor.snapshot_record_count = None;
+                            cursor.before_date_yyyymmdd = Some(day.date_yyyymmdd);
+                        }
+                        return Ok(HistoryPageDto {
+                            records,
+                            next_cursor: (cursor.day_index < total_days).then_some(cursor),
+                            scanned_records,
+                        });
+                    }
+                }
+                if scanned_records >= scan_size {
+                    if cursor.record_offset >= snapshot_record_count {
+                        cursor.day_index = cursor.day_index.saturating_add(1);
+                        cursor.record_offset = 0;
+                        cursor.date_yyyymmdd = None;
+                        cursor.snapshot_record_count = None;
+                        cursor.before_date_yyyymmdd = Some(day.date_yyyymmdd);
+                    }
+                    return Ok(HistoryPageDto {
+                        records,
+                        next_cursor: (cursor.day_index < total_days).then_some(cursor),
+                        scanned_records,
+                    });
+                }
+            }
+            cursor.day_index = cursor.day_index.saturating_add(1);
+            cursor.record_offset = 0;
+            cursor.date_yyyymmdd = None;
+            cursor.snapshot_record_count = None;
+            cursor.before_date_yyyymmdd = Some(day.date_yyyymmdd);
+        }
+        Ok(HistoryPageDto {
+            records,
+            next_cursor: None,
+            scanned_records,
+        })
+    }
+
+    async fn request_history_day(&self, day_index: u16) -> Result<LogDayPayload, String> {
+        let response = self
+            .request_with_timeout(
+                FrameType::LogDayRequest,
+                &day_index.to_le_bytes(),
+                &[FrameType::LogDay],
+                LOG_QUERY_TIMEOUT_MS,
+            )
+            .await?;
+        LogDayPayload::decode(response.payload())
+            .map_err(|_| "设备日志日期响应格式不正确".to_string())
+    }
+
     async fn load_log_storage(&self) -> Result<LogStorageDto, String> {
         let _operation = self.operation.lock().await;
         let response = self
@@ -801,6 +1151,13 @@ impl DesktopWifiSession {
             .map_err(|_| "设备日志模块占用响应格式不正确".to_string())?;
         Ok(log_storage_dto(storage, usage))
     }
+}
+
+async fn shutdown_write_half<W>(writer: &mut W) -> io::Result<()>
+where
+    W: AsyncWrite + Unpin,
+{
+    writer.shutdown().await
 }
 
 #[tauri::command]
@@ -1027,6 +1384,14 @@ pub async fn wifi_load_history(
     request: WifiHistoryRequest,
 ) -> Result<Vec<HistoricalLogDto>, String> {
     state.load_history(&request.endpoint, request.limit).await
+}
+
+#[tauri::command]
+pub async fn wifi_load_history_page(
+    state: State<'_, DesktopWifiState>,
+    request: WifiHistoryPageRequest,
+) -> Result<HistoryPageDto, String> {
+    state.load_history_page(request).await
 }
 
 #[tauri::command]
@@ -1373,9 +1738,10 @@ fn spawn_reader(
         let mut parser = WifiEnvelopeParser::new();
         let mut pulse_ox_trace = PulseOxSampleTrace::default();
         let mut buf = [0u8; 256];
+        let mut silent_intervals = 0u32;
 
         loop {
-            match timeout(DEVICE_FRAME_IDLE_TIMEOUT, reader.read(&mut buf)).await {
+            match timeout(DEVICE_READ_HEALTH_CHECK_INTERVAL, reader.read(&mut buf)).await {
                 Ok(Ok(0)) => {
                     crate::diagnostic_log::event(
                         "WARN",
@@ -1387,6 +1753,7 @@ fn spawn_reader(
                     return;
                 }
                 Ok(Ok(read_len)) => {
+                    silent_intervals = 0;
                     for decoded in parser.push_bytes(&buf[..read_len]) {
                         match decoded {
                             Ok(frame) => {
@@ -1444,22 +1811,18 @@ fn spawn_reader(
                     return;
                 }
                 Err(_) => {
-                    crate::diagnostic_log::event(
-                        "WARN",
-                        "telemetry.tcp.idle_timeout",
-                        &format!(
-                            "endpoint={endpoint} timeout_ms={}",
-                            DEVICE_FRAME_IDLE_TIMEOUT.as_millis()
-                        ),
-                    );
-                    clear_wifi_connection(&inner, &endpoint).await;
-                    let _ = emit_remote_disconnect(
-                        &app,
-                        Some(&endpoint),
-                        "linkLost",
-                        "长时间未收到设备数据，WiFi 连接已断开",
-                    );
-                    return;
+                    silent_intervals = silent_intervals.saturating_add(1);
+                    if silent_intervals == 1 || silent_intervals.is_multiple_of(5) {
+                        crate::diagnostic_log::event(
+                            "WARN",
+                            "telemetry.tcp.idle_but_open",
+                            &format!(
+                                "endpoint={endpoint} silent_ms={} intervals={silent_intervals}",
+                                DEVICE_READ_HEALTH_CHECK_INTERVAL.as_millis()
+                            ),
+                        );
+                    }
+                    continue;
                 }
             }
         }
@@ -1777,6 +2140,39 @@ fn historical_log(
     }
 }
 
+fn history_matches(record: &HistoricalLogDto, filters: &HistoryFiltersDto) -> bool {
+    let raw_date = format!("{:08}", record.date_yyyymmdd);
+    let date = if raw_date == "00000000" {
+        "--".to_string()
+    } else {
+        format!("{}-{}-{}", &raw_date[..4], &raw_date[4..6], &raw_date[6..8])
+    };
+    if (!filters.start_date.is_empty() && date.as_str() < filters.start_date.as_str())
+        || (!filters.end_date.is_empty() && date.as_str() > filters.end_date.as_str())
+        || (!filters.level.is_empty() && filters.level != "all" && record.level != filters.level)
+        || filters
+            .module_id
+            .is_some_and(|module| (record.code >> 8) as u8 != module)
+        || filters.event_code.is_some_and(|code| record.code != code)
+    {
+        return false;
+    }
+    let query = filters.query.trim().to_lowercase();
+    query.is_empty()
+        || format!(
+            "{} {} {} {} {} {} {:04x}",
+            date,
+            record.timestamp_sec,
+            record.level,
+            record.module,
+            record.event_name,
+            record.summary,
+            record.code
+        )
+        .to_lowercase()
+        .contains(&query)
+}
+
 fn run_state_name(state: DeviceRunState) -> &'static str {
     match state {
         DeviceRunState::Idle => "idle",
@@ -1864,17 +2260,47 @@ fn emit_remote_closing(
 
 #[cfg(test)]
 mod tests {
+    use tokio::{io::AsyncReadExt, io::duplex, time::timeout};
 
     use super::{
-        CprFrame, DEVICE_FRAME_IDLE_TIMEOUT, Duration, ErrorKind, FrameType, Ipv4Addr,
-        Ipv4Interface, LOG_QUERY_TIMEOUT_MS, PulseOxSampleTrace, REQUEST_SEQ_MAX, REQUEST_SEQ_MIN,
-        RESPONSE_TIMEOUT_MS, SocketAddr, TelemetryStreamSampleEvent, TrustedWifiDeviceRecord,
-        WifiConnectedDto, broadcast, io, lan_discovery_candidates, probe_wifi_auth_result,
-        take_request_seq, trusted_identity_matches, wait_for_response, wifi_auth_result,
-        wifi_connect_error,
+        CprFrame, DEVICE_READ_HEALTH_CHECK_INTERVAL, DesktopWifiSession, Duration, ErrorKind,
+        FrameType, Ipv4Addr, Ipv4Interface, LOG_QUERY_TIMEOUT_MS, PulseOxSampleTrace,
+        REQUEST_SEQ_MAX, REQUEST_SEQ_MIN, RESPONSE_TIMEOUT_MS, SocketAddr,
+        TelemetryStreamSampleEvent, TrustedWifiDeviceRecord, WifiConnectedDto, broadcast, io,
+        lan_discovery_candidates, probe_wifi_auth_result, shutdown_write_half, take_request_seq,
+        trusted_identity_matches, wait_for_response, wifi_auth_result, wifi_connect_error,
     };
 
-    /// 固件 `WDG_LOG_QUERY_GRACE_MS = 3000`：日志查询走 Task_Log 委托并扫 LittleFS 目录，
+    #[test]
+    fn newer_history_request_cancels_older_generations() {
+        let session = DesktopWifiSession::default();
+
+        session.begin_history_request(8);
+        assert!(session.history_request_is_current(8));
+        session.begin_history_request(7);
+        assert!(session.history_request_is_current(8));
+        session.begin_history_request(9);
+        assert!(!session.history_request_is_current(8));
+        assert!(session.history_request_is_current(9));
+    }
+
+    #[test]
+    fn shutdown_write_half_sends_eof_before_dropping_the_stream() {
+        tauri::async_runtime::block_on(async {
+            let (mut writer, mut peer) = duplex(16);
+
+            shutdown_write_half(&mut writer).await.unwrap();
+            let mut byte = [0u8; 1];
+            let peer_read = timeout(Duration::from_secs(1), peer.read(&mut byte))
+                .await
+                .unwrap()
+                .unwrap();
+
+            assert_eq!(peer_read, 0);
+        });
+    }
+
+    /// 固件 `WDG_LOG_QUERY_GRACE_MS = 3000`：日志查询走 Task_Log 委托并访问日志存储，
     /// 允许跑到 3 s。客户端超时必须比它长，否则设备还在正常应答就被判成读取失败。
     #[test]
     fn log_queries_outlast_the_firmware_watchdog_grace() {
@@ -1885,7 +2311,7 @@ mod tests {
             Duration::from_millis(RESPONSE_TIMEOUT_MS)
                 < Duration::from_millis(LOG_QUERY_TIMEOUT_MS)
         );
-        assert!(DEVICE_FRAME_IDLE_TIMEOUT > Duration::from_millis(LOG_QUERY_TIMEOUT_MS));
+        assert!(DEVICE_READ_HEALTH_CHECK_INTERVAL > Duration::from_millis(LOG_QUERY_TIMEOUT_MS));
     }
 
     #[test]

@@ -9,9 +9,10 @@ type Props = {
   ariaLabel: string;
   value: string;
   onChange: (value: string) => void;
+  disabled?: boolean;
 };
 
-export default function DateField({ className = "", label, ariaLabel, value, onChange }: Props) {
+export default function DateField({ className = "", label, ariaLabel, value, onChange, disabled = false }: Props) {
   const { locale, t } = useI18n();
   const selectedDate = parseIsoDate(value) ?? new Date();
   const [open, setOpen] = useState(false);
@@ -32,6 +33,7 @@ export default function DateField({ className = "", label, ariaLabel, value, onC
         type="button"
         aria-label={ariaLabel}
         aria-expanded={open}
+        disabled={disabled}
         onClick={() => {
           setVisibleMonth(new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1));
           setOpen((current) => !current);

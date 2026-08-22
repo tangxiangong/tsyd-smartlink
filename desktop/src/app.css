@@ -114,6 +114,8 @@
     --usage-6: #c2417f;
     --usage-7: #93a5a8;
     --usage-free: #d9e4e6;
+    /* 总容量使用石墨色，不复用任何模块/未分类颜色。 */
+    --usage-total-used: #34484b;
     --usage-seam: #f7fafa;
   }
 
@@ -141,6 +143,8 @@
     --usage-6: #f083b6;
     --usage-7: #6d8286;
     --usage-free: #28393f;
+    /* 总容量使用浅石墨色，不复用任何模块/未分类颜色。 */
+    --usage-total-used: #c9d5d6;
     --usage-seam: #16252a;
   }
 
@@ -291,6 +295,7 @@
 .storage-bar {
   position: relative;
   display: flex;
+  overflow: visible;
   height: 1.5rem;
   border-radius: 0.4rem;
   background: var(--usage-free);
@@ -328,9 +333,27 @@
   box-shadow: none;
 }
 
+/* 总容量条只区分已用/剩余；模块配色仅用于下方构成条。 */
+.storage-total-used {
+  background: var(--usage-total-used);
+}
+
 /* 占比条：只表示已用空间的模块构成，因此没有剩余轨道，恒满宽。 */
 .storage-bar-composition {
   height: 1rem;
+}
+
+/*
+ * 构成条与上方真实容量条的像素策略不同：这里必须看清数量很少的模块。
+ * flex-basis: 0 让 shareOfUsed 作为增长权重；浏览器先给每个非空模块保留 4px，
+ * 再把剩余宽度按权重分配，因此总宽度仍等于轨道宽度。构成段不画左右内阴影，
+ * 否则 2px 小段会被两条 1px 边缝完全覆盖，图例虽为紫色而条上看不到紫色。
+ */
+.storage-bar-composition > .storage-seg {
+  flex-basis: 0;
+  flex-shrink: 1;
+  min-width: 4px;
+  box-shadow: none;
 }
 
 .storage-watermark {
@@ -341,7 +364,6 @@
   background: color-mix(in srgb, var(--app-ink) 30%, transparent);
 }
 
-.storage-seg[data-tip]:hover::after,
 .storage-watermark[data-tip]:hover::after {
   position: absolute;
   bottom: calc(100% + 6px);
@@ -365,14 +387,29 @@
   border-radius: 999px;
 }
 
-.usage-0 { background: var(--usage-0); }
-.usage-1 { background: var(--usage-1); }
-.usage-2 { background: var(--usage-2); }
-.usage-3 { background: var(--usage-3); }
-.usage-4 { background: var(--usage-4); }
-.usage-5 { background: var(--usage-5); }
-.usage-6 { background: var(--usage-6); }
-.usage-7 { background: var(--usage-7); }
+.storage-segment-color {
+  background: var(--storage-segment-color);
+}
+
+.storage-segment-tooltip {
+  position: absolute;
+  bottom: calc(100% + 0.5rem);
+  left: 50%;
+  z-index: 10;
+  width: max-content;
+  max-width: calc(100% - 1rem);
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--app-border);
+  border-radius: 0.45rem;
+  background: var(--surface);
+  box-shadow: 0 8px 22px -14px rgb(0 0 0 / 55%);
+  color: var(--app-ink);
+  font-size: 0.6875rem;
+  line-height: 1.35;
+  pointer-events: none;
+  transform: translateX(-50%);
+  white-space: normal;
+}
 
 /* 读取设备存储状态时的占位动画；全局 prefers-reduced-motion 规则会把它停掉。 */
 .storage-bar-loading {

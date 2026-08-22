@@ -9,6 +9,14 @@ export const USAGE_WATERMARK_RATIO = 0.75;
 /** 未分类段在配色与图例里的下标，排在 7 个模块之后。 */
 export const UNCLASSIFIED_INDEX = LOG_MODULE_COUNT;
 
+/** 容量构成条与图例共用同一个 CSS 色值入口，防止模块颜色映射发生偏移。 */
+export function storageSegmentColor(colorIndex: number): string {
+  const normalized = Number.isInteger(colorIndex)
+    ? Math.min(Math.max(colorIndex, 0), UNCLASSIFIED_INDEX)
+    : UNCLASSIFIED_INDEX;
+  return `var(--usage-${normalized})`;
+}
+
 export type UsageSegment = {
   /** 配色与图例下标：`0..LOG_MODULE_COUNT` 为模块，`UNCLASSIFIED_INDEX` 为未分类。 */
   colorIndex: number;

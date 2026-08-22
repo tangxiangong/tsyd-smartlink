@@ -50,8 +50,19 @@ describe("i18n", () => {
 
   test("reports disconnect progress and failures in the selected language", () => {
     expect(translate("zh-CN", "device.disconnecting")).toBe("正在断开…");
-    expect(translate("en", "device.disconnectFailed", { message: "timeout" })).toBe(
-      "Unable to disconnect device: timeout",
+    expect(translate("en", "device.disconnectFailed", { message: "seq=7" })).toBe(
+      "Could not disconnect the device. Try again.",
+    );
+  });
+
+  test("keeps log progress user-facing without exposing paging or batching internals", () => {
+    expect(translate("zh-CN", "logs.historyPageQuerying", { page: 2 })).toBe("正在查询第 2 页");
+    expect(translate("en", "logs.historyPageQuerying", { page: 2 })).toBe("Querying page 2");
+    expect(translate("zh-CN", "logs.exportStreaming", { percent: 45, matched: 18 })).toBe(
+      "日志导出进度 45% · 已导出 18 条",
+    );
+    expect(translate("en", "logs.exportStreaming", { percent: 45, matched: 18 })).toBe(
+      "Log export 45% · 18 exported",
     );
   });
 

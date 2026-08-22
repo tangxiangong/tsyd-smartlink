@@ -2,6 +2,9 @@ import { describe, expect, test } from "bun:test";
 import {
   CPR_WIFI_SAMPLE_STALE_AFTER_MS,
   CPR_WIFI_PULSE_OX_STALE_AFTER_MS,
+  HISTORY_EXPORT_BATCH_SIZE,
+  HISTORY_PAGE_SIZE,
+  cprDeviceModule,
   refreshCprState,
   reduceCprState,
   shouldShowCprComparison,
@@ -42,6 +45,12 @@ function status(state: BleStatusEvent["state"]): BleStatusEvent {
 }
 
 describe("reduceCprState", () => {
+  test("keeps interactive history paging bounded and export streaming batched", () => {
+    expect(HISTORY_PAGE_SIZE).toBe(10);
+    expect(HISTORY_EXPORT_BATCH_SIZE).toBe(50);
+    expect(HISTORY_PAGE_SIZE).toBeLessThan(HISTORY_EXPORT_BATCH_SIZE);
+  });
+
   test("shows target-versus-actual comparison only while CPR is active", () => {
     expect(shouldShowCprComparison("idle")).toBeFalse();
     expect(shouldShowCprComparison("fault")).toBeFalse();
@@ -302,6 +311,32 @@ describe("reduceCprState", () => {
     expect(state.storedLogs).toEqual([history]);
     expect(state.liveLogs).toEqual([]);
     expect(reduced.summary.alarmCount).toBe(0);
+  });
+
+  test("keeps the combined log reference stable across telemetry-only updates", () => {
+    const history: MachineLog = {
+      id: "stored-20260723-1",
+      date: "2026-07-23",
+      time: "10:00:00",
+      level: "INFO",
+      module: "系统",
+      event: "开机",
+      summary: "设备开机",
+      integrity: "已校验",
+    };
+    const withHistory = reduceCprState(null, {
+      type: "history",
+      payload: [history],
+      receivedAt: new Date(2026, 6, 23, 10, 0, 1),
+    });
+    const before = cprDeviceModule.logs(withHistory.state);
+    const afterStatus = reduceCprState(withHistory.state, {
+      type: "status",
+      payload: status("idle"),
+      receivedAt: new Date(2026, 6, 23, 10, 0, 2),
+    });
+
+    expect(cprDeviceModule.logs(afterStatus.state)).toBe(before);
   });
 
   test("counts only realtime log events received after connection as live alerts", () => {

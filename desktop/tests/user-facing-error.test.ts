@@ -1,0 +1,108 @@
+import { describe, expect, test } from "bun:test";
+import { rawErrorText, userFacingErrorText } from "../src/lib/user-facing-error";
+
+describe("user-facing error facade", () => {
+  test("hides Bluetooth protocol frame names and sequence numbers", () => {
+    const visible = userFacingErrorText(
+      "zh-CN",
+      "等待蓝牙响应超时：LogDayRequest seq=7",
+      "logHistory",
+    );
+
+    expect(visible).toBe("读取设备日志超时，请重试。");
+  });
+
+  test("hides operating-system details from Wi-Fi connection errors", () => {
+    const visible = userFacingErrorText(
+      "zh-CN",
+      "NetworkManager D-Bus org.freedesktop.NetworkManager error code=18",
+      "wifiConnect",
+    );
+
+    expect(visible).toBe("Wi-Fi 连接失败，请重新连接。");
+  });
+
+  test("uses the operation context instead of an unknown raw error", () => {
+    const visible = userFacingErrorText(
+      "en",
+      new Error("Os { code: 61, kind: ConnectionRefused }"),
+      "bluetoothConnect",
+    );
+
+    expect(visible).toBe("Bluetooth connection failed. Try connecting again.");
+  });
+
+  test("keeps an invalid PIN actionable without exposing the backend text", () => {
+    const visible = userFacingErrorText(
+      "zh-CN",
+      "WIFI_PAIRING_INVALID:保存的 WiFi PIN 已失效 code=1",
+      "wifiConnect",
+    );
+
+    expect(visible).toBe("设备 PIN 错误，请重新输入。");
+  });
+
+  test("keeps an unavailable device distinct from a generic Wi-Fi failure", () => {
+    const visible = userFacingErrorText(
+      "zh-CN",
+      "Os { code: 61, message: Connection refused }; 设备 WiFi 服务尚未就绪",
+      "wifiConnect",
+    );
+
+    expect(visible).toBe("设备当前不可连接，请确认设备已开机且在连接范围内。");
+  });
+
+  test("keeps missing Bluetooth permission actionable", () => {
+    const visible = userFacingErrorText(
+      "zh-CN",
+      "CoreBluetooth not authorized: permission denied code=12",
+      "bluetoothScan",
+    );
+
+    expect(visible).toBe("SmartLink 没有蓝牙访问权限，请在系统设置中允许后重试。");
+  });
+
+  test("keeps router client isolation distinct from an offline device", () => {
+    const visible = userFacingErrorText(
+      "zh-CN",
+      "电脑无法访问设备，请关闭路由器的访客网络或 AP/客户端隔离",
+      "wifiConnect",
+    );
+
+    expect(visible).toBe("电脑无法访问设备，请关闭路由器的访客网络或 AP/客户端隔离。");
+  });
+
+  test("keeps raw details available for diagnostic logging only", () => {
+    expect(rawErrorText(new Error("LogRecordRequest seq=19"))).toBe(
+      "Error: LogRecordRequest seq=19",
+    );
+  });
+
+  test("never returns raw identifiers for any visible operation context", () => {
+    const contexts = [
+      "general",
+      "bluetoothScan",
+      "bluetoothConnect",
+      "wifiScan",
+      "wifiPresence",
+      "wifiNetwork",
+      "wifiConnect",
+      "batteryRead",
+      "logStorage",
+      "logHistory",
+      "logExport",
+      "deviceDisconnect",
+      "deviceForget",
+      "updateCheck",
+      "updateInstall",
+    ] as const;
+    const visible = contexts.map((context) =>
+      userFacingErrorText(
+        "zh-CN",
+        "LogDayRequest seq=7 error code=18 raw_error=Os(ConnectionRefused)",
+        context,
+      ));
+
+    expect(visible.every((text) => !/(?:LogDayRequest|seq=|code=|raw_error|ConnectionRefused)/.test(text))).toBe(true);
+  });
+});

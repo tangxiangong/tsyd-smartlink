@@ -9,10 +9,13 @@ import { localizeCprLog } from "$lib/cpr-log-i18n";
 import { useI18n } from "$lib/i18n-react";
 import { buildTelemetryTrendPoint } from "$lib/telemetry";
 import { describeCprFault } from "$lib/cpr-faults";
-import { getBleBattery, loadBleLogStorage } from "$lib/ble-client";
-import { getWifiBattery, loadWifiLogStorage } from "$lib/wifi-client";
+import { getBleBattery, loadBleHistoryPage, loadBleLogStorage } from "$lib/ble-client";
+import { getWifiBattery, loadWifiHistoryPage, loadWifiLogStorage } from "$lib/wifi-client";
+import { historicalLogToMachineLog, machineLogMatchesKeyword } from "$lib/historical-logs";
+import { recordUiErrorDiagnosticEvent } from "$lib/tauri-commands";
+import { userFacingErrorText } from "$lib/user-facing-error";
 import type { Locale } from "$lib/i18n";
-import type { BatteryDetails, BleStatusEvent, LogStorageInfo, MachineLog, RealtimeMetric, RealtimeState, TrendPoint } from "$lib/types";
+import type { BatteryDetails, BleStatusEvent, HistoryCursor, HistoryFilters, HistoryPage, LogStorageInfo, MachineLog, RealtimeMetric, RealtimeState, TrendPoint } from "$lib/types";
 import type { DeviceEvent, DeviceModule, DeviceModuleUpdate, DeviceModuleViewProps, DeviceSummary, LogStorageStatus } from "$lib/device-kernel/types";
 
 type CprModuleState = {
@@ -31,6 +34,15 @@ type CprModuleState = {
 
 export const CPR_WIFI_SAMPLE_STALE_AFTER_MS = 2_000;
 export const CPR_WIFI_PULSE_OX_STALE_AFTER_MS = 10_000;
+export const HISTORY_PAGE_SIZE = 10;
+export const HISTORY_EXPORT_BATCH_SIZE = 50;
+let nextHistoryRequestId = 1;
+
+function allocateHistoryRequestId() {
+  const requestId = nextHistoryRequestId;
+  nextHistoryRequestId += 1;
+  return requestId;
+}
 
 function pad(value: number) {
   return String(value).padStart(2, "0");
@@ -120,15 +132,28 @@ function clearPulseOxReadings(sample: CprModuleState["sample"]) {
   return { ...sample, spo2Percent: null, pulseRateBpm: null };
 }
 
+const combinedLogsCache = new WeakMap<
+  MachineLog[],
+  WeakMap<MachineLog[], MachineLog[]>
+>();
+
 function combinedLogs(state: CprModuleState): MachineLog[] {
+  const cachedByStored = combinedLogsCache.get(state.liveLogs);
+  const cached = cachedByStored?.get(state.storedLogs);
+  if (cached) return cached;
+
   const seen = new Set<string>();
-  return [...state.liveLogs, ...state.storedLogs]
+  const combined = [...state.liveLogs, ...state.storedLogs]
     .filter((log) => {
       if (seen.has(log.id)) return false;
       seen.add(log.id);
       return true;
     })
     .slice(0, 200);
+  const nextByStored = cachedByStored ?? new WeakMap<MachineLog[], MachineLog[]>();
+  nextByStored.set(state.storedLogs, combined);
+  if (!cachedByStored) combinedLogsCache.set(state.liveLogs, nextByStored);
+  return combined;
 }
 
 export function reduceCprState(value: unknown, event: DeviceEvent): DeviceModuleUpdate {
@@ -327,6 +352,14 @@ function CprView({
   const [logStorageStatusOverride, setLogStorageStatusOverride] = useState<LogStorageStatus | null>(null);
   const [logStorageError, setLogStorageError] = useState<string | null>(null);
   const logStorageGeneration = useRef(0);
+  const [historyLogs, setHistoryLogs] = useState<MachineLog[]>([]);
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyQueryingPage, setHistoryQueryingPage] = useState(1);
+  const [historyNextCursor, setHistoryNextCursor] = useState<HistoryCursor | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const historyCursors = useRef<Array<HistoryCursor | null>>([null]);
+  const historyGeneration = useRef(0);
   const state = isCprState(rawState) ? rawState : initialState();
 
   const loadBattery = useCallback(async () => {
@@ -341,12 +374,100 @@ function CprView({
       if (batteryRequestGeneration.current === generation) setBatteryDetails(details);
     } catch (error) {
       if (batteryRequestGeneration.current === generation) {
-        setBatteryError(error instanceof Error ? error.message : String(error));
+        void recordUiErrorDiagnosticEvent("batteryRead", error);
+        setBatteryError(userFacingErrorText(locale, error, "batteryRead"));
       }
     } finally {
       if (batteryRequestGeneration.current === generation) setBatteryLoading(false);
     }
-  }, [profile.address, profile.transport]);
+  }, [locale, profile.address, profile.transport]);
+
+  const queryHistory = useCallback(async (
+    filters: HistoryFilters,
+    action: "reset" | "next" | "previous",
+  ) => {
+    const targetPage = action === "next" ? historyPage + 1 : action === "previous" ? Math.max(1, historyPage - 1) : 1;
+    if (action === "next" && historyNextCursor) historyCursors.current[targetPage - 1] = historyNextCursor;
+    if (action === "reset") historyCursors.current = [null];
+    let cursor = historyCursors.current[targetPage - 1] ?? null;
+    const generation = ++historyGeneration.current;
+    const requestId = allocateHistoryRequestId();
+    setHistoryQueryingPage(targetPage);
+    setHistoryLoading(true);
+    setHistoryError(null);
+    if (action === "reset") {
+      setHistoryLogs([]);
+      setHistoryNextCursor(null);
+      setHistoryPage(1);
+    }
+    try {
+      // 每个 UI 页面只扫描 10 条设备记录。筛选结果不足一页也立即返回，下一页沿
+      // 游标继续；不能为了凑满 10 条命中而在一次页面查询里扫完整段历史。
+      const deviceFilters = { ...filters, query: "" };
+      const result: HistoryPage = profile.transport === "bluetooth"
+        ? await loadBleHistoryPage(
+            profile.address, requestId, cursor, deviceFilters, HISTORY_PAGE_SIZE, HISTORY_PAGE_SIZE,
+          )
+        : await loadWifiHistoryPage(
+            profile.address, requestId, cursor, deviceFilters, HISTORY_PAGE_SIZE, HISTORY_PAGE_SIZE,
+          );
+      if (historyGeneration.current !== generation) return;
+      const records = result.records
+        .map(historicalLogToMachineLog)
+        .filter((log) => machineLogMatchesKeyword(localizeCprLog(log, locale), filters.query));
+      cursor = result.nextCursor;
+      setHistoryLogs(records);
+      setHistoryNextCursor(cursor);
+      setHistoryPage(targetPage);
+    } catch (error) {
+      if (historyGeneration.current === generation) {
+        void recordUiErrorDiagnosticEvent("logHistory", error);
+        setHistoryError(userFacingErrorText(locale, error, "logHistory"));
+      }
+    } finally {
+      if (historyGeneration.current === generation) setHistoryLoading(false);
+    }
+  }, [historyNextCursor, historyPage, locale, profile.address, profile.transport]);
+
+  const streamAllHistory = useCallback(async (
+    filters: HistoryFilters,
+    onBatch: (logs: MachineLog[], scanned: number, matched: number) => Promise<void>,
+    onProgress: (scanned: number, matched: number) => void,
+  ) => {
+    const requestId = allocateHistoryRequestId();
+    historyGeneration.current += 1;
+    setHistoryLoading(false);
+    setHistoryError(null);
+    let cursor: HistoryCursor | null = null;
+    let scanned = 0;
+    let matched = 0;
+    const deviceFilters = { ...filters, query: "" };
+    do {
+      onProgress(scanned, matched);
+      const result: HistoryPage = profile.transport === "bluetooth"
+        ? await loadBleHistoryPage(
+            profile.address, requestId, cursor, deviceFilters,
+            HISTORY_EXPORT_BATCH_SIZE, HISTORY_EXPORT_BATCH_SIZE,
+          )
+        : await loadWifiHistoryPage(
+            profile.address, requestId, cursor, deviceFilters,
+            HISTORY_EXPORT_BATCH_SIZE, HISTORY_EXPORT_BATCH_SIZE,
+          );
+      const batch = result.records
+        .map(historicalLogToMachineLog)
+        .map((log) => localizeCprLog(log, locale))
+        .filter((log) => machineLogMatchesKeyword(log, filters.query));
+      scanned += result.scannedRecords;
+      if (batch.length > 0) {
+        const nextMatched = matched + batch.length;
+        await onBatch(batch, scanned, nextMatched);
+        matched = nextMatched;
+      }
+      onProgress(scanned, matched);
+      cursor = result.nextCursor;
+    } while (cursor !== null);
+    return { scanned, matched };
+  }, [locale, profile.address, profile.transport]);
 
   const refreshLogStorage = useCallback(async () => {
     const generation = ++logStorageGeneration.current;
@@ -361,10 +482,11 @@ function CprView({
       setLogStorageStatusOverride("ready");
     } catch (error) {
       if (logStorageGeneration.current !== generation) return;
-      setLogStorageError(error instanceof Error ? error.message : String(error));
+      void recordUiErrorDiagnosticEvent("logStorage", error);
+      setLogStorageError(userFacingErrorText(locale, error, "logStorage"));
       setLogStorageStatusOverride("failed");
     }
-  }, [profile.address, profile.transport]);
+  }, [locale, profile.address, profile.transport]);
 
   useEffect(() => {
     if (activeTab !== "battery") return;
@@ -376,10 +498,6 @@ function CprView({
   const localizedLiveLogs = useMemo(
     () => state.liveLogs.map((log) => localizeCprLog(log, locale)),
     [locale, state.liveLogs],
-  );
-  const localizedLogs = useMemo(
-    () => combinedLogs(state).map((log) => localizeCprLog(log, locale)),
-    [locale, state],
   );
   const realtime = useMemo<RealtimeState>(() => {
     const status = state.status;
@@ -526,11 +644,21 @@ function CprView({
       )}
       {activeTab === "logs" && (
         <LogsPage
-          logs={localizedLogs}
+          logs={historyLogs.map((log) => localizeCprLog(log, locale))}
           storage={logStorageOverride ?? state.logStorage}
           storageStatus={logStorageStatusOverride ?? state.logStorageStatus}
           storageError={logStorageError}
           onRefreshStorage={() => void refreshLogStorage()}
+          remoteHistory={{
+            page: historyPage,
+            queryingPage: historyQueryingPage,
+            hasPrevious: historyPage > 1,
+            hasNext: historyNextCursor !== null,
+            loading: historyLoading,
+            error: historyError,
+            onQuery: queryHistory,
+            streamAll: streamAllHistory,
+          }}
         />
       )}
     </div>

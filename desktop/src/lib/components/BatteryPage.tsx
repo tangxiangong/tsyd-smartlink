@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import { useI18n } from "$lib/i18n-react";
 import type { BatteryDetails } from "$lib/types";
 import { surface } from "$lib/ui";
+import { userFacingErrorText } from "$lib/user-facing-error";
 import AppIcon from "./AppIcon";
 
 type Props = {
@@ -19,7 +20,8 @@ function healthPresentation(percent: number | null, t: ReturnType<typeof useI18n
 }
 
 export default function BatteryPage({ details, loading, error, onRefresh }: Props) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const visibleError = error ? userFacingErrorText(locale, error, "batteryRead") : null;
   const health = details?.stateOfHealthPercent ?? null;
   const remaining = details?.remainingCapacityMah ?? null;
   const fullCharge = details?.fullChargeCapacityMah ?? null;
@@ -48,9 +50,9 @@ export default function BatteryPage({ details, loading, error, onRefresh }: Prop
         </button>
       </header>
 
-      {error && (
+      {visibleError && (
         <div className="alert alert-error py-3 text-sm font-semibold" role="alert">
-          {t("battery.readFailed", { message: error })}
+          {visibleError}
         </div>
       )}
 

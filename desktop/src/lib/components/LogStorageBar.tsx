@@ -1,16 +1,19 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
+import type { CSSProperties } from "react";
 import { logModuleLabel } from "$lib/cpr-log-i18n";
 import type { LogStorageStatus } from "$lib/device-kernel/types";
 import { useI18n } from "$lib/i18n-react";
 import {
   buildStorageUsage,
   formatBytes,
+  storageSegmentColor,
   UNCLASSIFIED_INDEX,
   USAGE_WATERMARK_RATIO,
   type UsageSegment,
 } from "$lib/log-storage";
 import { buttonBase, softSurface } from "$lib/ui";
 import type { LogStorageInfo } from "$lib/types";
+import { userFacingErrorText } from "$lib/user-facing-error";
 
 type Props = {
   storage: LogStorageInfo | null;
@@ -20,8 +23,8 @@ type Props = {
 };
 
 /**
- * 设备日志分区占用。上面一条按真实比例表示 Flash 容量，尾部为剩余空间；下面一条把
- * 已用空间拉满全宽表示模块构成——16 MiB 要 29 万条才填满，否则各段在容量条上不足 1 px。
+ * 设备日志分区占用。上面一条只用统一颜色表示总已用空间，尾部为剩余空间；下面一条把
+ * 已用空间拉满全宽并按模块着色——16 MiB 要 29 万条才填满，否则模块段不足 1 px。
  *
  * 面板在任何状态下都渲染：读取失败、设备未提供存储信息、旧固件不认识查询帧时，都要留下
  * 可见的说明和重试入口，否则"读取失败"和"这个版本没有这个功能"在界面上无法区分。
@@ -29,6 +32,11 @@ type Props = {
 export default function LogStorageBar({ storage, status = "ready", error = null, onRefresh }: Props) {
   const { locale, t } = useI18n();
   const usage = useMemo(() => buildStorageUsage(storage), [storage]);
+  const [activeSegmentIndex, setActiveSegmentIndex] = useState<number | null>(null);
+  const compositionSegments = usage?.segments ?? [];
+  const activeSegment = compositionSegments.find(
+    (segment) => segment.colorIndex === activeSegmentIndex,
+  );
 
   const segmentLabel = (colorIndex: number) =>
     colorIndex === UNCLASSIFIED_INDEX
@@ -41,6 +49,10 @@ export default function LogStorageBar({ storage, status = "ready", error = null,
       size: formatBytes(segment.bytes),
       count: segment.records,
     });
+
+  const segmentColorStyle = (colorIndex: number) => ({
+    "--storage-segment-color": storageSegmentColor(colorIndex),
+  }) as CSSProperties;
 
   const summary = usage
     ? t("logs.storageUsed", {
@@ -56,7 +68,7 @@ export default function LogStorageBar({ storage, status = "ready", error = null,
     if (status === "failed") {
       return (
         <span className="text-xs text-warning">
-          {error ? t("logs.storageFailedReason", { message: error }) : t("logs.storageFailed")}
+          {error ? userFacingErrorText(locale, error, "logStorage") : t("logs.storageFailed")}
         </span>
       );
     }
@@ -92,14 +104,12 @@ export default function LogStorageBar({ storage, status = "ready", error = null,
       {usage ? (
         <>
           <div className="storage-bar" role="img" aria-label={summary ?? t("logs.storageTitle")}>
-            {usage.segments.map((segment) => (
+            {usage.usedBytes > 0 && (
               <div
-                key={segment.colorIndex}
-                className={`storage-seg usage-${segment.colorIndex}`}
-                style={{ width: `${segment.ratio * 100}%` }}
-                data-tip={segmentTip(segment)}
+                className="storage-seg storage-total-used"
+                style={{ width: `${usage.usedRatio * 100}%` }}
               />
-            ))}
+            )}
             <div
               className="storage-seg storage-free"
               data-tip={t("logs.storageFreeTip", { free: formatBytes(usage.freeBytes) })}
@@ -122,15 +132,33 @@ export default function LogStorageBar({ storage, status = "ready", error = null,
               <span className="text-xs text-base-content/50">{t("logs.storageComposition")}</span>
               <div
                 className="storage-bar storage-bar-composition"
-                role="img"
+                role="group"
                 aria-label={t("logs.storageComposition")}
+                onPointerLeave={() => setActiveSegmentIndex(null)}
               >
-                {usage.segments.map((segment) => (
+                {activeSegment && (
+                  <span
+                    className="storage-segment-tooltip"
+                    role="tooltip"
+                  >
+                    {segmentTip(activeSegment)}
+                  </span>
+                )}
+                {compositionSegments.map((segment) => (
                   <div
                     key={segment.colorIndex}
-                    className={`storage-seg usage-${segment.colorIndex}`}
-                    style={{ width: `${segment.shareOfUsed * 100}%` }}
-                    data-tip={segmentTip(segment)}
+                    className="storage-seg storage-segment-color"
+                    style={{
+                      ...segmentColorStyle(segment.colorIndex),
+                      // 构成条由 flex-grow 分配剩余空间；CSS 会为极小模块保留可辨识的
+                      // 实色宽度，再从大段中等量让出空间，避免 1~2 px 色块被边缝吃掉。
+                      flexGrow: segment.shareOfUsed,
+                    }}
+                    tabIndex={0}
+                    aria-label={segmentTip(segment)}
+                    onPointerEnter={() => setActiveSegmentIndex(segment.colorIndex)}
+                    onFocus={() => setActiveSegmentIndex(segment.colorIndex)}
+                    onBlur={() => setActiveSegmentIndex(null)}
                   />
                 ))}
               </div>
@@ -143,7 +171,11 @@ export default function LogStorageBar({ storage, status = "ready", error = null,
                 key={segment.colorIndex}
                 className="flex items-center gap-1.5 text-xs text-base-content/70"
               >
-                <span className={`storage-dot usage-${segment.colorIndex}`} aria-hidden="true" />
+                <span
+                  className="storage-dot storage-segment-color"
+                  style={segmentColorStyle(segment.colorIndex)}
+                  aria-hidden="true"
+                />
                 <span>{segmentLabel(segment.colorIndex)}</span>
               </li>
             ))}

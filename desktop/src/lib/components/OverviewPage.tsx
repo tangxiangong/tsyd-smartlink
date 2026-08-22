@@ -15,6 +15,8 @@ import {
 } from "$lib/trusted-device-status";
 import type { BleDevice, ConnectionKind, CurrentWifiNetwork, LanWifiDevice, TrustedBleDevice, TrustedWifiDevice } from "$lib/types";
 import { statusBadge } from "$lib/ui";
+import { recordUiErrorDiagnosticEvent } from "$lib/tauri-commands";
+import { userFacingErrorText } from "$lib/user-facing-error";
 import type {
   WifiOnboardingEndpoint,
   WifiOnboardingStartResult,
@@ -194,7 +196,7 @@ export default function OverviewPage(props: Props) {
 
       {props.wifiPresenceError && !adding && (
         <div className="alert alert-warning text-sm font-semibold" role="alert">
-          {t("overview.presenceProbeFailed", { reason: props.wifiPresenceError })}
+          {props.wifiPresenceError}
         </div>
       )}
 
@@ -303,7 +305,7 @@ export default function OverviewPage(props: Props) {
                   <div className="mt-3 flex items-center justify-between gap-2 border-t border-base-300/70 pt-3">
                     <span className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-base-content/40">
                       <AppIcon name="bluetooth" className="size-3.5 shrink-0" />
-                      <span className="min-w-0 truncate">
+                      <span className="min-w-0">
                         {t("overview.lastConnected", {
                           time: formatLastConnected(trustedDevice.lastConnectedAt),
                         })}
@@ -666,8 +668,8 @@ export default function OverviewPage(props: Props) {
                       if (forgetCandidate.reopenDevices) openConnectionPage();
                     })
                     .catch((error) => {
-                      const message = error instanceof Error ? error.message : String(error);
-                      setForgetError(t("device.forgetFailed", { message }));
+                      void recordUiErrorDiagnosticEvent("deviceForget", error);
+                      setForgetError(userFacingErrorText(locale, error, "deviceForget"));
                     })
                     .finally(() => setIsForgetting(false));
                 }}
