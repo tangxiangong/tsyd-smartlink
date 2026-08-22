@@ -42,14 +42,14 @@ describe("user-facing error facade", () => {
     expect(visible).toBe("设备 PIN 错误，请重新输入。");
   });
 
-  test("keeps an unavailable device distinct from a generic Wi-Fi failure", () => {
+  test("keeps a starting Wi-Fi service distinct from an offline device", () => {
     const visible = userFacingErrorText(
       "zh-CN",
       "Os { code: 61, message: Connection refused }; 设备 WiFi 服务尚未就绪",
       "wifiConnect",
     );
 
-    expect(visible).toBe("设备当前不可连接，请确认设备已开机且在连接范围内。");
+    expect(visible).toBe("设备已接入 Wi-Fi，但连接服务尚未就绪，请稍后重试。");
   });
 
   test("keeps missing Bluetooth permission actionable", () => {

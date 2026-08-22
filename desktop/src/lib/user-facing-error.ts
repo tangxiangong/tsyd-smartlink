@@ -69,10 +69,16 @@ function knownActionableErrorKey(
     return "error.bluetoothUnavailable";
   }
   if (
+    context === "wifiConnect"
+    && /(?:Wi-?Fi 服务尚未就绪|connection refused|ConnectionRefused)/i.test(raw)
+  ) {
+    return "error.wifiServiceNotReady";
+  }
+  if (
     context === "bluetoothConnect"
     || context === "wifiConnect"
   ) {
-    if (/(?:没有设备响应|设备.*未就绪|设备.*不可连接|找不到.*设备|未发现.*设备|无法访问设备|同一局域网|connection refused|host unreachable|network unreachable|device not found|offline)/i.test(raw)) {
+    if (/(?:没有设备响应|设备.*未就绪|设备.*不可连接|找不到.*设备|未发现.*设备|无法访问设备|同一局域网|host unreachable|network unreachable|device not found|offline)/i.test(raw)) {
       return "error.deviceOffline";
     }
   }

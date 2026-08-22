@@ -857,7 +857,7 @@ export default function App() {
   }
 
   async function connectTrustedWifi(target: TrustedWifiDevice) {
-    if (connectingRef.current) return false;
+    if (connectingRef.current) return "failed" as const;
     const feedbackGeneration = resetConnectionFeedback();
     connectingRef.current = true;
     setIsConnecting(true);
@@ -899,7 +899,7 @@ export default function App() {
       setActiveSessionId(profile.sessionId);
       setActivePage("device");
       loadLogStorageInto(profile.sessionId, () => loadWifiLogStorage(connected.endpoint), "WiFi");
-      return true;
+      return "connected" as const;
     } catch (error) {
       if (connectedEndpoint !== null) {
         try {
@@ -910,7 +910,7 @@ export default function App() {
       }
       if (error instanceof WifiPairingPinRequiredError) {
         reportConnectionError(feedbackGeneration, presentError(error, "wifiConnect"));
-        return false;
+        return "pairing-required" as const;
       }
       const visibleError = presentError(error, "wifiConnect");
       reportConnectionError(
@@ -919,7 +919,7 @@ export default function App() {
           ? { key: "connection.streamUnavailable" }
           : visibleError,
       );
-      return false;
+      return "failed" as const;
     } finally {
       connectingRef.current = false;
       setIsConnecting(false);

@@ -13,7 +13,7 @@ import {
   trustedBluetoothBlockReason,
   type TrustedDevicePresence,
 } from "$lib/trusted-device-status";
-import type { BleDevice, ConnectionKind, CurrentWifiNetwork, LanWifiDevice, TrustedBleDevice, TrustedWifiDevice } from "$lib/types";
+import type { BleDevice, ConnectionKind, CurrentWifiNetwork, LanWifiDevice, TrustedBleDevice, TrustedWifiConnectResult, TrustedWifiDevice } from "$lib/types";
 import { statusBadge } from "$lib/ui";
 import { recordUiErrorDiagnosticEvent } from "$lib/tauri-commands";
 import { userFacingErrorText } from "$lib/user-facing-error";
@@ -57,7 +57,9 @@ type Props = {
     alias: string,
     pairingPin: string,
   ) => boolean | Promise<boolean>;
-  onConnectTrustedWifi: (device: TrustedWifiDevice) => boolean | Promise<boolean>;
+  onConnectTrustedWifi: (
+    device: TrustedWifiDevice,
+  ) => TrustedWifiConnectResult | Promise<TrustedWifiConnectResult>;
   onConnectBluetooth: (device: BleDevice, alias: string, pairingPin?: string) => BleConnectAttemptResult | Promise<BleConnectAttemptResult>;
   onRefresh: () => void;
   onOpenSession: (sessionId: string) => void;
@@ -603,7 +605,7 @@ export default function OverviewPage(props: Props) {
                 const device = props.trustedWifiDevices.find(
                   (candidate) => candidate.deviceId === deviceId,
                 );
-                return device ? props.onConnectTrustedWifi(device) : false;
+                return device ? props.onConnectTrustedWifi(device) : "failed";
               }}
               onConnectBluetooth={props.onConnectBluetooth}
               onRequestForget={(device) => {

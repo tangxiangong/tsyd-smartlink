@@ -18,6 +18,7 @@ import type {
   ConnectionKind,
   CurrentWifiNetwork,
   LanWifiDevice,
+  TrustedWifiConnectResult,
 } from "$lib/types";
 import { inputBase } from "$lib/ui";
 import { recordUiErrorDiagnosticEvent } from "$lib/tauri-commands";
@@ -73,7 +74,9 @@ type Props = {
     alias: string,
     pairingPin: string,
   ) => boolean | Promise<boolean>;
-  onConnectTrustedWifi: (deviceId: string) => boolean | Promise<boolean>;
+  onConnectTrustedWifi: (
+    deviceId: string,
+  ) => TrustedWifiConnectResult | Promise<TrustedWifiConnectResult>;
   onConnectBluetooth: (
     device: BleDevice,
     alias: string,
@@ -510,8 +513,8 @@ export default function ConnectionPage(props: Props) {
   async function selectLanDevice(device: LanWifiDevice) {
     props.onConnectionFlowReset();
     if (device.trusted) {
-      const connected = await props.onConnectTrustedWifi(device.deviceId);
-      if (!connected) openLanPairingDialog(device);
+      const result = await props.onConnectTrustedWifi(device.deviceId);
+      if (result === "pairing-required") openLanPairingDialog(device);
       return;
     }
     openLanPairingDialog(device);
@@ -521,6 +524,10 @@ export default function ConnectionPage(props: Props) {
     method: WifiOnboardingMethod,
   ) {
     props.onConnectionFlowReset();
+    if (onboarding.method === method && onboarding.phase === "failed") {
+      await controller.retry();
+      return;
+    }
     const selected = await controller.selectMethod(method);
     void selected;
   }

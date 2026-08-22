@@ -304,20 +304,24 @@ pub async fn run_softap_onboarding(
         );
     })?;
 
-    session
+    if let Err(error) = session
         .trigger_wifi_provision_commit(onboarding_state, generation)
         .await
-        .inspect_err(|error| {
-            crate::diagnostic_log::event(
-                "ERROR",
-                "softap.credentials.commit_trigger.failed",
-                &format!(
-                    "generation={generation} device_session_id={device_session_id} code={:?} elapsed_ms={}",
-                    error.code,
-                    started_at.elapsed().as_millis()
-                ),
-            );
-        })?;
+    {
+        if onboarding_state.ensure_current(generation).is_err() {
+            let _ = session.send_cancel(device_session_id, 1).await;
+        }
+        crate::diagnostic_log::event(
+            "ERROR",
+            "softap.credentials.commit_trigger.failed",
+            &format!(
+                "generation={generation} device_session_id={device_session_id} code={:?} elapsed_ms={}",
+                error.code,
+                started_at.elapsed().as_millis()
+            ),
+        );
+        return Err(error);
+    }
     crate::diagnostic_log::event(
         "INFO",
         "softap.credentials.commit_triggered",
@@ -544,6 +548,10 @@ async fn prepare_softap_provision_transaction_at(
             .upload_wifi_credentials(state, generation, session_id, target_ssid, target_password)
             .await;
         if let Err(error) = upload_result {
+            if state.ensure_current(generation).is_err() {
+                let _ = session.send_cancel(session_id, 1).await;
+                return Err(error);
+            }
             crate::diagnostic_log::event(
                 "WARN",
                 "softap.credentials.transaction.retry",
@@ -575,6 +583,10 @@ async fn prepare_softap_provision_transaction_at(
                 return Ok((session, session_id));
             }
             Err(error) => {
+                if state.ensure_current(generation).is_err() {
+                    let _ = session.send_cancel(session_id, 1).await;
+                    return Err(error);
+                }
                 crate::diagnostic_log::event(
                     "WARN",
                     "softap.credentials.transaction.retry",

@@ -73,6 +73,11 @@ export interface LanWifiDevice {
   alias: string | null;
 }
 
+export type TrustedWifiConnectResult =
+  | "connected"
+  | "pairing-required"
+  | "failed";
+
 export interface BleWifiNetwork {
   ssid: string;
   rssi: number;

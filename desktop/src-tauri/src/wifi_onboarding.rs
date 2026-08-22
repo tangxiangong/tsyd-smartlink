@@ -660,8 +660,8 @@ pub async fn wifi_onboarding_start(
         "onboarding.start.requested",
         &format!("generation={generation} method={:?}", request.method()),
     );
-    onboarding_state.prepare(generation, request.method())?;
     let _operation = onboarding_state.try_operation()?;
+    onboarding_state.prepare(generation, request.method())?;
     onboarding_state.set_phase(generation, WifiOnboardingPhase::Provisioning)?;
     let operation = async {
         match &request {

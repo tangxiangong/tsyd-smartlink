@@ -160,19 +160,6 @@ pub async fn wifi_trust_device(
     mut request: TrustWifiDeviceRequest,
 ) -> Result<TrustedWifiDeviceRecord, String> {
     let device_id = device_id(request.product_number.as_deref(), &request.advertised_name)?;
-    let provided_pin = request.pairing_pin.as_deref().filter(|pin| !pin.is_empty());
-    let provided_pin_stored = if let Some(pin) = provided_pin {
-        validate_pairing_pin(pin)?;
-        crate::trusted_wifi_credentials::store_pairing_pin(&device_id, pin).await?;
-        true
-    } else if crate::trusted_wifi_credentials::load_pairing_pin(&device_id)
-        .await?
-        .is_none()
-    {
-        return Err("PAIRING_PIN_REQUIRED:此 App 尚未保存该设备的 WiFi PIN".to_string());
-    } else {
-        false
-    };
     let record = TrustedWifiDeviceRecord {
         device_id: device_id.clone(),
         advertised_name: request.advertised_name.trim().to_string(),
@@ -186,11 +173,30 @@ pub async fn wifi_trust_device(
         last_connected_at: std::mem::take(&mut request.last_connected_at),
         trusted: true,
     };
+    validate_record(&record)?;
+
+    let provided_pin = request.pairing_pin.as_deref().filter(|pin| !pin.is_empty());
+    let previous_pin = crate::trusted_wifi_credentials::load_pairing_pin(&device_id).await?;
+    if let Some(pin) = provided_pin {
+        validate_pairing_pin(pin)?;
+        crate::trusted_wifi_credentials::store_pairing_pin(&device_id, pin).await?;
+    } else if previous_pin.is_none() {
+        return Err("PAIRING_PIN_REQUIRED:此 App 尚未保存该设备的 WiFi PIN".to_string());
+    }
+
     match crate::trusted_wifi_device_store(&app)?.upsert(record) {
         Ok(record) => Ok(record),
         Err(error) => {
-            if provided_pin_stored {
-                let _ = crate::trusted_wifi_credentials::delete_pairing_pin(&device_id).await;
+            if provided_pin.is_some() {
+                if let Some(previous_pin) = previous_pin {
+                    let _ = crate::trusted_wifi_credentials::store_pairing_pin(
+                        &device_id,
+                        previous_pin.as_str(),
+                    )
+                    .await;
+                } else {
+                    let _ = crate::trusted_wifi_credentials::delete_pairing_pin(&device_id).await;
+                }
             }
             Err(error)
         }
@@ -203,13 +209,15 @@ pub async fn wifi_forget_trusted_device(
     request: TrustedWifiDeviceRequest,
 ) -> Result<(), String> {
     let device_id = request.device_id.trim();
-    let metadata_result = crate::trusted_wifi_device_store(&app)?.remove(device_id);
-    let credential_result = crate::trusted_wifi_credentials::delete_pairing_pin(device_id).await;
-    match (metadata_result, credential_result) {
-        (Ok(_), Ok(())) => Ok(()),
-        (Err(metadata), Ok(())) => Err(metadata),
-        (Ok(_), Err(credential)) => Err(credential),
-        (Err(metadata), Err(credential)) => Err(format!("{metadata}；{credential}")),
+    let store = crate::trusted_wifi_device_store(&app)?;
+    let record = store.find_trusted(device_id)?;
+    store.remove(device_id)?;
+    match crate::trusted_wifi_credentials::delete_pairing_pin(device_id).await {
+        Ok(()) => Ok(()),
+        Err(credential) => match store.upsert(record) {
+            Ok(_) => Err(credential),
+            Err(metadata) => Err(format!("{credential}；恢复设备信任记录失败：{metadata}")),
+        },
     }
 }
 

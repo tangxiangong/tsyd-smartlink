@@ -330,22 +330,56 @@ pub struct WifiTrustedConnectRequest {
 
 pub struct DesktopWifiState {
     sessions: Mutex<HashMap<String, Arc<DesktopWifiSession>>>,
+    lifecycle: Mutex<()>,
 }
 
 impl Default for DesktopWifiState {
     fn default() -> Self {
         Self {
             sessions: Mutex::new(HashMap::new()),
+            lifecycle: Mutex::new(()),
         }
     }
 }
 
 impl DesktopWifiState {
+    async fn session_endpoints(&self) -> HashSet<String> {
+        let sessions: Vec<_> = self
+            .sessions
+            .lock()
+            .await
+            .iter()
+            .map(|(endpoint, session)| (endpoint.clone(), session.clone()))
+            .collect();
+        let mut active = HashSet::new();
+        let mut stale = Vec::new();
+        for (endpoint, session) in sessions {
+            if session.inner.lock().await.endpoint.is_some() {
+                active.insert(endpoint);
+            } else {
+                stale.push((endpoint, session));
+            }
+        }
+        if !stale.is_empty() {
+            let mut sessions = self.sessions.lock().await;
+            for (endpoint, stale_session) in stale {
+                if sessions
+                    .get(&endpoint)
+                    .is_some_and(|current| Arc::ptr_eq(current, &stale_session))
+                {
+                    sessions.remove(&endpoint);
+                }
+            }
+        }
+        active
+    }
+
     async fn connect(
         &self,
         app: AppHandle,
         request: WifiConnectRequest,
     ) -> Result<WifiConnectedDto, String> {
+        let _lifecycle = self.lifecycle.lock().await;
         let endpoint = endpoint(&request)?;
         let pairing_pin = request
             .pairing_pin
@@ -384,6 +418,7 @@ impl DesktopWifiState {
         app: AppHandle,
         request: WifiTrustedConnectRequest,
     ) -> Result<WifiConnectedDto, String> {
+        let _lifecycle = self.lifecycle.lock().await;
         let record =
             crate::trusted_wifi_device_store(&app)?.find_trusted(request.device_id.trim())?;
         let pairing_pin = crate::trusted_wifi_credentials::load_pairing_pin(&record.device_id)
@@ -456,6 +491,7 @@ impl DesktopWifiState {
     }
 
     pub(crate) async fn disconnect(&self, app: AppHandle, endpoint: &str) -> Result<(), String> {
+        let _lifecycle = self.lifecycle.lock().await;
         let session = self.sessions.lock().await.get(endpoint).cloned();
         if let Some(session) = session {
             let result = session.disconnect(app).await;
@@ -1170,17 +1206,20 @@ pub async fn wifi_connect(
 }
 
 #[tauri::command]
-pub async fn wifi_scan_lan(app: AppHandle) -> Result<Vec<LanWifiDeviceDto>, String> {
+pub async fn wifi_scan_lan(
+    app: AppHandle,
+    state: State<'_, DesktopWifiState>,
+) -> Result<Vec<LanWifiDeviceDto>, String> {
     let interfaces =
         tokio::task::spawn_blocking(crate::network_interfaces::enumerate_ipv4_interfaces)
             .await
             .map_err(|_| "无法枚举当前局域网".to_string())??;
-    let candidates = lan_discovery_candidates(&interfaces, DEVICE_TCP_PORT, None);
-    let trusted = crate::trusted_wifi_device_store(&app)?.list_trusted()?;
-    let trusted_by_id: HashMap<_, _> = trusted
+    let active_endpoints = state.session_endpoints().await;
+    let candidates: Vec<_> = lan_discovery_candidates(&interfaces, DEVICE_TCP_PORT, None)
         .into_iter()
-        .map(|record| (record.device_id.clone(), record))
+        .filter(|candidate| !active_endpoints.contains(&candidate.to_string()))
         .collect();
+    let trusted = crate::trusted_wifi_device_store(&app)?.list_trusted()?;
     crate::diagnostic_log::event(
         "INFO",
         "telemetry.lan.discovery.started",
@@ -1199,29 +1238,8 @@ pub async fn wifi_scan_lan(app: AppHandle) -> Result<Vec<LanWifiDeviceDto>, Stri
     let mut discovered = HashMap::new();
     while let Some(result) = probes.next().await {
         let Ok(connected) = result else { continue };
-        let Some(product_number) = connected
-            .product_number
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        else {
-            continue;
-        };
-        let device_id = product_number.to_string();
-        let trusted_record = trusted_by_id.get(&device_id);
-        discovered.insert(
-            device_id.clone(),
-            LanWifiDeviceDto {
-                device_id,
-                advertised_name: product_number.to_string(),
-                endpoint: connected.endpoint,
-                product_number: connected.product_number,
-                firmware: connected.firmware,
-                profile_id: connected.profile_id,
-                trusted: trusted_record.is_some(),
-                alias: trusted_record.map(|record| record.alias.clone()),
-            },
-        );
+        let device = lan_device_from_probe(connected, &trusted);
+        discovered.insert(device.device_id.clone(), device);
     }
     let mut devices: Vec<_> = discovered.into_values().collect();
     devices.sort_by(|left, right| left.device_id.cmp(&right.device_id));
@@ -1235,15 +1253,18 @@ pub async fn wifi_scan_lan(app: AppHandle) -> Result<Vec<LanWifiDeviceDto>, Stri
 
 /// Reports which trusted WiFi devices answer right now, for the overview cards.
 ///
-/// Deliberately not `wifi_scan_lan`: that sweeps the subnet and drops any device
-/// whose HelloAck carries no product number, so an unnumbered trusted device —
-/// one keyed on its advertised name — could never show as reachable. This probes
-/// each record's saved address instead, the same first tier `wifi_connect_trusted`
-/// uses, so presence agrees with what the connect button can actually reach.
+/// Deliberately not `wifi_scan_lan`: overview presence should first probe each
+/// trusted record's saved address, including unnumbered devices whose stable
+/// identity cannot be recovered from HelloAck after a DHCP address change. This
+/// matches the first tier used by `wifi_connect_trusted`.
 #[tauri::command]
-pub async fn wifi_trusted_presence(app: AppHandle) -> Result<Vec<String>, String> {
+pub async fn wifi_trusted_presence(
+    app: AppHandle,
+    state: State<'_, DesktopWifiState>,
+) -> Result<Vec<String>, String> {
     let trusted = crate::trusted_wifi_device_store(&app)?.list_trusted()?;
     let total = trusted.len();
+    let active_endpoints = state.session_endpoints().await;
     // Records that a subnet sweep could still identify if the saved address fails.
     let numbered: Vec<(String, String)> = trusted
         .iter()
@@ -1257,26 +1278,58 @@ pub async fn wifi_trusted_presence(app: AppHandle) -> Result<Vec<String>, String
     // patience the trusted reconnect gives the saved address. The sweep timeout
     // is tuned to fail fast on empty addresses and reports a real but slow-to-
     // answer device as unreachable.
-    let mut probes = stream::iter(trusted)
-        .map(|record| async move {
-            let addr: SocketAddr = record.endpoint.parse().ok()?;
-            match probe_lan_device(addr, Duration::from_millis(TCP_CONNECT_TIMEOUT_MS)).await {
-                Ok(_) => Some(record.device_id),
-                Err(error) => {
-                    crate::diagnostic_log::event(
-                        "INFO",
-                        "telemetry.trusted.presence.unreachable",
-                        &format!(
-                            "device_id={} endpoint={} reason={error}",
-                            record.device_id, record.endpoint
-                        ),
-                    );
-                    None
-                }
+    let mut reachable: Vec<String> = trusted
+        .iter()
+        .filter(|record| active_endpoints.contains(&record.endpoint))
+        .map(|record| record.device_id.clone())
+        .collect();
+    let mut probes = stream::iter(
+        trusted
+            .into_iter()
+            .filter(|record| !active_endpoints.contains(&record.endpoint)),
+    )
+    .map(|record| async move {
+        if record.product_number.is_none() {
+            crate::diagnostic_log::event(
+                "INFO",
+                "telemetry.trusted.presence.identity_unavailable",
+                &format!(
+                    "device_id={} endpoint={}",
+                    record.device_id, record.endpoint
+                ),
+            );
+            return None;
+        }
+        let addr: SocketAddr = record.endpoint.parse().ok()?;
+        match probe_lan_device(addr, Duration::from_millis(TCP_CONNECT_TIMEOUT_MS)).await {
+            Ok(connected) if trusted_identity_matches(&record, &connected) => {
+                Some(record.device_id)
             }
-        })
-        .buffer_unordered(TRUSTED_PROBE_CONCURRENCY);
-    let mut reachable = Vec::new();
+            Ok(_) => {
+                crate::diagnostic_log::event(
+                    "WARN",
+                    "telemetry.trusted.presence.identity_mismatch",
+                    &format!(
+                        "device_id={} endpoint={}",
+                        record.device_id, record.endpoint
+                    ),
+                );
+                None
+            }
+            Err(error) => {
+                crate::diagnostic_log::event(
+                    "INFO",
+                    "telemetry.trusted.presence.unreachable",
+                    &format!(
+                        "device_id={} endpoint={} reason={error}",
+                        record.device_id, record.endpoint
+                    ),
+                );
+                None
+            }
+        }
+    })
+    .buffer_unordered(TRUSTED_PROBE_CONCURRENCY);
     while let Some(result) = probes.next().await {
         if let Some(device_id) = result {
             reachable.push(device_id);
@@ -1672,6 +1725,44 @@ fn trusted_identity_matches(
     match record.product_number.as_deref() {
         Some(expected) => connected.product_number.as_deref() == Some(expected),
         None => connected.product_number.is_none(),
+    }
+}
+
+fn lan_device_from_probe(
+    connected: WifiConnectedDto,
+    trusted: &[crate::trusted_wifi_devices::TrustedWifiDeviceRecord],
+) -> LanWifiDeviceDto {
+    let product_number = connected
+        .product_number
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let trusted_record = match product_number {
+        Some(product_number) => trusted.iter().find(|record| {
+            record.product_number.as_deref() == Some(product_number)
+                || record.device_id == product_number
+        }),
+        /* DHCP endpoint 不是设备身份；无编号设备必须重新 PIN 鉴权。 */
+        None => None,
+    };
+    let device_id = product_number
+        .map(str::to_string)
+        .or_else(|| trusted_record.map(|record| record.device_id.clone()))
+        .unwrap_or_else(|| connected.endpoint.clone());
+    let advertised_name = trusted_record
+        .map(|record| record.advertised_name.clone())
+        .or_else(|| product_number.map(str::to_string))
+        .unwrap_or_else(|| connected.endpoint.clone());
+
+    LanWifiDeviceDto {
+        device_id,
+        advertised_name,
+        endpoint: connected.endpoint,
+        product_number: connected.product_number,
+        firmware: connected.firmware,
+        profile_id: connected.profile_id,
+        trusted: trusted_record.is_some(),
+        alias: trusted_record.map(|record| record.alias.clone()),
     }
 }
 
@@ -2267,8 +2358,9 @@ mod tests {
         FrameType, Ipv4Addr, Ipv4Interface, LOG_QUERY_TIMEOUT_MS, PulseOxSampleTrace,
         REQUEST_SEQ_MAX, REQUEST_SEQ_MIN, RESPONSE_TIMEOUT_MS, SocketAddr,
         TelemetryStreamSampleEvent, TrustedWifiDeviceRecord, WifiConnectedDto, broadcast, io,
-        lan_discovery_candidates, probe_wifi_auth_result, shutdown_write_half, take_request_seq,
-        trusted_identity_matches, wait_for_response, wifi_auth_result, wifi_connect_error,
+        lan_device_from_probe, lan_discovery_candidates, probe_wifi_auth_result,
+        shutdown_write_half, take_request_seq, trusted_identity_matches, wait_for_response,
+        wifi_auth_result, wifi_connect_error,
     };
 
     #[test]
@@ -2462,6 +2554,53 @@ mod tests {
         };
 
         assert!(!trusted_identity_matches(&record, &connected));
+    }
+
+    #[test]
+    fn lan_scan_does_not_inherit_trust_for_unnumbered_device_by_endpoint() {
+        let trusted = vec![TrustedWifiDeviceRecord {
+            device_id: "TSYD Device 01".to_string(),
+            advertised_name: "TSYD Device 01".to_string(),
+            alias: "Training Room".to_string(),
+            endpoint: "172.20.10.3:18080".to_string(),
+            product_number: None,
+            last_connected_at: "2026-08-22T00:00:00Z".to_string(),
+            trusted: true,
+        }];
+        let device = lan_device_from_probe(
+            WifiConnectedDto {
+                endpoint: "172.20.10.3:18080".to_string(),
+                protocol_version: "V1.0".to_string(),
+                profile_id: 2,
+                firmware: "V1.0.0".to_string(),
+                product_number: None,
+            },
+            &trusted,
+        );
+
+        assert_eq!(device.device_id, "172.20.10.3:18080");
+        assert_eq!(device.advertised_name, "172.20.10.3:18080");
+        assert!(device.alias.is_none());
+        assert!(!device.trusted);
+    }
+
+    #[test]
+    fn lan_scan_keeps_unnumbered_untrusted_device_by_endpoint() {
+        let device = lan_device_from_probe(
+            WifiConnectedDto {
+                endpoint: "192.168.1.25:18080".to_string(),
+                protocol_version: "V1.0".to_string(),
+                profile_id: 2,
+                firmware: "V1.0.0".to_string(),
+                product_number: None,
+            },
+            &[],
+        );
+
+        assert_eq!(device.device_id, "192.168.1.25:18080");
+        assert_eq!(device.advertised_name, "192.168.1.25:18080");
+        assert!(!device.trusted);
+        assert!(device.alias.is_none());
     }
 
     #[test]
