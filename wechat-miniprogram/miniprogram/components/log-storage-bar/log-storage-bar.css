@@ -21,8 +21,27 @@
 }
 
 .storage-usage-total {
+  flex: 1 1 auto;
   color: var(--muted);
   font-size: 24rpx;
+  text-align: right;
+}
+
+.storage-usage-total.is-failed {
+  color: var(--warning);
+}
+
+.storage-refresh {
+  flex: 0 0 auto;
+  padding: 4rpx 16rpx;
+  border: 1rpx solid var(--base-300);
+  border-radius: 999rpx;
+  color: var(--primary);
+  font-size: 24rpx;
+}
+
+.storage-refresh.is-disabled {
+  color: var(--muted);
 }
 
 /* 不用 overflow: hidden 做圆角，首尾段各自圆角即可，选中态的描边才不会被裁。 */

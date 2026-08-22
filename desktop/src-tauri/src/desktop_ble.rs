@@ -41,6 +41,11 @@ const DEVICE_FRAME_IDLE_TIMEOUT: Duration = Duration::from_secs(4);
 const ONBOARDING_NOTIFICATION_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(1);
 const RESPONSE_RETRIES: usize = 2;
+/// 日志查询要走 Task_Log 委托并扫 LittleFS 目录，固件自己按 `WDG_LOG_QUERY_GRACE_MS`
+/// （3 s）放宽看门狗，因此这类请求不能用 1 s 的通用超时，否则设备还在正常应答就被判失败。
+const LOG_QUERY_TIMEOUT: Duration = Duration::from_secs(4);
+/// 固件在预算内答得出就答得出，重试只用来兜掉丢包，不必叠满通用重试次数。
+const LOG_QUERY_RETRIES: usize = 1;
 const RESPONSE_CHANNEL_CAPACITY: usize = 32;
 const PAIRING_PIN_LEN: usize = 6;
 const WIFI_OPERATION_TIMEOUT: Duration = Duration::from_secs(35);
@@ -977,11 +982,12 @@ impl DesktopBleSession {
 
         while logs.len() < limit && day_index < total_days {
             let response = self
-                .send_frame_with_payload_and_wait(
+                .send_frame_with_payload_timeout_and_wait(
                     FrameType::LogDayRequest,
                     &day_index.to_le_bytes(),
                     &[FrameType::LogDay],
                     RESPONSE_RETRIES,
+                    LOG_QUERY_TIMEOUT,
                 )
                 .await?;
             let day = LogDayPayload::decode(response.payload())
@@ -999,11 +1005,12 @@ impl DesktopBleSession {
                 request[..4].copy_from_slice(&day.date_yyyymmdd.to_le_bytes());
                 request[4..].copy_from_slice(&record_index.to_le_bytes());
                 let response = self
-                    .send_frame_with_payload_and_wait(
+                    .send_frame_with_payload_timeout_and_wait(
                         FrameType::StoredLogRequest,
                         &request,
                         &[FrameType::StoredLog],
                         RESPONSE_RETRIES,
+                        LOG_QUERY_TIMEOUT,
                     )
                     .await?;
                 let record = StoredLogPayload::decode(response.payload())
@@ -1019,21 +1026,23 @@ impl DesktopBleSession {
     pub async fn load_log_storage(&self) -> Result<LogStorageDto, String> {
         let _lifecycle = self.lifecycle.lock().await;
         let response = self
-            .send_frame_with_payload_and_wait(
+            .send_frame_with_payload_timeout_and_wait(
                 FrameType::LogStorageRequest,
                 &[],
                 &[FrameType::LogStorage],
-                RESPONSE_RETRIES,
+                LOG_QUERY_RETRIES,
+                LOG_QUERY_TIMEOUT,
             )
             .await?;
         let storage = LogStoragePayload::decode(response.payload())
             .map_err(|error| format!("无法解码日志存储响应：{error:?}"))?;
         let response = self
-            .send_frame_with_payload_and_wait(
+            .send_frame_with_payload_timeout_and_wait(
                 FrameType::LogModuleUsageRequest,
                 &[],
                 &[FrameType::LogModuleUsage],
-                RESPONSE_RETRIES,
+                LOG_QUERY_RETRIES,
+                LOG_QUERY_TIMEOUT,
             )
             .await?;
         let usage = LogModuleUsagePayload::decode(response.payload())
@@ -1229,6 +1238,24 @@ impl DesktopBleSession {
         expected: &[FrameType],
         response_retries: usize,
     ) -> Result<CprFrame, String> {
+        self.send_frame_with_payload_timeout_and_wait(
+            frame_type,
+            payload,
+            expected,
+            response_retries,
+            RESPONSE_TIMEOUT,
+        )
+        .await
+    }
+
+    async fn send_frame_with_payload_timeout_and_wait(
+        &self,
+        frame_type: FrameType,
+        payload: &[u8],
+        expected: &[FrameType],
+        response_retries: usize,
+        response_timeout: Duration,
+    ) -> Result<CprFrame, String> {
         let seq = self.next_seq().await;
         let frame = CprFrame::new(frame_type, seq, payload)
             .map_err(|error| format!("无法创建蓝牙命令帧：{error:?}"))?;
@@ -1238,7 +1265,7 @@ impl DesktopBleSession {
             self.write_frame(&frame).await?;
 
             match timeout(
-                RESPONSE_TIMEOUT,
+                response_timeout,
                 wait_for_response(&mut responses, seq, expected),
             )
             .await
@@ -2053,9 +2080,20 @@ fn next_generation(current: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
+
     use futures::executor::block_on;
 
     use super::*;
+
+    /// 固件 `WDG_LOG_QUERY_GRACE_MS = 3000`：日志查询走 Task_Log 委托并扫 LittleFS 目录，
+    /// 允许跑到 3 s。客户端超时必须比它长，否则设备还在正常应答就被判成读取失败。
+    #[test]
+    fn log_queries_outlast_the_firmware_watchdog_grace() {
+        const FIRMWARE_LOG_QUERY_GRACE: Duration = Duration::from_secs(3);
+
+        assert!(LOG_QUERY_TIMEOUT > FIRMWARE_LOG_QUERY_GRACE);
+        assert!(RESPONSE_TIMEOUT < LOG_QUERY_TIMEOUT);
+    }
 
     #[test]
     fn allowed_device_name_matches_supported_product_names() {

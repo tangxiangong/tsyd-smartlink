@@ -9,8 +9,8 @@ import { localizeCprLog } from "$lib/cpr-log-i18n";
 import { useI18n } from "$lib/i18n-react";
 import { buildTelemetryTrendPoint } from "$lib/telemetry";
 import { describeCprFault } from "$lib/cpr-faults";
-import { getBleBattery } from "$lib/ble-client";
-import { getWifiBattery } from "$lib/wifi-client";
+import { getBleBattery, loadBleLogStorage } from "$lib/ble-client";
+import { getWifiBattery, loadWifiLogStorage } from "$lib/wifi-client";
 import type { Locale } from "$lib/i18n";
 import type { BatteryDetails, BleStatusEvent, LogStorageInfo, MachineLog, RealtimeMetric, RealtimeState, TrendPoint } from "$lib/types";
 import type { DeviceEvent, DeviceModule, DeviceModuleUpdate, DeviceModuleViewProps, DeviceSummary, LogStorageStatus } from "$lib/device-kernel/types";
@@ -322,6 +322,11 @@ function CprView({
   const [batteryLoading, setBatteryLoading] = useState(false);
   const [batteryError, setBatteryError] = useState<string | null>(null);
   const batteryRequestGeneration = useRef(0);
+  // 手动刷新的结果覆盖内核里连接时拉到的那份；两者都为空时回落到内核状态。
+  const [logStorageOverride, setLogStorageOverride] = useState<LogStorageInfo | null>(null);
+  const [logStorageStatusOverride, setLogStorageStatusOverride] = useState<LogStorageStatus | null>(null);
+  const [logStorageError, setLogStorageError] = useState<string | null>(null);
+  const logStorageGeneration = useRef(0);
   const state = isCprState(rawState) ? rawState : initialState();
 
   const loadBattery = useCallback(async () => {
@@ -340,6 +345,24 @@ function CprView({
       }
     } finally {
       if (batteryRequestGeneration.current === generation) setBatteryLoading(false);
+    }
+  }, [profile.address, profile.transport]);
+
+  const refreshLogStorage = useCallback(async () => {
+    const generation = ++logStorageGeneration.current;
+    setLogStorageStatusOverride("loading");
+    setLogStorageError(null);
+    try {
+      const info = profile.transport === "bluetooth"
+        ? await loadBleLogStorage(profile.address)
+        : await loadWifiLogStorage(profile.address);
+      if (logStorageGeneration.current !== generation) return;
+      setLogStorageOverride(info);
+      setLogStorageStatusOverride("ready");
+    } catch (error) {
+      if (logStorageGeneration.current !== generation) return;
+      setLogStorageError(error instanceof Error ? error.message : String(error));
+      setLogStorageStatusOverride("failed");
     }
   }, [profile.address, profile.transport]);
 
@@ -504,8 +527,10 @@ function CprView({
       {activeTab === "logs" && (
         <LogsPage
           logs={localizedLogs}
-          storage={state.logStorage}
-          storageStatus={state.logStorageStatus}
+          storage={logStorageOverride ?? state.logStorage}
+          storageStatus={logStorageStatusOverride ?? state.logStorageStatus}
+          storageError={logStorageError}
+          onRefreshStorage={() => void refreshLogStorage()}
         />
       )}
     </div>

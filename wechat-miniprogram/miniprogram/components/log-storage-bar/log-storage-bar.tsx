@@ -22,6 +22,8 @@ const MODULE_LABELS = [
 type Props = {
   storage: LogStorageInfo | null;
   status?: LogStorageStatus;
+  error?: string | null;
+  onRefresh?: () => void;
 };
 
 function segmentLabel(colorIndex: number): string {
@@ -34,19 +36,43 @@ function segmentLabel(colorIndex: number): string {
  * 桌面端用悬停气泡显示分段容量，小程序没有 hover，因此改成点击选中分段，
  * 容量与条数显示在条形下方的详情行里。
  */
-export function LogStorageBar({ storage, status = "ready" }: Props) {
+export function LogStorageBar({ storage, status = "ready", error = null, onRefresh }: Props) {
   const usage = useMemo(() => buildStorageUsage(storage), [storage]);
   const [selected, setSelected] = useState<number | null>(null);
 
+  function headerNote(): string {
+    if (status === "loading" && !usage) return "正在读取设备存储…";
+    if (status === "failed") return error ? `读取失败：${error}` : "读取设备存储失败";
+    if (!usage) return "设备未提供日志存储信息";
+    return `已使用 ${formatBytes(usage.usedBytes)} / ${formatBytes(usage.capacityBytes)}`;
+  }
+
+  const head = (
+    <View className="storage-usage-head">
+      <Text className="storage-usage-title">日志占用</Text>
+      <Text className={status === "failed" ? "storage-usage-total is-failed" : "storage-usage-total"}>
+        {headerNote()}
+      </Text>
+      {onRefresh && (
+        <Text
+          className={status === "loading" ? "storage-refresh is-disabled" : "storage-refresh"}
+          onClick={() => {
+            if (status !== "loading") onRefresh();
+          }}
+        >
+          刷新
+        </Text>
+      )}
+    </View>
+  );
+
+  // 面板在任何状态下都渲染：失败或设备未提供信息时若整块消失，就和"这个版本没有这个
+  // 功能"无法区分，用户也没有重试入口。
   if (!usage) {
-    if (status !== "loading") return null;
     return (
       <View className="storage-usage">
-        <View className="storage-usage-head">
-          <Text className="storage-usage-title">日志占用</Text>
-          <Text className="storage-usage-total">正在读取设备存储…</Text>
-        </View>
-        <View className="storage-bar storage-bar-loading" />
+        {head}
+        <View className={status === "loading" ? "storage-bar storage-bar-loading" : "storage-bar"} />
       </View>
     );
   }
@@ -58,12 +84,7 @@ export function LogStorageBar({ storage, status = "ready" }: Props) {
 
   return (
     <View className="storage-usage">
-      <View className="storage-usage-head">
-        <Text className="storage-usage-title">日志占用</Text>
-        <Text className="storage-usage-total">
-          {`已使用 ${formatBytes(usage.usedBytes)} / ${formatBytes(usage.capacityBytes)}`}
-        </Text>
-      </View>
+      {head}
 
       <View className="storage-bar">
         {usage.segments.map((segment) => (

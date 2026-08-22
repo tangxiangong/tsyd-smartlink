@@ -34,6 +34,9 @@ use crate::{
 const TCP_CONNECT_TIMEOUT_MS: u64 = 3_000;
 const DEVICE_FRAME_IDLE_TIMEOUT: Duration = Duration::from_secs(4);
 const RESPONSE_TIMEOUT_MS: u64 = 1_500;
+/// 日志查询要走 Task_Log 委托并扫 LittleFS 目录，固件自己按 `WDG_LOG_QUERY_GRACE_MS`
+/// （3 s）放宽看门狗，因此这类请求不能用通用超时，否则设备还在正常应答就被判失败。
+const LOG_QUERY_TIMEOUT_MS: u64 = 4_000;
 const HISTORY_LOG_LIMIT_MAX: usize = 200;
 const REQUEST_SEQ_MIN: u8 = 0x01;
 const REQUEST_SEQ_MAX: u8 = 0x7F;
@@ -686,11 +689,22 @@ impl DesktopWifiSession {
         payload: &[u8],
         expected: &[FrameType],
     ) -> Result<CprFrame, String> {
+        self.request_with_timeout(frame_type, payload, expected, RESPONSE_TIMEOUT_MS)
+            .await
+    }
+
+    async fn request_with_timeout(
+        &self,
+        frame_type: FrameType,
+        payload: &[u8],
+        expected: &[FrameType],
+        timeout_ms: u64,
+    ) -> Result<CprFrame, String> {
         let mut responses = self.responses.subscribe();
         let mut frame = self.write_frame(frame_type, payload).await?;
         let seq = frame.seq();
         frame.zeroize_payload();
-        wait_for_response(&mut responses, seq, expected).await
+        wait_for_response_with_timeout(&mut responses, seq, expected, timeout_ms).await
     }
 
     async fn get_status(&self, endpoint: &str) -> Result<TelemetryStatusEvent, String> {
@@ -722,10 +736,11 @@ impl DesktopWifiSession {
 
         while logs.len() < limit && day_index < total_days {
             let response = self
-                .request(
+                .request_with_timeout(
                     FrameType::LogDayRequest,
                     &day_index.to_le_bytes(),
                     &[FrameType::LogDay],
+                    LOG_QUERY_TIMEOUT_MS,
                 )
                 .await?;
             let day = LogDayPayload::decode(response.payload())
@@ -743,10 +758,11 @@ impl DesktopWifiSession {
                 request[..4].copy_from_slice(&day.date_yyyymmdd.to_le_bytes());
                 request[4..].copy_from_slice(&record_index.to_le_bytes());
                 let response = self
-                    .request(
+                    .request_with_timeout(
                         FrameType::StoredLogRequest,
                         &request,
                         &[FrameType::StoredLog],
+                        LOG_QUERY_TIMEOUT_MS,
                     )
                     .await?;
                 let record = StoredLogPayload::decode(response.payload())
@@ -762,15 +778,21 @@ impl DesktopWifiSession {
     async fn load_log_storage(&self) -> Result<LogStorageDto, String> {
         let _operation = self.operation.lock().await;
         let response = self
-            .request(FrameType::LogStorageRequest, &[], &[FrameType::LogStorage])
+            .request_with_timeout(
+                FrameType::LogStorageRequest,
+                &[],
+                &[FrameType::LogStorage],
+                LOG_QUERY_TIMEOUT_MS,
+            )
             .await?;
         let storage = LogStoragePayload::decode(response.payload())
             .map_err(|_| "设备日志存储响应格式不正确".to_string())?;
         let response = self
-            .request(
+            .request_with_timeout(
                 FrameType::LogModuleUsageRequest,
                 &[],
                 &[FrameType::LogModuleUsage],
+                LOG_QUERY_TIMEOUT_MS,
             )
             .await?;
         let usage = LogModuleUsagePayload::decode(response.payload())
@@ -1465,7 +1487,16 @@ async fn wait_for_response(
     seq: u8,
     expected: &[FrameType],
 ) -> Result<CprFrame, String> {
-    timeout(Duration::from_millis(RESPONSE_TIMEOUT_MS), async {
+    wait_for_response_with_timeout(responses, seq, expected, RESPONSE_TIMEOUT_MS).await
+}
+
+async fn wait_for_response_with_timeout(
+    responses: &mut broadcast::Receiver<DeviceFrame>,
+    seq: u8,
+    expected: &[FrameType],
+    timeout_ms: u64,
+) -> Result<CprFrame, String> {
+    timeout(Duration::from_millis(timeout_ms), async {
         loop {
             match responses.recv().await {
                 Ok(frame) if frame.profile_id() == CPR_PROFILE_ID && frame.seq() == seq => {
@@ -1827,13 +1858,27 @@ fn emit_remote_closing(
 
 #[cfg(test)]
 mod tests {
+
     use super::{
-        CprFrame, ErrorKind, FrameType, Ipv4Addr, Ipv4Interface, PulseOxSampleTrace,
-        REQUEST_SEQ_MAX, REQUEST_SEQ_MIN, SocketAddr, TelemetryStreamSampleEvent,
-        TrustedWifiDeviceRecord, WifiConnectedDto, broadcast, io, lan_discovery_candidates,
-        take_request_seq, trusted_identity_matches, wait_for_response, wifi_auth_result,
-        wifi_connect_error,
+        CprFrame, Duration, ErrorKind, FrameType, Ipv4Addr, Ipv4Interface, LOG_QUERY_TIMEOUT_MS,
+        PulseOxSampleTrace, REQUEST_SEQ_MAX, REQUEST_SEQ_MIN, RESPONSE_TIMEOUT_MS, SocketAddr,
+        TelemetryStreamSampleEvent, TrustedWifiDeviceRecord, WifiConnectedDto, broadcast, io,
+        lan_discovery_candidates, take_request_seq, trusted_identity_matches, wait_for_response,
+        wifi_auth_result, wifi_connect_error,
     };
+
+    /// 固件 `WDG_LOG_QUERY_GRACE_MS = 3000`：日志查询走 Task_Log 委托并扫 LittleFS 目录，
+    /// 允许跑到 3 s。客户端超时必须比它长，否则设备还在正常应答就被判成读取失败。
+    #[test]
+    fn log_queries_outlast_the_firmware_watchdog_grace() {
+        const FIRMWARE_LOG_QUERY_GRACE: Duration = Duration::from_secs(3);
+
+        assert!(Duration::from_millis(LOG_QUERY_TIMEOUT_MS) > FIRMWARE_LOG_QUERY_GRACE);
+        assert!(
+            Duration::from_millis(RESPONSE_TIMEOUT_MS)
+                < Duration::from_millis(LOG_QUERY_TIMEOUT_MS)
+        );
+    }
 
     #[test]
     fn request_sequence_stays_in_the_client_half_of_the_sequence_space() {

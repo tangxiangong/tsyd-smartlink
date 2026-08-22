@@ -47,6 +47,13 @@ const DEVICE_NAME_PREFIXES = ["通盛易达-", "TSYD-", "TS-"];
 const SCAN_DURATION_MS = 2_000;
 const RESPONSE_TIMEOUT_MS = 1_000;
 const RESPONSE_RETRIES = 2;
+/**
+ * 日志查询要走固件的 Task_Log 委托并扫 LittleFS 目录，固件自己按
+ * `WDG_LOG_QUERY_GRACE_MS`（3 s）放宽看门狗，因此这类请求不能用通用超时，
+ * 否则设备还在正常应答就被判失败。固件答得出就答得出，重试只用来兜掉丢包。
+ */
+const LOG_QUERY_TIMEOUT_MS = 4_000;
+const LOG_QUERY_RETRIES = 1;
 const WIFI_OPERATION_TIMEOUT_MS = 35_000;
 const WIFI_SSID_MAX_LEN = 20;
 const WIFI_PASSWORD_MAX_LEN = 32;
@@ -330,6 +337,8 @@ export async function loadBleHistory(
       FrameType.LogDayRequest,
       u16Le(dayIndex),
       [FrameType.LogDay],
+      RESPONSE_RETRIES,
+      LOG_QUERY_TIMEOUT_MS,
     );
     const day = decodeLogDayPayload(dayFrame.payload);
     totalDays = day.totalDays;
@@ -344,6 +353,8 @@ export async function loadBleHistory(
         FrameType.StoredLogRequest,
         payload,
         [FrameType.StoredLog],
+        RESPONSE_RETRIES,
+        LOG_QUERY_TIMEOUT_MS,
       );
       logs.push(decodeStoredLogPayload(record.payload, day.dateYyyymmdd, index));
     }
@@ -354,13 +365,23 @@ export async function loadBleHistory(
 
 export async function loadBleLogStorage(peripheralId: string): Promise<LogStorageInfo> {
   const session = requireSession(peripheralId);
-  const storageFrame = await request(session, FrameType.LogStorageRequest, EMPTY_PAYLOAD, [
-    FrameType.LogStorage,
-  ]);
+  const storageFrame = await request(
+    session,
+    FrameType.LogStorageRequest,
+    EMPTY_PAYLOAD,
+    [FrameType.LogStorage],
+    LOG_QUERY_RETRIES,
+    LOG_QUERY_TIMEOUT_MS,
+  );
   const storage = decodeLogStoragePayload(storageFrame.payload);
-  const usageFrame = await request(session, FrameType.LogModuleUsageRequest, EMPTY_PAYLOAD, [
-    FrameType.LogModuleUsage,
-  ]);
+  const usageFrame = await request(
+    session,
+    FrameType.LogModuleUsageRequest,
+    EMPTY_PAYLOAD,
+    [FrameType.LogModuleUsage],
+    LOG_QUERY_RETRIES,
+    LOG_QUERY_TIMEOUT_MS,
+  );
   return { ...storage, moduleRecords: decodeLogModuleUsagePayload(usageFrame.payload) };
 }
 

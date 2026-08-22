@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Input, Picker, ScrollView, Text, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
 import { AppChrome } from "../../components/app-chrome/app-chrome";
 import { AppIcon } from "../../components/app-icon/app-icon";
 import { LogStorageBar } from "../../components/log-storage-bar/log-storage-bar";
 import { paginateLogs, paginationItems } from "../../services/log-view";
-import type { LogLevel, MachineLog } from "../../services/types";
-import { getSessionLogs } from "../../state/app-store";
+import { loadBleLogStorage } from "../../transports/ble-transport";
+import { loadWifiLogStorage } from "../../transports/wifi-transport";
+import type { DeviceProfile, LogLevel, MachineLog } from "../../services/types";
+import { getSessionLogs, setSessionLogStorage } from "../../state/app-store";
 import { useAppStore } from "../../state/use-app-store";
 import "./logs.css";
 
@@ -49,6 +51,22 @@ export default function LogsPage() {
       snapshot.sessions.find((item) => item.profile.sessionId === snapshot.activeSessionId) ?? null
     );
   }, [snapshot.activeSessionId, snapshot.sessions]);
+  const [storageError, setStorageError] = useState<string | null>(null);
+
+  const refreshLogStorage = useCallback(async (profile: DeviceProfile) => {
+    setSessionLogStorage(profile.sessionId, "loading");
+    setStorageError(null);
+    try {
+      const info = profile.transport === "bluetooth"
+        ? await loadBleLogStorage(profile.address)
+        : await loadWifiLogStorage(profile.address);
+      setSessionLogStorage(profile.sessionId, "ready", info);
+    } catch (error) {
+      setStorageError(error instanceof Error ? error.message : String(error));
+      setSessionLogStorage(profile.sessionId, "failed");
+    }
+  }, []);
+
   const modules = useMemo(() => ["all", ...new Set(logs.map((log) => log.module))], [logs]);
   const events = useMemo(() => ["all", ...new Set(logs.map((log) => log.event))], [logs]);
   const normalizedQuery = query.trim().toLowerCase();
@@ -132,10 +150,14 @@ export default function LogsPage() {
           </Button>
         </View>
 
-        <LogStorageBar
-          storage={storageSession?.logStorage ?? null}
-          status={storageSession?.logStorageStatus ?? "ready"}
-        />
+        {storageSession && (
+          <LogStorageBar
+            storage={storageSession.logStorage}
+            status={storageSession.logStorageStatus}
+            error={storageError}
+            onRefresh={() => void refreshLogStorage(storageSession.profile)}
+          />
+        )}
 
         <View className="log-search-row">
           <View className="filter-input-shell">

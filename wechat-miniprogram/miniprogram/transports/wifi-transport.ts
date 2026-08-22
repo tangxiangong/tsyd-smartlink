@@ -59,6 +59,12 @@ interface WifiSession {
 
 const sessions = new Map<string, WifiSession>();
 const RESPONSE_TIMEOUT_MS = 1_500;
+/**
+ * 日志查询要走固件的 Task_Log 委托并扫 LittleFS 目录，固件自己按
+ * `WDG_LOG_QUERY_GRACE_MS`（3 s）放宽看门狗，因此这类请求不能用通用超时，
+ * 否则设备还在正常应答就被判失败。
+ */
+const LOG_QUERY_TIMEOUT_MS = 4_000;
 const HISTORY_LIMIT_MAX = 200;
 const DEVICE_FRAME_IDLE_TIMEOUT_MS = 4_000;
 
@@ -173,7 +179,7 @@ export async function loadWifiHistory(endpoint: string, limit = 50): Promise<His
   let dayIndex = 0;
   let totalDays = 0xffff;
   while (logs.length < targetLimit && dayIndex < totalDays) {
-    const dayFrame = await request(session, FrameType.LogDayRequest, u16Le(dayIndex), [FrameType.LogDay]);
+    const dayFrame = await request(session, FrameType.LogDayRequest, u16Le(dayIndex), [FrameType.LogDay], LOG_QUERY_TIMEOUT_MS);
     const day = decodeLogDayPayload(dayFrame.payload);
     totalDays = day.totalDays;
     if (!day.valid) break;
@@ -181,7 +187,7 @@ export async function loadWifiHistory(endpoint: string, limit = 50): Promise<His
       const payload = new Uint8Array(8);
       payload.set(u32Le(day.dateYyyymmdd));
       payload.set(u32Le(index), 4);
-      const record = await request(session, FrameType.StoredLogRequest, payload, [FrameType.StoredLog]);
+      const record = await request(session, FrameType.StoredLogRequest, payload, [FrameType.StoredLog], LOG_QUERY_TIMEOUT_MS);
       logs.push(decodeStoredLogPayload(record.payload, day.dateYyyymmdd, index));
     }
     dayIndex += 1;
@@ -191,13 +197,21 @@ export async function loadWifiHistory(endpoint: string, limit = 50): Promise<His
 
 export async function loadWifiLogStorage(endpoint: string): Promise<LogStorageInfo> {
   const session = requireSession(endpoint);
-  const storageFrame = await request(session, FrameType.LogStorageRequest, EMPTY_PAYLOAD, [
-    FrameType.LogStorage,
-  ]);
+  const storageFrame = await request(
+    session,
+    FrameType.LogStorageRequest,
+    EMPTY_PAYLOAD,
+    [FrameType.LogStorage],
+    LOG_QUERY_TIMEOUT_MS,
+  );
   const storage = decodeLogStoragePayload(storageFrame.payload);
-  const usageFrame = await request(session, FrameType.LogModuleUsageRequest, EMPTY_PAYLOAD, [
-    FrameType.LogModuleUsage,
-  ]);
+  const usageFrame = await request(
+    session,
+    FrameType.LogModuleUsageRequest,
+    EMPTY_PAYLOAD,
+    [FrameType.LogModuleUsage],
+    LOG_QUERY_TIMEOUT_MS,
+  );
   return { ...storage, moduleRecords: decodeLogModuleUsagePayload(usageFrame.payload) };
 }
 
@@ -308,9 +322,10 @@ async function request(
   type: FrameTypeValue,
   payload: ArrayLike<number>,
   expected: readonly FrameTypeValue[],
+  timeoutMs = RESPONSE_TIMEOUT_MS,
 ): Promise<CprFrame> {
   const seq = nextSeq(session);
-  const response = waitForResponse(session, seq, expected);
+  const response = waitForResponse(session, seq, expected, timeoutMs);
   try {
     writeFrame(session, createCprFrame(type, seq, payload));
   } catch (error) {
@@ -334,6 +349,7 @@ function waitForResponse(
   session: WifiSession,
   seq: number,
   expected: readonly FrameTypeValue[],
+  timeoutMs = RESPONSE_TIMEOUT_MS,
 ): Promise<CprFrame> {
   return new Promise((resolve, reject) => {
     const pending: PendingResponse = {
@@ -344,7 +360,7 @@ function waitForResponse(
       timer: setTimeout(() => {
         session.pending = session.pending.filter((item) => item !== pending);
         reject(new Error("等待 WiFi 响应超时"));
-      }, RESPONSE_TIMEOUT_MS),
+      }, timeoutMs),
     };
     session.pending.push(pending);
   });

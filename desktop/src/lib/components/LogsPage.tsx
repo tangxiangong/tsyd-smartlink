@@ -31,6 +31,8 @@ type Props = {
   logs: MachineLog[];
   storage?: LogStorageInfo | null;
   storageStatus?: LogStorageStatus;
+  storageError?: string | null;
+  onRefreshStorage?: () => void;
   showHeading?: boolean;
 };
 
@@ -38,6 +40,8 @@ export default function LogsPage({
   logs,
   storage = null,
   storageStatus = "ready",
+  storageError = null,
+  onRefreshStorage,
   showHeading = true,
 }: Props) {
   const { locale, t } = useI18n();
@@ -244,7 +248,12 @@ export default function LogsPage({
         </div>
       )}
 
-      <LogStorageBar storage={storage} status={storageStatus} />
+      <LogStorageBar
+        storage={storage}
+        status={storageStatus}
+        error={storageError}
+        onRefresh={onRefreshStorage}
+      />
 
       <section className={`grid grid-cols-12 items-end gap-3 p-3.5 sm:p-4 ${softSurface}`} aria-label={t("logs.filters")}>
         <label className={`${fieldLabel} col-span-12 lg:col-span-4`}>
