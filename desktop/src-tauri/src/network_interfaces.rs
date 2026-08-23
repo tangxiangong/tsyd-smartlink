@@ -104,6 +104,19 @@ fn stdout_text(command: &mut Command, action: &str) -> Result<String, String> {
     String::from_utf8(output.stdout).map_err(|_| format!("{action}返回了无效文本"))
 }
 
+#[cfg(target_os = "windows")]
+fn powershell_command(script: &str) -> Command {
+    use std::os::windows::process::CommandExt;
+
+    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
+    let mut command = Command::new("powershell.exe");
+    command
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .creation_flags(CREATE_NO_WINDOW);
+    command
+}
+
 #[cfg(target_os = "macos")]
 fn platform_ipv4_interfaces() -> Result<Vec<Ipv4Interface>, String> {
     let default_name = macos_default_interface();
@@ -255,10 +268,7 @@ fn platform_ipv4_interfaces() -> Result<Vec<Ipv4Interface>, String> {
         "ForEach-Object {\"$($_.InterfaceIndex)`t$($_.InterfaceAlias)`t",
         "$($_.IPAddress)`t$($_.PrefixLength)\"}"
     );
-    let text = stdout_text(
-        Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", script]),
-        "枚举 Windows IPv4 接口",
-    )?;
+    let text = stdout_text(&mut powershell_command(script), "枚举 Windows IPv4 接口")?;
     parse_windows_ip_addresses(&text, default_name.as_deref())
 }
 
@@ -268,13 +278,10 @@ fn windows_default_interface() -> Option<String> {
         "Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | ",
         "Sort-Object RouteMetric | Select-Object -First 1 -ExpandProperty InterfaceIndex"
     );
-    stdout_text(
-        Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", script]),
-        "读取 Windows 默认接口",
-    )
-    .ok()
-    .map(|value| value.trim().to_string())
-    .filter(|value| !value.is_empty())
+    stdout_text(&mut powershell_command(script), "读取 Windows 默认接口")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
 }
 
 #[cfg(target_os = "windows")]
@@ -308,10 +315,7 @@ fn platform_wifi_adapter_available() -> Result<bool, String> {
         "@(Get-NetAdapter -Physical | ",
         "Where-Object {$_.InterfaceDescription -match 'Wireless|Wi-Fi|802.11'}).Count"
     );
-    let text = stdout_text(
-        Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", script]),
-        "探测 Windows WiFi 接口",
-    )?;
+    let text = stdout_text(&mut powershell_command(script), "探测 Windows WiFi 接口")?;
     text.trim()
         .parse::<u32>()
         .map(|count| count > 0)

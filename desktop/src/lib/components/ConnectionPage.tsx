@@ -184,10 +184,23 @@ export default function ConnectionPage(props: Props) {
       : props.isRefreshing;
   const methodCapability =
     onboarding.capabilities?.methods[wifiProvisionMethod] ?? null;
-  const localError = onboarding.error
+  const localInterfaceUnavailable =
+    onboarding.error?.code === "interfaceUnavailable" ||
+    onboarding.error?.code === "methodUnavailable";
+  const bluetoothUnavailableError =
+    props.connectionKind === "bluetooth" &&
+    props.connectionError === t("error.bluetoothUnavailable");
+  const localError = onboarding.error && !localInterfaceUnavailable
     ? onboardingErrorText(onboarding.error.code)
     : "";
-  const connectionError = props.connectionError || localError;
+  const connectionError = bluetoothUnavailableError
+    ? localError
+    : props.connectionError || localError;
+  const unavailableInterfaceNotice = bluetoothUnavailableError
+    ? t("connection.wifiCapabilityBluetoothUnavailable")
+    : localInterfaceUnavailable && onboarding.error
+      ? onboardingErrorText(onboarding.error.code)
+      : "";
   const aliasRequired = pairingDialogRequiresAlias(
     props.connectionKind,
     pendingDevice,
@@ -597,6 +610,14 @@ export default function ConnectionPage(props: Props) {
         </button>
       </div>
 
+      {unavailableInterfaceNotice && (
+        <div
+          className="alert alert-warning mx-5 mt-4 text-sm font-semibold"
+          role="status"
+        >
+          <span className="min-w-0 flex-1">{unavailableInterfaceNotice}</span>
+        </div>
+      )}
       {connectionError && (
         <div
           className="alert alert-error mx-5 mt-4 text-sm font-semibold"
@@ -925,6 +946,16 @@ export default function ConnectionPage(props: Props) {
                     pendingDevice?.advertisedName}
                 </p>
               </div>
+              {unavailableInterfaceNotice && (
+                <div
+                  className="alert alert-warning py-3 text-sm font-semibold"
+                  role="status"
+                >
+                  <span className="min-w-0 flex-1">
+                    {unavailableInterfaceNotice}
+                  </span>
+                </div>
+              )}
               {connectionError && (
                 <div
                   className="alert alert-error py-3 text-sm font-semibold"
