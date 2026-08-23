@@ -1,7 +1,7 @@
 use keyring::v1::{Entry, Error as KeyringError};
 use zeroize::Zeroizing;
 
-const SERVICE_NAME: &str = "com.tangxiangong.tsyd-smartlink.bluetooth-pairing";
+const SERVICE_NAME: &str = "com.tsydmed.smartlink.bluetooth-pairing";
 
 fn entry(peripheral_id: &str) -> Result<Entry, String> {
     Entry::new(SERVICE_NAME, peripheral_id)
@@ -53,9 +53,6 @@ mod tests {
 
     #[test]
     fn credential_service_name_is_stable_and_product_scoped() {
-        assert_eq!(
-            SERVICE_NAME,
-            "com.tangxiangong.tsyd-smartlink.bluetooth-pairing"
-        );
+        assert_eq!(SERVICE_NAME, "com.tsydmed.smartlink.bluetooth-pairing");
     }
 }

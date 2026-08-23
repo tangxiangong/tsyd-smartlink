@@ -1,7 +1,7 @@
 use keyring::v1::{Entry, Error as KeyringError};
 use zeroize::Zeroizing;
 
-const SERVICE_NAME: &str = "com.tangxiangong.tsyd-smartlink.wifi-pairing";
+const SERVICE_NAME: &str = "com.tsydmed.smartlink.wifi-pairing";
 
 fn entry(device_id: &str) -> Result<Entry, String> {
     Entry::new(SERVICE_NAME, device_id)
@@ -53,6 +53,6 @@ mod tests {
 
     #[test]
     fn credential_service_is_separate_from_bluetooth() {
-        assert_eq!(SERVICE_NAME, "com.tangxiangong.tsyd-smartlink.wifi-pairing");
+        assert_eq!(SERVICE_NAME, "com.tsydmed.smartlink.wifi-pairing");
     }
 }
