@@ -382,7 +382,11 @@ export default function OverviewPage(props: Props) {
               const session = online.find(
                 (candidate) => candidate.profile.trustedDeviceId === trustedDeviceId,
               );
-              const presentation = identifyDevice(device.advertisedName, locale);
+              const presentation = identifyDevice(
+                device.advertisedName,
+                locale,
+                device.profileId,
+              );
               const connected = session !== undefined;
               // A trusted WiFi device that answers on the LAN is reachable even
               // when no session is open; without this it always read "offline".
@@ -432,7 +436,7 @@ export default function OverviewPage(props: Props) {
                         </span>
                       </div>
                       <p className="m-0 mt-1 truncate text-xs font-semibold text-base-content/45">
-                        {device.advertisedName}
+                        {device.productNumber ?? presentation.displayName}
                       </p>
                     </div>
                   </div>
@@ -523,6 +527,7 @@ export default function OverviewPage(props: Props) {
               const presentation = identifyDevice(
                 session.profile.advertisedName,
                 locale,
+                session.profile.profileId,
               );
               const trustedDeviceId = session.profile.trustedDeviceId;
               const disconnecting = props.disconnectingSessionId === session.profile.sessionId;
@@ -537,7 +542,7 @@ export default function OverviewPage(props: Props) {
                         <h2 className="m-0 truncate text-base font-extrabold">{presentation.displayName}</h2>
                         <span className={statusBadge(stateTones[session.summary.runState])}>{t(`device.state.${session.summary.runState}` as never)}</span>
                       </div>
-                      <p className="m-0 mt-1 truncate text-xs font-semibold text-base-content/45">{session.profile.advertisedName || session.profile.alias}</p>
+                      <p className="m-0 mt-1 truncate text-xs font-semibold text-base-content/45">{session.profile.productNumber ?? presentation.displayName}</p>
                     </div>
                   </div>
                   <div className="mt-4 flex items-center justify-between gap-2 border-t border-base-200 pt-3">

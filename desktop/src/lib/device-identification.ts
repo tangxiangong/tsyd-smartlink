@@ -8,12 +8,17 @@ export type DevicePresentation = {
 };
 
 export const CPR_MODEL_NAME = "TS-3003E";
+export const CPR_PROFILE_ID = 1;
 
 export function identifyDevice(
   advertisedName: string,
   locale: Locale,
+  profileId?: number | null,
 ): DevicePresentation {
-  if (advertisedName.trim().toUpperCase().startsWith(CPR_MODEL_NAME)) {
+  if (
+    profileId === CPR_PROFILE_ID ||
+    advertisedName.trim().toUpperCase().startsWith(CPR_MODEL_NAME)
+  ) {
     return {
       type: "cpr",
       displayName: locale === "zh-CN" ? "心肺复苏机" : "CPR Device",
@@ -36,11 +41,26 @@ export function defaultDeviceAlias(
   advertisedName: string,
   locale: Locale,
   savedAlias?: string | null,
+  profileId?: number | null,
 ): string {
   if (savedAlias?.trim()) return savedAlias;
 
-  const presentation = identifyDevice(advertisedName, locale);
+  const presentation = identifyDevice(advertisedName, locale, profileId);
   return presentation.type === "unknown"
     ? advertisedName.trim()
     : presentation.displayName;
+}
+
+/**
+ * Name persisted for a transport endpoint that did not report a serial number.
+ * An IP address remains the connection hint/device id, never the user-facing
+ * model name.
+ */
+export function canonicalDeviceName(
+  advertisedName: string,
+  profileId?: number | null,
+): string {
+  return profileId === CPR_PROFILE_ID
+    ? CPR_MODEL_NAME
+    : advertisedName.trim();
 }

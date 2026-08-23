@@ -36,6 +36,7 @@ export default function DeviceTabRail({ sessions, activePage, activeSessionId, o
           const presentation = identifyDevice(
             session.profile.advertisedName,
             locale,
+            session.profile.profileId,
           );
           const selected = activePage === "device" && session.profile.sessionId === activeSessionId;
           const fault = session.summary.runState === "fault";

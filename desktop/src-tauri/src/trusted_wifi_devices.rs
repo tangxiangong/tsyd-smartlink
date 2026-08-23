@@ -17,6 +17,8 @@ pub struct TrustedWifiDeviceRecord {
     pub alias: String,
     pub endpoint: String,
     pub product_number: Option<String>,
+    #[serde(default)]
+    pub profile_id: Option<u16>,
     pub last_connected_at: String,
     pub trusted: bool,
 }
@@ -63,6 +65,13 @@ impl TrustedWifiDeviceStore {
         validate_record(&record)?;
         record.trusted = true;
         let mut file = self.load()?;
+        if record.product_number.is_none() {
+            file.devices.retain(|device| {
+                device.device_id == record.device_id
+                    || device.product_number.is_some()
+                    || device.endpoint != record.endpoint
+            });
+        }
         if let Some(existing) = file
             .devices
             .iter_mut()
@@ -116,10 +125,14 @@ impl TrustedWifiDeviceStore {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrustWifiDeviceRequest {
+    #[serde(default)]
+    pub device_id: Option<String>,
     pub advertised_name: String,
     pub alias: String,
     pub endpoint: String,
     pub product_number: Option<String>,
+    #[serde(default)]
+    pub profile_id: Option<u16>,
     pub last_connected_at: String,
     pub pairing_pin: Option<String>,
 }
@@ -138,10 +151,19 @@ pub struct TrustedWifiDeviceRequest {
     pub device_id: String,
 }
 
-pub fn device_id(product_number: Option<&str>, advertised_name: &str) -> Result<String, String> {
+pub fn device_id(
+    product_number: Option<&str>,
+    requested_device_id: Option<&str>,
+    advertised_name: &str,
+) -> Result<String, String> {
     let identity = product_number
         .map(str::trim)
         .filter(|value| !value.is_empty())
+        .or_else(|| {
+            requested_device_id
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        })
         .unwrap_or_else(|| advertised_name.trim());
     if identity.is_empty() {
         return Err("WiFi 设备缺少可持久化的身份".to_string());
@@ -159,7 +181,11 @@ pub async fn wifi_trust_device(
     app: AppHandle,
     mut request: TrustWifiDeviceRequest,
 ) -> Result<TrustedWifiDeviceRecord, String> {
-    let device_id = device_id(request.product_number.as_deref(), &request.advertised_name)?;
+    let device_id = device_id(
+        request.product_number.as_deref(),
+        request.device_id.as_deref(),
+        &request.advertised_name,
+    )?;
     let record = TrustedWifiDeviceRecord {
         device_id: device_id.clone(),
         advertised_name: request.advertised_name.trim().to_string(),
@@ -170,6 +196,7 @@ pub async fn wifi_trust_device(
             .take()
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty()),
+        profile_id: request.profile_id,
         last_connected_at: std::mem::take(&mut request.last_connected_at),
         trusted: true,
     };
@@ -291,6 +318,7 @@ mod tests {
             alias: "急救室设备".to_string(),
             endpoint: endpoint.to_string(),
             product_number: Some(device_id.to_string()),
+            profile_id: Some(1),
             last_connected_at: "2026-08-15T15:30:00.000Z".to_string(),
             trusted: true,
         }
@@ -349,8 +377,38 @@ mod tests {
     #[test]
     fn device_id_prefers_product_number_over_softap_name() {
         assert_eq!(
-            device_id(Some("TS-3003E01234567"), "TS-3003E76543210").unwrap(),
+            device_id(
+                Some("TS-3003E01234567"),
+                Some("192.168.1.25:18080"),
+                "TS-3003E76543210",
+            )
+            .unwrap(),
             "TS-3003E01234567"
         );
+    }
+
+    #[test]
+    fn device_id_uses_explicit_lan_identity_before_display_name() {
+        assert_eq!(
+            device_id(None, Some("192.168.1.25:18080"), "TS-3003E").unwrap(),
+            "192.168.1.25:18080",
+        );
+    }
+
+    #[test]
+    fn upsert_coalesces_legacy_unnumbered_records_at_the_same_endpoint() {
+        let (dir, store) = test_store("coalesce-unnumbered");
+        let mut legacy = record("TS-3003E", "192.168.1.25:18080");
+        legacy.product_number = None;
+        store.upsert(legacy).unwrap();
+
+        let mut current = record("192.168.1.25:18080", "192.168.1.25:18080");
+        current.product_number = None;
+        current.advertised_name = "TS-3003E".to_string();
+        store.upsert(current.clone()).unwrap();
+
+        let loaded = store.list_trusted().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+        assert_eq!(loaded, vec![current]);
     }
 }

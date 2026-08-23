@@ -373,7 +373,14 @@ export default function ConnectionPage(props: Props) {
   function openLanPairingDialog(device: LanWifiDevice) {
     setPendingDevice(null);
     setPendingLanDevice(device);
-    setAliasDraft(defaultDeviceAlias(device.advertisedName, locale, device.alias));
+    setAliasDraft(
+      defaultDeviceAlias(
+        device.advertisedName,
+        locale,
+        device.alias,
+        device.profileId,
+      ),
+    );
     setPairingPinDraft("");
   }
 
@@ -713,34 +720,41 @@ export default function ConnectionPage(props: Props) {
               )}
               {lanDevices.length > 0 && (
                 <div className="grid gap-2 sm:grid-cols-2">
-                  {lanDevices.map((device) => (
-                    <button
-                      key={device.deviceId}
-                      className="flex min-w-0 items-center gap-3 rounded-xl border border-base-300 p-3 text-left transition-colors hover:border-primary/50 disabled:opacity-50"
-                      type="button"
-                      disabled={isBusy || isScanningLan}
-                      onClick={() => void selectLanDevice(device)}
-                    >
-                      <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
-                        <AppIcon name="wifi" className="size-5" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-2">
-                          <strong className="truncate text-sm">
-                            {device.alias ?? device.advertisedName}
-                          </strong>
-                          {device.trusted && (
-                            <span className="badge badge-success badge-soft badge-xs shrink-0">
-                              {t("connection.trusted")}
-                            </span>
-                          )}
+                  {lanDevices.map((device) => {
+                    const presentation = identifyDevice(
+                      device.advertisedName,
+                      locale,
+                      device.profileId,
+                    );
+                    return (
+                      <button
+                        key={device.deviceId}
+                        className="flex min-w-0 items-center gap-3 rounded-xl border border-base-300 p-3 text-left transition-colors hover:border-primary/50 disabled:opacity-50"
+                        type="button"
+                        disabled={isBusy || isScanningLan}
+                        onClick={() => void selectLanDevice(device)}
+                      >
+                        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+                          <AppIcon name="wifi" className="size-5" />
                         </span>
-                        <span className="block truncate text-xs text-base-content/45">
-                          {device.productNumber ?? device.endpoint}
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center gap-2">
+                            <strong className="truncate text-sm">
+                              {device.alias ?? presentation.displayName}
+                            </strong>
+                            {device.trusted && (
+                              <span className="badge badge-success badge-soft badge-xs shrink-0">
+                                {t("connection.trusted")}
+                              </span>
+                            )}
+                          </span>
+                          <span className="block truncate text-xs text-base-content/45">
+                            {device.productNumber ?? presentation.displayName}
+                          </span>
                         </span>
-                      </span>
-                    </button>
-                  ))}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -941,7 +955,13 @@ export default function ConnectionPage(props: Props) {
                 </h3>
                 <p className="m-0 mt-1 truncate text-sm font-semibold text-base-content/60">
                   {pendingLanDevice?.alias ??
-                    pendingLanDevice?.advertisedName ??
+                    (pendingLanDevice
+                      ? identifyDevice(
+                          pendingLanDevice.advertisedName,
+                          locale,
+                          pendingLanDevice.profileId,
+                        ).displayName
+                      : undefined) ??
                     pendingDevice?.alias ??
                     pendingDevice?.advertisedName}
                 </p>

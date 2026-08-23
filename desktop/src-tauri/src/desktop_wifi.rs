@@ -2542,6 +2542,7 @@ mod tests {
             alias: "急救室设备".to_string(),
             endpoint: "192.168.4.44:18080".to_string(),
             product_number: Some("TS-3003E00000001".to_string()),
+            profile_id: Some(1),
             last_connected_at: "2026-08-15T15:30:00.000Z".to_string(),
             trusted: true,
         };
@@ -2564,6 +2565,7 @@ mod tests {
             alias: "Training Room".to_string(),
             endpoint: "172.20.10.3:18080".to_string(),
             product_number: None,
+            profile_id: Some(2),
             last_connected_at: "2026-08-22T00:00:00Z".to_string(),
             trusted: true,
         }];

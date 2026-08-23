@@ -48,6 +48,7 @@ import {
 } from "$lib/wifi-client";
 import { createDeviceSession, deviceRegistry, reduceDeviceSession, refreshDeviceSession, type DeviceEvent, type DeviceProfile, type DeviceSession } from "$lib/device-kernel";
 import { cprPulseOxReadings } from "$lib/device-modules/cpr";
+import { canonicalDeviceName } from "$lib/device-identification";
 import { forgetTrustedDeviceConnections } from "$lib/forget-device";
 import { resolveLocalizedText, translate, type LocalizedText } from "$lib/i18n";
 import { useI18n } from "$lib/i18n-react";
@@ -63,6 +64,10 @@ import {
 } from "$lib/tauri-commands";
 import { userFacingErrorText, type UserFacingErrorContext } from "$lib/user-facing-error";
 import { reduceWifiConnectionState } from "$lib/wifi-connection-state";
+import {
+  coalesceTrustedWifiDevices,
+  upsertTrustedWifiDevice,
+} from "$lib/trusted-wifi-device-list";
 import type {
   WifiOnboardingEndpoint,
   WifiOnboardingStartResult,
@@ -498,7 +503,7 @@ export default function App() {
       });
       const trustedWifiDevicesRequest = loadTrustedWifiDevices().then((devices) => {
         if (requestId === bluetoothScanRequestIdRef.current) {
-          setTrustedWifiDevices(devices);
+          setTrustedWifiDevices(coalesceTrustedWifiDevices(devices));
         }
       });
       // Presence for the WiFi cards. A probe that answers "nothing reachable" is
@@ -573,8 +578,10 @@ export default function App() {
       isCancelled?: () => boolean;
       displayName?: string;
       trustedWifi?: {
+        deviceId?: string;
         advertisedName: string;
         alias: string;
+        profileId?: number;
       };
       pairingPin?: string;
     },
@@ -657,20 +664,21 @@ export default function App() {
       const { connected, status } = bootstrap;
       if (isCancelled()) throw new Error("已取消 Wi-Fi 配网");
       const trustedWifi = control?.trustedWifi
-        ? await trustWifiDevice({
+          ? await trustWifiDevice({
+            deviceId: control.trustedWifi.deviceId,
             advertisedName: control.trustedWifi.advertisedName,
             alias: control.trustedWifi.alias,
             endpoint: connected.endpoint,
             productNumber: connected.productNumber,
+            profileId: control.trustedWifi.profileId ?? connected.profileId,
             lastConnectedAt: new Date().toISOString(),
             pairingPin: control.pairingPin,
           })
         : null;
       if (trustedWifi) {
-        setTrustedWifiDevices((current) => [
-          trustedWifi,
-          ...current.filter((device) => device.deviceId !== trustedWifi.deviceId),
-        ]);
+        setTrustedWifiDevices((current) =>
+          upsertTrustedWifiDevice(current, trustedWifi),
+        );
       }
       const profile: DeviceProfile = {
         sessionId: `wifi:${connected.endpoint}`,
@@ -840,6 +848,14 @@ export default function App() {
       reportConnectionError(resetConnectionFeedback(), { key: "error.wifiConnect" });
       return false;
     }
+    const existingTrust = coalesceTrustedWifiDevices(trustedWifiDevices).find(
+      (device) =>
+        (target.productNumber !== null &&
+          device.productNumber === target.productNumber) ||
+        (target.productNumber === null &&
+          device.productNumber === null &&
+          device.endpoint === target.endpoint),
+    );
     return connectWifi(
       target.endpoint.slice(0, separator),
       port,
@@ -849,8 +865,13 @@ export default function App() {
         displayName: target.advertisedName,
         pairingPin,
         trustedWifi: {
-          advertisedName: target.advertisedName,
+          deviceId: existingTrust?.deviceId ?? target.deviceId,
+          advertisedName: canonicalDeviceName(
+            target.advertisedName,
+            target.profileId,
+          ),
           alias,
+          profileId: target.profileId,
         },
       },
     );
@@ -867,10 +888,12 @@ export default function App() {
       const { connected, status } = bootstrap;
       connectedEndpoint = connected.endpoint;
       const refreshedTrust = await trustWifiDevice({
+        deviceId: target.deviceId,
         advertisedName: target.advertisedName,
         alias: target.alias,
         endpoint: connected.endpoint,
         productNumber: connected.productNumber ?? target.productNumber,
+        profileId: target.profileId ?? connected.profileId,
         lastConnectedAt: new Date().toISOString(),
       });
       const profile: DeviceProfile = {
@@ -892,10 +915,9 @@ export default function App() {
         deviceRegistry,
       );
       registerSession(session, generation);
-      setTrustedWifiDevices((current) => [
-        refreshedTrust,
-        ...current.filter((device) => device.deviceId !== refreshedTrust.deviceId),
-      ]);
+      setTrustedWifiDevices((current) =>
+        upsertTrustedWifiDevice(current, refreshedTrust),
+      );
       setActiveSessionId(profile.sessionId);
       setActivePage("device");
       loadLogStorageInto(profile.sessionId, () => loadWifiLogStorage(connected.endpoint), "WiFi");

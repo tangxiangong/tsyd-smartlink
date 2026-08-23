@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  canonicalDeviceName,
   defaultDeviceAlias,
   identifyDevice,
 } from "../src/lib/device-identification";
@@ -20,6 +21,13 @@ describe("identifyDevice", () => {
       displayName: "未知型号",
     });
   });
+
+  test("identifies a CPR device from its protocol profile when LAN has no serial", () => {
+    expect(identifyDevice("172.20.10.3:18080", "zh-CN", 1)).toEqual({
+      type: "cpr",
+      displayName: "心肺复苏机",
+    });
+  });
 });
 
 describe("defaultDeviceAlias", () => {
@@ -35,6 +43,18 @@ describe("defaultDeviceAlias", () => {
 
   test("keeps an unknown transport name instead of naming it unknown model", () => {
     expect(defaultDeviceAlias("TS-5000X", "zh-CN")).toBe("TS-5000X");
+  });
+
+  test("uses the protocol profile instead of an IP address for a LAN alias", () => {
+    expect(defaultDeviceAlias("172.20.10.3:18080", "zh-CN", null, 1)).toBe(
+      "心肺复苏机",
+    );
+  });
+});
+
+describe("canonicalDeviceName", () => {
+  test("separates an unnumbered LAN endpoint from its persisted model name", () => {
+    expect(canonicalDeviceName("172.20.10.3:18080", 1)).toBe("TS-3003E");
   });
 });
 

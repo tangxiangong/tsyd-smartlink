@@ -73,10 +73,12 @@ export function loadTrustedWifiDevices(): Promise<TrustedWifiDevice[]> {
 }
 
 export function trustWifiDevice(input: {
+  deviceId?: string;
   advertisedName: string;
   alias: string;
   endpoint: string;
   productNumber: string | null;
+  profileId?: number;
   lastConnectedAt: string;
   pairingPin?: string;
 }): Promise<TrustedWifiDevice> {

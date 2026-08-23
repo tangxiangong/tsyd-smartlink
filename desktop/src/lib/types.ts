@@ -58,6 +58,7 @@ export interface TrustedWifiDevice {
   alias: string;
   endpoint: string;
   productNumber: string | null;
+  profileId: number | null;
   lastConnectedAt: string;
   trusted: boolean;
 }
