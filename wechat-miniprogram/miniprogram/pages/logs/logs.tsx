@@ -1,14 +1,52 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Input, Picker, ScrollView, Text, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
 import { AppChrome } from "../../components/app-chrome/app-chrome";
 import { AppIcon } from "../../components/app-icon/app-icon";
 import { LogStorageBar } from "../../components/log-storage-bar/log-storage-bar";
-import { paginateLogs, paginationItems } from "../../services/log-view";
-import { loadBleLogStorage } from "../../transports/ble-transport";
-import { loadWifiLogStorage } from "../../transports/wifi-transport";
-import type { DeviceProfile, LogLevel, MachineLog } from "../../services/types";
-import { getSessionLogs, setSessionLogStorage } from "../../state/app-store";
+import {
+  machineLogMatchesFilters,
+  paginateLogs,
+  paginationItems,
+} from "../../services/log-view";
+import {
+  SUPPORTED_CPR_LOG_CODES,
+  logEventLabel,
+  logModuleLabel,
+} from "../../protocol/cpr-protocol";
+import {
+  allocateHistoryRequestId,
+  type HistoryPageRequest,
+} from "../../services/history-page";
+import {
+  LogTextExporter,
+  LogXlsxExporter,
+  logExportFilePath,
+  type LogExportFormat,
+  type StreamingLogExporter,
+} from "../../services/log-xlsx-export";
+import { rawErrorText, userFacingErrorText } from "../../services/user-facing-error";
+import {
+  loadBleHistoryPage,
+  loadBleLogStorage,
+} from "../../transports/ble-transport";
+import {
+  loadWifiHistoryPage,
+  loadWifiLogStorage,
+} from "../../transports/wifi-transport";
+import type {
+  DeviceProfile,
+  HistoryCursor,
+  HistoryFilters,
+  HistoryPage,
+  LogLevel,
+  MachineLog,
+} from "../../services/types";
+import {
+  getSessionLogs,
+  historicalLogToMachineLog,
+  setSessionLogStorage,
+} from "../../state/app-store";
 import { useAppStore } from "../../state/use-app-store";
 import "./logs.css";
 
@@ -22,6 +60,14 @@ const levelOptions: Array<{ value: LevelFilter; label: string }> = [
   { value: "DEBUG", label: "调试" },
 ];
 
+const moduleOptions = [
+  { value: "all", label: "全部模块" },
+  ...Array.from({ length: 7 }, (_, index) => ({
+    value: String(index + 1),
+    label: logModuleLabel(index + 1),
+  })),
+];
+
 export default function LogsPage() {
   const snapshot = useAppStore();
   const [query, setQuery] = useState("");
@@ -32,8 +78,20 @@ export default function LogsPage() {
   const [event, setEvent] = useState("all");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
+  const [historyLogs, setHistoryLogs] = useState<MachineLog[]>([]);
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyNextCursor, setHistoryNextCursor] = useState<HistoryCursor | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [exportScanned, setExportScanned] = useState(0);
+  const [exportMatched, setExportMatched] = useState(0);
+  const historyPageRef = useRef(1);
+  const historyNextCursorRef = useRef<HistoryCursor | null>(null);
+  const historyCursors = useRef<Array<HistoryCursor | null>>([null]);
+  const historyGeneration = useRef(0);
 
-  const logs = useMemo(() => {
+  const localLogs = useMemo(() => {
     const sessions = snapshot.activeSessionId
       ? snapshot.sessions.filter((item) => item.profile.sessionId === snapshot.activeSessionId)
       : snapshot.sessions;
@@ -52,6 +110,12 @@ export default function LogsPage() {
     );
   }, [snapshot.activeSessionId, snapshot.sessions]);
   const [storageError, setStorageError] = useState<string | null>(null);
+  const historyProfile = storageSession?.profile ?? null;
+  const historyProfileKey = historyProfile
+    ? `${historyProfile.transport}:${historyProfile.address}`
+    : "";
+  const historyProfileRef = useRef<DeviceProfile | null>(historyProfile);
+  historyProfileRef.current = historyProfile;
 
   const refreshLogStorage = useCallback(async (profile: DeviceProfile) => {
     setSessionLogStorage(profile.sessionId, "loading");
@@ -62,39 +126,101 @@ export default function LogsPage() {
         : await loadWifiLogStorage(profile.address);
       setSessionLogStorage(profile.sessionId, "ready", info);
     } catch (error) {
-      setStorageError(error instanceof Error ? error.message : String(error));
+      setStorageError(userFacingErrorText(error, "logStorage"));
       setSessionLogStorage(profile.sessionId, "failed");
     }
   }, []);
 
-  const modules = useMemo(() => ["all", ...new Set(logs.map((log) => log.module))], [logs]);
-  const events = useMemo(() => ["all", ...new Set(logs.map((log) => log.event))], [logs]);
+  const eventOptions = useMemo(
+    () => [
+      { value: "all", label: "全部事件" },
+      ...SUPPORTED_CPR_LOG_CODES
+        .filter((code) => module === "all" || (code >> 8) === Number(module))
+        .map((code) => ({ value: String(code), label: logEventLabel(code) })),
+    ],
+    [module],
+  );
   const normalizedQuery = query.trim().toLowerCase();
+  const historyFilters = useMemo<HistoryFilters>(() => ({
+    query: normalizedQuery,
+    startDate,
+    endDate,
+    level,
+    moduleId: module === "all" ? undefined : Number(module),
+    eventCode: event === "all" ? undefined : Number(event),
+  }), [endDate, event, level, module, normalizedQuery, startDate]);
+  const logs = historyProfile ? historyLogs : localLogs;
   const filtered = useMemo(
-    () =>
-      logs.filter((log) => {
-        const matchesKeyword =
-          !normalizedQuery ||
-          [log.date, log.time, log.level, log.module, log.event, log.summary, log.integrity]
-            .join(" ")
-            .toLowerCase()
-            .includes(normalizedQuery);
-        return (
-          matchesKeyword &&
-          (!startDate || log.date >= startDate) &&
-          (!endDate || log.date <= endDate) &&
-          (level === "all" || log.level === level) &&
-          (module === "all" || log.module === module) &&
-          (event === "all" || log.event === event)
-        );
-      }),
-    [endDate, event, level, logs, module, normalizedQuery, startDate],
+    () => historyProfile ? logs :
+      logs.filter((log) => machineLogMatchesFilters(log, historyFilters)),
+    [historyFilters, historyProfile, logs],
   );
   const logPage = paginateLogs(filtered, currentPage);
-  const visible = logPage.items;
+  const visible = historyProfile ? filtered : logPage.items;
   const pageItems = paginationItems(logPage.page, logPage.totalPages);
   const activeFilterCount = [startDate, endDate, level !== "all", module !== "all", event !== "all"]
     .filter(Boolean).length;
+
+  const queryHistory = useCallback(async (action: "reset" | "next" | "previous") => {
+    const profile = historyProfileRef.current;
+    if (!profile) return;
+    const currentPageValue = historyPageRef.current;
+    const targetPage = action === "next"
+      ? currentPageValue + 1
+      : action === "previous"
+        ? Math.max(1, currentPageValue - 1)
+        : 1;
+    if (action === "reset") historyCursors.current = [null];
+    if (action === "next" && historyNextCursorRef.current) {
+      historyCursors.current[targetPage - 1] = historyNextCursorRef.current;
+    }
+    const cursor = historyCursors.current[targetPage - 1] ?? null;
+    const generation = ++historyGeneration.current;
+    setHistoryLoading(true);
+    setHistoryError("");
+    if (action === "reset") {
+      setHistoryLogs([]);
+      setHistoryPage(1);
+      setHistoryNextCursor(null);
+      historyPageRef.current = 1;
+      historyNextCursorRef.current = null;
+    }
+    try {
+      const request = {
+        requestId: allocateHistoryRequestId(),
+        cursor,
+        filters: historyFilters,
+        pageSize: 10,
+        scanSize: 10,
+      };
+      const result = profile.transport === "bluetooth"
+        ? await loadBleHistoryPage(profile.address, request)
+        : await loadWifiHistoryPage(profile.address, request);
+      if (historyGeneration.current !== generation) return;
+      setHistoryLogs(result.records.map(historicalLogToMachineLog));
+      setHistoryPage(targetPage);
+      setHistoryNextCursor(result.nextCursor);
+      historyPageRef.current = targetPage;
+      historyNextCursorRef.current = result.nextCursor;
+    } catch (error) {
+      if (historyGeneration.current === generation) {
+        setHistoryError(userFacingErrorText(error, "logHistory"));
+      }
+    } finally {
+      if (historyGeneration.current === generation) setHistoryLoading(false);
+    }
+  }, [historyFilters]);
+
+  useEffect(() => {
+    if (!historyProfile) {
+      historyGeneration.current += 1;
+      setHistoryLogs([]);
+      setHistoryError("");
+      return;
+    }
+    const timer = setTimeout(() => void queryHistory("reset"), 250);
+    return () => clearTimeout(timer);
+  }, [historyProfileKey, queryHistory]);
 
   // Incoming history can shrink the filtered set under the current page.
   useEffect(() => {
@@ -124,16 +250,82 @@ export default function LogsPage() {
   }
 
   async function exportLogs(): Promise<void> {
-    if (filtered.length === 0) {
-      await Taro.showToast({ title: "没有可导出的记录", icon: "none" });
+    if (exporting) return;
+    let format: LogExportFormat | null;
+    try {
+      format = await chooseExportFormat();
+    } catch (error) {
+      await Taro.showToast({ title: userFacingErrorText(error, "logExport"), icon: "none" });
       return;
     }
-    const csv = toCsv(filtered);
+    if (!format) return;
+    const profile = historyProfileRef.current;
+    const filePath = logExportFilePath(profile?.alias ?? "设备日志", format);
+    const exportContext = {
+      deviceAlias: profile?.alias ?? "",
+      productNumber: profile?.productNumber ?? null,
+      advertisedName: profile?.advertisedName ?? "",
+      profileId: profile?.profileId ?? null,
+      transport: profile?.transport ?? null,
+      address: profile?.address ?? "",
+      firmware: profile?.firmware ?? "",
+      protocolVersion: profile?.protocolVersion ?? "",
+    };
+    const exporter: StreamingLogExporter = format === "xlsx"
+      ? new LogXlsxExporter(filePath, exportContext)
+      : new LogTextExporter(filePath, format, exportContext);
+    setExporting(true);
+    setExportScanned(0);
+    setExportMatched(0);
     try {
-      await Taro.setClipboardData({ data: csv });
-      await Taro.showToast({ title: `已复制 ${filtered.length} 条`, icon: "success" });
-    } catch {
-      await Taro.showToast({ title: "日志导出失败", icon: "none" });
+      await exporter.start();
+      let matched = 0;
+      if (profile) {
+        historyGeneration.current += 1;
+        setHistoryLoading(false);
+        const requestId = allocateHistoryRequestId();
+        let cursor: HistoryCursor | null = null;
+        let scanned = 0;
+        do {
+          const request: HistoryPageRequest = {
+            requestId,
+            cursor,
+            filters: historyFilters,
+            pageSize: 50,
+            scanSize: 50,
+          };
+          const result: HistoryPage = profile.transport === "bluetooth"
+            ? await loadBleHistoryPage(profile.address, request)
+            : await loadWifiHistoryPage(profile.address, request);
+          const batch = result.records.map(historicalLogToMachineLog);
+          await exporter.appendLogs(batch);
+          scanned += result.scannedRecords;
+          matched += batch.length;
+          setExportScanned(scanned);
+          setExportMatched(matched);
+          cursor = result.nextCursor;
+        } while (cursor !== null);
+      } else {
+        await exporter.appendLogs(filtered);
+        matched = filtered.length;
+        setExportScanned(matched);
+        setExportMatched(matched);
+      }
+      if (matched === 0) {
+        await exporter.abort();
+        await Taro.showToast({ title: "没有可导出的记录", icon: "none" });
+        return;
+      }
+      const filePath = await exporter.finish();
+      await Taro.shareFileMessage({
+        filePath,
+        fileName: filePath.split("/").pop() ?? `TSYD-SmartLink-日志.${format}`,
+      });
+    } catch (error) {
+      await exporter.abort();
+      await Taro.showToast({ title: userFacingErrorText(error, "logExport"), icon: "none" });
+    } finally {
+      setExporting(false);
     }
   }
 
@@ -144,9 +336,9 @@ export default function LogsPage() {
           <View>
             <Text className="logs-title">日志</Text>
           </View>
-          <Button className="export-button" onClick={() => void exportLogs()}>
+          <Button className="export-button" disabled={historyLoading || exporting} onClick={() => void exportLogs()}>
             <AppIcon name="file-down" tone="on-primary" />
-            <Text>导出</Text>
+            <Text>{exporting ? `导出中 ${exportMatched} 条` : "导出"}</Text>
           </Button>
         </View>
 
@@ -164,6 +356,7 @@ export default function LogsPage() {
             <AppIcon name="search" tone="muted" />
             <Input
               className="filter-input"
+              disabled={historyLoading || exporting}
               value={query}
               placeholder="搜索日志"
               onInput={applyFilter((input: { detail: { value: string } }) =>
@@ -171,7 +364,7 @@ export default function LogsPage() {
               )}
             />
           </View>
-          <Button className={`filter-toggle ${filtersOpen || activeFilterCount > 0 ? "is-active" : ""}`} onClick={() => setFiltersOpen((open) => !open)}>
+          <Button className={`filter-toggle ${filtersOpen || activeFilterCount > 0 ? "is-active" : ""}`} disabled={exporting} onClick={() => setFiltersOpen((open) => !open)}>
             <Text>筛选{activeFilterCount > 0 ? ` ${activeFilterCount}` : ""}</Text>
           </Button>
         </View>
@@ -179,11 +372,12 @@ export default function LogsPage() {
         {filtersOpen && (
           <View className="log-filters surface">
             <View className="date-filter-row">
-              <DateFilter label="开始日期" value={startDate} onChange={applyFilter(setStartDate)} />
-              <DateFilter label="结束日期" value={endDate} onChange={applyFilter(setEndDate)} />
+              <DateFilter label="开始日期" value={startDate} disabled={exporting} onChange={applyFilter(setStartDate)} />
+              <DateFilter label="结束日期" value={endDate} disabled={exporting} onChange={applyFilter(setEndDate)} />
             </View>
             <OptionFilter
               label="等级"
+              disabled={exporting}
               options={levelOptions.map((option) => option.label)}
               value={levelOptions.findIndex((option) => option.value === level)}
               onChange={applyFilter((index: number) =>
@@ -192,17 +386,29 @@ export default function LogsPage() {
             />
             <OptionFilter
               label="模块"
-              options={modules.map((value) => value === "all" ? "全部模块" : value)}
-              value={Math.max(0, modules.indexOf(module))}
-              onChange={applyFilter((index: number) => setModule(modules[index] ?? "all"))}
+              disabled={exporting}
+              options={moduleOptions.map((option) => option.label)}
+              value={Math.max(0, moduleOptions.findIndex((option) => option.value === module))}
+              onChange={applyFilter((index: number) => {
+                const nextModule = moduleOptions[index]?.value ?? "all";
+                setModule(nextModule);
+                if (
+                  event !== "all" &&
+                  nextModule !== "all" &&
+                  (Number(event) >> 8) !== Number(nextModule)
+                ) {
+                  setEvent("all");
+                }
+              })}
             />
             <OptionFilter
               label="事件"
-              options={events.map((value) => value === "all" ? "全部事件" : value)}
-              value={Math.max(0, events.indexOf(event))}
-              onChange={applyFilter((index: number) => setEvent(events[index] ?? "all"))}
+              disabled={exporting}
+              options={eventOptions.map((option) => option.label)}
+              value={Math.max(0, eventOptions.findIndex((option) => option.value === event))}
+              onChange={applyFilter((index: number) => setEvent(eventOptions[index]?.value ?? "all"))}
             />
-            <Button className="clear-button" onClick={clearFilters}>
+            <Button className="clear-button" disabled={exporting} onClick={clearFilters}>
               <AppIcon name="refresh" tone="muted" />
               <Text>清除筛选</Text>
             </Button>
@@ -210,10 +416,24 @@ export default function LogsPage() {
         )}
 
         <Text className="log-count">
-          {logPage.totalItems === 0
+          {historyProfile
+            ? `第 ${historyPage} 页，本页 ${visible.length} 条机器记录`
+            : logPage.totalItems === 0
             ? "0 条机器记录"
             : `第 ${logPage.startIndex}–${logPage.endIndex} 条，共 ${logPage.totalItems} 条`}
         </Text>
+
+        {historyError && <View className="logs-query-error surface">{historyError}</View>}
+        {historyLoading && (
+          <View className="logs-query-loading surface">
+            <Text>正在读取第 {historyPage} 页设备历史…</Text>
+          </View>
+        )}
+        {exporting && (
+          <View className="logs-export-progress surface">
+            <Text>正在读取并写入完整日志：已扫描 {exportScanned} 条，匹配 {exportMatched} 条</Text>
+          </View>
+        )}
 
         {visible.length === 0 ? (
           <View className="logs-empty surface">
@@ -225,7 +445,7 @@ export default function LogsPage() {
             <View className="log-list">
               {visible.map((log) => <LogCard key={log.id} log={log} />)}
             </View>
-            {logPage.totalPages > 1 && (
+            {!historyProfile && logPage.totalPages > 1 && (
               <View className="log-pagination surface">
                 <Text className="log-page-status">
                   第 {logPage.page} / {logPage.totalPages} 页
@@ -263,24 +483,60 @@ export default function LogsPage() {
             )}
           </>
         )}
+        {historyProfile && (historyPage > 1 || historyNextCursor !== null) && (
+          <View className="log-pagination surface">
+            <Text className="log-page-status">第 {historyPage} 页</Text>
+            <View className="log-page-buttons">
+              <Button
+                className="page-button"
+                disabled={historyPage === 1 || historyLoading}
+                onClick={() => void queryHistory("previous")}
+              >
+                ‹
+              </Button>
+              <Button
+                className="page-button"
+                disabled={historyNextCursor === null || historyLoading}
+                onClick={() => void queryHistory("next")}
+              >
+                ›
+              </Button>
+            </View>
+          </View>
+        )}
       </ScrollView>
     </AppChrome>
   );
 }
 
+async function chooseExportFormat(): Promise<LogExportFormat | null> {
+  try {
+    const result = await Taro.showActionSheet({
+      itemList: ["CSV（逗号分隔）", "TXT（纯文本）", "XLSX（Excel）"],
+    });
+    return (["csv", "txt", "xlsx"] as const)[result.tapIndex] ?? null;
+  } catch (error) {
+    const message = rawErrorText(error);
+    if (/cancel/i.test(message)) return null;
+    throw error;
+  }
+}
+
 function DateFilter({
   label,
   value,
+  disabled = false,
   onChange,
 }: {
   label: string;
   value: string;
+  disabled?: boolean;
   onChange: (value: string) => void;
 }) {
   return (
     <View className="filter-field">
       <Text className="filter-label">{label}</Text>
-      <Picker mode="date" value={value || "2026-01-01"} onChange={(change) => onChange(String(change.detail.value))}>
+      <Picker disabled={disabled} mode="date" value={value || "2026-01-01"} onChange={(change) => onChange(String(change.detail.value))}>
         <View className={`picker-field ${value ? "" : "picker-placeholder"}`}>{value || "请选择日期"}</View>
       </Picker>
     </View>
@@ -291,17 +547,19 @@ function OptionFilter({
   label,
   options,
   value,
+  disabled = false,
   onChange,
 }: {
   label: string;
   options: string[];
   value: number;
+  disabled?: boolean;
   onChange: (index: number) => void;
 }) {
   return (
     <View className="filter-field">
       <Text className="filter-label">{label}</Text>
-      <Picker mode="selector" range={options} value={value} onChange={(change) => onChange(Number(change.detail.value))}>
+      <Picker disabled={disabled} mode="selector" range={options} value={value} onChange={(change) => onChange(Number(change.detail.value))}>
         <View className="picker-field">{options[value] ?? options[0]}</View>
       </Picker>
     </View>
@@ -334,24 +592,4 @@ function levelTone(level: LogLevel): string {
 
 function levelLabel(level: LogLevel): string {
   return levelOptions.find((option) => option.value === level)?.label ?? level;
-}
-
-function toCsv(logs: MachineLog[]): string {
-  const rows = [
-    ["date", "time", "level", "module", "event", "summary", "integrity"],
-    ...logs.map((log) => [
-      log.date,
-      log.time,
-      log.level,
-      log.module,
-      log.event,
-      log.summary,
-      log.integrity,
-    ]),
-  ];
-  return `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
-}
-
-function csvCell(value: string): string {
-  return `"${value.replace(/"/g, "\"\"")}"`;
 }

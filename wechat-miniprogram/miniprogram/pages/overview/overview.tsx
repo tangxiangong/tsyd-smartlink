@@ -20,17 +20,18 @@ import {
   type TrustedPresence,
 } from "../../services/lan-reconnect";
 import { createLanProbeDiagnostics, lanGuidance } from "../../services/lan-permission";
-import { trustedDeviceId } from "../../services/lan-discovery";
 import {
   deleteTrustedWifiDevice,
   loadTrustedWifiDevices,
   type TrustedWifiDevice,
 } from "../../services/trusted-wifi-store";
-import type { BleDevice } from "../../services/types";
+import type { BleDevice, DeviceProfile } from "../../services/types";
 import {
+  defaultDeviceAlias,
   deviceTypeIcon,
   identifyDevice,
 } from "../../services/device-identification";
+import { userFacingErrorText } from "../../services/user-facing-error";
 import {
   getAlarmCount,
   setActiveSession,
@@ -69,6 +70,16 @@ const company = {
   website: "https://tsydmed.com/",
   email: "tsydmed@126.com",
 };
+
+function wifiSessionMatchesTrustedDevice(
+  profile: DeviceProfile,
+  device: TrustedWifiDevice,
+): boolean {
+  if (profile.transport !== "wifi") return false;
+  const productNumber = device.productNumber?.trim();
+  if (productNumber) return profile.productNumber?.trim() === productNumber;
+  return !profile.productNumber?.trim() && profile.address === device.endpoint;
+}
 
 export default function OverviewPage() {
   const snapshot = useAppStore();
@@ -130,7 +141,7 @@ export default function OverviewPage() {
         setTrustedDevices(records);
         setTrustedDeviceError("");
       })
-      .catch((error) => setTrustedDeviceError(errorMessage(error)));
+      .catch((error) => setTrustedDeviceError(userFacingErrorText(error, "general")));
     // Presence needs a LAN sweep, so only the stored list loads on mount.
     void reloadTrustedWifiDevices();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -194,7 +205,14 @@ export default function OverviewPage() {
     const attempt = ++lanScanAttempt.current;
     const diagnostics = createLanProbeDiagnostics();
     try {
-      const devices = await scanLanDevices(() => attempt !== lanScanAttempt.current, diagnostics);
+      const activeWifiEndpoints = snapshot.sessions
+        .filter((session) => session.profile.transport === "wifi" && session.connectionState === "connected")
+        .map((session) => session.profile.address);
+      const devices = await scanLanDevices(
+        () => attempt !== lanScanAttempt.current,
+        diagnostics,
+        activeWifiEndpoints,
+      );
       if (attempt !== lanScanAttempt.current) return;
       setLanDevices(devices);
       setConnectionState(
@@ -202,7 +220,9 @@ export default function OverviewPage() {
         devices.length === 0 ? lanGuidance(diagnostics) : "",
       );
     } catch (error) {
-      if (attempt === lanScanAttempt.current) setConnectionState("failed", errorMessage(error));
+      if (attempt === lanScanAttempt.current) {
+        setConnectionState("failed", userFacingErrorText(error, "wifiScan"));
+      }
     } finally {
       if (attempt === lanScanAttempt.current) setLanScanning(false);
     }
@@ -213,11 +233,43 @@ export default function OverviewPage() {
     setLanScanning(false);
   }
 
-  function selectLanDevice(entry: DiscoveredLanDevice): void {
-    if (busy) return;
+  function openLanPairingDialog(entry: DiscoveredLanDevice): void {
     setPendingLanDevice(entry);
-    setLanAlias(entry.alias ?? entry.deviceId);
+    setLanAlias(
+      defaultDeviceAlias(
+        entry.deviceId,
+        entry.alias,
+        entry.device.profileId,
+      ),
+    );
     setPairingPin("");
+  }
+
+  async function selectLanDevice(entry: DiscoveredLanDevice): Promise<void> {
+    if (busy) return;
+    const trusted = entry.trusted
+      ? wifiPresence.find((candidate) => candidate.device.deviceId === entry.deviceId)?.device
+      : undefined;
+    if (!trusted) {
+      openLanPairingDialog(entry);
+      return;
+    }
+    setBusy(true);
+    try {
+      const profile = await reconnectTrustedWifiDevice(trusted);
+      setActiveSession(profile.sessionId);
+      setAdding(false);
+      await Taro.redirectTo({ url: "/pages/device/device" });
+    } catch (error) {
+      if (error instanceof PairingPinRequiredError) {
+        await reloadTrustedWifiDevices();
+        openLanPairingDialog(entry);
+      } else {
+        setConnectionState("failed", userFacingErrorText(error, "wifiConnect"));
+      }
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function connectPendingLanDevice(): Promise<void> {
@@ -244,7 +296,7 @@ export default function OverviewPage() {
       setSoftApDevices(await scanSoftApDevices());
       setConnectionState("disconnected");
     } catch (error) {
-      setConnectionState("failed", errorMessage(error));
+      setConnectionState("failed", userFacingErrorText(error, "wifiScan"));
     } finally {
       setSoftApScanning(false);
     }
@@ -345,7 +397,7 @@ export default function OverviewPage() {
       await finishWifiHandoff(provisioned, attempt);
     } catch (error) {
       if (attempt === onboardingAttempt.current && errorMessage(error) !== "已取消本次配网") {
-        setConnectionState("failed", errorMessage(error));
+        setConnectionState("failed", userFacingErrorText(error, "wifiConnect"));
         // Provisioning already succeeded, so offer a retry of just the telemetry
         // connection rather than sending the user through onboarding again.
         if (provisioned) setPendingHandoff(provisioned);
@@ -452,8 +504,12 @@ export default function OverviewPage() {
 
   async function forgetTrustedDevice(peripheralId: string): Promise<void> {
     if (busy) return;
-    await deleteTrustedDeviceCredential(peripheralId);
-    setTrustedDevices((records) => records.filter((record) => record.peripheralId !== peripheralId));
+    try {
+      await deleteTrustedDeviceCredential(peripheralId);
+      setTrustedDevices((records) => records.filter((record) => record.peripheralId !== peripheralId));
+    } catch (error) {
+      setTrustedDeviceError(userFacingErrorText(error, "deviceForget"));
+    }
   }
 
   async function refreshWifiPresence(): Promise<void> {
@@ -466,6 +522,9 @@ export default function OverviewPage() {
       const presence = await scanTrustedPresence(
         () => attempt !== wifiScanAttempt.current,
         diagnostics,
+        snapshot.sessions
+          .filter((session) => session.profile.transport === "wifi" && session.connectionState === "connected")
+          .map((session) => session.profile.address),
       );
       if (attempt !== wifiScanAttempt.current) return;
       setWifiPresence(presence);
@@ -476,7 +535,7 @@ export default function OverviewPage() {
     } catch (error) {
       if (attempt !== wifiScanAttempt.current) return;
       setTrustedDeviceError("");
-      setConnectionState("failed", errorMessage(error));
+      setConnectionState("failed", userFacingErrorText(error, "wifiPresence"));
     } finally {
       if (attempt === wifiScanAttempt.current) setWifiScanning(false);
     }
@@ -504,7 +563,7 @@ export default function OverviewPage() {
         // The stored PIN is gone; onboarding is the only way back.
         await reloadTrustedWifiDevices();
       }
-      setConnectionState("failed", errorMessage(error));
+      setConnectionState("failed", userFacingErrorText(error, "wifiConnect"));
     } finally {
       setBusy(false);
     }
@@ -512,8 +571,12 @@ export default function OverviewPage() {
 
   async function forgetTrustedWifi(deviceId: string): Promise<void> {
     if (busy) return;
-    await deleteTrustedWifiDevice(deviceId);
-    await reloadTrustedWifiDevices();
+    try {
+      await deleteTrustedWifiDevice(deviceId);
+      await reloadTrustedWifiDevices();
+    } catch (error) {
+      setTrustedDeviceError(userFacingErrorText(error, "deviceForget"));
+    }
   }
 
   async function reloadTrustedWifiDevices(): Promise<void> {
@@ -527,7 +590,7 @@ export default function OverviewPage() {
         })),
       );
     } catch (error) {
-      setTrustedDeviceError(errorMessage(error));
+      setTrustedDeviceError(userFacingErrorText(error, "general"));
     }
   }
 
@@ -686,19 +749,17 @@ export default function OverviewPage() {
             <View className="trusted-list">
               {wifiPresence.map(({ device, reachableAt }) => {
                 const session = snapshot.sessions.find(
-                  (candidate) =>
-                    candidate.profile.transport === "wifi" &&
-                    trustedDeviceId(
-                      candidate.profile.productNumber,
-                      candidate.profile.advertisedName,
-                    ) === device.deviceId,
+                  (candidate) => wifiSessionMatchesTrustedDevice(candidate.profile, device),
                 );
                 const presence = session?.connectionState === "connected"
                   ? "connected"
                   : reachableAt
                     ? "online"
                     : "offline";
-                const presentation = identifyDevice(device.advertisedName);
+                const presentation = identifyDevice(
+                  device.advertisedName,
+                  device.profileId,
+                );
                 return (
                   <View key={device.deviceId} className={`trusted-card mobile-card presence-${presence}`}>
                     <View className="trusted-card-main">
@@ -712,7 +773,9 @@ export default function OverviewPage() {
                             {presence === "connected" ? "已连接" : presence === "online" ? "可连接" : wifiScanning ? "查找中" : "未查找"}
                           </Text>
                         </View>
-                        <Text className="trusted-model">{device.advertisedName}</Text>
+                        <Text className="trusted-model">
+                          {device.productNumber ?? presentation.displayName}
+                        </Text>
                       </View>
                     </View>
                     <View className="trusted-card-footer">
@@ -941,13 +1004,19 @@ export default function OverviewPage() {
                   </View>
                   <ScanResultList
                     emptyIcon="wifi"
-                    items={lanDevices.map((entry) => ({
-                      id: entry.deviceId,
-                      name: entry.alias ?? identifyDevice(entry.deviceId).displayName,
-                      identifier: entry.device.endpoint,
-                      badges: entry.trusted ? [{ label: "已信任", tone: "success" }] : [],
-                      onSelect: () => selectLanDevice(entry),
-                    }))}
+                    items={lanDevices.map((entry) => {
+                      const presentation = identifyDevice(
+                        entry.deviceId,
+                        entry.device.profileId,
+                      );
+                      return {
+                        id: entry.deviceId,
+                        name: entry.alias ?? presentation.displayName,
+                        identifier: entry.device.productNumber ?? presentation.displayName,
+                        badges: entry.trusted ? [{ label: "已信任", tone: "success" }] : [],
+                        onSelect: () => void selectLanDevice(entry),
+                      };
+                    })}
                   />
                 </View>
               ) : snapshot.connectionKind !== "wifi" || wifiMethod === "ble" ? (
@@ -1077,7 +1146,12 @@ export default function OverviewPage() {
         <View className="pairing-backdrop">
           <View className="pairing-modal">
             <Text className="pairing-title">连接局域网设备</Text>
-            <Text className="pairing-device">{pendingLanDevice.device.endpoint}</Text>
+            <Text className="pairing-device">
+              {pendingLanDevice.alias ?? identifyDevice(
+                pendingLanDevice.deviceId,
+                pendingLanDevice.device.profileId,
+              ).displayName}
+            </Text>
             <View className="field">
               <Text className="field-label">设备名称</Text>
               <Input

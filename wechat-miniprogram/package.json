@@ -20,8 +20,10 @@
     "@tarojs/react": "4.2.1",
     "@tarojs/runtime": "4.2.1",
     "@tarojs/taro": "4.2.1",
+    "papaparse": "^5.6.0",
     "react": "18.3.1",
-    "react-dom": "18.3.1"
+    "react-dom": "18.3.1",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "@babel/plugin-proposal-decorators": "^7.25.9",
@@ -29,6 +31,7 @@
     "@tarojs/cli": "4.2.1",
     "@tarojs/vite-runner": "4.2.1",
     "@types/node": "^24.0.0",
+    "@types/papaparse": "^5.5.2",
     "@types/react": "^18.3.0",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.4",

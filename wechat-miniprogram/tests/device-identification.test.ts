@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  canonicalDeviceName,
+  defaultDeviceAlias,
   deviceTypeIcon,
   identifyDevice,
 } from "../miniprogram/services/device-identification";
@@ -19,4 +21,12 @@ test("an unrecognised model falls back instead of claiming a type", () => {
   assert.equal(presentation.type, "unknown");
   assert.equal(presentation.displayName, "未知型号");
   assert.equal(deviceTypeIcon(presentation.type), "devices");
+});
+
+test("a LAN endpoint is identified by its protocol profile", () => {
+  const presentation = identifyDevice("172.20.10.3:18080", 1);
+  assert.equal(presentation.type, "cpr");
+  assert.equal(presentation.displayName, "心肺复苏机");
+  assert.equal(defaultDeviceAlias("172.20.10.3:18080", null, 1), "心肺复苏机");
+  assert.equal(canonicalDeviceName("172.20.10.3:18080", 1), "TS-3003E");
 });

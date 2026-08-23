@@ -8,6 +8,7 @@ import {
   disconnectBleDevice,
   provisionWifiOverBle,
 } from "../miniprogram/transports/ble-transport";
+import { isExplicitBleInvalidPin } from "../miniprogram/services/connection-recovery";
 import type { BleDevice } from "../miniprogram/services/types";
 
 const ble = installFakeBle();
@@ -59,6 +60,12 @@ test("WiFi provisioning over BLE refuses to reuse a stored bluetooth PIN", async
     () => connectBleForWifiOnboarding({ ...device, trusted: true }, "一号设备", ""),
     (error: unknown) => error instanceof PairingPinRequiredError,
   );
+});
+
+test("only an explicit wrong BLE PIN invalidates stored trust", () => {
+  assert.equal(isExplicitBleInvalidPin(new Error("蓝牙配对码错误")), true);
+  assert.equal(isExplicitBleInvalidPin(new Error("蓝牙配对失败次数过多，请 30 秒后重试")), false);
+  assert.equal(isExplicitBleInvalidPin(new Error("等待蓝牙响应超时")), false);
 });
 
 test.after(() => ble.restore());

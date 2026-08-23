@@ -26,7 +26,12 @@ import {
   type DeviceFrame,
 } from "../protocol/device-protocol";
 import { encodeWifiEnvelope, WifiEnvelopeParser } from "../protocol/wifi-envelope";
-import type { DeviceProfile, HistoricalLogRecord, LogStorageInfo } from "../services/types";
+import type { DeviceProfile, HistoricalLogRecord, HistoryPage, LogStorageInfo } from "../services/types";
+import {
+  loadDeviceHistoryPage,
+  type HistoryPageRequest,
+} from "../services/history-page";
+import { WIFI_DEVICE_FRAME_IDLE_TIMEOUT_MS } from "../services/connection-recovery";
 import { bindSocketToWifi, type LanTcpSocket as TcpSocket } from "../services/wifi-interface";
 import { emitTransportEvent } from "./transport-events";
 import { takeWifiRequestSequence } from "./wifi-request-sequence";
@@ -55,9 +60,11 @@ interface WifiSession {
   connected: boolean;
   watchdogTimer: ReturnType<typeof setTimeout> | null;
   pendingClose: PendingTransportClose | null;
+  historyRequestId: number;
 }
 
 const sessions = new Map<string, WifiSession>();
+let lifecycleQueue: Promise<void> = Promise.resolve();
 const RESPONSE_TIMEOUT_MS = 1_500;
 /**
  * 日志查询要走固件的 Task_Log 委托并扫 LittleFS 目录，固件自己按
@@ -66,9 +73,18 @@ const RESPONSE_TIMEOUT_MS = 1_500;
  */
 const LOG_QUERY_TIMEOUT_MS = 4_000;
 const HISTORY_LIMIT_MAX = 200;
-const DEVICE_FRAME_IDLE_TIMEOUT_MS = 4_000;
+/** Must outlast one complete device-log request. */
+const DEVICE_FRAME_IDLE_TIMEOUT_MS = WIFI_DEVICE_FRAME_IDLE_TIMEOUT_MS;
 
-export async function connectWifiDevice(
+export function connectWifiDevice(
+  host: string,
+  port: number,
+  pairingPin: string,
+): Promise<DeviceProfile> {
+  return runLifecycle(() => connectWifiDeviceNow(host, port, pairingPin));
+}
+
+async function connectWifiDeviceNow(
   host: string,
   port: number,
   pairingPin: string,
@@ -76,7 +92,7 @@ export async function connectWifiDevice(
   if (!host || port < 1 || port > 65_535) throw new Error("WiFi 地址无效");
   if (!/^[0-9]{6}$/.test(pairingPin)) throw new Error("WiFi 配对码格式不正确");
   const endpoint = `${host}:${port}`;
-  await disconnectWifiDevice(endpoint).catch(() => undefined);
+  await disconnectWifiDeviceNow(endpoint).catch(() => undefined);
 
   const socket = (
     Taro as unknown as { createTCPSocket(): TcpSocket }
@@ -91,6 +107,7 @@ export async function connectWifiDevice(
     connected: false,
     watchdogTimer: null,
     pendingClose: null,
+    historyRequestId: 0,
   };
   sessions.set(endpoint, session);
   bindSocket(session);
@@ -135,12 +152,16 @@ export async function connectWifiDevice(
       productNumber: info.productNumber,
     };
   } catch (error) {
-    await disconnectWifiDevice(endpoint).catch(() => undefined);
+    await disconnectWifiDeviceNow(endpoint).catch(() => undefined);
     throw error;
   }
 }
 
-export async function disconnectWifiDevice(endpoint: string): Promise<void> {
+export function disconnectWifiDevice(endpoint: string): Promise<void> {
+  return runLifecycle(() => disconnectWifiDeviceNow(endpoint));
+}
+
+async function disconnectWifiDeviceNow(endpoint: string): Promise<void> {
   const session = sessions.get(endpoint);
   sessions.delete(endpoint);
   if (!session) return;
@@ -148,6 +169,12 @@ export async function disconnectWifiDevice(endpoint: string): Promise<void> {
   clearWifiWatchdog(session);
   rejectPending(session, new Error("WiFi 连接已断开"));
   session.socket.close();
+}
+
+function runLifecycle<T>(operation: () => Promise<T>): Promise<T> {
+  const result = lifecycleQueue.then(operation, operation);
+  lifecycleQueue = result.then(() => undefined, () => undefined);
+  return result;
 }
 
 export async function startWifiStream(endpoint: string): Promise<void> {
@@ -193,6 +220,43 @@ export async function loadWifiHistory(endpoint: string, limit = 50): Promise<His
     dayIndex += 1;
   }
   return logs;
+}
+
+export async function loadWifiHistoryPage(
+  endpoint: string,
+  pageRequest: HistoryPageRequest,
+): Promise<HistoryPage> {
+  const session = requireSession(endpoint);
+  session.historyRequestId = Math.max(session.historyRequestId, pageRequest.requestId);
+  return loadDeviceHistoryPage(pageRequest, {
+    isCurrent: () =>
+      session.connected &&
+      sessions.get(endpoint) === session &&
+      session.historyRequestId === pageRequest.requestId,
+    requestDay: async (dayIndex) => {
+      const frame = await request(
+        session,
+        FrameType.LogDayRequest,
+        u16Le(dayIndex),
+        [FrameType.LogDay],
+        LOG_QUERY_TIMEOUT_MS,
+      );
+      return decodeLogDayPayload(frame.payload);
+    },
+    requestRecord: async (dateYyyymmdd, recordIndex) => {
+      const payload = new Uint8Array(8);
+      payload.set(u32Le(dateYyyymmdd), 0);
+      payload.set(u32Le(recordIndex), 4);
+      const frame = await request(
+        session,
+        FrameType.StoredLogRequest,
+        payload,
+        [FrameType.StoredLog],
+        LOG_QUERY_TIMEOUT_MS,
+      );
+      return decodeStoredLogPayload(frame.payload, dateYyyymmdd, recordIndex);
+    },
+  });
 }
 
 export async function loadWifiLogStorage(endpoint: string): Promise<LogStorageInfo> {

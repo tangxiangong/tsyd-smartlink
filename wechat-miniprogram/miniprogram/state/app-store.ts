@@ -311,6 +311,12 @@ function reduceLog(log: LogEvent): void {
     event: log.eventName,
     summary: log.summary,
     integrity: "需复核",
+    source: "realtime",
+    deviceEvent: {
+      code: log.code,
+      arg0: log.arg0,
+      arg1: log.arg1,
+    },
   };
   updateSession(log.sessionId, (session) => ({
     ...session,
@@ -358,7 +364,7 @@ function buildTrendPoint(
   };
 }
 
-function historicalLogToMachineLog(log: HistoricalLogRecord): MachineLog {
+export function historicalLogToMachineLog(log: HistoricalLogRecord): MachineLog {
   return {
     id: `stored-${log.dateYyyymmdd}-${log.recordIndex}`,
     date: storedDate(log.dateYyyymmdd),
@@ -368,6 +374,17 @@ function historicalLogToMachineLog(log: HistoricalLogRecord): MachineLog {
     event: log.eventName,
     summary: log.summary,
     integrity: "已校验",
+    source: "stored",
+    history: {
+      dateYyyymmdd: log.dateYyyymmdd,
+      recordIndex: log.recordIndex,
+      timestampSec: log.timestampSec,
+    },
+    deviceEvent: {
+      code: log.code,
+      arg0: log.arg0,
+      arg1: log.arg1,
+    },
   };
 }
 

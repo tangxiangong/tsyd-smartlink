@@ -6,6 +6,7 @@ import { AppIcon } from "../../components/app-icon/app-icon";
 import { MetricChart } from "../../components/metric-chart/metric-chart";
 import type { BatteryChargeState, BatteryDetails, DeviceSession, RunState } from "../../services/types";
 import { getBatteryDetails } from "../../services/device-controller";
+import { userFacingErrorText } from "../../services/user-facing-error";
 import { getAlarmCount, setActiveSession } from "../../state/app-store";
 import { useAppStore } from "../../state/use-app-store";
 import "./device.css";
@@ -108,7 +109,7 @@ function DeviceWorkspace({
       if (batteryRequestGeneration.current === generation) setBatteryDetails(details);
     } catch (error) {
       if (batteryRequestGeneration.current === generation) {
-        setBatteryError(error instanceof Error ? error.message : String(error));
+        setBatteryError(userFacingErrorText(error, "batteryRead"));
       }
     } finally {
       if (batteryRequestGeneration.current === generation) setBatteryLoading(false);

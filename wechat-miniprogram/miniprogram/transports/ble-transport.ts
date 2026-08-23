@@ -23,10 +23,19 @@ import type {
   BleDevice,
   DeviceProfile,
   HistoricalLogRecord,
+  HistoryPage,
   LogStorageInfo,
   WifiNetwork,
   WifiProvisionResult,
 } from "../services/types";
+import {
+  loadDeviceHistoryPage,
+  type HistoryPageRequest,
+} from "../services/history-page";
+import {
+  BLE_DEVICE_FRAME_IDLE_TIMEOUT_MS,
+  isExplicitBleInvalidPin,
+} from "../services/connection-recovery";
 import {
   deleteTrustedDevicePairingPin,
   loadTrustedDeviceCredentials,
@@ -60,7 +69,8 @@ const WIFI_PASSWORD_MAX_LEN = 32;
 const WIFI_CREDENTIAL_CHUNK_LEN = 11;
 const BLE_WRITE_CHUNK_LEN = 20;
 const HISTORY_LIMIT_MAX = 200;
-const DEVICE_FRAME_IDLE_TIMEOUT_MS = 4_000;
+/** Must outlast a complete two-attempt log query window. */
+const DEVICE_FRAME_IDLE_TIMEOUT_MS = BLE_DEVICE_FRAME_IDLE_TIMEOUT_MS;
 interface PendingResponse {
   seq: number;
   expected: readonly FrameTypeValue[];
@@ -89,6 +99,7 @@ interface BleSession {
   telemetryWatchdogEnabled: boolean;
   watchdogTimer: ReturnType<typeof setTimeout> | null;
   pendingClose: PendingTransportClose | null;
+  historyRequestId: number;
 }
 
 const sessions = new Map<string, BleSession>();
@@ -223,6 +234,7 @@ async function establishBleLink(
       telemetryWatchdogEnabled: useTrustedStore,
       watchdogTimer: null,
       pendingClose: null,
+      historyRequestId: 0,
     };
     sessions.set(device.peripheralId, session);
 
@@ -248,7 +260,7 @@ async function establishBleLink(
       );
       decodeAuthResult(auth.payload);
     } catch (error) {
-      if (pinSource === "encrypted") {
+      if (pinSource === "encrypted" && isExplicitBleInvalidPin(error)) {
         await deleteTrustedDevicePairingPin(device.peripheralId).catch(() => undefined);
         throw new PairingPinRequiredError(`保存的加密凭据已失效，请重新输入 PIN：${errorMessage(error)}`);
       }
@@ -361,6 +373,45 @@ export async function loadBleHistory(
     dayIndex += 1;
   }
   return logs;
+}
+
+export async function loadBleHistoryPage(
+  peripheralId: string,
+  pageRequest: HistoryPageRequest,
+): Promise<HistoryPage> {
+  const session = requireSession(peripheralId);
+  session.historyRequestId = Math.max(session.historyRequestId, pageRequest.requestId);
+  return loadDeviceHistoryPage(pageRequest, {
+    isCurrent: () =>
+      session.active &&
+      sessions.get(peripheralId) === session &&
+      session.historyRequestId === pageRequest.requestId,
+    requestDay: async (dayIndex) => {
+      const dayFrame = await request(
+        session,
+        FrameType.LogDayRequest,
+        u16Le(dayIndex),
+        [FrameType.LogDay],
+        RESPONSE_RETRIES,
+        LOG_QUERY_TIMEOUT_MS,
+      );
+      return decodeLogDayPayload(dayFrame.payload);
+    },
+    requestRecord: async (dateYyyymmdd, recordIndex) => {
+      const payload = new Uint8Array(8);
+      payload.set(u32Le(dateYyyymmdd), 0);
+      payload.set(u32Le(recordIndex), 4);
+      const record = await request(
+        session,
+        FrameType.StoredLogRequest,
+        payload,
+        [FrameType.StoredLog],
+        RESPONSE_RETRIES,
+        LOG_QUERY_TIMEOUT_MS,
+      );
+      return decodeStoredLogPayload(record.payload, dateYyyymmdd, recordIndex);
+    },
+  });
 }
 
 export async function loadBleLogStorage(peripheralId: string): Promise<LogStorageInfo> {

@@ -224,8 +224,12 @@ export async function provisionWifiOverSoftAp(
 
 export function cancelSoftApOnboarding(): void {
   const current = activeRun;
-  activeRun = null;
   if (!current) return;
+  // Tell firmware to abandon an armed transaction before closing the only
+  // control link. The frame is best-effort because cancellation may race a
+  // SoftAP teardown.
+  sendBestEffortCancel(current.generation);
+  activeRun = null;
   current.session?.socket.close();
   current.result?.socket.close();
 }

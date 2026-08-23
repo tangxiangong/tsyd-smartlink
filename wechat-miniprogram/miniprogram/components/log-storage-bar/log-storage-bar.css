@@ -82,6 +82,11 @@
   box-shadow: none;
 }
 
+.storage-total-used {
+  min-width: 0;
+  background: var(--usage-total-used);
+}
+
 /* 占比条：只表示已用空间的模块构成，因此没有剩余轨道，恒满宽。 */
 .storage-bar-composition {
   height: 24rpx;
@@ -91,6 +96,10 @@
 .storage-bar-composition .storage-seg:last-child {
   border-top-right-radius: 12rpx;
   border-bottom-right-radius: 12rpx;
+}
+
+.storage-bar-composition > .storage-seg {
+  flex-basis: 0;
 }
 
 .storage-watermark {

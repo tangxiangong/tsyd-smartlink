@@ -10,8 +10,11 @@ export type WifiOnboardingMethod = "ble" | "softap";
 /** Everything the telemetry link needs, independent of how the device was found. */
 export interface WifiSessionRequest {
   endpoint: { host: string; port: number };
+  /** Explicit identity for an unnumbered LAN device; never grants trust by itself. */
+  deviceId?: string;
   deviceDisplayName: string;
   advertisedName: string;
+  profileId?: number;
   /** Shared device credential; the telemetry link authenticates with it too. */
   pairingPin: string;
 }

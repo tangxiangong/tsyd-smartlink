@@ -7,6 +7,13 @@ import {
   ProbeCapacityError,
   trustedDeviceId,
 } from "../miniprogram/services/lan-discovery";
+import {
+  lanDeviceId,
+  trustedRecordForLanDevice,
+  trustedWifiDeviceMatchesLanProbe,
+} from "../miniprogram/services/lan-reconnect";
+import type { LanDevice } from "../miniprogram/services/lan-discovery";
+import type { TrustedWifiDevice } from "../miniprogram/services/trusted-wifi-store";
 
 test("candidates cover the scanned subnet without the phone or the network edges", () => {
   const hosts = lanDiscoveryCandidates("192.168.1.8", "255.255.255.0");
@@ -76,6 +83,50 @@ test("trusted identity falls back to the advertised name", () => {
   assert.equal(trustedDeviceId(null, "TS-5000X"), "TS-5000X");
   assert.equal(trustedDeviceId("   ", "TS-5000X"), "TS-5000X");
   assert.equal(trustedDeviceId(null, "  "), null);
+});
+
+const unnumberedLanDevice: LanDevice = {
+  host: "172.20.10.3",
+  port: 18080,
+  endpoint: "172.20.10.3:18080",
+  productNumber: null,
+  firmware: "1.0.0",
+  profileId: 1,
+  protocolVersion: "1.0",
+};
+
+const unnumberedTrustedDevice: TrustedWifiDevice = {
+  deviceId: "TS-3003E",
+  advertisedName: "TS-3003E",
+  alias: "训练室",
+  endpoint: "172.20.10.3:18080",
+  productNumber: null,
+  profileId: 1,
+  lastConnectedAt: "2026-08-23T00:00:00.000Z",
+  pairingPin: "123456",
+};
+
+test("an unnumbered LAN device stays visible without inheriting endpoint trust", () => {
+  assert.equal(lanDeviceId(unnumberedLanDevice), "172.20.10.3:18080");
+  assert.equal(
+    trustedRecordForLanDevice(unnumberedLanDevice, [unnumberedTrustedDevice]),
+    undefined,
+  );
+});
+
+test("an unnumbered device never inherits trust from its saved endpoint", () => {
+  assert.equal(
+    trustedWifiDeviceMatchesLanProbe(unnumberedTrustedDevice, unnumberedLanDevice),
+    false,
+  );
+  assert.equal(
+    trustedWifiDeviceMatchesLanProbe(unnumberedTrustedDevice, {
+      ...unnumberedLanDevice,
+      host: "172.20.10.4",
+      endpoint: "172.20.10.4:18080",
+    }),
+    false,
+  );
 });
 
 test("the probe pool stops early once a match is found", async () => {

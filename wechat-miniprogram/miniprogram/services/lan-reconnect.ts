@@ -80,14 +80,15 @@ export async function findLanDevice(options: LanScanOptions = {}): Promise<LanDe
 export async function scanLanDevices(
   isCancelled: () => boolean = () => false,
   diagnostics: LanProbeDiagnostics = createLanProbeDiagnostics(),
+  activeWifiEndpoints: readonly string[] = [],
 ): Promise<DiscoveredLanDevice[]> {
   await refreshWifiInterface();
   const trusted = await loadTrustedWifiDevices().catch(() => [] as TrustedWifiDevice[]);
-  const trustedById = new Map(trusted.map((device) => [device.deviceId, device]));
   const discovered = new Map<string, DiscoveredLanDevice>();
 
   const candidates = await sweepCandidates(
     trusted.map((device) => endpointParts(device.endpoint).host),
+    activeWifiEndpoints.map((endpoint) => endpointParts(endpoint).host),
   );
   // Never early-exit: the caller wants the whole list, so the probe callback
   // records answers and always reports "keep going".
@@ -95,9 +96,9 @@ export async function scanLanDevices(
     candidates,
     async (host) => {
       const device = await probeLanDevice(host, DEVICE_TCP_PORT, { diagnostics });
-      const deviceId = device && probedDeviceId(device);
-      if (device && deviceId) {
-        const record = trustedById.get(deviceId);
+      if (device) {
+        const deviceId = lanDeviceId(device);
+        const record = trustedRecordForLanDevice(device, trusted);
         discovered.set(deviceId, {
           device,
           deviceId,
@@ -113,11 +114,14 @@ export async function scanLanDevices(
   await Promise.all(
     [...discovered.values()]
       .filter((entry) => {
-        const record = trustedById.get(entry.deviceId);
+        const record = trustedRecordForLanDevice(entry.device, trusted);
         return record !== undefined && record.endpoint !== entry.device.endpoint;
       })
       .map((entry) =>
-        rememberTrustedWifiEndpoint(entry.deviceId, entry.device.endpoint).catch(() => undefined),
+        rememberTrustedWifiEndpoint(
+          trustedRecordForLanDevice(entry.device, trusted)!.deviceId,
+          entry.device.endpoint,
+        ).catch(() => undefined),
       ),
   );
 
@@ -135,9 +139,9 @@ export async function locateTrustedDevice(
   const found = await findLanDevice({
     isCancelled,
     diagnostics,
-    match: (candidate) => probedDeviceId(candidate) === device.deviceId,
+    match: (candidate) => trustedWifiDeviceMatchesLanProbe(device, candidate),
   });
-  if (found && found.endpoint !== device.endpoint) {
+  if (found && device.productNumber !== null && found.endpoint !== device.endpoint) {
     await rememberTrustedWifiEndpoint(device.deviceId, found.endpoint).catch(() => undefined);
   }
   return found;
@@ -147,14 +151,20 @@ export async function locateTrustedDevice(
 export async function scanTrustedPresence(
   isCancelled: () => boolean = () => false,
   diagnostics: LanProbeDiagnostics = createLanProbeDiagnostics(),
+  activeWifiEndpoints: readonly string[] = [],
 ): Promise<TrustedPresence[]> {
   const devices = await loadTrustedWifiDevices();
   if (devices.length === 0) return [];
-  const discovered = await scanLanDevices(isCancelled, diagnostics);
-  const reachable = new Map(discovered.map((entry) => [entry.deviceId, entry.device.endpoint]));
+  const discovered = await scanLanDevices(isCancelled, diagnostics, activeWifiEndpoints);
   return devices.map((device) => ({
     device,
-    reachableAt: reachable.get(device.deviceId) ?? null,
+    reachableAt: activeWifiEndpoints.includes(device.endpoint)
+      ? device.endpoint
+      : device.productNumber === null
+        ? null
+        : discovered.find((entry) =>
+            trustedWifiDeviceMatchesLanProbe(device, entry.device),
+          )?.device.endpoint ?? null,
   }));
 }
 
@@ -180,12 +190,35 @@ async function sweepCandidates(
 /**
  * Identity of a probed device.
  *
- * Only the product number can survive a lease change, so a device that reports
- * none is deliberately unidentifiable rather than matched on its address.
- * Desktop: `trusted_identity_matches`.
+ * Product number is the stable identity. An unnumbered device remains visible
+ * under its endpoint, but that endpoint never grants trust.
  */
-function probedDeviceId(device: LanDevice): string | null {
-  return trustedDeviceId(device.productNumber, "");
+export function lanDeviceId(device: LanDevice): string {
+  return trustedDeviceId(device.productNumber, device.endpoint) ?? device.endpoint;
+}
+
+export function trustedRecordForLanDevice(
+  device: LanDevice,
+  trusted: readonly TrustedWifiDevice[],
+): TrustedWifiDevice | undefined {
+  const productNumber = device.productNumber?.trim();
+  if (!productNumber) return undefined;
+  return trusted.find(
+    (record) =>
+      record.productNumber?.trim() === productNumber ||
+      record.deviceId === productNumber,
+  );
+}
+
+export function trustedWifiDeviceMatchesLanProbe(
+  trusted: TrustedWifiDevice,
+  device: LanDevice,
+): boolean {
+  const expectedProductNumber = trusted.productNumber?.trim();
+  if (expectedProductNumber) {
+    return device.productNumber?.trim() === expectedProductNumber;
+  }
+  return false;
 }
 
 async function rememberedEndpoints(): Promise<Array<{ host: string; port: number }>> {

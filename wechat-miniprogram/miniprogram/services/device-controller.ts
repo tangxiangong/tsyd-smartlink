@@ -4,7 +4,6 @@ import {
   disconnectBleDevice,
   getBleStatus,
   getBleBattery,
-  loadBleHistory,
   loadBleLogStorage,
   provisionWifiOverBle,
   scanBleDevices,
@@ -16,29 +15,34 @@ import {
   disconnectWifiDevice,
   getWifiStatus,
   getWifiBattery,
-  loadWifiHistory,
   loadWifiLogStorage,
   startWifiStream,
   stopWifiStream,
 } from "../transports/wifi-transport";
 import {
   addSession,
-  mergeSessionHistory,
   setSessionLogStorage,
   removeSession,
   setConnectionState,
   setDiscoveredDevices,
 } from "../state/app-store";
 import { trustedDeviceId } from "./lan-discovery";
+import {
+  canonicalDeviceName,
+  defaultDeviceAlias,
+} from "./device-identification";
 import { createLanProbeDiagnostics, withLanGuidance } from "./lan-permission";
 import { locateTrustedDevice, type DiscoveredLanDevice } from "./lan-reconnect";
 import {
   deleteTrustedWifiPairingPin,
+  loadTrustedWifiDevices,
   upsertTrustedWifiDevice,
   type TrustedWifiDevice,
 } from "./trusted-wifi-store";
 import type { BleDevice, DeviceProfile } from "./types";
 import type { WifiSessionRequest } from "./wifi-onboarding";
+import { userFacingErrorText } from "./user-facing-error";
+import { isExplicitWifiInvalidPin } from "./connection-recovery";
 import { PairingPinRequiredError } from "../transports/ble-transport";
 
 export async function refreshBleDevices(): Promise<void> {
@@ -46,7 +50,7 @@ export async function refreshBleDevices(): Promise<void> {
   try {
     setDiscoveredDevices(await scanBleDevices());
   } catch (error) {
-    setConnectionState("failed", message(error));
+    setConnectionState("failed", userFacingErrorText(error, "bluetoothScan"));
     throw error;
   }
 }
@@ -63,9 +67,6 @@ export async function establishBluetoothSession(
     await startBleStream(profile.address);
     const status = await getBleStatus(profile.address);
     addSession(profile, status);
-    void loadBleHistory(profile.address, 50)
-      .then((records) => mergeSessionHistory(profile!.sessionId, records))
-      .catch((error) => console.warn("读取蓝牙历史日志失败", error));
     void loadBleLogStorage(profile.address)
       .then((info) => setSessionLogStorage(profile!.sessionId, "ready", info))
       .catch((error) => {
@@ -75,7 +76,7 @@ export async function establishBluetoothSession(
     return profile;
   } catch (error) {
     if (profile) await disconnectBleDevice(profile.address).catch(() => undefined);
-    setConnectionState("failed", message(error));
+    setConnectionState("failed", userFacingErrorText(error, "bluetoothConnect"));
     throw error;
   }
 }
@@ -115,7 +116,7 @@ export async function provisionAndEstablishWifiSession(
   } catch (error) {
     if (bleProfile) await disconnectBleDevice(bleProfile.address).catch(() => undefined);
     if (wifiProfile) await disconnectWifiDevice(wifiProfile.address).catch(() => undefined);
-    setConnectionState("failed", message(error));
+    setConnectionState("failed", userFacingErrorText(error, "wifiConnect"));
     throw error;
   }
 }
@@ -157,13 +158,8 @@ export async function establishWifiEndpointSession(
       await disconnectWifiDevice(profile.address).catch(() => undefined);
       throw new Error("已取消本次配网");
     }
+    await rememberWifiDevice(profile, handoff);
     addSession(profile, status);
-    void rememberWifiDevice(profile, handoff).catch((error) =>
-      console.warn("保存已配网设备凭据失败", error),
-    );
-    void loadWifiHistory(profile.address, 50)
-      .then((records) => mergeSessionHistory(profile!.sessionId, records))
-      .catch((error) => console.warn("读取 WiFi 历史日志失败", error));
     void loadWifiLogStorage(profile.address)
       .then((info) => setSessionLogStorage(profile!.sessionId, "ready", info))
       .catch((error) => {
@@ -174,7 +170,7 @@ export async function establishWifiEndpointSession(
   } catch (error) {
     if (profile) await disconnectWifiDevice(profile.address).catch(() => undefined);
     if (message(error) === "已取消本次配网") setConnectionState("disconnected");
-    else setConnectionState("failed", message(error));
+    else setConnectionState("failed", userFacingErrorText(error, "wifiConnect"));
     throw error;
   }
 }
@@ -216,14 +212,16 @@ export async function reconnectTrustedWifiDevice(
     return await establishWifiEndpointSession(
       {
         endpoint: { host: located.host, port: located.port },
+        deviceId: device.deviceId,
         deviceDisplayName: device.alias,
         advertisedName: device.advertisedName,
+        profileId: device.profileId ?? located.profileId,
         pairingPin: device.pairingPin,
       },
       isCancelled,
     );
   } catch (error) {
-    if (isWifiPairingRejection(error)) {
+    if (isExplicitWifiInvalidPin(error)) {
       await deleteTrustedWifiPairingPin(device.deviceId).catch(() => undefined);
       const rejection = new PairingPinRequiredError(`保存的设备 PIN 已失效，请重新输入：${message(error)}`);
       setConnectionState("failed", rejection.message);
@@ -245,26 +243,40 @@ export async function connectLanWifiDevice(
   pairingPin: string,
 ): Promise<DeviceProfile> {
   if (!/^[0-9]{6}$/.test(pairingPin)) throw new PairingPinRequiredError("请输入六位设备 PIN");
-  const displayName = alias.trim() || discovered.alias || discovered.deviceId;
+  const existingTrust = (await loadTrustedWifiDevices()).find(
+    (device) =>
+      (discovered.device.productNumber !== null &&
+        device.productNumber === discovered.device.productNumber) ||
+      (discovered.device.productNumber === null &&
+        device.productNumber === null &&
+        device.endpoint === discovered.device.endpoint),
+  );
+  const displayName = alias.trim() || defaultDeviceAlias(
+    discovered.deviceId,
+    discovered.alias,
+    discovered.device.profileId,
+  );
   return establishWifiEndpointSession({
     endpoint: { host: discovered.device.host, port: discovered.device.port },
+    deviceId: existingTrust?.deviceId ?? discovered.deviceId,
     deviceDisplayName: displayName,
-    advertisedName: discovered.deviceId,
+    advertisedName: canonicalDeviceName(
+      discovered.deviceId,
+      discovered.device.profileId,
+    ),
+    profileId: discovered.device.profileId,
     pairingPin,
   });
-}
-
-/** Device-side PIN rejections, as decoded by `decodeWifiAuthResult`. */
-function isWifiPairingRejection(error: unknown): boolean {
-  const text = message(error);
-  return text.includes("WiFi 配对码错误") || text.includes("WiFi 配对认证");
 }
 
 async function rememberWifiDevice(
   profile: DeviceProfile,
   handoff: WifiSessionRequest,
 ): Promise<void> {
-  const deviceId = trustedDeviceId(profile.productNumber, handoff.advertisedName);
+  const deviceId = trustedDeviceId(
+    profile.productNumber,
+    handoff.deviceId ?? handoff.advertisedName,
+  );
   if (!deviceId) return;
   await upsertTrustedWifiDevice({
     deviceId,
@@ -272,6 +284,7 @@ async function rememberWifiDevice(
     alias: handoff.deviceDisplayName,
     endpoint: profile.address,
     productNumber: profile.productNumber,
+    profileId: handoff.profileId ?? profile.profileId,
     lastConnectedAt: new Date().toISOString(),
     pairingPin: handoff.pairingPin,
   });

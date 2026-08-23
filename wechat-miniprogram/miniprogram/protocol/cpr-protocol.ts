@@ -162,12 +162,13 @@ export class CprProtocolError extends Error {
 
 const frameTypes = new Set<number>(Object.values(FrameType));
 const supportedFaultCodes = new Set([0x0000, 0x0101, 0x0601]);
-const supportedLogCodes = new Set([
+export const SUPPORTED_CPR_LOG_CODES = [
   0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109, 0x010a,
   0x010b, 0x0201, 0x0202, 0x0203, 0x0301, 0x0302, 0x0303, 0x0401, 0x0402, 0x0403,
   0x0501, 0x0502, 0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x0606, 0x0607, 0x0608, 0x0609, 0x060a,
   0x0701, 0x0702, 0x0703, 0x0704, 0x0705, 0x0706, 0x0707,
-]);
+] as const;
+const supportedLogCodes = new Set<number>(SUPPORTED_CPR_LOG_CODES);
 
 export function createCprFrame(
   frameType: FrameType,
@@ -497,7 +498,7 @@ function decodeLogLevel(value: number): LogLevel {
   return levels[value] ?? invalid();
 }
 
-function logModuleLabel(module: number): string {
+export function logModuleLabel(module: number): string {
   return (
     {
       1: "按压控制",
@@ -511,7 +512,7 @@ function logModuleLabel(module: number): string {
   );
 }
 
-function logEventLabel(code: number): string {
+export function logEventLabel(code: number): string {
   return (
     {
       0x0101: "按压硬件故障",

@@ -197,6 +197,27 @@
   line-height: 32rpx;
 }
 
+.logs-query-loading,
+.logs-query-error,
+.logs-export-progress {
+  margin-bottom: 18rpx;
+  padding: 22rpx 24rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+}
+
+.logs-query-loading {
+  color: var(--primary);
+}
+
+.logs-query-error {
+  color: var(--error);
+}
+
+.logs-export-progress {
+  color: var(--primary);
+}
+
 .logs-empty .app-icon {
   width: 58rpx;
   height: 58rpx;

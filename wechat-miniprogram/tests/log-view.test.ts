@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   DEFAULT_LOG_PAGE_SIZE,
+  machineLogMatchesFilters,
   paginateLogs,
   paginationItems,
 } from "../miniprogram/services/log-view";
+import type { MachineLog } from "../miniprogram/services/types";
 
 const logs = Array.from({ length: 25 }, (_, index) => index + 1);
 
@@ -50,4 +52,46 @@ test("navigation stays condensed for long histories", () => {
   assert.deepEqual(paginationItems(1, 12), [1, 2, 3, 4, 5, "ellipsis-end", 12]);
   assert.deepEqual(paginationItems(7, 12), [1, "ellipsis-start", 6, 7, 8, "ellipsis-end", 12]);
   assert.deepEqual(paginationItems(12, 12), [1, "ellipsis-start", 8, 9, 10, 11, 12]);
+});
+
+const storedWarning: MachineLog = {
+  id: "stored-20260824-1",
+  date: "2026-08-24",
+  time: "10:20:30",
+  level: "WARN",
+  module: "电池管理",
+  event: "低电量",
+  summary: "电池电量低",
+  integrity: "已校验",
+  source: "stored",
+  deviceEvent: { code: 0x0301, arg0: 24, arg1: 0 },
+};
+
+test("machine log filters compare module and event IDs instead of display labels", () => {
+  assert.equal(machineLogMatchesFilters(storedWarning, {
+    query: "",
+    startDate: "",
+    endDate: "",
+    level: "all",
+    moduleId: 3,
+    eventCode: 0x0301,
+  }), true);
+});
+
+test("machine log keyword search includes the localized level", () => {
+  assert.equal(machineLogMatchesFilters(storedWarning, {
+    query: "警告",
+    startDate: "",
+    endDate: "",
+    level: "all",
+  }), true);
+});
+
+test("machine log keyword search includes the displayed time", () => {
+  assert.equal(machineLogMatchesFilters(storedWarning, {
+    query: "10:20:30",
+    startDate: "",
+    endDate: "",
+    level: "all",
+  }), true);
 });

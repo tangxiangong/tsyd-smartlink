@@ -5,6 +5,7 @@ export interface TrustedWifiDevice {
   /** Last known `host:port`; treated as a hint, never as the only way back. */
   endpoint: string;
   productNumber: string | null;
+  profileId: number | null;
   lastConnectedAt: string;
   pairingPin?: string;
 }
@@ -20,7 +21,7 @@ export async function loadTrustedWifiDevices(): Promise<TrustedWifiDevice[]> {
       encrypt: true,
     });
     if (!Array.isArray(result.data)) throw new Error("加密凭据格式无效");
-    return result.data.map(validateRecord);
+    return coalesceTrustedWifiDevices(result.data.map(validateRecord));
   } catch (error) {
     if (isMissingStorageKey(error)) return [];
     throw new Error(`无法读取已配网设备凭据：${errorMessage(error)}`);
@@ -33,7 +34,7 @@ export async function upsertTrustedWifiDevice(
   validatePairingPin(record.pairingPin);
   await runMutation(async () => {
     const records = (await loadTrustedWifiDevices()).filter(
-      (item) => item.deviceId !== record.deviceId,
+      (item) => !sameIdentity(item, record),
     );
     await save([record, ...records].slice(0, MAX_RECORDS));
   });
@@ -102,6 +103,7 @@ function validateRecord(value: unknown): TrustedWifiDevice {
     alias: stringField(value, "alias"),
     endpoint: stringField(value, "endpoint"),
     productNumber: typeof value.productNumber === "string" ? value.productNumber : null,
+    profileId: optionalProfileId(value.profileId),
     lastConnectedAt: stringField(value, "lastConnectedAt"),
   };
   if (!/^[^:]+:\d{1,5}$/.test(record.endpoint)) throw new Error("已配网设备地址无效");
@@ -111,6 +113,62 @@ function validateRecord(value: unknown): TrustedWifiDevice {
     record.pairingPin = value.pairingPin;
   }
   return record;
+}
+
+export function coalesceTrustedWifiDevices(
+  devices: readonly TrustedWifiDevice[],
+): TrustedWifiDevice[] {
+  const result: TrustedWifiDevice[] = [];
+  for (const candidate of devices) {
+    const index = result.findIndex((device) => sameIdentity(device, candidate));
+    if (index < 0) {
+      result.push(candidate);
+      continue;
+    }
+    const current = result[index];
+    const newest = candidate.lastConnectedAt > current.lastConnectedAt
+      ? candidate
+      : current;
+    const older = newest === candidate ? current : candidate;
+    const preferredPresentation = presentationScore(candidate) > presentationScore(current)
+      ? candidate
+      : current;
+    result[index] = {
+      ...newest,
+      advertisedName: preferredPresentation.advertisedName,
+      alias: preferredPresentation.alias,
+      profileId: preferredPresentation.profileId ?? newest.profileId,
+      pairingPin: newest.pairingPin ?? older.pairingPin,
+    };
+  }
+  return result;
+}
+
+function sameIdentity(left: TrustedWifiDevice, right: TrustedWifiDevice): boolean {
+  const leftProductNumber = left.productNumber?.trim() || null;
+  const rightProductNumber = right.productNumber?.trim() || null;
+  if (leftProductNumber || rightProductNumber) {
+    return leftProductNumber !== null && leftProductNumber === rightProductNumber;
+  }
+  return left.endpoint === right.endpoint;
+}
+
+function presentationScore(device: TrustedWifiDevice): number {
+  return (endpointLike(device.advertisedName) ? 0 : 2) +
+    (endpointLike(device.alias) ? 0 : 1) +
+    (device.profileId === null ? 0 : 1);
+}
+
+function endpointLike(value: string): boolean {
+  return /^\[?[0-9a-f:.]+\]?:\d{1,5}$/i.test(value.trim());
+}
+
+function optionalProfileId(value: unknown): number | null {
+  if (value === undefined || value === null) return null;
+  if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > 0xffff) {
+    throw new Error("已配网设备 Profile 无效");
+  }
+  return value as number;
 }
 
 function validatePairingPin(pin: string): void {

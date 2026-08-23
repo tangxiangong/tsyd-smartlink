@@ -20,6 +20,7 @@ page {
   --usage-6: #c2417f;
   --usage-7: #93a5a8;
   --usage-free: #dce7e8;
+  --usage-total-used: #34484b;
   --usage-seam: #ffffff;
   min-height: 100%;
   background: var(--base-200);

@@ -95,6 +95,29 @@ export interface HistoricalLogRecord {
   summary: string;
 }
 
+export interface HistoryCursor {
+  dayIndex: number;
+  recordOffset: number;
+  dateYyyymmdd?: number | null;
+  snapshotRecordCount?: number | null;
+  beforeDateYyyymmdd?: number | null;
+}
+
+export interface HistoryFilters {
+  query: string;
+  startDate: string;
+  endDate: string;
+  level: LogLevel | "all";
+  moduleId?: number;
+  eventCode?: number;
+}
+
+export interface HistoryPage {
+  records: HistoricalLogRecord[];
+  nextCursor: HistoryCursor | null;
+  scannedRecords: number;
+}
+
 export interface MachineLog {
   id: string;
   date: string;
@@ -104,6 +127,17 @@ export interface MachineLog {
   event: string;
   summary: string;
   integrity: LogIntegrity;
+  source?: "realtime" | "stored";
+  history?: {
+    dateYyyymmdd: number;
+    recordIndex: number;
+    timestampSec: number;
+  };
+  deviceEvent?: {
+    code: number;
+    arg0: number;
+    arg1: number;
+  };
 }
 
 export interface TrendPoint {

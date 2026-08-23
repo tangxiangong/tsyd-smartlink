@@ -1,3 +1,5 @@
+import type { HistoryFilters, MachineLog } from "./types";
+
 export const DEFAULT_LOG_PAGE_SIZE = 10;
 
 export interface LogPage<T> {
@@ -57,4 +59,29 @@ export function paginationItems(currentPage: number, totalPages: number): Pagina
   if (windowEnd < totalPages - 1) items.push("ellipsis-end");
   items.push(totalPages);
   return items;
+}
+
+export function machineLogMatchesFilters(
+  log: MachineLog,
+  filters: HistoryFilters,
+): boolean {
+  const query = filters.query.trim().toLowerCase();
+  const levelLabel = ({ INFO: "信息", WARN: "警告", ERROR: "故障", DEBUG: "调试" } as const)[log.level];
+  return (
+    (!filters.startDate || log.date >= filters.startDate) &&
+    (!filters.endDate || log.date <= filters.endDate) &&
+    (filters.level === "all" || log.level === filters.level) &&
+    (filters.moduleId === undefined || (log.deviceEvent?.code ?? -1) >> 8 === filters.moduleId) &&
+    (filters.eventCode === undefined || log.deviceEvent?.code === filters.eventCode) &&
+    (!query || [
+      log.date,
+      log.time,
+      log.level,
+      levelLabel,
+      log.module,
+      log.event,
+      log.summary,
+      log.integrity,
+    ].join(" ").toLowerCase().includes(query))
+  );
 }

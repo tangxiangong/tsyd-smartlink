@@ -6,7 +6,10 @@ import {
   encodeFixtureFrame,
   type SentFrame,
 } from "./helpers/softap-fixtures";
-import { provisionWifiOverSoftAp } from "../miniprogram/transports/softap-onboarding";
+import {
+  cancelSoftApOnboarding,
+  provisionWifiOverSoftAp,
+} from "../miniprogram/transports/softap-onboarding";
 
 /** A stand-in for the device's SoftAP control link, answering as the firmware does. */
 class FakeSetupDevice {
@@ -14,6 +17,7 @@ class FakeSetupDevice {
   readonly sessionId = 0x1a2b3c4d;
   closed = false;
   authResult = 0;
+  onSent: ((frame: SentFrame) => void) | null = null;
   private onConnectCb: (() => void) | null = null;
   private onMessageCb: ((message: ArrayBuffer) => void) | null = null;
 
@@ -24,6 +28,7 @@ class FakeSetupDevice {
   write(data: ArrayBuffer): void {
     const frame = decodeFixtureFrame(data);
     this.sent.push(frame);
+    this.onSent?.(frame);
     const reply = this.replyTo(frame);
     if (reply) setTimeout(() => this.onMessageCb?.(reply), 0);
   }
@@ -165,6 +170,26 @@ test("a locked device is reported as a lockout rather than a wrong PIN", async (
   const error = await provision(device);
 
   assert.match(error?.message ?? "", /30 秒/);
+});
+
+test("cancelling an armed SoftAP transaction sends a best-effort device cancel", async () => {
+  const device = new FakeSetupDevice();
+  let resolveArmed!: () => void;
+  const armed = new Promise<void>((resolve) => {
+    resolveArmed = resolve;
+  });
+  device.onSent = (frame) => {
+    if (frame.frameType === FrameType.WifiProvisionBegin) resolveArmed();
+  };
+
+  const running = provision(device);
+  await armed;
+  cancelSoftApOnboarding();
+  await running;
+
+  assert.ok(
+    device.sent.some((frame) => frame.frameType === FrameType.WifiOnboardingCancel),
+  );
 });
 
 test("credential validation rejects bad inputs before any frame is written", async () => {
