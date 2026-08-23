@@ -294,6 +294,7 @@ export function reduceCprState(value: unknown, event: DeviceEvent): DeviceModule
         event: log.eventName,
         summary: log.summary,
         integrity: "需复核" as const,
+        source: "realtime" as const,
         deviceEvent: {
           code: log.code,
           arg0: log.arg0,
@@ -645,6 +646,16 @@ function CprView({
       {activeTab === "logs" && (
         <LogsPage
           logs={historyLogs.map((log) => localizeCprLog(log, locale))}
+          exportContext={{
+            deviceAlias: profile.alias,
+            productNumber: profile.productNumber,
+            advertisedName: profile.advertisedName,
+            profileId: profile.profileId,
+            transport: profile.transport,
+            address: profile.address,
+            firmware: profile.firmware,
+            protocolVersion: profile.protocolVersion,
+          }}
           storage={logStorageOverride ?? state.logStorage}
           storageStatus={logStorageStatusOverride ?? state.logStorageStatus}
           storageError={logStorageError}

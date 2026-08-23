@@ -14,14 +14,13 @@ version = "0.2.0"
 crate-type = ["cdylib", "rlib", "staticlib"]
 name = "tsyd_smartlink_lib"
 
-[build-dependencies]
-tauri-build = { version = "2", features = [] }
-
 [dependencies]
 btleplug = "0.12"
+crc32fast = "1"
+csv = "1.4"
 futures = "0.3"
 keyring = "4.1"
-crc32fast = "1"
+rust_xlsxwriter = { version = "0.99", features = ["constant_memory"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ssid = "0.1"
@@ -33,6 +32,9 @@ tokio = { version = "1", features = ["io-util", "net", "sync", "time"] }
 uuid = { version = "1", features = ["v4"] }
 zeroize = "1.9"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5.18"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-location = { version = "0.3.2", features = ["CLLocationManager"] }
 objc2-core-wlan = "0.3.2"
@@ -40,11 +42,14 @@ objc2-foundation = "0.3.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.61.2", features = [
-  "Win32_Foundation",
-  "Win32_NetworkManagement_Ndis",
-  "Win32_NetworkManagement_WiFi",
-  "Win32_System_Threading",
+    "Win32_Foundation",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_System_Threading",
 ] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
-zbus = "5.18"
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dev-dependencies]
+calamine = "0.36.1"

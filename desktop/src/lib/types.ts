@@ -272,6 +272,12 @@ export interface MachineLog {
   event: string;
   summary: string;
   integrity: LogIntegrity;
+  source?: "realtime" | "stored";
+  history?: {
+    dateYyyymmdd: number;
+    recordIndex: number;
+    timestampSec: number;
+  };
   deviceEvent?: {
     code: number;
     arg0: number;

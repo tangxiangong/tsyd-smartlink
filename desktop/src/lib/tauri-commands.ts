@@ -19,6 +19,30 @@ export type ExportLogsResult = {
   recordCount: number;
 };
 
+export type LogExportFormat = "csv" | "txt" | "xlsx";
+
+export type LogExportContext = {
+  deviceAlias: string;
+  productNumber: string | null;
+  advertisedName: string;
+  profileId: number | null;
+  transport: "bluetooth" | "wifi" | null;
+  address: string;
+  firmware: string;
+  protocolVersion: string;
+};
+
+const emptyLogExportContext: LogExportContext = {
+  deviceAlias: "",
+  productNumber: null,
+  advertisedName: "",
+  profileId: null,
+  transport: null,
+  address: "",
+  firmware: "",
+  protocolVersion: "",
+};
+
 export async function recordTelemetryDiagnosticEvent(request: {
   endpoint: string;
   attempt: number;
@@ -52,35 +76,59 @@ export async function recordUiErrorDiagnosticEvent(
   }
 }
 
-export async function exportMachineLogs(path: string, logs: MachineLog[], locale: Locale): Promise<ExportLogsResult> {
+export async function exportMachineLogs(
+  path: string,
+  logs: MachineLog[],
+  locale: Locale,
+  format: LogExportFormat,
+  context: LogExportContext = emptyLogExportContext,
+): Promise<ExportLogsResult> {
   return await invoke("export_machine_logs", {
     request: {
       path,
       logs,
       locale,
+      format,
+      context,
     }
   });
 }
 
-export async function startMachineLogExport(path: string, locale: Locale): Promise<void> {
-  await invoke("start_machine_log_export", { request: { path, locale } });
+export async function startMachineLogExport(
+  path: string,
+  locale: Locale,
+  format: LogExportFormat,
+): Promise<void> {
+  await invoke("start_machine_log_export", { request: { path, locale, format } });
 }
 
 export async function appendMachineLogExport(
   path: string,
   logs: MachineLog[],
   locale: Locale,
+  format: LogExportFormat,
+  context: LogExportContext = emptyLogExportContext,
 ): Promise<number> {
   return await invoke<number>("append_machine_log_export", {
-    request: { path, logs, locale },
+    request: { path, logs, locale, format, context },
   });
 }
 
 export async function finishMachineLogExport(
   path: string,
   recordCount: number,
+  format: LogExportFormat,
 ): Promise<ExportLogsResult> {
   return await invoke<ExportLogsResult>("finish_machine_log_export", {
-    request: { path, recordCount },
+    request: { path, recordCount, format },
+  });
+}
+
+export async function abortMachineLogExport(
+  path: string,
+  format: LogExportFormat,
+): Promise<void> {
+  await invoke("abort_machine_log_export", {
+    request: { path, format },
   });
 }

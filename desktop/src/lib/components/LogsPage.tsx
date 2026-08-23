@@ -22,12 +22,15 @@ import type { LogStorageStatus } from "$lib/device-kernel/types";
 import { paginateLogs, paginationItems } from "$lib/log-view";
 import { machineLogMatchesKeyword } from "$lib/historical-logs";
 import {
+  abortMachineLogExport,
   appendMachineLogExport,
   exportMachineLogs,
   finishMachineLogExport,
   recordUiErrorDiagnosticEvent,
   startMachineLogExport,
   type ExportProgress,
+  type LogExportContext,
+  type LogExportFormat,
 } from "$lib/tauri-commands";
 import { userFacingErrorText } from "$lib/user-facing-error";
 import type { HistoryFilters, LogLevel, LogStorageInfo, MachineLog } from "$lib/types";
@@ -44,6 +47,7 @@ type Props = {
   storageError?: string | null;
   onRefreshStorage?: () => void;
   showHeading?: boolean;
+  exportContext?: LogExportContext;
   remoteHistory?: {
     page: number; queryingPage: number; hasPrevious: boolean; hasNext: boolean; loading: boolean;
     error: string | null;
@@ -63,6 +67,7 @@ export default function LogsPage({
   storageError = null,
   onRefreshStorage,
   showHeading = true,
+  exportContext,
   remoteHistory,
 }: Props) {
   const { locale, t } = useI18n();
@@ -78,6 +83,7 @@ export default function LogsPage({
   const [exportError, setExportError] = useState<LocalizedText | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [showExportNotice, setShowExportNotice] = useState(false);
+  const [exportFormatOpen, setExportFormatOpen] = useState(false);
 
   const exportNoticeTimerRef = useRef<number | null>(null);
   const listStartRef = useRef<HTMLDivElement | null>(null);
@@ -190,13 +196,13 @@ export default function LogsPage({
     return t("logs.levelDebug");
   }
 
-  function defaultExportName() {
+  function defaultExportName(format: LogExportFormat) {
     const start = startDate.replaceAll("-", "");
     const end = endDate.replaceAll("-", "");
-    if (!start && !end) return "tsyd-smartlink-logs-latest.csv";
+    if (!start && !end) return `tsyd-smartlink-logs-latest.${format}`;
     return start === end
-      ? `tsyd-smartlink-logs-${start}.csv`
-      : `tsyd-smartlink-logs-${start || "start"}-${end || "end"}.csv`;
+      ? `tsyd-smartlink-logs-${start}.${format}`
+      : `tsyd-smartlink-logs-${start || "start"}-${end || "end"}.${format}`;
   }
 
   function fileName(path: string) {
@@ -236,13 +242,15 @@ export default function LogsPage({
     }, 3200);
   }
 
-  async function exportLogs() {
+  async function exportLogs(format: LogExportFormat) {
     setExportError(null);
+    let streamingExportStarted = false;
+    let streamingExportPath = "";
 
     try {
       const selectedPath = await save({
-        defaultPath: defaultExportName(),
-        filters: [{ name: "CSV", extensions: ["csv"] }],
+        defaultPath: defaultExportName(format),
+        filters: [{ name: format.toUpperCase(), extensions: [format] }],
       });
 
       if (!selectedPath) return;
@@ -265,10 +273,12 @@ export default function LogsPage({
           historyFilters,
           async (batch, scanned, matched) => {
             if (!exportStarted) {
-              await startMachineLogExport(selectedPath, locale);
+              await startMachineLogExport(selectedPath, locale, format);
               exportStarted = true;
+              streamingExportStarted = true;
+              streamingExportPath = selectedPath;
             }
-            await appendMachineLogExport(selectedPath, batch, locale);
+            await appendMachineLogExport(selectedPath, batch, locale, format, exportContext);
             const total = storage?.totalRecords ?? 0;
             setExportProgress({
               phase: "streaming",
@@ -296,7 +306,8 @@ export default function LogsPage({
           setIsExporting(false);
           return;
         }
-        await finishMachineLogExport(selectedPath, result.matched);
+        await finishMachineLogExport(selectedPath, result.matched, format);
+        streamingExportStarted = false;
         setExportProgress({
           phase: "finished",
           written: result.matched,
@@ -314,8 +325,11 @@ export default function LogsPage({
         setIsExporting(false);
         return;
       }
-      await exportMachineLogs(selectedPath, filteredLogs, locale);
+      await exportMachineLogs(selectedPath, filteredLogs, locale, format, exportContext);
     } catch (error) {
+      if (streamingExportStarted) {
+        await abortMachineLogExport(streamingExportPath, format).catch(() => undefined);
+      }
       void recordUiErrorDiagnosticEvent("logExport", error);
       setExportError(userFacingErrorText(locale, error, "logExport"));
       setIsExporting(false);
@@ -504,7 +518,7 @@ export default function LogsPage({
           className={`${buttonBase} ${primaryButton} shrink-0`}
           type="button"
           disabled={isExporting}
-          onClick={exportLogs}
+          onClick={() => setExportFormatOpen(true)}
         >
           {isExporting && <span className="loading loading-spinner loading-sm" />}
           <IconLabel icon="file-down" label={isExporting ? t("logs.exportingAction") : t("logs.exportAction")} />
@@ -667,6 +681,32 @@ export default function LogsPage({
             <span className={`truncate text-xs font-medium ${exportError ? "text-error" : "text-base-content/60"}`}>
               {exportErrorText || exportStatusText}
             </span>
+          </section>
+        </div>
+      )}
+
+      {exportFormatOpen && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/45 p-4" role="presentation" onMouseDown={() => setExportFormatOpen(false)}>
+          <section className={`grid w-full max-w-sm gap-3 p-5 shadow-2xl ${surface}`} role="dialog" aria-modal="true" aria-labelledby="log-export-format-title" onMouseDown={(event) => event.stopPropagation()}>
+            <div>
+              <h2 id="log-export-format-title" className="m-0 text-lg font-extrabold">{t("logs.exportFormatTitle")}</h2>
+              <p className="m-0 mt-1 text-sm text-base-content/55">{t("logs.exportFormatHint")}</p>
+            </div>
+            {(["csv", "txt", "xlsx"] as const).map((format) => (
+              <button
+                key={format}
+                className={`${buttonBase} justify-between border border-base-300 bg-base-100`}
+                type="button"
+                onClick={() => {
+                  setExportFormatOpen(false);
+                  void exportLogs(format);
+                }}
+              >
+                <strong>{format.toUpperCase()}</strong>
+                <span className="text-xs text-base-content/50">{t(`logs.exportFormat.${format}` as never)}</span>
+              </button>
+            ))}
+            <button className={buttonBase} type="button" onClick={() => setExportFormatOpen(false)}>{t("common.cancel")}</button>
           </section>
         </div>
       )}

@@ -29,6 +29,12 @@ export function historicalLogToMachineLog(log: HistoricalLogRecord): MachineLog 
     event: log.eventName,
     summary: log.summary,
     integrity: "已校验",
+    source: "stored",
+    history: {
+      dateYyyymmdd: log.dateYyyymmdd,
+      recordIndex: log.recordIndex,
+      timestampSec: log.timestampSec,
+    },
     deviceEvent: {
       code: log.code,
       arg0: log.arg0,

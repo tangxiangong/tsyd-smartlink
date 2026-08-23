@@ -1601,7 +1601,7 @@ mod tests {
     fn rejects_factory_number_beyond_protocol_limit() {
         // 协议上限 28 = 最大 Payload 32 − 固定头 4。
         let mut payload = vec![1, 2, 3, 29];
-        payload.extend(std::iter::repeat(b'A').take(29));
+        payload.extend(std::iter::repeat_n(b'A', 29));
 
         assert!(HelloAckPayload::decode(CPR_PROFILE_ID, &payload).is_err());
     }
@@ -1699,9 +1699,11 @@ mod tests {
     #[test]
     fn log_storage_frames_stay_inside_the_generic_payload_limit() {
         // 两个应答分成两帧，正是因为通用帧只有 32 字节 Payload。
-        assert!(LOG_STORAGE_PAYLOAD_LEN <= MAX_PAYLOAD_LEN);
-        assert!(LOG_MODULE_USAGE_PAYLOAD_LEN <= MAX_PAYLOAD_LEN);
-        assert!(LOG_STORAGE_PAYLOAD_LEN + LOG_MODULE_USAGE_PAYLOAD_LEN > MAX_PAYLOAD_LEN);
+        const {
+            assert!(LOG_STORAGE_PAYLOAD_LEN <= MAX_PAYLOAD_LEN);
+            assert!(LOG_MODULE_USAGE_PAYLOAD_LEN <= MAX_PAYLOAD_LEN);
+            assert!(LOG_STORAGE_PAYLOAD_LEN + LOG_MODULE_USAGE_PAYLOAD_LEN > MAX_PAYLOAD_LEN);
+        }
         assert_eq!(FrameType::try_from(0x37).unwrap(), FrameType::LogStorage);
         assert_eq!(
             FrameType::try_from(0x39).unwrap(),
