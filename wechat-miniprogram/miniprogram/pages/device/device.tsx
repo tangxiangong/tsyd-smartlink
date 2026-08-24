@@ -129,7 +129,6 @@ function DeviceWorkspace({
       <View className="workspace-header">
         <View className="workspace-heading-copy">
           <Text className="workspace-alias">{session.profile.alias}</Text>
-          <Text className="workspace-title">心肺复苏机监护</Text>
         </View>
         <View className="workspace-tools">
           <Battery

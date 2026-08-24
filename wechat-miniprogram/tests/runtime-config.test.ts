@@ -20,9 +20,11 @@ test("app routes expose desktop information architecture through React pages", (
   const source = globSync("miniprogram/pages/**/*.tsx")
     .map((file) => readFileSync(file, "utf8"))
     .join("\n");
-  for (const label of ["设备", "心肺复苏机监护", "日志", "关键监护指标", "辅助传感器"]) {
+  for (const label of ["设备", "日志", "关键监护指标", "辅助传感器"]) {
     assert.match(source, new RegExp(label));
   }
+  assert.match(source, /className="workspace-alias">\{session\.profile\.alias\}<\/Text>/);
+  assert.doesNotMatch(source, /心肺复苏机监护/);
 });
 
 test("every page chrome mounts the global resumable export overlay", () => {

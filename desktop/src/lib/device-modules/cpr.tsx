@@ -589,9 +589,10 @@ function CprView({
         <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-5">
           <div className="min-w-0">
             <div className="flex min-w-0 items-center gap-2">
-              <p className="m-0 truncate text-xs font-bold uppercase tracking-[0.14em] text-primary">{profile.alias}</p>
+              <h1 className="m-0 truncate text-2xl font-extrabold tracking-[-0.025em] text-primary sm:text-3xl">
+                {profile.alias}
+              </h1>
             </div>
-            <h1 className="m-0 mt-1.5 text-2xl font-extrabold tracking-[-0.025em]">{t("device.cprWorkspace")}</h1>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-3">
             <BatteryIndicator

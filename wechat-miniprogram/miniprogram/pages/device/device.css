@@ -55,28 +55,16 @@
   flex: 1;
 }
 
-.workspace-alias,
-.workspace-title {
-  display: block;
-}
-
 .workspace-alias {
+  display: block;
   overflow: hidden;
-  color: var(--muted);
-  font-size: 21rpx;
-  line-height: 30rpx;
-  font-weight: 650;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.workspace-title {
-  margin-top: 2rpx;
-  color: var(--base-content);
+  color: var(--primary);
   font-size: 38rpx;
   line-height: 50rpx;
   font-weight: 800;
   letter-spacing: -1rpx;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .workspace-tools {
