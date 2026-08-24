@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  countMatchingHistoryRecords,
   DEFAULT_LOG_PAGE_SIZE,
+  historyFiltersActive,
   historyTotalPages,
+  loadMatchingHistoryPage,
   machineLogMatchesFilters,
   paginateLogs,
   paginationItems,
@@ -11,11 +14,43 @@ import type { MachineLog } from "../miniprogram/services/types";
 
 const logs = Array.from({ length: 25 }, (_, index) => index + 1);
 
-test("device history exposes its total page count from storage records", () => {
+test("device history exposes its total page count from matching records", () => {
   assert.equal(historyTotalPages(0), 1);
   assert.equal(historyTotalPages(10), 1);
   assert.equal(historyTotalPages(11), 2);
   assert.equal(historyTotalPages(101), 11);
+});
+
+test("history filter activity includes keyword search", () => {
+  assert.equal(historyFiltersActive({ query: "", startDate: "", endDate: "", level: "all" }), false);
+  assert.equal(historyFiltersActive({ query: "电池", startDate: "", endDate: "", level: "all" }), true);
+  assert.equal(historyFiltersActive({ query: "", startDate: "2026-08-24", endDate: "", level: "all" }), true);
+});
+
+test("filtered history fills pages across sparse chunks and counts matches", async () => {
+  const record = {
+    dateYyyymmdd: 20260824,
+    recordIndex: 1,
+    timestampSec: 1,
+    level: "INFO" as const,
+    module: "系统",
+    eventName: "开机",
+    code: 0x0602,
+    arg0: 0,
+    arg1: 0,
+    summary: "设备已开机",
+  };
+  const chunks = new Map<number, { records: typeof record[]; nextCursor: { dayIndex: number; recordOffset: number } | null }>([
+    [0, { records: [record], nextCursor: { dayIndex: 0, recordOffset: 10 } }],
+    [10, { records: [record, record], nextCursor: null }],
+  ]);
+  const load = async (cursor: { dayIndex: number; recordOffset: number } | null) =>
+    chunks.get(cursor?.recordOffset ?? 0)!;
+
+  const page = await loadMatchingHistoryPage(null, 3, load);
+  assert.equal(page.records.length, 3);
+  assert.equal(page.nextCursor, null);
+  assert.equal(await countMatchingHistoryRecords(load), 3);
 });
 
 test("pagination slices stable ten-record pages", () => {

@@ -218,6 +218,12 @@ test("optical start rejection and CO2 silence keep readable reasons", () => {
   assert.equal(co2.summary, "二氧化碳传感器已离线：连续 3 秒未收到完整有效数据");
 });
 
+test("carbon dioxide log labels use chemical notation", () => {
+  const co2 = decodeLogEventPayload([1, 4, 1, 4, 0, 0, 0, 0], "session");
+  assert.equal(co2.module, "EtCO₂ 监测");
+  assert.equal(co2.eventName, "CO₂ 硬件故障");
+});
+
 test("stream decoder reassembles split CPR frame", () => {
   const encoded = encodeCprFrame(createCprFrame(FrameType.Status, 7, new Uint8Array(9)));
   const decoder = new CprFrameStreamDecoder();

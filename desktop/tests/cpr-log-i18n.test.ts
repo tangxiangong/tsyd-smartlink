@@ -26,6 +26,17 @@ describe("CPR log localization", () => {
     expect(counts).toEqual([11, 3, 3, 3, 2, 10, 7]);
   });
 
+  test("renders the carbon dioxide module and events with chemical notation", () => {
+    expect(describeCprLog(0x0401, 0, 0, "zh-CN")).toMatchObject({
+      module: "EtCO₂ 监测",
+      event: "CO₂ 硬件故障",
+    });
+    expect(describeCprLog(0x0402, 0, 0, "en")).toMatchObject({
+      module: "EtCO₂ Monitoring",
+      event: "CO₂ Sample",
+    });
+  });
+
   test("rebuilds variable event text in the selected locale", () => {
     expect(describeCprLog(0x0301, 0x1801, 0, "zh-CN")).toEqual({
       module: "电池管理",

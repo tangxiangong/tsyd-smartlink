@@ -63,7 +63,8 @@ type Props = {
   exportAvailable?: boolean;
   exportContext?: LogExportContext;
   remoteHistory?: {
-    page: number; queryingPage: number; totalPages: number; hasPrevious: boolean; hasNext: boolean; loading: boolean;
+    page: number; queryingPage: number; totalPages: number | null; counting: boolean;
+    hasPrevious: boolean; hasNext: boolean; loading: boolean;
     error: string | null;
     onQuery: (filters: HistoryFilters, action: "reset" | "next" | "previous") => void | Promise<void>;
     loadExportPage: (
@@ -144,6 +145,14 @@ export default function LogsPage({
     moduleId: moduleFilter === "all" ? undefined : Number(moduleFilter),
     eventCode: eventFilter === "all" ? undefined : Number(eventFilter),
   }), [normalizedQuery, startDate, endDate, levelFilter, moduleFilter, eventFilter]);
+  const activeFilterCount = [
+    normalizedQuery,
+    startDate,
+    endDate,
+    levelFilter !== "all",
+    moduleFilter !== "all",
+    eventFilter !== "all",
+  ].filter(Boolean).length;
   const filteredLogs = useMemo(
     () => remoteHistory ? logs :
       logs.filter((log) => {
@@ -688,25 +697,51 @@ export default function LogsPage({
         onRefresh={onRefreshStorage}
       />
 
-      <section className={`grid grid-cols-12 items-end gap-3 p-3.5 sm:p-4 ${softSurface}`} aria-label={t("logs.filters")}>
-        <label className={`${fieldLabel} col-span-12 lg:col-span-4`}>
-          <span className={fieldLabelText}>{t("logs.keyword")}</span>
-          <input
-            className={inputBase}
-            type="search"
-            value={query}
-            disabled={exportLocked}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setCurrentPage(1);
-            }}
-            placeholder={t("logs.search")}
-            aria-label={t("logs.keywordAria")}
-          />
-        </label>
+      <section className={`grid gap-3 p-3.5 sm:p-4 ${softSurface}`} aria-label={t("logs.filters")}>
+        <div className="flex min-h-8 items-center justify-between gap-3 border-b border-base-300/70 pb-3">
+          <div className="flex items-center gap-2.5">
+            <span className="grid size-8 place-items-center rounded-xl bg-primary/10 text-primary">
+              <AppIcon name="sliders" className="size-4" />
+            </span>
+            <strong className="text-sm font-extrabold text-base-content">{t("logs.filters")}</strong>
+            {activeFilterCount > 0 && (
+              <span className="badge badge-primary badge-sm font-bold">
+                {t("logs.activeFilterCount", { count: activeFilterCount })}
+              </span>
+            )}
+          </div>
+          <button
+            className="btn btn-ghost btn-sm min-h-8 px-2.5 text-xs font-bold text-base-content/60"
+            type="button"
+            disabled={exportLocked || activeFilterCount === 0}
+            onClick={clearFilters}
+          >
+            <IconLabel icon="refresh" label={t("logs.clearFilters")} />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-12 items-end gap-3 xl:grid-cols-[minmax(15rem,1.8fr)_repeat(2,minmax(8.5rem,1fr))_repeat(2,minmax(8.5rem,1fr))_minmax(12rem,1.35fr)]">
+          <label className={`${fieldLabel} col-span-12 md:col-span-6 xl:col-auto`}>
+            <span className={fieldLabelText}>{t("logs.keyword")}</span>
+            <span className="relative block">
+              <AppIcon name="search" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-base-content/35" />
+              <input
+                className={`${inputBase} pl-9`}
+                type="search"
+                value={query}
+                disabled={exportLocked}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
+                placeholder={t("logs.search")}
+                aria-label={t("logs.keywordAria")}
+              />
+            </span>
+          </label>
 
         <DateField
-          className="col-span-6 sm:col-span-3 lg:col-span-2"
+          className="col-span-6 md:col-span-3 xl:col-auto"
           label={t("logs.startDate")}
           ariaLabel={t("logs.startDateAria")}
           value={startDate}
@@ -718,7 +753,7 @@ export default function LogsPage({
         />
 
         <DateField
-          className="col-span-6 sm:col-span-3 lg:col-span-2"
+          className="col-span-6 md:col-span-3 xl:col-auto"
           label={t("logs.endDate")}
           ariaLabel={t("logs.endDateAria")}
           value={endDate}
@@ -729,7 +764,7 @@ export default function LogsPage({
           }}
         />
 
-        <label className={`${fieldLabel} col-span-6 sm:col-span-3 lg:col-span-2`}>
+        <label className={`${fieldLabel} col-span-6 md:col-span-3 xl:col-auto`}>
           <span className={fieldLabelText}>{t("logs.level")}</span>
           <select
             className={selectBase}
@@ -749,7 +784,7 @@ export default function LogsPage({
           </select>
         </label>
 
-        <label className={`${fieldLabel} col-span-6 sm:col-span-3 lg:col-span-2`}>
+        <label className={`${fieldLabel} col-span-6 md:col-span-3 xl:col-auto`}>
           <span className={fieldLabelText}>{t("logs.module")}</span>
           <select
             className={selectBase}
@@ -775,7 +810,7 @@ export default function LogsPage({
           </select>
         </label>
 
-        <label className={`${fieldLabel} col-span-8 sm:col-span-4 lg:col-span-3`}>
+        <label className={`${fieldLabel} col-span-12 md:col-span-6 xl:col-auto`}>
           <span className={fieldLabelText}>{t("logs.event")}</span>
           <select
             className={selectBase}
@@ -795,10 +830,7 @@ export default function LogsPage({
             ))}
           </select>
         </label>
-
-        <button className={`${buttonBase} col-span-4 sm:col-span-2 lg:col-span-2`} type="button" disabled={exportLocked} onClick={clearFilters}>
-          <IconLabel icon="refresh" label={t("logs.clearFilters")} />
-        </button>
+        </div>
       </section>
 
       <div ref={listStartRef} className="flex flex-wrap items-center justify-between gap-3 rounded-box border border-base-300 bg-base-100 px-3.5 py-2.5">
@@ -816,7 +848,7 @@ export default function LogsPage({
         <button
           className={`${buttonBase} ${primaryButton} shrink-0`}
           type="button"
-          disabled={exportLocked}
+          disabled={exportLocked || remoteHistory?.counting}
           onClick={() => setExportFormatOpen(true)}
         >
           {isExporting && <span className="loading loading-spinner loading-sm" />}
@@ -836,6 +868,12 @@ export default function LogsPage({
             className="progress progress-info w-full"
             max="100"
           />
+        </div>
+      )}
+      {remoteHistory?.counting && !remoteHistory.loading && (
+        <div className="flex items-center gap-2 rounded-box border border-primary/20 bg-primary/8 px-4 py-2.5 text-xs font-semibold text-primary">
+          <span className="loading loading-spinner loading-xs" />
+          {t("logs.countingFilteredPages")}
         </div>
       )}
 
@@ -951,11 +989,13 @@ export default function LogsPage({
       {remoteHistory && (
         <nav className="flex items-center justify-between rounded-box border border-base-300 bg-base-100 px-3 py-2.5" aria-label={t("logs.pagination")}>
           <span className="text-xs font-semibold tabular-nums text-base-content/55">
-            {t("logs.pageStatus", { page: remoteHistory.page, total: remoteHistory.totalPages })}
+            {remoteHistory.totalPages === null
+              ? t("logs.pageStatusCounting", { page: remoteHistory.page })
+              : t("logs.pageStatus", { page: remoteHistory.page, total: remoteHistory.totalPages })}
           </span>
           <div className="join">
-            <button className="btn join-item btn-sm" disabled={!remoteHistory.hasPrevious || remoteHistory.loading || exportLocked} onClick={() => void remoteHistory.onQuery(historyFilters, "previous")}>‹</button>
-            <button className="btn join-item btn-sm" disabled={!remoteHistory.hasNext || remoteHistory.loading || exportLocked} onClick={() => void remoteHistory.onQuery(historyFilters, "next")}>›</button>
+            <button className="btn join-item btn-sm" disabled={!remoteHistory.hasPrevious || remoteHistory.loading || remoteHistory.counting || exportLocked} onClick={() => void remoteHistory.onQuery(historyFilters, "previous")}>‹</button>
+            <button className="btn join-item btn-sm" disabled={!remoteHistory.hasNext || remoteHistory.loading || remoteHistory.counting || exportLocked} onClick={() => void remoteHistory.onQuery(historyFilters, "next")}>›</button>
           </div>
         </nav>
       )}

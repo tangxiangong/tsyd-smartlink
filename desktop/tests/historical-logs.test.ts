@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { localizeCprLog } from "../src/lib/cpr-log-i18n";
-import { historicalLogToMachineLog, machineLogMatchesKeyword } from "../src/lib/historical-logs";
+import {
+  countMatchingHistoryRecords,
+  historicalLogToMachineLog,
+  historyFiltersActive,
+  loadMatchingHistoryPage,
+  machineLogMatchesKeyword,
+} from "../src/lib/historical-logs";
 import type { MachineLog } from "../src/lib/types";
 
 const storedLog: MachineLog = {
@@ -49,5 +55,27 @@ describe("stored history keyword filtering", () => {
     expect(machineLogMatchesKeyword(localized, "powered on")).toBe(true);
     expect(machineLogMatchesKeyword(localized, "system")).toBe(true);
     expect(machineLogMatchesKeyword(localized, "设备已开机")).toBe(false);
+  });
+});
+
+describe("filtered history pagination", () => {
+  test("detects every user-visible filter, including keyword search", () => {
+    expect(historyFiltersActive({ query: "", startDate: "", endDate: "", level: "all" })).toBe(false);
+    expect(historyFiltersActive({ query: "电池", startDate: "", endDate: "", level: "all" })).toBe(true);
+    expect(historyFiltersActive({ query: "", startDate: "", endDate: "", level: "WARN" })).toBe(true);
+  });
+
+  test("fills a visible page across sparse device chunks and counts all matches", async () => {
+    const chunks = new Map<number, { logs: MachineLog[]; nextCursor: { dayIndex: number; recordOffset: number } | null }>([
+      [0, { logs: [storedLog], nextCursor: { dayIndex: 0, recordOffset: 10 } }],
+      [10, { logs: [storedLog, storedLog], nextCursor: null }],
+    ]);
+    const load = async (cursor: { dayIndex: number; recordOffset: number } | null) =>
+      chunks.get(cursor?.recordOffset ?? 0)!;
+
+    const page = await loadMatchingHistoryPage(null, 3, load);
+    expect(page.logs).toHaveLength(3);
+    expect(page.nextCursor).toBeNull();
+    await expect(countMatchingHistoryRecords(load)).resolves.toBe(3);
   });
 });

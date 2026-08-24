@@ -109,6 +109,42 @@
   gap: 16rpx;
 }
 
+.filter-panel-heading {
+  min-height: 56rpx;
+  padding-bottom: 16rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  border-bottom: 1rpx solid var(--base-300);
+}
+
+.filter-panel-title {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  color: var(--base-content);
+  font-size: 22rpx;
+  line-height: 30rpx;
+  font-weight: 800;
+}
+
+.filter-panel-title .app-icon {
+  width: 28rpx;
+  height: 28rpx;
+}
+
+.filter-count-badge {
+  padding: 3rpx 10rpx;
+  border-radius: 999rpx;
+  background: rgba(14, 130, 125, 0.12);
+  color: var(--primary);
+  font-size: 18rpx;
+  line-height: 28rpx;
+  font-weight: 800;
+}
+
 .date-filter-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -158,23 +194,25 @@
 }
 
 .clear-button {
-  height: 72rpx;
-  margin-top: 2rpx;
+  width: auto;
+  height: 56rpx;
+  margin: 0;
+  padding: 0 14rpx;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8rpx;
-  border-radius: 36rpx;
-  background: var(--base-200);
+  border-radius: 28rpx;
+  background: transparent;
   color: var(--muted);
   font-size: 21rpx;
-  line-height: 72rpx;
+  line-height: 56rpx;
   font-weight: 700;
 }
 
 .clear-button .app-icon {
-  width: 28rpx;
-  height: 28rpx;
+  width: 24rpx;
+  height: 24rpx;
 }
 
 .log-count {

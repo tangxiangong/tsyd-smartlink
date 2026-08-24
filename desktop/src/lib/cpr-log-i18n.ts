@@ -20,8 +20,8 @@ type CprLogDescription = {
 };
 
 const MODULE_LABELS = {
-  en: ["", "Compression Control", "Ventilation Control", "Battery Management", "CO2 Monitoring", "Wireless Communication", "System", "Wired Handle"],
-  "zh-CN": ["", "按压控制", "通气控制", "电池管理", "CO2监测", "无线通信", "系统", "有线手柄"],
+  en: ["", "Compression Control", "Ventilation Control", "Battery Management", "EtCO₂ Monitoring", "Wireless Communication", "System", "Wired Handle"],
+  "zh-CN": ["", "按压控制", "通气控制", "电池管理", "EtCO₂ 监测", "无线通信", "系统", "有线手柄"],
 } as const;
 
 /** 规范日志模块目录的显示名；`moduleId` 从 1 起，与固件 `module_id` 一致。 */
@@ -56,9 +56,9 @@ function eventLabel(code: number, arg0: number, arg1: number, locale: Locale): s
     case 0x0301: return english ? "Low Battery" : "低电量";
     case 0x0302: return english ? "Battery Hot-Swap" : "电池热插拔";
     case 0x0303: return english ? "Charging State" : "充电状态";
-    case 0x0401: return english ? "CO2 Hardware Fault" : "CO2硬件故障";
-    case 0x0402: return english ? "CO2 Sample" : "CO2采样";
-    case 0x0403: return english ? "CO2 State Changed" : "CO2状态变更";
+    case 0x0401: return english ? "CO₂ Hardware Fault" : "CO₂ 硬件故障";
+    case 0x0402: return english ? "CO₂ Sample" : "CO₂ 采样";
+    case 0x0403: return english ? "CO₂ State Changed" : "CO₂ 状态变更";
     case 0x0501: return english ? "Wireless Link State" : "无线链路状态";
     case 0x0502: return english ? "Wireless Module Fault" : "无线模组故障";
     case 0x0601: return english ? "Initialization Complete" : "初始化完成";
@@ -174,14 +174,14 @@ function storageFaultSummary(arg0: number, arg1: number, english: boolean): stri
 function co2StateSummary(arg0: number, arg1: number, english: boolean): string {
   const online = (arg0 & 0xff) !== 0;
   const known = (arg0 & 0xff00) !== 0;
-  if (!known) return english ? "CO2 sensor state is not confirmed yet" : "二氧化碳传感器状态尚未确认";
+  if (!known) return english ? "CO₂ sensor state is not confirmed yet" : "二氧化碳传感器状态尚未确认";
   if (arg1 !== 0) {
     const reason = co2ErrorReason(arg1, english);
-    if (online) return english ? `CO2 sensor is online, but communication data is abnormal: ${reason}` : `二氧化碳传感器在线，但通信数据异常：${reason}`;
-    return english ? `CO2 sensor is offline: ${reason}` : `二氧化碳传感器已离线：${reason}`;
+    if (online) return english ? `CO₂ sensor is online, but communication data is abnormal: ${reason}` : `二氧化碳传感器在线，但通信数据异常：${reason}`;
+    return english ? `CO₂ sensor is offline: ${reason}` : `二氧化碳传感器已离线：${reason}`;
   }
-  if (online) return english ? "CO2 sensor is online" : "二氧化碳传感器已上线";
-  return english ? "CO2 sensor is offline" : "二氧化碳传感器已离线";
+  if (online) return english ? "CO₂ sensor is online" : "二氧化碳传感器已上线";
+  return english ? "CO₂ sensor is offline" : "二氧化碳传感器已离线";
 }
 
 function co2ErrorReason(code: number, english: boolean): string {
@@ -242,7 +242,7 @@ function peripheralStateSummary(arg0: number, arg1: number, english: boolean): s
     7: ["A路光耦", "Optical channel A"], 8: ["B路光耦", "Optical channel B"],
     9: ["A路 LED 板", "LED board A"], 10: ["B路 LED 板", "LED board B"],
     11: ["电池电量计", "Battery gauge"], 12: ["从控板", "Slave controller"],
-    13: ["二氧化碳传感器", "CO2 sensor"], 14: ["WiFi", "WiFi"],
+    13: ["二氧化碳传感器", "CO₂ sensor"], 14: ["WiFi", "WiFi"],
     15: ["桌面蓝牙", "Desktop Bluetooth"], 16: ["PO50B血氧仪", "PO50B pulse oximeter"],
     17: ["蜂鸣器", "Buzzer"], 18: ["有线手柄", "Wired handle"],
     19: ["开关机键", "Power key"], 20: ["模拟量监测", "Analog monitor"],
@@ -286,8 +286,8 @@ function eventSummary(code: number, arg0: number, arg1: number, locale: Locale):
     case 0x0301: return english ? `Battery ${first} remaining charge: ${second}%` : `${first}号电池剩余电量 ${second}%`;
     case 0x0302: return english ? `Battery ${first} connection state changed; remaining charge ${second}%` : `${first}号电池连接状态发生变化，剩余电量 ${second}%`;
     case 0x0303: return english ? `Battery ${first} charging state changed; remaining charge ${second}%` : `${first}号电池充电状态发生变化，剩余电量 ${second}%`;
-    case 0x0401: return english ? "CO2 sensor reported a fault" : "二氧化碳传感器报告故障";
-    case 0x0402: return english ? "New CO2 monitoring data received" : "二氧化碳监测收到新数据";
+    case 0x0401: return english ? "CO₂ sensor reported a fault" : "二氧化碳传感器报告故障";
+    case 0x0402: return english ? "New CO₂ monitoring data received" : "EtCO₂ 监测收到新数据";
     case 0x0403: return co2StateSummary(arg0, arg1, english);
     case 0x0501: return wirelessStateSummary(arg0, arg1, english);
     case 0x0502: {

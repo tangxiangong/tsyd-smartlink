@@ -10,7 +10,13 @@ import { buildTelemetryTrendPoint } from "$lib/telemetry";
 import { describeCprFault } from "$lib/cpr-faults";
 import { getBleBattery, loadBleHistoryPage, loadBleLogStorage } from "$lib/ble-client";
 import { getWifiBattery, loadWifiHistoryPage, loadWifiLogStorage } from "$lib/wifi-client";
-import { historicalLogToMachineLog, machineLogMatchesKeyword } from "$lib/historical-logs";
+import {
+  countMatchingHistoryRecords,
+  historicalLogToMachineLog,
+  historyFiltersActive,
+  loadMatchingHistoryPage,
+  machineLogMatchesKeyword,
+} from "$lib/historical-logs";
 import { recordUiErrorDiagnosticEvent } from "$lib/tauri-commands";
 import { userFacingErrorText } from "$lib/user-facing-error";
 import type { Locale } from "$lib/i18n";
@@ -361,11 +367,14 @@ function CprView({
   const [historyPage, setHistoryPage] = useState(1);
   const [historyQueryingPage, setHistoryQueryingPage] = useState(1);
   const [historyNextCursor, setHistoryNextCursor] = useState<HistoryCursor | null>(null);
+  const [historyTotalPageCount, setHistoryTotalPageCount] = useState<number | null>(1);
+  const [historyCountLoading, setHistoryCountLoading] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const historyCursors = useRef<Array<HistoryCursor | null>>([null]);
   const historyGeneration = useRef(0);
   const state = isCprState(rawState) ? rawState : initialState();
+  const storedLogCount = (logStorageOverride ?? state.logStorage)?.totalRecords ?? 0;
 
   const loadBattery = useCallback(async () => {
     const generation = ++batteryRequestGeneration.current;
@@ -387,6 +396,27 @@ function CprView({
     }
   }, [locale, profile.address, profile.transport]);
 
+  const loadHistoryChunk = useCallback(async (
+    filters: HistoryFilters,
+    cursor: HistoryCursor | null,
+    pageSize: number,
+  ) => {
+    const requestId = allocateHistoryRequestId();
+    const deviceFilters = { ...filters, query: "" };
+    const result: HistoryPage = profile.transport === "bluetooth"
+      ? await loadBleHistoryPage(
+          profile.address, requestId, cursor, deviceFilters, pageSize, HISTORY_EXPORT_BATCH_SIZE,
+        )
+      : await loadWifiHistoryPage(
+          profile.address, requestId, cursor, deviceFilters, pageSize, HISTORY_EXPORT_BATCH_SIZE,
+        );
+    const logs = result.records
+      .map(historicalLogToMachineLog)
+      .map((log) => localizeCprLog(log, locale))
+      .filter((log) => machineLogMatchesKeyword(log, filters.query));
+    return { logs, nextCursor: result.nextCursor };
+  }, [locale, profile.address, profile.transport]);
+
   const queryHistory = useCallback(async (
     filters: HistoryFilters,
     action: "reset" | "next" | "previous",
@@ -396,7 +426,6 @@ function CprView({
     if (action === "reset") historyCursors.current = [null];
     let cursor = historyCursors.current[targetPage - 1] ?? null;
     const generation = ++historyGeneration.current;
-    const requestId = allocateHistoryRequestId();
     setHistoryQueryingPage(targetPage);
     setHistoryLoading(true);
     setHistoryError(null);
@@ -404,35 +433,44 @@ function CprView({
       setHistoryLogs([]);
       setHistoryNextCursor(null);
       setHistoryPage(1);
+      setHistoryCountLoading(false);
+      setHistoryTotalPageCount(historyFiltersActive(filters) ? null : historyTotalPages(storedLogCount));
     }
     try {
-      // 每个 UI 页面只扫描 10 条设备记录。筛选结果不足一页也立即返回，下一页沿
-      // 游标继续；不能为了凑满 10 条命中而在一次页面查询里扫完整段历史。
-      const deviceFilters = { ...filters, query: "" };
-      const result: HistoryPage = profile.transport === "bluetooth"
-        ? await loadBleHistoryPage(
-            profile.address, requestId, cursor, deviceFilters, HISTORY_PAGE_SIZE, HISTORY_PAGE_SIZE,
-          )
-        : await loadWifiHistoryPage(
-            profile.address, requestId, cursor, deviceFilters, HISTORY_PAGE_SIZE, HISTORY_PAGE_SIZE,
-          );
+      // 一个可见页面应包含最多 10 条匹配记录，而不是固定扫描 10 条原始记录。
+      const result = await loadMatchingHistoryPage(
+        cursor,
+        HISTORY_PAGE_SIZE,
+        (chunkCursor, remaining) => loadHistoryChunk(filters, chunkCursor, remaining),
+      );
       if (historyGeneration.current !== generation) return;
-      const records = result.records
-        .map(historicalLogToMachineLog)
-        .filter((log) => machineLogMatchesKeyword(localizeCprLog(log, locale), filters.query));
       cursor = result.nextCursor;
-      setHistoryLogs(records);
+      setHistoryLogs(result.logs);
       setHistoryNextCursor(cursor);
       setHistoryPage(targetPage);
+      setHistoryLoading(false);
+
+      if (action === "reset" && historyFiltersActive(filters)) {
+        setHistoryCountLoading(true);
+        const matchingRecords = await countMatchingHistoryRecords(
+          (chunkCursor) => loadHistoryChunk(filters, chunkCursor, HISTORY_EXPORT_BATCH_SIZE),
+        );
+        if (historyGeneration.current !== generation) return;
+        setHistoryTotalPageCount(historyTotalPages(matchingRecords));
+        setHistoryCountLoading(false);
+      }
     } catch (error) {
       if (historyGeneration.current === generation) {
         void recordUiErrorDiagnosticEvent("logHistory", error);
         setHistoryError(userFacingErrorText(locale, error, "logHistory"));
       }
     } finally {
-      if (historyGeneration.current === generation) setHistoryLoading(false);
+      if (historyGeneration.current === generation) {
+        setHistoryLoading(false);
+        setHistoryCountLoading(false);
+      }
     }
-  }, [historyNextCursor, historyPage, locale, profile.address, profile.transport]);
+  }, [historyNextCursor, historyPage, loadHistoryChunk, storedLogCount]);
 
   const loadHistoryExportPage = useCallback(async (
     filters: HistoryFilters,
@@ -655,7 +693,8 @@ function CprView({
           remoteHistory={{
             page: historyPage,
             queryingPage: historyQueryingPage,
-            totalPages: historyTotalPages((logStorageOverride ?? state.logStorage)?.totalRecords),
+            totalPages: historyTotalPageCount,
+            counting: historyCountLoading,
             hasPrevious: historyPage > 1,
             hasNext: historyNextCursor !== null,
             loading: historyLoading,

@@ -1,4 +1,20 @@
-import type { HistoricalLogRecord, MachineLog } from "./types";
+import type { HistoricalLogRecord, HistoryCursor, HistoryFilters, MachineLog } from "./types";
+
+export type MatchingHistoryChunk = {
+  logs: MachineLog[];
+  nextCursor: HistoryCursor | null;
+};
+
+export function historyFiltersActive(filters: HistoryFilters): boolean {
+  return Boolean(
+    filters.query.trim()
+    || filters.startDate
+    || filters.endDate
+    || (filters.level && filters.level !== "all")
+    || filters.moduleId !== undefined
+    || filters.eventCode !== undefined,
+  );
+}
 
 function pad(value: number) {
   return String(value).padStart(2, "0");
@@ -51,4 +67,36 @@ export function machineLogMatchesKeyword(log: MachineLog, query: string): boolea
     .join(" ")
     .toLowerCase()
     .includes(normalized);
+}
+
+export async function loadMatchingHistoryPage(
+  cursor: HistoryCursor | null,
+  pageSize: number,
+  loadChunk: (cursor: HistoryCursor | null, remaining: number) => Promise<MatchingHistoryChunk>,
+): Promise<MatchingHistoryChunk> {
+  const logs: MachineLog[] = [];
+  let nextCursor = cursor;
+
+  do {
+    const chunk = await loadChunk(nextCursor, pageSize - logs.length);
+    logs.push(...chunk.logs);
+    nextCursor = chunk.nextCursor;
+  } while (logs.length < pageSize && nextCursor !== null);
+
+  return { logs, nextCursor };
+}
+
+export async function countMatchingHistoryRecords(
+  loadChunk: (cursor: HistoryCursor | null) => Promise<MatchingHistoryChunk>,
+): Promise<number> {
+  let cursor: HistoryCursor | null = null;
+  let count = 0;
+
+  do {
+    const chunk = await loadChunk(cursor);
+    count += chunk.logs.length;
+    cursor = chunk.nextCursor;
+  } while (cursor !== null);
+
+  return count;
 }

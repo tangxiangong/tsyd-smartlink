@@ -504,7 +504,7 @@ export function logModuleLabel(module: number): string {
       1: "按压控制",
       2: "通气控制",
       3: "电池管理",
-      4: "CO2监测",
+      4: "EtCO₂ 监测",
       5: "无线通信",
       6: "系统",
       7: "有线手柄",
@@ -532,9 +532,9 @@ export function logEventLabel(code: number): string {
       0x0301: "低电量",
       0x0302: "电池热插拔",
       0x0303: "充电状态",
-      0x0401: "CO2硬件故障",
-      0x0402: "CO2采样",
-      0x0403: "CO2状态变更",
+      0x0401: "CO₂ 硬件故障",
+      0x0402: "CO₂ 采样",
+      0x0403: "CO₂ 状态变更",
       0x0501: "无线链路状态",
       0x0502: "无线模组故障",
       0x0601: "初始化完成",
@@ -582,7 +582,7 @@ function logEventSummary(code: number, arg0: number, arg1: number): string {
     case 0x0302: return `${first}号电池连接状态发生变化，剩余电量 ${second}%`;
     case 0x0303: return `${first}号电池充电状态发生变化，剩余电量 ${second}%`;
     case 0x0401: return "二氧化碳传感器报告故障";
-    case 0x0402: return "二氧化碳监测收到新数据";
+    case 0x0402: return "EtCO₂ 监测收到新数据";
     case 0x0403: return co2StateSummary(arg0, arg1);
     case 0x0501: return wirelessStateSummary(arg0, arg1);
     case 0x0502: {

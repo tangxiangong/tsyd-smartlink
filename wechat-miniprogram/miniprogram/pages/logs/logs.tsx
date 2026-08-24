@@ -5,7 +5,10 @@ import { AppChrome } from "../../components/app-chrome/app-chrome";
 import { AppIcon } from "../../components/app-icon/app-icon";
 import { LogStorageBar } from "../../components/log-storage-bar/log-storage-bar";
 import {
+  countMatchingHistoryRecords,
+  historyFiltersActive,
   historyTotalPages,
+  loadMatchingHistoryPage,
   machineLogMatchesFilters,
   paginateLogs,
   paginationItems,
@@ -84,6 +87,8 @@ export default function LogsPage() {
   const [historyLogs, setHistoryLogs] = useState<MachineLog[]>([]);
   const [historyPage, setHistoryPage] = useState(1);
   const [historyNextCursor, setHistoryNextCursor] = useState<HistoryCursor | null>(null);
+  const [historyTotalPageCount, setHistoryTotalPageCount] = useState<number | null>(1);
+  const [historyCountLoading, setHistoryCountLoading] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState("");
   const [exportTask, setExportTask] = useState(logExportTask.getSnapshot());
@@ -162,8 +167,7 @@ export default function LogsPage() {
   const logPage = paginateLogs(filtered, currentPage);
   const visible = historyProfile ? filtered : logPage.items;
   const pageItems = paginationItems(logPage.page, logPage.totalPages);
-  const historyTotalPageCount = historyTotalPages(storageSession?.logStorage?.totalRecords);
-  const activeFilterCount = [startDate, endDate, level !== "all", module !== "all", event !== "all"]
+  const activeFilterCount = [normalizedQuery, startDate, endDate, level !== "all", module !== "all", event !== "all"]
     .filter(Boolean).length;
 
   const queryHistory = useCallback(async (action: "reset" | "next" | "previous") => {
@@ -187,34 +191,71 @@ export default function LogsPage() {
       setHistoryLogs([]);
       setHistoryPage(1);
       setHistoryNextCursor(null);
+      setHistoryCountLoading(false);
+      setHistoryTotalPageCount(
+        historyFiltersActive(historyFilters)
+          ? null
+          : historyTotalPages(storageSession?.logStorage?.totalRecords),
+      );
       historyPageRef.current = 1;
       historyNextCursorRef.current = null;
     }
     try {
-      const request = {
-        requestId: allocateHistoryRequestId(),
+      const result = await loadMatchingHistoryPage(
         cursor,
-        filters: historyFilters,
-        pageSize: 10,
-        scanSize: 10,
-      };
-      const result = profile.transport === "bluetooth"
-        ? await loadBleHistoryPage(profile.address, request)
-        : await loadWifiHistoryPage(profile.address, request);
+        10,
+        async (chunkCursor, remaining) => {
+          const request = {
+            requestId: allocateHistoryRequestId(),
+            cursor: chunkCursor,
+            filters: historyFilters,
+            pageSize: remaining,
+            scanSize: 50,
+          };
+          const chunk = profile.transport === "bluetooth"
+            ? await loadBleHistoryPage(profile.address, request)
+            : await loadWifiHistoryPage(profile.address, request);
+          return { records: chunk.records, nextCursor: chunk.nextCursor };
+        },
+      );
       if (historyGeneration.current !== generation) return;
       setHistoryLogs(result.records.map(historicalLogToMachineLog));
       setHistoryPage(targetPage);
       setHistoryNextCursor(result.nextCursor);
       historyPageRef.current = targetPage;
       historyNextCursorRef.current = result.nextCursor;
+      setHistoryLoading(false);
+
+      if (action === "reset" && historyFiltersActive(historyFilters)) {
+        setHistoryCountLoading(true);
+        const matchingRecords = await countMatchingHistoryRecords(async (chunkCursor) => {
+          const request = {
+            requestId: allocateHistoryRequestId(),
+            cursor: chunkCursor,
+            filters: historyFilters,
+            pageSize: 50,
+            scanSize: 50,
+          };
+          const chunk = profile.transport === "bluetooth"
+            ? await loadBleHistoryPage(profile.address, request)
+            : await loadWifiHistoryPage(profile.address, request);
+          return { records: chunk.records, nextCursor: chunk.nextCursor };
+        });
+        if (historyGeneration.current !== generation) return;
+        setHistoryTotalPageCount(historyTotalPages(matchingRecords));
+        setHistoryCountLoading(false);
+      }
     } catch (error) {
       if (historyGeneration.current === generation) {
         setHistoryError(userFacingErrorText(error, "logHistory"));
       }
     } finally {
-      if (historyGeneration.current === generation) setHistoryLoading(false);
+      if (historyGeneration.current === generation) {
+        setHistoryLoading(false);
+        setHistoryCountLoading(false);
+      }
     }
-  }, [historyFilters]);
+  }, [historyFilters, storageSession?.logStorage?.totalRecords]);
 
   useEffect(() => {
     if (!historyProfile) {
@@ -256,7 +297,7 @@ export default function LogsPage() {
   }
 
   async function exportLogs(): Promise<void> {
-    if (exportLocked) return;
+    if (exportLocked || historyCountLoading) return;
     let format: LogExportFormat | null;
     try {
       format = await chooseExportFormat();
@@ -320,7 +361,7 @@ export default function LogsPage() {
           <View>
             <Text className="logs-title">日志</Text>
           </View>
-          <Button className="export-button" disabled={historyLoading || exportLocked} onClick={() => void exportLogs()}>
+          <Button className="export-button" disabled={historyLoading || historyCountLoading || exportLocked} onClick={() => void exportLogs()}>
             <AppIcon name="file-down" tone="on-primary" />
             <Text>{exportLocked ? `导出中 ${exportTask.matched} 条` : "导出"}</Text>
           </Button>
@@ -355,6 +396,17 @@ export default function LogsPage() {
 
         {filtersOpen && (
           <View className="log-filters surface">
+            <View className="filter-panel-heading">
+              <View className="filter-panel-title">
+                <AppIcon name="search" tone="primary" />
+                <Text>筛选条件</Text>
+                {activeFilterCount > 0 && <Text className="filter-count-badge">{activeFilterCount} 项</Text>}
+              </View>
+              <Button className="clear-button" disabled={exportLocked || activeFilterCount === 0} onClick={clearFilters}>
+                <AppIcon name="refresh" tone="muted" />
+                <Text>清除</Text>
+              </Button>
+            </View>
             <View className="date-filter-row">
               <DateFilter label="开始日期" value={startDate} disabled={exportLocked} onChange={applyFilter(setStartDate)} />
               <DateFilter label="结束日期" value={endDate} disabled={exportLocked} onChange={applyFilter(setEndDate)} />
@@ -392,10 +444,6 @@ export default function LogsPage() {
               value={Math.max(0, eventOptions.findIndex((option) => option.value === event))}
               onChange={applyFilter((index: number) => setEvent(eventOptions[index]?.value ?? "all"))}
             />
-            <Button className="clear-button" disabled={exportLocked} onClick={clearFilters}>
-              <AppIcon name="refresh" tone="muted" />
-              <Text>清除筛选</Text>
-            </Button>
           </View>
         )}
 
@@ -408,9 +456,9 @@ export default function LogsPage() {
         </Text>
 
         {historyError && <View className="logs-query-error surface">{historyError}</View>}
-        {historyLoading && (
+        {(historyLoading || historyCountLoading) && (
           <View className="logs-query-loading surface">
-            <Text>正在读取第 {historyPage} 页设备历史…</Text>
+            <Text>{historyCountLoading ? "正在统计当前筛选条件下的总页数…" : `正在读取第 ${historyPage} 页设备历史…`}</Text>
           </View>
         )}
         {visible.length === 0 ? (
@@ -463,18 +511,22 @@ export default function LogsPage() {
         )}
         {historyProfile && (
           <View className="log-pagination surface">
-            <Text className="log-page-status">第 {historyPage} 页，共 {historyTotalPageCount} 页</Text>
+            <Text className="log-page-status">
+              {historyTotalPageCount === null
+                ? `第 ${historyPage} 页，正在统计总页数`
+                : `第 ${historyPage} 页，共 ${historyTotalPageCount} 页`}
+            </Text>
             <View className="log-page-buttons">
               <Button
                 className="page-button"
-                disabled={historyPage === 1 || historyLoading || exportLocked}
+                disabled={historyPage === 1 || historyLoading || historyCountLoading || exportLocked}
                 onClick={() => void queryHistory("previous")}
               >
                 ‹
               </Button>
               <Button
                 className="page-button"
-                disabled={historyNextCursor === null || historyLoading || exportLocked}
+                disabled={historyNextCursor === null || historyLoading || historyCountLoading || exportLocked}
                 onClick={() => void queryHistory("next")}
               >
                 ›
