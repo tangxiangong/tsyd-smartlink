@@ -52,6 +52,14 @@ test("runtime code avoids deprecated aggregate system information APIs", () => {
   assert.deepEqual(offenders, []);
 });
 
+test("runtime code avoids TextEncoder and TextDecoder unavailable on some devices", () => {
+  const files = globSync("miniprogram/**/*.{ts,tsx}");
+  const offenders = files.filter((file) =>
+    /\bText(?:En|De)coder\b/.test(readFileSync(file, "utf8")),
+  );
+  assert.deepEqual(offenders, []);
+});
+
 test("protocol UI preserves unknown data instead of inventing zero", () => {
   const protocol = readFileSync("miniprogram/protocol/cpr-protocol.ts", "utf8");
   const device = readFileSync("miniprogram/pages/device/device.tsx", "utf8");

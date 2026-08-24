@@ -16,6 +16,7 @@ import {
   type DeviceFrame,
 } from "../protocol/device-protocol";
 import { encodeWifiEnvelope, WifiEnvelopeParser } from "../protocol/wifi-envelope";
+import { encodeUtf8 } from "../protocol/utf8";
 import { loadBroadcastAddresses } from "../services/lan-broadcast";
 import { findLanDevice } from "../services/lan-reconnect";
 import {
@@ -850,10 +851,6 @@ function ensureCurrent(generation: number): void {
 
 function isCurrent(generation: number): boolean {
   return activeRun?.generation === generation;
-}
-
-function encodeUtf8(value: string): Uint8Array {
-  return new TextEncoder().encode(value);
 }
 
 function concat(left: Uint8Array, right: Uint8Array): Uint8Array {

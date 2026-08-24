@@ -26,6 +26,7 @@ import {
   type DeviceFrame,
 } from "../protocol/device-protocol";
 import { encodeWifiEnvelope, WifiEnvelopeParser } from "../protocol/wifi-envelope";
+import { encodeUtf8 } from "../protocol/utf8";
 import type { DeviceProfile, HistoricalLogRecord, HistoryPage, LogStorageInfo } from "../services/types";
 import {
   loadDeviceHistoryPage,
@@ -459,8 +460,4 @@ function nextSeq(session: WifiSession): number {
 
 function toError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
-}
-
-function encodeUtf8(value: string): Uint8Array {
-  return new TextEncoder().encode(value);
 }

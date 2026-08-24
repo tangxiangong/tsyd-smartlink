@@ -19,6 +19,7 @@ import {
   type FrameType as FrameTypeValue,
 } from "../protocol/cpr-protocol";
 import { u16Le, u32Le } from "../protocol/device-protocol";
+import { decodeUtf8, encodeUtf8 } from "../protocol/utf8";
 import type {
   BleDevice,
   DeviceProfile,
@@ -839,25 +840,6 @@ async function trustedCredential(
 
 function sameUuid(left: string, right: string): boolean {
   return left.replace(/-/g, "").toLowerCase() === right.replace(/-/g, "").toLowerCase();
-}
-
-function encodeUtf8(value: string): Uint8Array {
-  const escaped = encodeURIComponent(value);
-  const bytes: number[] = [];
-  for (let index = 0; index < escaped.length; index += 1) {
-    if (escaped[index] === "%") {
-      bytes.push(Number.parseInt(escaped.slice(index + 1, index + 3), 16));
-      index += 2;
-    } else {
-      bytes.push(escaped.charCodeAt(index));
-    }
-  }
-  return Uint8Array.from(bytes);
-}
-
-function decodeUtf8(value: Uint8Array): string {
-  const escaped = Array.from(value, (byte) => `%${byte.toString(16).padStart(2, "0")}`).join("");
-  return decodeURIComponent(escaped);
 }
 
 function concatBytes(left: Uint8Array, right: Uint8Array): Uint8Array {

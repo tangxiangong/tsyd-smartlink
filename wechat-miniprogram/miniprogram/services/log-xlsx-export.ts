@@ -1,5 +1,6 @@
 import Papa from "papaparse";
 import * as XLSX from "xlsx";
+import { decodeUtf8, encodeUtf8 } from "../protocol/utf8";
 import type { MachineLog } from "./types";
 
 export interface BinaryFileWriter {
@@ -32,7 +33,6 @@ export interface StreamingLogExporter {
   abort: () => Promise<void>;
 }
 
-const encoder = new TextEncoder();
 const HEADERS = [
   "设备别名", "产品编号", "广播名称", "Profile ID", "连接方式", "连接地址",
   "固件版本", "协议版本", "记录来源", "记录 ID", "设备日期", "记录序号",
@@ -91,7 +91,7 @@ export class LogXlsxExporter implements StreamingLogExporter {
     if (!this.started || this.finished) throw new Error("日志工作簿当前不可写入");
     if (logs.length === 0) return;
     const rows = logs.map((log) => JSON.stringify(logCells(log, this.context))).join("\n");
-    const bytes = encoder.encode(`${rows}\n`);
+    const bytes = encodeUtf8(`${rows}\n`);
     await this.writer.append(this.rowsFilePath, bytes);
     this.byteLength += bytes.length;
   }
@@ -102,7 +102,7 @@ export class LogXlsxExporter implements StreamingLogExporter {
       this.finished = true;
       return this.filePath;
     }
-    const storedRows = new TextDecoder().decode(await this.writer.read(this.rowsFilePath));
+    const storedRows = decodeUtf8(await this.writer.read(this.rowsFilePath));
     const rows = storedRows
       .split("\n")
       .filter(Boolean)
@@ -156,7 +156,7 @@ export class LogTextExporter implements StreamingLogExporter {
     const header = this.format === "csv"
       ? `\uFEFF${Papa.unparse([HEADERS], csvOptions())}\r\n`
       : `\uFEFF${HEADERS.join("\t")}\r\n`;
-    const bytes = encoder.encode(header);
+    const bytes = encodeUtf8(header);
     await this.writer.write(this.filePath, bytes);
     this.byteLength = bytes.length;
   }
@@ -179,7 +179,7 @@ export class LogTextExporter implements StreamingLogExporter {
     const content = this.format === "csv"
       ? Papa.unparse(rows, csvOptions())
       : rows.map((row) => row.map(txtCell).join("\t")).join("\r\n");
-    const bytes = encoder.encode(`${content}\r\n`);
+    const bytes = encodeUtf8(`${content}\r\n`);
     await this.writer.append(this.filePath, bytes);
     this.byteLength += bytes.length;
   }
