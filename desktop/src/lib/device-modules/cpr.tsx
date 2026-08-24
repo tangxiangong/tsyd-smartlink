@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import RealtimePage from "$lib/components/RealtimePage";
 import LogsPage from "$lib/components/LogsPage";
-import BatteryPage from "$lib/components/BatteryPage";
+import DevicePage from "$lib/components/DevicePage";
 import AppIcon from "$lib/components/AppIcon";
 import BatteryIndicator from "$lib/components/BatteryIndicator";
-import DeviceVersionInfo from "$lib/components/DeviceVersionInfo";
 import { localizeCprLog } from "$lib/cpr-log-i18n";
 import { useI18n } from "$lib/i18n-react";
 import { buildTelemetryTrendPoint } from "$lib/telemetry";
@@ -42,6 +41,10 @@ function allocateHistoryRequestId() {
   const requestId = nextHistoryRequestId;
   nextHistoryRequestId += 1;
   return requestId;
+}
+
+export function historyTotalPages(totalRecords: number | null | undefined) {
+  return Math.max(1, Math.ceil(Math.max(0, totalRecords ?? 0) / HISTORY_PAGE_SIZE));
 }
 
 function pad(value: number) {
@@ -344,7 +347,7 @@ function CprView({
   disconnecting,
 }: DeviceModuleViewProps) {
   const { locale, t } = useI18n();
-  const [activeTab, setActiveTab] = useState<"monitor" | "battery" | "logs">("monitor");
+  const [activeTab, setActiveTab] = useState<"monitor" | "device" | "logs">("monitor");
   const [batteryDetails, setBatteryDetails] = useState<BatteryDetails | null>(null);
   const [batteryLoading, setBatteryLoading] = useState(false);
   const [batteryError, setBatteryError] = useState<string | null>(null);
@@ -477,7 +480,7 @@ function CprView({
   }, [locale, profile.address, profile.transport]);
 
   useEffect(() => {
-    if (activeTab !== "battery") return;
+    if (activeTab !== "device") return;
     void loadBattery();
     return () => {
       batteryRequestGeneration.current += 1;
@@ -573,14 +576,14 @@ function CprView({
               <button
                 role="tab"
                 className={`min-h-10 rounded-lg px-4 text-sm font-bold transition-colors ${
-                  activeTab === "battery"
+                  activeTab === "device"
                     ? "bg-base-100 text-primary shadow-sm"
                     : "text-base-content/55 hover:text-base-content"
                 }`}
-                aria-selected={activeTab === "battery"}
-                onClick={() => setActiveTab("battery")}
+                aria-selected={activeTab === "device"}
+                onClick={() => setActiveTab("device")}
               >
-                {t("device.batteryTab")}
+                {t("device.deviceTab")}
               </button>
               <button
                 role="tab"
@@ -609,7 +612,6 @@ function CprView({
           </div>
         </div>
       </header>
-      <DeviceVersionInfo profile={profile} />
       <div className={activeTab === "monitor" ? "" : "hidden"} aria-hidden={activeTab !== "monitor"}>
         <RealtimePage
           realtime={realtime}
@@ -622,8 +624,9 @@ function CprView({
           pulseRateBpm={state.sample?.pulseRateBpm ?? null}
         />
       </div>
-      {activeTab === "battery" && (
-        <BatteryPage
+      {activeTab === "device" && (
+        <DevicePage
+          profile={profile}
           details={batteryDetails}
           loading={batteryLoading}
           error={batteryError}
@@ -652,6 +655,7 @@ function CprView({
           remoteHistory={{
             page: historyPage,
             queryingPage: historyQueryingPage,
+            totalPages: historyTotalPages((logStorageOverride ?? state.logStorage)?.totalRecords),
             hasPrevious: historyPage > 1,
             hasNext: historyNextCursor !== null,
             loading: historyLoading,

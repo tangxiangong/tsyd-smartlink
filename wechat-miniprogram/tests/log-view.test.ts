@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   DEFAULT_LOG_PAGE_SIZE,
+  historyTotalPages,
   machineLogMatchesFilters,
   paginateLogs,
   paginationItems,
@@ -9,6 +10,13 @@ import {
 import type { MachineLog } from "../miniprogram/services/types";
 
 const logs = Array.from({ length: 25 }, (_, index) => index + 1);
+
+test("device history exposes its total page count from storage records", () => {
+  assert.equal(historyTotalPages(0), 1);
+  assert.equal(historyTotalPages(10), 1);
+  assert.equal(historyTotalPages(11), 2);
+  assert.equal(historyTotalPages(101), 11);
+});
 
 test("pagination slices stable ten-record pages", () => {
   const first = paginateLogs(logs, 1);

@@ -62,7 +62,7 @@ function DeviceWorkspace({
   const status = session.status;
   const batteryTransport = session.profile.transport;
   const batteryAddress = session.profile.address;
-  const [activeTab, setActiveTab] = useState<"monitor" | "battery">("monitor");
+  const [activeTab, setActiveTab] = useState<"monitor" | "device">("monitor");
   const [batteryDetails, setBatteryDetails] = useState<BatteryDetails | null>(null);
   const [batteryLoading, setBatteryLoading] = useState(false);
   const [batteryError, setBatteryError] = useState<string | null>(null);
@@ -117,7 +117,7 @@ function DeviceWorkspace({
   }, [batteryAddress, batteryTransport]);
 
   useEffect(() => {
-    if (activeTab !== "battery") return;
+    if (activeTab !== "device") return;
     void loadBattery();
     return () => {
       batteryRequestGeneration.current += 1;
@@ -138,14 +138,14 @@ function DeviceWorkspace({
           />
           <Button className="workspace-log-button" onClick={() => void Taro.redirectTo({ url: "/pages/logs/logs" })}>
             <AppIcon name="clipboard-list" />
-            <Text>设备日志</Text>
+            <Text>日志</Text>
           </Button>
         </View>
       </View>
 
       <View className="workspace-tabs">
         <Button className={`workspace-tab ${activeTab === "monitor" ? "workspace-tab-active" : ""}`} onClick={() => setActiveTab("monitor")}>监护</Button>
-        <Button className={`workspace-tab ${activeTab === "battery" ? "workspace-tab-active" : ""}`} onClick={() => setActiveTab("battery")}>电池</Button>
+        <Button className={`workspace-tab ${activeTab === "device" ? "workspace-tab-active" : ""}`} onClick={() => setActiveTab("device")}>设备</Button>
       </View>
 
       {activeTab === "monitor" ? <>
@@ -171,7 +171,7 @@ function DeviceWorkspace({
             <Text className="badge badge-error">当前故障</Text>
             <Text className="fault-title">{faultTitle(status?.faultCode ?? 0)}</Text>
           </View>
-          <Text className="fault-detail">设备报告运行故障，请检查对应硬件和连接；详细原因可在设备日志中查看。</Text>
+          <Text className="fault-detail">设备报告运行故障，请检查对应硬件和连接；详细原因可在日志页中查看。</Text>
         </View>
       )}
 
@@ -292,31 +292,16 @@ function DeviceWorkspace({
         )}
       </View>
 
-      <SectionTitle title="设备信息" />
-      <View className="version-panel surface">
-        <View className="version-grid">
-          {[
-            ["连接方式", session.profile.transport === "wifi" ? "WiFi" : "蓝牙"],
-            ["设备地址", session.profile.address],
-            ["型号", "心肺复苏机"],
-            ["固件版本", session.profile.firmware],
-            ["通信协议", `V${session.profile.protocolVersion}`],
-            ["设备编号", session.profile.productNumber ?? "未编号"],
-          ].map(([label, value]) => (
-            <View key={label} className="version-item">
-              <Text className="version-label">{label}</Text>
-              <Text className="version-value">{value}</Text>
-            </View>
-          ))}
-        </View>
-      </View>
       </> : (
-        <BatteryDetailsPanel
-          details={batteryDetails}
-          loading={batteryLoading}
-          error={batteryError}
-          onRefresh={() => void loadBattery()}
-        />
+        <View className="device-panel surface">
+          <DeviceVersionPanel session={session} />
+          <BatteryDetailsPanel
+            details={batteryDetails}
+            loading={batteryLoading}
+            error={batteryError}
+            onRefresh={() => void loadBattery()}
+          />
+        </View>
       )}
     </View>
   );
@@ -355,6 +340,34 @@ function Battery({
   );
 }
 
+function DeviceVersionPanel({ session }: { session: DeviceSession }) {
+  const fields = [
+    ["设备固件版本", formatVersion(session.profile.firmware)],
+    ["通信协议", formatVersion(session.profile.protocolVersion)],
+    ["连接方式", session.profile.transport === "wifi" ? "Wi-Fi" : "蓝牙"],
+    ["型号", session.profile.profileId === 1 ? "TS-3003E" : "--"],
+    ["设备编号", session.profile.productNumber ?? "未编号"],
+  ];
+
+  return (
+    <View className="version-panel">
+      <View className="version-panel-header">
+        <View className="version-panel-icon"><AppIcon name="info" tone="primary" /></View>
+        <Text className="version-panel-title">连接设备版本</Text>
+        <Text className="version-panel-name">{session.profile.advertisedName || session.profile.alias}</Text>
+      </View>
+      <View className="version-grid">
+        {fields.map(([label, value]) => (
+          <View key={label} className="version-item">
+            <Text className="version-label">{label}</Text>
+            <Text className="version-value">{value}</Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 function BatteryDetailsPanel({
   details,
   loading,
@@ -375,10 +388,10 @@ function BatteryDetailsPanel({
 
   return (
     <View className="battery-page">
-      <View className="battery-page-header surface">
-        <View>
+      <View className="battery-page-header">
+        <View className="battery-page-heading">
+          <View className="version-panel-icon"><AppIcon name="cpr-device" tone="primary" /></View>
           <Text className="battery-page-title">电池状态</Text>
-          <Text className="battery-page-description">进入页面时读取一次电量计详情，不占用实时监护带宽。</Text>
         </View>
         <Button className="battery-refresh-button" disabled={loading} onClick={onRefresh}>
           <AppIcon name="refresh" />
@@ -389,7 +402,7 @@ function BatteryDetailsPanel({
       {error && <Text className="battery-error">电池详情读取失败：{error}</Text>}
 
       <View className="battery-detail-grid">
-        <View className="battery-health-card surface">
+        <View className="battery-health-card">
           <View className="battery-health-ring" style={{ "--health": `${health ?? 0}%` } as CSSProperties}>
             <View className="battery-health-core">
               <Text className="battery-health-value">{health ?? "--"}<Text className="battery-health-unit">%</Text></Text>
@@ -399,13 +412,11 @@ function BatteryDetailsPanel({
           <Text className="battery-health-caption">{health === null ? "等待设备数据" : health >= 80 ? "状态良好" : health >= 60 ? "建议关注" : "建议维护"}</Text>
         </View>
 
-        <View className="battery-detail-card surface">
-          <Text className="battery-detail-label">循环次数</Text>
-          <Text className="battery-cycle-value">{details?.cycleCount ?? "--"}<Text className="battery-detail-unit"> 次</Text></Text>
-        </View>
-
-        <View className="battery-detail-card battery-capacity-card surface">
-          <Text className="battery-detail-label">容量</Text>
+        <View className="battery-summary-card">
+          <View className="battery-summary-heading">
+            <Text className="battery-detail-label">电池信息</Text>
+            <Text className="battery-cycle-inline">循环次数 <Text className="battery-cycle-inline-value">{details?.cycleCount ?? "--"}</Text> 次</Text>
+          </View>
           <View className="battery-capacity-row">
             <Text>当前容量</Text>
             <Text className="battery-capacity-value">{remaining ?? "--"} <Text>mAh</Text></Text>
@@ -426,6 +437,12 @@ function headline(state: string): string {
   if (state === "paused") return "运行暂停";
   if (state === "fault") return "设备故障";
   return "待机中";
+}
+
+function formatVersion(value: string | number | null | undefined): string {
+  const normalized = String(value ?? "").trim();
+  if (!normalized) return "--";
+  return /^v/i.test(normalized) ? `V${normalized.slice(1)}` : `V${normalized}`;
 }
 
 function statusTone(state: string): string {

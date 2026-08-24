@@ -63,7 +63,7 @@ type Props = {
   exportAvailable?: boolean;
   exportContext?: LogExportContext;
   remoteHistory?: {
-    page: number; queryingPage: number; hasPrevious: boolean; hasNext: boolean; loading: boolean;
+    page: number; queryingPage: number; totalPages: number; hasPrevious: boolean; hasNext: boolean; loading: boolean;
     error: string | null;
     onQuery: (filters: HistoryFilters, action: "reset" | "next" | "previous") => void | Promise<void>;
     loadExportPage: (
@@ -948,9 +948,11 @@ export default function LogsPage({
         </>
       )}
 
-      {remoteHistory && (remoteHistory.hasPrevious || remoteHistory.hasNext) && (
+      {remoteHistory && (
         <nav className="flex items-center justify-between rounded-box border border-base-300 bg-base-100 px-3 py-2.5" aria-label={t("logs.pagination")}>
-          <span className="text-xs font-semibold">{t("logs.pageNumber", { page: remoteHistory.page })}</span>
+          <span className="text-xs font-semibold tabular-nums text-base-content/55">
+            {t("logs.pageStatus", { page: remoteHistory.page, total: remoteHistory.totalPages })}
+          </span>
           <div className="join">
             <button className="btn join-item btn-sm" disabled={!remoteHistory.hasPrevious || remoteHistory.loading || exportLocked} onClick={() => void remoteHistory.onQuery(historyFilters, "previous")}>‹</button>
             <button className="btn join-item btn-sm" disabled={!remoteHistory.hasNext || remoteHistory.loading || exportLocked} onClick={() => void remoteHistory.onQuery(historyFilters, "next")}>›</button>

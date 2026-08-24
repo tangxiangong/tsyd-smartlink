@@ -5,6 +5,7 @@ import { AppChrome } from "../../components/app-chrome/app-chrome";
 import { AppIcon } from "../../components/app-icon/app-icon";
 import { LogStorageBar } from "../../components/log-storage-bar/log-storage-bar";
 import {
+  historyTotalPages,
   machineLogMatchesFilters,
   paginateLogs,
   paginationItems,
@@ -161,6 +162,7 @@ export default function LogsPage() {
   const logPage = paginateLogs(filtered, currentPage);
   const visible = historyProfile ? filtered : logPage.items;
   const pageItems = paginationItems(logPage.page, logPage.totalPages);
+  const historyTotalPageCount = historyTotalPages(storageSession?.logStorage?.totalRecords);
   const activeFilterCount = [startDate, endDate, level !== "all", module !== "all", event !== "all"]
     .filter(Boolean).length;
 
@@ -424,7 +426,7 @@ export default function LogsPage() {
             {!historyProfile && logPage.totalPages > 1 && (
               <View className="log-pagination surface">
                 <Text className="log-page-status">
-                  第 {logPage.page} / {logPage.totalPages} 页
+                  第 {logPage.page} 页，共 {logPage.totalPages} 页
                 </Text>
                 <View className="log-page-buttons">
                   <Button
@@ -459,9 +461,9 @@ export default function LogsPage() {
             )}
           </>
         )}
-        {historyProfile && (historyPage > 1 || historyNextCursor !== null) && (
+        {historyProfile && (
           <View className="log-pagination surface">
-            <Text className="log-page-status">第 {historyPage} 页</Text>
+            <Text className="log-page-status">第 {historyPage} 页，共 {historyTotalPageCount} 页</Text>
             <View className="log-page-buttons">
               <Button
                 className="page-button"

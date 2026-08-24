@@ -11,7 +11,7 @@ export type AppPage = "overview" | "device" | "logs" | "settings";
 const pageTitles: Record<AppPage, string> = {
   overview: "通盛易达智联平台",
   device: "设备监护",
-  logs: "设备日志",
+  logs: "日志",
   settings: "关于",
 };
 

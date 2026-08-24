@@ -2,6 +2,10 @@ import type { HistoryFilters, MachineLog } from "./types";
 
 export const DEFAULT_LOG_PAGE_SIZE = 10;
 
+export function historyTotalPages(totalRecords: number | null | undefined): number {
+  return Math.max(1, Math.ceil(Math.max(0, totalRecords ?? 0) / DEFAULT_LOG_PAGE_SIZE));
+}
+
 export interface LogPage<T> {
   items: T[];
   page: number;

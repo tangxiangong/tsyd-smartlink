@@ -5,6 +5,7 @@ import {
   HISTORY_EXPORT_BATCH_SIZE,
   HISTORY_PAGE_SIZE,
   cprDeviceModule,
+  historyTotalPages,
   refreshCprState,
   reduceCprState,
   shouldShowCprComparison,
@@ -49,6 +50,13 @@ describe("reduceCprState", () => {
     expect(HISTORY_PAGE_SIZE).toBe(10);
     expect(HISTORY_EXPORT_BATCH_SIZE).toBe(50);
     expect(HISTORY_PAGE_SIZE).toBeLessThan(HISTORY_EXPORT_BATCH_SIZE);
+  });
+
+  test("derives the visible log page total from device storage records", () => {
+    expect(historyTotalPages(0)).toBe(1);
+    expect(historyTotalPages(10)).toBe(1);
+    expect(historyTotalPages(11)).toBe(2);
+    expect(historyTotalPages(101)).toBe(11);
   });
 
   test("shows target-versus-actual comparison only while CPR is active", () => {
