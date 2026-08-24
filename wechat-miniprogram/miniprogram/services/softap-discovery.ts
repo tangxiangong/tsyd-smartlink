@@ -37,7 +37,7 @@ export async function scanSoftApDevices(): Promise<SoftApDevice[]> {
     await wx.startWifi();
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    throw new Error(message.includes("not support API") ? "请使用真机扫描设备热点" : "无法启动 WiFi 扫描");
+    throw new Error(message.includes("not support API") ? "请使用真机扫描设备热点" : "无法启动 Wi-Fi 扫描");
   }
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => finish(new Error("扫描热点超时")), 12_000);

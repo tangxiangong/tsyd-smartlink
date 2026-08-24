@@ -82,7 +82,7 @@ export async function establishBluetoothSession(
 }
 
 /**
- * Provisions WiFi over a BLE control link and then opens the telemetry session.
+ * Provisions Wi-Fi over a BLE control link and then opens the telemetry session.
  *
  * The BLE hop here is onboarding transport only: it is kept out of the Bluetooth
  * trusted-device store in both directions, so the PIN is always the one the user
@@ -163,7 +163,7 @@ export async function establishWifiEndpointSession(
     void loadWifiLogStorage(profile.address)
       .then((info) => setSessionLogStorage(profile!.sessionId, "ready", info))
       .catch((error) => {
-        console.warn("读取 WiFi 日志占用失败", error);
+        console.warn("读取 Wi-Fi 日志占用失败", error);
         setSessionLogStorage(profile!.sessionId, "failed");
       });
     return profile;
@@ -204,7 +204,7 @@ export async function reconnectTrustedWifiDevice(
     if (!located) {
       throw new Error(
         withLanGuidance(
-          `未能在当前局域网中找到 ${device.alias}，请确认设备已开机并接入同一 WiFi。`,
+          `未能在当前局域网中找到 ${device.alias}，请确认设备已开机并接入同一 Wi-Fi。`,
           diagnostics,
         ),
       );

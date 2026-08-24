@@ -173,7 +173,7 @@ test("HelloAck, targets and logs decode like desktop", () => {
   assert.equal(wirelessFault.eventName, "无线模组故障");
   assert.equal(
     wirelessFault.summary,
-    "WiFi、桌面蓝牙、PO50B连续 3 次启动失败，设备已断电并停止自动重试",
+    "Wi-Fi、桌面蓝牙、PO50B连续 3 次启动失败，设备已断电并停止自动重试",
   );
 });
 
@@ -235,9 +235,9 @@ test("stream decoder reassembles split CPR frame", () => {
 
 test("WiFi auth results map the device codes to WiFi-specific messages", () => {
   assert.equal(decodeWifiAuthResult([0]), undefined);
-  assert.throws(() => decodeWifiAuthResult([1]), /WiFi 配对码错误/);
+  assert.throws(() => decodeWifiAuthResult([1]), /Wi-Fi 配对码错误/);
   assert.throws(() => decodeWifiAuthResult([2]), /30 秒/);
-  assert.throws(() => decodeWifiAuthResult([3]), /WiFi 配对认证/);
+  assert.throws(() => decodeWifiAuthResult([3]), /Wi-Fi 配对认证/);
   assert.throws(() => decodeWifiAuthResult([4]), /无效/);
   assert.throws(() => decodeWifiAuthResult([]), CprProtocolError);
 });

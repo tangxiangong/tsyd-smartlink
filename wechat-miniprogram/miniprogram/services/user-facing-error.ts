@@ -38,14 +38,14 @@ export function userFacingErrorText(
     return "需要重新输入设备 PIN 完成配对";
   }
   if (/(?:访客网络|AP\/?客户端隔离|client isolation|guest network)/i.test(raw)) {
-    return "当前 WiFi 可能启用了客户端隔离，请让手机与设备接入同一普通局域网";
+    return "当前 Wi-Fi 可能启用了客户端隔离，请让手机与设备接入同一普通局域网";
   }
   if (/(?:permission denied|not authorized|权限|授权)/i.test(raw)) {
     if (context === "bluetoothScan" || context === "bluetoothConnect") {
       return "无法使用蓝牙，请在系统设置中允许微信访问蓝牙";
     }
     if (context === "wifiScan" || context === "wifiPresence" || context === "wifiConnect") {
-      return "无法访问局域网，请检查微信的本地网络和 WiFi 权限";
+      return "无法访问局域网，请检查微信的本地网络和 Wi-Fi 权限";
     }
   }
   if (/(?:蓝牙适配器不可用|没有蓝牙适配器|bluetooth adapter unavailable)/i.test(raw)) {
@@ -64,7 +64,7 @@ export function userFacingErrorText(
     bluetoothConnect: timeout ? "连接蓝牙设备超时，请重试" : "连接蓝牙设备失败，请重试",
     wifiScan: "查找局域网设备失败，请重试",
     wifiPresence: "无法确认已配网设备是否在线，请重试",
-    wifiConnect: timeout ? "连接 WiFi 设备超时，请重试" : "连接 WiFi 设备失败，请重试",
+    wifiConnect: timeout ? "连接 Wi-Fi 设备超时，请重试" : "连接 Wi-Fi 设备失败，请重试",
     batteryRead: timeout ? "读取电池信息超时，请重试" : "读取电池信息失败，请重试",
     logStorage: timeout ? "读取日志占用超时，请重试" : "读取日志占用失败，请重试",
     logHistory: timeout ? "读取设备历史日志超时，请重试" : "读取设备历史日志失败，请重试",

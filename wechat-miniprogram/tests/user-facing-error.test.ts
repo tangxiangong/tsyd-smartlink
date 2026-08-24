@@ -4,7 +4,7 @@ import { userFacingErrorText } from "../miniprogram/services/user-facing-error";
 
 test("known pairing failures retain actionable product wording", () => {
   assert.equal(
-    userFacingErrorText(new Error("WIFI_PAIRING_INVALID:WiFi 配对码错误"), "wifiConnect"),
+    userFacingErrorText(new Error("WIFI_PAIRING_INVALID:Wi-Fi 配对码错误"), "wifiConnect"),
     "设备 PIN 不正确，请重新输入",
   );
   assert.equal(

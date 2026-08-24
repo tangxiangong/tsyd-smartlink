@@ -273,7 +273,7 @@ async function prepareProvisionTransaction(
         credentials.targetPassword,
       );
       // Phase one of the commit: the device confirms it holds the credentials
-      // before anything switches the WiFi link. Desktop: arm_wifi_provision_commit.
+      // before anything switches the Wi-Fi link. Desktop: arm_wifi_provision_commit.
       await request(
         session,
         generation,
@@ -405,7 +405,7 @@ async function restoreTargetNetwork(
     }
     await delay(NETWORK_RESTORE_POLL_MS);
   }
-  throw new Error(`未能重新连接 ${targetSsid}，请在系统 WiFi 设置中手动连接后重试`);
+  throw new Error(`未能重新连接 ${targetSsid}，请在系统 Wi-Fi 设置中手动连接后重试`);
 }
 
 /**
@@ -825,10 +825,10 @@ function validateCredentials(ssid: string, password: string): void {
   const ssidBytes = encodeUtf8(ssid);
   const passwordBytes = encodeUtf8(password);
   if (ssidBytes.length < 1 || ssidBytes.length > SSID_MAX_BYTES || hasControl(ssid)) {
-    throw new Error("WiFi 名称必须为 1 至 20 个字节且不能包含控制字符");
+    throw new Error("Wi-Fi 名称必须为 1 至 20 个字节且不能包含控制字符");
   }
   if (passwordBytes.length > PASSWORD_MAX_BYTES || hasControl(password)) {
-    throw new Error("WiFi 密码不能超过 32 个字节或包含控制字符");
+    throw new Error("Wi-Fi 密码不能超过 32 个字节或包含控制字符");
   }
 }
 

@@ -186,7 +186,7 @@ function handleTransportEvent(event: TransportEvent): void {
 }
 
 /**
- * WiFi telemetry arrives on its own cadence, so a status frame that outlives the
+ * Wi-Fi telemetry arrives on its own cadence, so a status frame that outlives the
  * last sample by this much means the stream stopped rather than went quiet.
  */
 export const WIFI_SAMPLE_STALE_AFTER_MS = 2_000;

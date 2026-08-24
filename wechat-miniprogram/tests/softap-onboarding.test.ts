@@ -199,11 +199,11 @@ test("credential validation rejects bad inputs before any frame is written", asy
 
   await assert.rejects(
     provisionWifiOverSoftAp({ ...baseRequest, targetSsid: "x".repeat(21), transport }),
-    /WiFi 名称/,
+    /Wi-Fi 名称/,
   );
   await assert.rejects(
     provisionWifiOverSoftAp({ ...baseRequest, targetPassword: "bad\npassword", transport }),
-    /WiFi 密码/,
+    /Wi-Fi 密码/,
   );
   await assert.rejects(
     provisionWifiOverSoftAp({ ...baseRequest, pairingPin: "12345", transport }),

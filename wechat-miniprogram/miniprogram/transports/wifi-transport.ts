@@ -89,8 +89,8 @@ async function connectWifiDeviceNow(
   port: number,
   pairingPin: string,
 ): Promise<DeviceProfile> {
-  if (!host || port < 1 || port > 65_535) throw new Error("WiFi 地址无效");
-  if (!/^[0-9]{6}$/.test(pairingPin)) throw new Error("WiFi 配对码格式不正确");
+  if (!host || port < 1 || port > 65_535) throw new Error("Wi-Fi 地址无效");
+  if (!/^[0-9]{6}$/.test(pairingPin)) throw new Error("Wi-Fi 配对码格式不正确");
   const endpoint = `${host}:${port}`;
   await disconnectWifiDeviceNow(endpoint).catch(() => undefined);
 
@@ -114,7 +114,7 @@ async function connectWifiDeviceNow(
 
   try {
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("WiFi 连接超时")), 3_000);
+      const timer = setTimeout(() => reject(new Error("Wi-Fi 连接超时")), 3_000);
       socket.onConnect(() => {
         clearTimeout(timer);
         session.connected = true;
@@ -123,9 +123,9 @@ async function connectWifiDeviceNow(
       });
       socket.onError((error) => {
         clearTimeout(timer);
-        reject(new Error(`无法连接 WiFi 设备：${error.errMsg ?? "未知错误"}`));
+        reject(new Error(`无法连接 Wi-Fi 设备：${error.errMsg ?? "未知错误"}`));
       });
-      // Pin the link to WiFi so Android does not route telemetry over cellular.
+      // Pin the link to Wi-Fi so Android does not route telemetry over cellular.
       bindSocketToWifi(socket);
       socket.connect({ address: host, port, timeout: 3_000 });
     });
@@ -167,7 +167,7 @@ async function disconnectWifiDeviceNow(endpoint: string): Promise<void> {
   if (!session) return;
   session.connected = false;
   clearWifiWatchdog(session);
-  rejectPending(session, new Error("WiFi 连接已断开"));
+  rejectPending(session, new Error("Wi-Fi 连接已断开"));
   session.socket.close();
 }
 
@@ -283,7 +283,7 @@ function bindSocket(session: WifiSession): void {
   session.socket.onMessage((message) => {
     for (const decoded of session.parser.push(message)) {
       if (decoded instanceof Error) {
-        emitTransportEvent({ type: "error", sessionId: session.sessionId, message: `无法解析 WiFi 数据：${decoded.message}` });
+        emitTransportEvent({ type: "error", sessionId: session.sessionId, message: `无法解析 Wi-Fi 数据：${decoded.message}` });
         continue;
       }
       dispatchFrame(session, decoded);
@@ -294,7 +294,7 @@ function bindSocket(session: WifiSession): void {
     const closing = activeTransportClose(session.pendingClose);
     terminateWifiSession(
       session,
-      closing?.message ?? "WiFi 设备已断开",
+      closing?.message ?? "Wi-Fi 设备已断开",
       closing?.reason ?? "linkLost",
     );
   });
@@ -302,7 +302,7 @@ function bindSocket(session: WifiSession): void {
     emitTransportEvent({
       type: "error",
       sessionId: session.sessionId,
-      message: `WiFi 连接已中断：${error.errMsg ?? "未知错误"}`,
+      message: `Wi-Fi 连接已中断：${error.errMsg ?? "未知错误"}`,
     });
   });
 }
@@ -318,7 +318,7 @@ function dispatchFrame(session: WifiSession, generic: DeviceFrame): void {
       frame,
     );
     if (responseMatch === "error") {
-      settlePending(session, pending, new Error("设备返回 WiFi 错误帧"));
+      settlePending(session, pending, new Error("设备返回 Wi-Fi 错误帧"));
     } else if (responseMatch === "expected") {
       settlePending(session, pending, frame);
     }
@@ -355,7 +355,7 @@ function armWifiWatchdog(session: WifiSession): void {
     const closing = activeTransportClose(session.pendingClose);
     terminateWifiSession(
       session,
-      closing?.message ?? "长时间未收到设备数据，WiFi 连接已断开",
+      closing?.message ?? "长时间未收到设备数据，Wi-Fi 连接已断开",
       closing?.reason ?? "linkLost",
     );
   }, DEVICE_FRAME_IDLE_TIMEOUT_MS);
@@ -378,7 +378,7 @@ function terminateWifiSession(session: WifiSession, message: string, reason: str
 
 async function command(session: WifiSession, type: FrameTypeValue): Promise<void> {
   const response = await request(session, type, [], [FrameType.Ack, FrameType.Nack]);
-  if (response.frameType === FrameType.Nack) throw new Error("设备拒绝 WiFi 命令");
+  if (response.frameType === FrameType.Nack) throw new Error("设备拒绝 Wi-Fi 命令");
 }
 
 async function request(
@@ -402,7 +402,7 @@ async function request(
 }
 
 function writeFrame(session: WifiSession, frame: CprFrame): void {
-  if (!session.connected) throw new Error("WiFi 未连接");
+  if (!session.connected) throw new Error("Wi-Fi 未连接");
   const generic = createDeviceFrame(CPR_PROFILE_ID, frame.frameType, frame.seq, frame.payload);
   const envelope = encodeWifiEnvelope(encodeDeviceFrame(generic));
   const buffer = Uint8Array.from(envelope).buffer;
@@ -423,7 +423,7 @@ function waitForResponse(
       reject,
       timer: setTimeout(() => {
         session.pending = session.pending.filter((item) => item !== pending);
-        reject(new Error("等待 WiFi 响应超时"));
+        reject(new Error("等待 Wi-Fi 响应超时"));
       }, timeoutMs),
     };
     session.pending.push(pending);
@@ -447,7 +447,7 @@ function rejectPending(session: WifiSession, error: Error): void {
 
 function requireSession(endpoint: string): WifiSession {
   const session = sessions.get(endpoint);
-  if (!session?.connected) throw new Error("WiFi 设备会话不存在");
+  if (!session?.connected) throw new Error("Wi-Fi 设备会话不存在");
   return session;
 }
 

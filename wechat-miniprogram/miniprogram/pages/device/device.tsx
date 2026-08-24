@@ -255,7 +255,7 @@ function DeviceWorkspace({
             <View className="sensor-copy">
               <View className="sensor-heading">
                 <Text className="sensor-title">血氧仪</Text>
-                <Text className="badge badge-info">仅 WiFi</Text>
+                <Text className="badge badge-info">仅 Wi-Fi</Text>
               </View>
               <View className="pulse-readings">
                 <View>

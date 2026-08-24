@@ -7,7 +7,7 @@ import {
 
 describe("transport closing intent", () => {
   test("keeps the device reason through the physical disconnect window", () => {
-    const pending = beginTransportClose("设备 WiFi 已关闭", "wifiDisabled", 1_000);
+    const pending = beginTransportClose("设备 Wi-Fi 已关闭", "wifiDisabled", 1_000);
 
     assert.deepEqual(activeTransportClose(pending, 2_999), pending);
   });

@@ -88,7 +88,7 @@ export function decodeSessionClosing(payload: ArrayLike<number>): {
   switch (bytes[0]) {
     case 0x01: return { reason: "shutdown", message: "设备已关机" };
     case 0x02: return { reason: "bluetoothDisabled", message: "设备蓝牙已关闭" };
-    case 0x03: return { reason: "wifiDisabled", message: "设备 WiFi 已关闭" };
+    case 0x03: return { reason: "wifiDisabled", message: "设备 Wi-Fi 已关闭" };
     case 0x04: return { reason: "radioRestart", message: "设备无线模块正在重启" };
     default: return invalid();
   }
@@ -285,12 +285,12 @@ export function decodeWifiProvisionResult(
   if (bytes[0] !== 0) {
     const errorCode = readU16Le(bytes, 1);
     if ([45, 66, 68, 0x0106].includes(errorCode)) {
-      throw new Error("设备拒绝 WiFi 名称或密码，请检查后重试");
+      throw new Error("设备拒绝 Wi-Fi 名称或密码，请检查后重试");
     }
     if ([69, 70].includes(errorCode)) {
-      throw new Error("设备未找到目标 WiFi，请确认网络为 2.4 GHz 且信号良好");
+      throw new Error("设备未找到目标 Wi-Fi，请确认网络为 2.4 GHz 且信号良好");
     }
-    throw new Error("设备接入目标 WiFi 失败，请稍后重试");
+    throw new Error("设备接入目标 Wi-Fi 失败，请稍后重试");
   }
   const octets = Array.from(bytes.slice(3, 7));
   if (!validDeviceIpv4(octets)) invalid();
@@ -461,10 +461,10 @@ export function decodeAuthResult(payload: ArrayLike<number>): void {
 export function decodeWifiAuthResult(payload: ArrayLike<number>): void {
   const bytes = exactBytes(payload, 1);
   if (bytes[0] === 0) return;
-  if (bytes[0] === 1) throw new Error("WiFi 配对码错误");
-  if (bytes[0] === 2) throw new Error("WiFi 配对失败次数过多，请 30 秒后重试");
-  if (bytes[0] === 3) throw new Error("设备要求先完成 WiFi 配对认证");
-  throw new Error("设备返回了无效的 WiFi 配对结果");
+  if (bytes[0] === 1) throw new Error("Wi-Fi 配对码错误");
+  if (bytes[0] === 2) throw new Error("Wi-Fi 配对失败次数过多，请 30 秒后重试");
+  if (bytes[0] === 3) throw new Error("设备要求先完成 Wi-Fi 配对认证");
+  throw new Error("设备返回了无效的 Wi-Fi 配对结果");
 }
 
 function validateLogCatalogEntry(module: number, code: number): void {
@@ -588,7 +588,7 @@ function logEventSummary(code: number, arg0: number, arg1: number): string {
     case 0x0502: {
       const targetMask = arg0 & 0xff;
       const failures = (arg0 >> 8) & 0xff;
-      const targets = [[0x01, "WiFi"], [0x02, "桌面蓝牙"], [0x04, "PO50B"]]
+      const targets = [[0x01, "Wi-Fi"], [0x02, "桌面蓝牙"], [0x04, "PO50B"]]
         .filter(([mask]) => (targetMask & Number(mask)) !== 0)
         .map(([, label]) => label);
       const targetText = targets.length > 0 ? targets.join("、") : "共享无线模组";
@@ -654,7 +654,7 @@ function wirelessStateSummary(arg0: number, arg1: number): string {
   const target = (arg0 & 0xff00) !== 0;
   const actual = (arg1 & 0xff) !== 0;
   const connected = (arg1 & 0xff00) !== 0;
-  const label = ({ 1: "WiFi", 2: "桌面蓝牙", 3: "PO50B血氧仪" } as Record<number, string>)[transport] ?? "无线外设";
+  const label = ({ 1: "Wi-Fi", 2: "桌面蓝牙", 3: "PO50B血氧仪" } as Record<number, string>)[transport] ?? "无线外设";
   if (connected) return `${label}已连接`;
   if (actual && transport === 3) return `${label}已开启，正在等待血氧仪`;
   if (actual) return `${label}已开启，等待连接`;
@@ -668,7 +668,7 @@ function peripheralStateSummary(arg0: number, arg1: number): string {
   const peripheral = ({
     1: "实时时钟", 2: "日志 Flash", 3: "操作屏", 4: "按压电机", 5: "通气风扇",
     6: "气道阀", 7: "A路光耦", 8: "B路光耦", 9: "A路 LED 板", 10: "B路 LED 板",
-    11: "电池电量计", 12: "从控板", 13: "二氧化碳传感器", 14: "WiFi", 15: "桌面蓝牙",
+    11: "电池电量计", 12: "从控板", 13: "二氧化碳传感器", 14: "Wi-Fi", 15: "桌面蓝牙",
     16: "PO50B血氧仪", 17: "蜂鸣器", 18: "有线手柄", 19: "开关机键", 20: "模拟量监测",
   } as Record<number, string>)[id] ?? "外设";
   const stateText = ({

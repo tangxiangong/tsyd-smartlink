@@ -1,7 +1,7 @@
 /**
- * Keeps LAN sockets on the WiFi interface.
+ * Keeps LAN sockets on the Wi-Fi interface.
  *
- * Android keeps cellular as the active network whenever the joined WiFi has no
+ * Android keeps cellular as the active network whenever the joined Wi-Fi has no
  * internet access — exactly the case for a device setup hotspot — and silently
  * routes TCP off-box. `TCPSocket.bindWifi` pins the socket to the current BSSID.
  * The call is Android-only and best-effort: iOS has no equivalent and instead

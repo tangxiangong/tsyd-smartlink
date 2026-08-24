@@ -178,11 +178,11 @@ async function sweepCandidates(
 ): Promise<string[]> {
   const local = await loadLocalAddress();
   if (!local.localip) {
-    throw new LanUnavailableError("无法获取当前网络信息，请确认手机已连接 WiFi 后重试");
+    throw new LanUnavailableError("无法获取当前网络信息，请确认手机已连接 Wi-Fi 后重试");
   }
   const candidates = lanDiscoveryCandidates(local.localip, local.netmask, { preferred, exclude });
   if (candidates.length === 0) {
-    throw new LanUnavailableError("当前网络不支持局域网设备发现，请让手机与设备接入同一个常规 WiFi");
+    throw new LanUnavailableError("当前网络不支持局域网设备发现，请让手机与设备接入同一个常规 Wi-Fi");
   }
   return candidates;
 }

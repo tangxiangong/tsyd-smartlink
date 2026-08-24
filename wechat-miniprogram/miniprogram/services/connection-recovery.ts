@@ -6,5 +6,5 @@ export function isExplicitBleInvalidPin(error: unknown): boolean {
 }
 
 export function isExplicitWifiInvalidPin(error: unknown): boolean {
-  return error instanceof Error && error.message === "WiFi 配对码错误";
+  return error instanceof Error && error.message === "Wi-Fi 配对码错误";
 }

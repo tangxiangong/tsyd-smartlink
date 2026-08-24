@@ -167,7 +167,7 @@ export async function connectBleDevice(
 }
 
 /**
- * Opens the short-lived BLE control link that carries WiFi provisioning.
+ * Opens the short-lived BLE control link that carries Wi-Fi provisioning.
  *
  * Provisioning is not a Bluetooth pairing: it neither reads nor refreshes the
  * Bluetooth trusted-device store, so the caller must always supply the PIN and
@@ -194,7 +194,7 @@ async function establishBleLink(
     resolvedPin = pairingPin;
     pinSource = "provided";
   } else if (!useTrustedStore) {
-    throw new PairingPinRequiredError("WiFi 配网需要输入设备 PIN");
+    throw new PairingPinRequiredError("Wi-Fi 配网需要输入设备 PIN");
   } else {
     const record = await trustedCredential(device.peripheralId);
     if (!record?.pairingPin) throw new PairingPinRequiredError("加密凭据尚未保存，请重新输入 PIN");
@@ -456,28 +456,28 @@ export async function scanWifiOverBle(peripheralId: string): Promise<WifiNetwork
       }
       if (frame.seq !== seq) return;
       if (frame.frameType === FrameType.Error) {
-        finish(new Error("设备返回 WiFi 扫描错误帧"));
+        finish(new Error("设备返回 Wi-Fi 扫描错误帧"));
         return;
       }
       if (frame.frameType !== FrameType.WifiScanResult) return;
       try {
         const chunk = frame.payload;
-        if (chunk.length < 3) throw new Error("设备返回的 WiFi 扫描结果长度无效");
+        if (chunk.length < 3) throw new Error("设备返回的 Wi-Fi 扫描结果长度无效");
         if (chunk[0] !== 0) {
-          throw new Error(`设备 WiFi 扫描失败：0x${hex16(chunk[1] | (chunk[2] << 8))}`);
+          throw new Error(`设备 Wi-Fi 扫描失败：0x${hex16(chunk[1] | (chunk[2] << 8))}`);
         }
         const totalLength = chunk[1];
         const offset = chunk[2];
         const data = chunk.slice(3);
         if (totalLength === 0 || offset > totalLength || data.length > totalLength - offset) {
-          throw new Error("设备返回的 WiFi 扫描分片无效");
+          throw new Error("设备返回的 Wi-Fi 扫描分片无效");
         }
         if (payload.length === 0) {
           payload.length = totalLength;
           payload.fill(0);
           received = new Array(totalLength).fill(false);
         } else if (payload.length !== totalLength) {
-          throw new Error("设备返回的 WiFi 扫描总长度发生变化");
+          throw new Error("设备返回的 Wi-Fi 扫描总长度发生变化");
         }
         data.forEach((byte, index) => {
           payload[offset + index] = byte;
@@ -491,7 +491,7 @@ export async function scanWifiOverBle(peripheralId: string): Promise<WifiNetwork
       }
     };
     const timer = setTimeout(
-      () => finish(new Error("等待设备 WiFi 扫描完成超时")),
+      () => finish(new Error("等待设备 Wi-Fi 扫描完成超时")),
       WIFI_OPERATION_TIMEOUT_MS,
     );
     cancel = (error) => finish(error);
@@ -517,10 +517,10 @@ export async function provisionWifiOverBle(
   const ssidBytes = encodeUtf8(ssid);
   const passwordBytes = encodeUtf8(password);
   if (!ssidBytes.length || ssidBytes.length > WIFI_SSID_MAX_LEN) {
-    throw new Error(`WiFi 名称长度必须为 1-${WIFI_SSID_MAX_LEN} 字节`);
+    throw new Error(`Wi-Fi 名称长度必须为 1-${WIFI_SSID_MAX_LEN} 字节`);
   }
   if (passwordBytes.length > WIFI_PASSWORD_MAX_LEN) {
-    throw new Error(`WiFi 密码不能超过 ${WIFI_PASSWORD_MAX_LEN} 字节`);
+    throw new Error(`Wi-Fi 密码不能超过 ${WIFI_PASSWORD_MAX_LEN} 字节`);
   }
 
   await request(
@@ -787,7 +787,7 @@ function parseWifiScanPayload(payload: Uint8Array): WifiNetwork[] {
   while (offset < payload.length) {
     const ssidLength = payload[offset];
     const end = offset + 1 + ssidLength + 3;
-    if (ssidLength === 0 || end > payload.length) throw new Error("设备返回的 WiFi 扫描列表无效");
+    if (ssidLength === 0 || end > payload.length) throw new Error("设备返回的 Wi-Fi 扫描列表无效");
     const ssid = decodeUtf8(payload.slice(offset + 1, offset + 1 + ssidLength));
     networks.push({
       ssid,
@@ -801,11 +801,11 @@ function parseWifiScanPayload(payload: Uint8Array): WifiNetwork[] {
 }
 
 function parseWifiProvisionResult(payload: Uint8Array): WifiProvisionResult {
-  if (payload.length !== 9) throw new Error("设备返回的 WiFi 配网结果长度无效");
-  if (payload[0] !== 0) throw new Error(`设备 WiFi 配网失败：0x${hex16(payload[1] | (payload[2] << 8))}`);
+  if (payload.length !== 9) throw new Error("设备返回的 Wi-Fi 配网结果长度无效");
+  if (payload[0] !== 0) throw new Error(`设备 Wi-Fi 配网失败：0x${hex16(payload[1] | (payload[2] << 8))}`);
   const host = `${payload[3]}.${payload[4]}.${payload[5]}.${payload[6]}`;
   const port = payload[7] | (payload[8] << 8);
-  if (host === "0.0.0.0" || port === 0) throw new Error("设备未返回有效的 WiFi 地址");
+  if (host === "0.0.0.0" || port === 0) throw new Error("设备未返回有效的 Wi-Fi 地址");
   return { host, port };
 }
 
