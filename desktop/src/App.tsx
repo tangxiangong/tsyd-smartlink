@@ -53,6 +53,11 @@ import { forgetTrustedDeviceConnections } from "$lib/forget-device";
 import { resolveLocalizedText, translate, type LocalizedText } from "$lib/i18n";
 import { useI18n } from "$lib/i18n-react";
 import {
+  LOG_EXPORT_CHECKPOINT_CHANGED_EVENT,
+  loadLogExportCheckpoint,
+  logExportDeviceKey,
+} from "$lib/log-export-checkpoint";
+import {
   beginSessionClose,
   resolveSessionDisconnectMessage,
   type PendingSessionClose,
@@ -99,6 +104,10 @@ export default function App() {
   const [themeMode, setThemeMode] = useState<ThemeMode>("system");
   const [systemPrefersDark, setSystemPrefersDark] = useState(false);
   const [sessions, setSessions] = useState<DeviceSession[]>([]);
+  const visibleSessions = useMemo(
+    () => sessions.filter((session) => session.connectionState !== "disconnected"),
+    [sessions],
+  );
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [selectedKind, setSelectedKind] = useState<ConnectionKind>("bluetooth");
   const [bluetoothDevices, setBluetoothDevices] = useState<BleDevice[]>([]);
@@ -136,7 +145,6 @@ export default function App() {
     () => (themeMode === "system" ? (systemPrefersDark ? "dark" : "light") : themeMode) === "dark" ? "cpr-dark" : "cpr-light",
     [themeMode, systemPrefersDark],
   );
-  const activeSession = sessions.find((session) => session.profile.sessionId === activeSessionId) ?? null;
 
   useEffect(() => {
     const query = window.matchMedia("(prefers-color-scheme: dark)");
@@ -168,6 +176,19 @@ export default function App() {
 
   useEffect(() => {
     void refresh();
+  }, []);
+
+  useEffect(() => {
+    const removeFinishedOfflineExports = () => {
+      setSessions((current) => {
+        const next = current.filter((session) => (
+          session.connectionState !== "disconnected" || hasLogExportCheckpoint(session.profile)
+        ));
+        return next.length === current.length ? current : next;
+      });
+    };
+    window.addEventListener(LOG_EXPORT_CHECKPOINT_CHANGED_EVENT, removeFinishedOfflineExports);
+    return () => window.removeEventListener(LOG_EXPORT_CHECKPOINT_CHANGED_EVENT, removeFinishedOfflineExports);
   }, []);
 
   function dispatch(sessionId: string, event: DeviceEvent) {
@@ -214,7 +235,15 @@ export default function App() {
       (current, event) => reduceDeviceSession(current, event, deviceRegistry),
       session,
     );
-    setSessions((current) => upsertSession(current, hydrated));
+    const connectedDeviceKey = profileLogExportDeviceKey(hydrated.profile);
+    setSessions((current) => upsertSession(
+      current.filter((item) => (
+        item.profile.sessionId === sessionId ||
+        item.connectionState !== "disconnected" ||
+        profileLogExportDeviceKey(item.profile) !== connectedDeviceKey
+      )),
+      hydrated,
+    ));
   }
 
   function unregisterSession(sessionId: string) {
@@ -247,7 +276,12 @@ export default function App() {
       sessionCloseText(reason, false),
     );
     unregisterSession(sessionId);
-    setSessions((current) => current.filter((session) => session.profile.sessionId !== sessionId));
+    setSessions((current) => current.flatMap((session) => {
+      if (session.profile.sessionId !== sessionId) return [session];
+      return hasLogExportCheckpoint(session.profile)
+        ? [{ ...session, connectionState: "disconnected" as const }]
+        : [];
+    }));
     if (activeSessionIdRef.current === sessionId) {
       activeSessionIdRef.current = null;
       setActiveSessionId(null);
@@ -1040,7 +1074,12 @@ export default function App() {
       if (session.profile.transport === "bluetooth") await disconnectBleDevice(session.profile.address);
       else await disconnectWifiDevice(session.profile.address);
       unregisterSession(sessionId);
-      setSessions((current) => current.filter((item) => item.profile.sessionId !== sessionId));
+      setSessions((current) => current.flatMap((item) => {
+        if (item.profile.sessionId !== sessionId) return [item];
+        return hasLogExportCheckpoint(item.profile)
+          ? [{ ...item, connectionState: "disconnected" as const }]
+          : [];
+      }));
       if (activeSessionId === sessionId) {
         setActiveSessionId(null);
         setActivePage("overview");
@@ -1098,10 +1137,10 @@ export default function App() {
   return (
     <div className="flex min-h-dvh flex-col bg-base-200 text-base-content" data-theme={effectiveTheme}>
       <a href="#main-content" className="skip-link btn btn-primary btn-sm">{t("app.skipToMain")}</a>
-      <StatusBar sessions={sessions} themeMode={themeMode} onThemeChange={setThemeMode} onNavigate={navigate} />
+      <StatusBar sessions={visibleSessions} themeMode={themeMode} onThemeChange={setThemeMode} onNavigate={navigate} />
       <div className="flex min-h-0 flex-1">
-        {sessions.length > 0 && (
-          <DeviceTabRail sessions={sessions} activePage={activePage} activeSessionId={activeSessionId} onOpenHome={() => setActivePage("overview")} onSelectSession={openSession} />
+        {visibleSessions.length > 0 && (
+          <DeviceTabRail sessions={visibleSessions} activePage={activePage} activeSessionId={activeSessionId} onOpenHome={() => setActivePage("overview")} onSelectSession={openSession} />
         )}
         <main id="main-content" className="min-h-0 min-w-0 flex-1 overflow-y-auto px-3 py-3 sm:px-5 sm:py-5" aria-live="polite">
           {sessionNotice && (
@@ -1109,10 +1148,10 @@ export default function App() {
               {sessionNotice}
             </div>
           )}
-          <div key={`${activePage}-${activeSessionId ?? "none"}`} className="page-enter mx-auto w-full max-w-7xl">
-            {activePage === "overview" ? (
+          {activePage === "overview" && (
+            <div className="page-enter mx-auto w-full max-w-7xl">
               <OverviewPage
-                sessions={sessions}
+                sessions={visibleSessions}
                 trustedDevices={trustedDevices}
                 trustedWifiDevices={trustedWifiDevices}
                 reachableWifiDeviceIds={reachableWifiDeviceIds}
@@ -1138,18 +1177,52 @@ export default function App() {
                 disconnectingSessionId={disconnectingSessionId}
                 onForgetTrustedDevice={forgetTrustedDevice}
               />
-            ) : (
+            </div>
+          )}
+          {sessions.map((session) => (
+            <div
+              key={session.profile.sessionId}
+              className={activePage === "device" && activeSessionId === session.profile.sessionId
+                ? "page-enter mx-auto w-full max-w-7xl"
+                : "hidden"}
+            >
               <DeviceWorkspace
-                session={activeSession}
+                session={session}
                 onOpenDevices={() => setActivePage("overview")}
                 onDisconnect={(sessionId) => void disconnectSession(sessionId)}
-                disconnecting={activeSessionId === disconnectingSessionId}
+                disconnecting={session.profile.sessionId === disconnectingSessionId}
                 disconnectError={connectionFeedback.message ? resolveLocalizedText(locale, connectionFeedback.message) : ""}
               />
-            )}
-          </div>
+            </div>
+          ))}
         </main>
       </div>
+      <div
+        id="global-export-overlays"
+        className="pointer-events-none fixed bottom-5 right-5 z-[60] flex max-h-[calc(100dvh-2.5rem)] flex-col-reverse items-end gap-2 overflow-y-auto"
+        aria-live="polite"
+      />
     </div>
   );
+}
+
+function profileLogExportDeviceKey(profile: DeviceProfile): string {
+  return logExportDeviceKey({
+    deviceAlias: profile.alias,
+    productNumber: profile.productNumber,
+    advertisedName: profile.advertisedName,
+    profileId: profile.profileId,
+    transport: profile.transport,
+    address: profile.address,
+    firmware: profile.firmware,
+    protocolVersion: profile.protocolVersion,
+  });
+}
+
+function hasLogExportCheckpoint(profile: DeviceProfile): boolean {
+  try {
+    return loadLogExportCheckpoint(profileLogExportDeviceKey(profile)) !== null;
+  } catch {
+    return false;
+  }
 }

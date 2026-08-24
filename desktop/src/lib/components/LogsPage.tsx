@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { listen } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
 import {
@@ -22,23 +23,34 @@ import type { LogStorageStatus } from "$lib/device-kernel/types";
 import { paginateLogs, paginationItems } from "$lib/log-view";
 import { machineLogMatchesKeyword } from "$lib/historical-logs";
 import {
+  clearLogExportCheckpoint,
+  estimateLogExportRemainingSeconds,
+  loadLogExportCheckpoint,
+  logExportDeviceKey,
+  saveLogExportCheckpoint,
+  type LogExportCheckpoint,
+} from "$lib/log-export-checkpoint";
+import {
   abortMachineLogExport,
   appendMachineLogExport,
   exportMachineLogs,
   finishMachineLogExport,
   recordUiErrorDiagnosticEvent,
   startMachineLogExport,
+  truncateMachineLogExport,
   type ExportProgress,
   type LogExportContext,
   type LogExportFormat,
 } from "$lib/tauri-commands";
-import { userFacingErrorText } from "$lib/user-facing-error";
-import type { HistoryFilters, LogLevel, LogStorageInfo, MachineLog } from "$lib/types";
+import { rawErrorText, userFacingErrorText } from "$lib/user-facing-error";
+import type { HistoryCursor, HistoryFilters, LogLevel, LogStorageInfo, MachineLog } from "$lib/types";
 import DateField from "./DateField";
+import AppIcon from "./AppIcon";
 import IconLabel from "./IconLabel";
 import LogStorageBar from "./LogStorageBar";
 
 type LevelFilter = LogLevel | "all";
+type ExportControl = "run" | "pause" | "cancel";
 
 type Props = {
   logs: MachineLog[];
@@ -47,16 +59,18 @@ type Props = {
   storageError?: string | null;
   onRefreshStorage?: () => void;
   showHeading?: boolean;
+  active?: boolean;
+  exportAvailable?: boolean;
   exportContext?: LogExportContext;
   remoteHistory?: {
     page: number; queryingPage: number; hasPrevious: boolean; hasNext: boolean; loading: boolean;
     error: string | null;
     onQuery: (filters: HistoryFilters, action: "reset" | "next" | "previous") => void | Promise<void>;
-    streamAll: (
+    loadExportPage: (
       filters: HistoryFilters,
-      onBatch: (logs: MachineLog[], scanned: number, matched: number) => Promise<void>,
-      onProgress: (scanned: number, matched: number) => void,
-    ) => Promise<{ scanned: number; matched: number }>;
+      cursor: HistoryCursor | null,
+      locale: "zh-CN" | "en",
+    ) => Promise<{ logs: MachineLog[]; nextCursor: HistoryCursor | null; scannedRecords: number }>;
   };
 };
 
@@ -67,6 +81,8 @@ export default function LogsPage({
   storageError = null,
   onRefreshStorage,
   showHeading = true,
+  active = true,
+  exportAvailable = true,
   exportContext,
   remoteHistory,
 }: Props) {
@@ -84,16 +100,35 @@ export default function LogsPage({
   const [isExporting, setIsExporting] = useState(false);
   const [showExportNotice, setShowExportNotice] = useState(false);
   const [exportFormatOpen, setExportFormatOpen] = useState(false);
+  const [exportCheckpoint, setExportCheckpoint] = useState<LogExportCheckpoint | null>(null);
+  const [exportEtaSeconds, setExportEtaSeconds] = useState<number | null>(null);
+  const [exportMinimized, setExportMinimized] = useState(false);
+  const [exportOverlayHost, setExportOverlayHost] = useState<HTMLElement | null>(null);
 
   const exportNoticeTimerRef = useRef<number | null>(null);
+  const exportControlRef = useRef<ExportControl>("run");
+  const exportRunRef = useRef(false);
+  const exportActiveStartedAtRef = useRef<number | null>(null);
+  const autoResumeCheckpointRef = useRef<LogExportCheckpoint | null>(null);
+  const previousExportAvailableRef = useRef(exportAvailable);
   const listStartRef = useRef<HTMLDivElement | null>(null);
   const remoteQueryRef = useRef(remoteHistory?.onQuery);
   remoteQueryRef.current = remoteHistory?.onQuery;
+
+  useEffect(() => {
+    setExportOverlayHost(document.getElementById("global-export-overlays"));
+  }, []);
 
   const moduleOptions = useMemo(
     () => Array.from({ length: 7 }, (_, index) => [String(index + 1), logModuleLabel(index + 1, locale)] as const),
     [locale],
   );
+  const currentExportDeviceKey = useMemo(
+    () => exportContext ? logExportDeviceKey(exportContext) : null,
+    [exportContext],
+  );
+  const hasResumableExport = exportCheckpoint !== null;
+  const exportLocked = isExporting || hasResumableExport;
   const eventOptions = useMemo(
     () => SUPPORTED_CPR_LOG_CODES
       .filter((code) => moduleFilter === "all" || (code >> 8) === Number(moduleFilter))
@@ -134,10 +169,10 @@ export default function LogsPage({
   );
 
   useEffect(() => {
-    if (!remoteHistory) return;
+    if (!remoteHistory || !active || exportLocked) return;
     const timer = window.setTimeout(() => void remoteQueryRef.current?.(historyFilters, "reset"), 250);
     return () => window.clearTimeout(timer);
-  }, [historyFilters, locale, Boolean(remoteHistory)]);
+  }, [historyFilters, locale, active, exportLocked, Boolean(remoteHistory)]);
 
   const historyQueryText = remoteHistory
     ? t("logs.historyPageQuerying", {
@@ -147,6 +182,11 @@ export default function LogsPage({
 
   function exportProgressText(progress: ExportProgress) {
     if (progress.phase === "finished") return t("logs.exportFinishedCount", { total: progress.total });
+    if (progress.phase === "pausing") return t("logs.exportPausing");
+    if (progress.phase === "paused") return t("logs.exportPaused");
+    if (progress.phase === "interrupted") return t("logs.exportInterrupted");
+    if (progress.phase === "canceling") return t("logs.exportCanceling");
+    if (progress.phase === "finishing") return t("logs.exportFinishing");
     if (progress.phase === "querying" && progress.total <= 0) {
       return t("logs.exportQueryingUnknown", { scanned: progress.written });
     }
@@ -175,6 +215,11 @@ export default function LogsPage({
   }
 
   const exportStatusText = exportProgress ? exportProgressText(exportProgress) : t("logs.exportWaiting");
+  const exportEtaText = exportProgress && !["finishing", "finished"].includes(exportProgress.phase)
+    ? exportEtaSeconds === null
+      ? t("logs.exportEtaEstimating")
+      : t("logs.exportEta", { time: formatRemainingTime(exportEtaSeconds, locale) })
+    : "";
   const exportErrorText = exportError ? resolveLocalizedText(locale, exportError) : "";
   const exportNoticeTitle = exportError
     ? t("logs.exportFailed")
@@ -242,10 +287,236 @@ export default function LogsPage({
     }, 3200);
   }
 
+  function checkpointProgress(
+    checkpoint: LogExportCheckpoint,
+    phase: ExportProgress["phase"],
+  ): ExportProgress {
+    return {
+      phase,
+      written: checkpoint.scanned,
+      matched: checkpoint.matched,
+      total: checkpoint.total,
+      percent: checkpoint.total > 0
+        ? Math.min(100, Math.round((checkpoint.scanned / checkpoint.total) * 100))
+        : 0,
+      path: checkpoint.path,
+    };
+  }
+
+  function persistCheckpoint(checkpoint: LogExportCheckpoint): void {
+    saveLogExportCheckpoint(checkpoint);
+    setExportCheckpoint(checkpoint);
+    setExportEtaSeconds(estimateLogExportRemainingSeconds(
+      checkpoint.scanned,
+      checkpoint.total,
+      checkpoint.activeElapsedMs,
+    ));
+  }
+
+  function stopActiveClock(checkpoint: LogExportCheckpoint): LogExportCheckpoint {
+    const startedAt = exportActiveStartedAtRef.current;
+    exportActiveStartedAtRef.current = null;
+    if (startedAt === null) return checkpoint;
+    return {
+      ...checkpoint,
+      activeElapsedMs: checkpoint.activeElapsedMs + Math.max(0, Date.now() - startedAt),
+    };
+  }
+
+  function currentExportControl(): ExportControl {
+    return exportControlRef.current;
+  }
+
+  async function cancelCheckpoint(checkpoint: LogExportCheckpoint): Promise<void> {
+    await abortMachineLogExport(checkpoint.path, checkpoint.format).catch(() => undefined);
+    clearLogExportCheckpoint(checkpoint.deviceKey);
+    setExportCheckpoint(null);
+    setExportProgress(null);
+    setExportEtaSeconds(null);
+    setExportPath("");
+    setExportError(null);
+    setIsExporting(false);
+    setShowExportNotice(false);
+  }
+
+  async function runRemoteExport(initialCheckpoint: LogExportCheckpoint): Promise<void> {
+    if (!remoteHistory || exportRunRef.current) return;
+    exportRunRef.current = true;
+    exportControlRef.current = "run";
+    exportActiveStartedAtRef.current = Date.now();
+    setIsExporting(true);
+    setExportError(null);
+    setExportPath(initialCheckpoint.path);
+    setShowExportNotice(true);
+    clearExportNoticeTimer();
+
+    let checkpoint: LogExportCheckpoint = { ...initialCheckpoint, status: "running" };
+    let stage: "reading" | "writing" | "finishing" = "reading";
+    try {
+      if (!checkpoint.readComplete) {
+        stage = "writing";
+        await truncateMachineLogExport(
+          checkpoint.path,
+          checkpoint.format,
+          checkpoint.committedBytes,
+        );
+      }
+      persistCheckpoint(checkpoint);
+      setExportProgress(checkpointProgress(checkpoint, "streaming"));
+
+      while (!checkpoint.readComplete) {
+        if (currentExportControl() === "cancel") {
+          await cancelCheckpoint(checkpoint);
+          return;
+        }
+        if (currentExportControl() === "pause") {
+          checkpoint = { ...stopActiveClock(checkpoint), status: "paused" };
+          persistCheckpoint(checkpoint);
+          setExportProgress(checkpointProgress(checkpoint, "paused"));
+          setIsExporting(false);
+          return;
+        }
+
+        stage = "reading";
+        const page = await remoteHistory.loadExportPage(
+          checkpoint.filters,
+          checkpoint.cursor,
+          checkpoint.locale,
+        );
+
+        // Pause/cancel at the last committed cursor. The just-read page is
+        // deliberately fetched again on resume so file and cursor stay atomic.
+        if (currentExportControl() !== "run") continue;
+
+        stage = "writing";
+        let committedBytes = checkpoint.committedBytes;
+        if (page.logs.length > 0) {
+          committedBytes = await appendMachineLogExport(
+            checkpoint.path,
+            page.logs,
+            checkpoint.locale,
+            checkpoint.format,
+            checkpoint.context,
+          );
+        }
+
+        checkpoint = {
+          ...stopActiveClock(checkpoint),
+          cursor: page.nextCursor,
+          committedBytes,
+          readComplete: page.nextCursor === null,
+          scanned: checkpoint.scanned + page.scannedRecords,
+          matched: checkpoint.matched + page.logs.length,
+          status: "running",
+        };
+        exportActiveStartedAtRef.current = Date.now();
+        persistCheckpoint(checkpoint);
+        setExportProgress(checkpointProgress(checkpoint, "streaming"));
+
+      }
+
+      if (currentExportControl() === "cancel") {
+        await cancelCheckpoint(checkpoint);
+        return;
+      }
+      if (currentExportControl() === "pause") {
+        checkpoint = { ...stopActiveClock(checkpoint), status: "paused" };
+        persistCheckpoint(checkpoint);
+        setExportProgress(checkpointProgress(checkpoint, "paused"));
+        setIsExporting(false);
+        return;
+      }
+
+      exportActiveStartedAtRef.current = null;
+      if (checkpoint.matched === 0) {
+        await cancelCheckpoint(checkpoint);
+        setExportError({ key: "logs.exportNoRecords" });
+        setShowExportNotice(true);
+        return;
+      }
+
+      stage = "finishing";
+      setExportProgress(checkpointProgress(checkpoint, "finishing"));
+      await finishMachineLogExport(checkpoint.path, checkpoint.matched, checkpoint.format);
+      if (currentExportControl() === "cancel") {
+        await cancelCheckpoint(checkpoint);
+        return;
+      }
+      clearLogExportCheckpoint(checkpoint.deviceKey);
+      setExportCheckpoint(null);
+      setExportEtaSeconds(0);
+      setExportProgress({
+        phase: "finished",
+        written: checkpoint.matched,
+        total: checkpoint.matched,
+        percent: 100,
+        path: checkpoint.path,
+      });
+      setIsExporting(false);
+      scheduleExportNoticeHide();
+      return;
+    } catch (error) {
+      checkpoint = stopActiveClock(checkpoint);
+      if (stage === "reading") {
+        if (isNonResumableHistoryCursorError(error)) {
+          await abortMachineLogExport(checkpoint.path, checkpoint.format).catch(() => undefined);
+          clearLogExportCheckpoint(checkpoint.deviceKey);
+          setExportCheckpoint(null);
+          setExportError({ key: "logs.exportHistoryChanged" });
+          setIsExporting(false);
+          setShowExportNotice(true);
+          return;
+        }
+        checkpoint = { ...checkpoint, status: "interrupted" };
+        try {
+          persistCheckpoint(checkpoint);
+          setExportProgress(checkpointProgress(checkpoint, "interrupted"));
+          setExportError(null);
+        } catch (checkpointError) {
+          await abortMachineLogExport(checkpoint.path, checkpoint.format).catch(() => undefined);
+          clearLogExportCheckpoint(checkpoint.deviceKey);
+          setExportCheckpoint(null);
+          setExportError(userFacingErrorText(locale, checkpointError, "logExport"));
+        }
+      } else {
+        await abortMachineLogExport(checkpoint.path, checkpoint.format).catch(() => undefined);
+        clearLogExportCheckpoint(checkpoint.deviceKey);
+        setExportCheckpoint(null);
+        setExportError(userFacingErrorText(locale, error, "logExport"));
+      }
+      void recordUiErrorDiagnosticEvent("logExport", error);
+      setIsExporting(false);
+      setShowExportNotice(true);
+    } finally {
+      exportRunRef.current = false;
+      exportActiveStartedAtRef.current = null;
+    }
+  }
+
+  function pauseExport(): void {
+    if (!exportRunRef.current) return;
+    exportControlRef.current = "pause";
+    if (exportProgress) setExportProgress({ ...exportProgress, phase: "pausing" });
+  }
+
+  async function cancelExport(): Promise<void> {
+    if (!exportCheckpoint) return;
+    if (exportRunRef.current) {
+      exportControlRef.current = "cancel";
+      if (exportProgress) setExportProgress({ ...exportProgress, phase: "canceling" });
+      return;
+    }
+    await cancelCheckpoint(exportCheckpoint);
+  }
+
+  function resumeExport(): void {
+    if (!exportCheckpoint || !remoteHistory || !exportAvailable) return;
+    void runRemoteExport(exportCheckpoint);
+  }
+
   async function exportLogs(format: LogExportFormat) {
     setExportError(null);
-    let streamingExportStarted = false;
-    let streamingExportPath = "";
+    let uncheckpointedRemotePath: string | null = null;
 
     try {
       const selectedPath = await save({
@@ -256,6 +527,7 @@ export default function LogsPage({
       if (!selectedPath) return;
 
       setExportPath(selectedPath);
+      setExportMinimized(false);
       setIsExporting(true);
       setShowExportNotice(true);
       clearExportNoticeTimer();
@@ -268,55 +540,29 @@ export default function LogsPage({
       });
 
       if (remoteHistory) {
-        let exportStarted = false;
-        const result = await remoteHistory.streamAll(
-          historyFilters,
-          async (batch, scanned, matched) => {
-            if (!exportStarted) {
-              await startMachineLogExport(selectedPath, locale, format);
-              exportStarted = true;
-              streamingExportStarted = true;
-              streamingExportPath = selectedPath;
-            }
-            await appendMachineLogExport(selectedPath, batch, locale, format, exportContext);
-            const total = storage?.totalRecords ?? 0;
-            setExportProgress({
-              phase: "streaming",
-              written: scanned,
-              matched,
-              total,
-              percent: total > 0 ? Math.min(100, Math.round((scanned / total) * 100)) : 0,
-              path: selectedPath,
-            });
-          },
-          (scanned, matched) => {
-            const total = storage?.totalRecords ?? 0;
-            setExportProgress({
-              phase: "streaming",
-              written: scanned,
-              matched,
-              total,
-              percent: total > 0 ? Math.min(100, Math.round((scanned / total) * 100)) : 0,
-              path: selectedPath,
-            });
-          },
-        );
-        if (!exportStarted || result.matched === 0) {
-          setExportError({ key: "logs.exportNoRecords" });
-          setIsExporting(false);
-          return;
-        }
-        await finishMachineLogExport(selectedPath, result.matched, format);
-        streamingExportStarted = false;
-        setExportProgress({
-          phase: "finished",
-          written: result.matched,
-          total: result.matched,
-          percent: 100,
+        if (!exportContext) throw new Error("日志导出缺少设备上下文");
+        const committedBytes = await startMachineLogExport(selectedPath, locale, format);
+        uncheckpointedRemotePath = selectedPath;
+        const checkpoint: LogExportCheckpoint = {
+          version: 1,
+          deviceKey: logExportDeviceKey(exportContext),
           path: selectedPath,
-        });
-        setIsExporting(false);
-        scheduleExportNoticeHide();
+          format,
+          cursor: null,
+          committedBytes,
+          readComplete: false,
+          scanned: 0,
+          matched: 0,
+          total: storage?.totalRecords ?? 0,
+          activeElapsedMs: 0,
+          filters: historyFilters,
+          locale,
+          context: exportContext,
+          status: "running",
+        };
+        persistCheckpoint(checkpoint);
+        uncheckpointedRemotePath = null;
+        await runRemoteExport(checkpoint);
         return;
       }
 
@@ -327,8 +573,8 @@ export default function LogsPage({
       }
       await exportMachineLogs(selectedPath, filteredLogs, locale, format, exportContext);
     } catch (error) {
-      if (streamingExportStarted) {
-        await abortMachineLogExport(streamingExportPath, format).catch(() => undefined);
+      if (uncheckpointedRemotePath) {
+        await abortMachineLogExport(uncheckpointedRemotePath, format).catch(() => undefined);
       }
       void recordUiErrorDiagnosticEvent("logExport", error);
       setExportError(userFacingErrorText(locale, error, "logExport"));
@@ -336,6 +582,59 @@ export default function LogsPage({
       setShowExportNotice(true);
     }
   }
+
+  useEffect(() => {
+    if (!currentExportDeviceKey) {
+      setExportCheckpoint(null);
+      return;
+    }
+    const stored = loadLogExportCheckpoint(currentExportDeviceKey);
+    if (!stored) return;
+    const restored: LogExportCheckpoint = stored.status === "running"
+      ? { ...stored, status: "interrupted" }
+      : stored;
+    if (restored !== stored) saveLogExportCheckpoint(restored);
+    setExportCheckpoint(restored);
+    setExportPath(restored.path);
+    setExportProgress(checkpointProgress(
+      restored,
+      restored.status === "paused" ? "paused" : "interrupted",
+    ));
+    setExportEtaSeconds(estimateLogExportRemainingSeconds(
+      restored.scanned,
+      restored.total,
+      restored.activeElapsedMs,
+    ));
+    setShowExportNotice(true);
+    if (restored.status === "interrupted") autoResumeCheckpointRef.current = restored;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentExportDeviceKey]);
+
+  useEffect(() => {
+    const checkpoint = autoResumeCheckpointRef.current;
+    if (!checkpoint || !remoteHistory || !exportAvailable || checkpoint.deviceKey !== currentExportDeviceKey) return;
+    autoResumeCheckpointRef.current = null;
+    void runRemoteExport(checkpoint);
+    // Resume once when a disconnected device view is mounted again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentExportDeviceKey, exportAvailable, Boolean(remoteHistory)]);
+
+  useEffect(() => {
+    const reconnected = !previousExportAvailableRef.current && exportAvailable;
+    previousExportAvailableRef.current = exportAvailable;
+    if (!reconnected || exportCheckpoint?.status !== "interrupted" || !remoteHistory) return;
+    void runRemoteExport(exportCheckpoint);
+    // Resume only on a real disconnected -> connected edge.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exportAvailable, exportCheckpoint?.status, Boolean(remoteHistory)]);
+
+  useEffect(() => {
+    if (!isExporting) return;
+    const timer = window.setInterval(() => {
+      setExportEtaSeconds((current) => current === null ? null : Math.max(0, current - 1));
+    }, 1_000);
+    return () => window.clearInterval(timer);
+  }, [isExporting]);
 
   useEffect(() => {
     let unlistenProgress: (() => void) | null = null;
@@ -396,7 +695,7 @@ export default function LogsPage({
             className={inputBase}
             type="search"
             value={query}
-            disabled={isExporting}
+            disabled={exportLocked}
             onChange={(e) => {
               setQuery(e.target.value);
               setCurrentPage(1);
@@ -411,7 +710,7 @@ export default function LogsPage({
           label={t("logs.startDate")}
           ariaLabel={t("logs.startDateAria")}
           value={startDate}
-          disabled={isExporting}
+          disabled={exportLocked}
           onChange={(value) => {
             setStartDate(value);
             setCurrentPage(1);
@@ -423,7 +722,7 @@ export default function LogsPage({
           label={t("logs.endDate")}
           ariaLabel={t("logs.endDateAria")}
           value={endDate}
-          disabled={isExporting}
+          disabled={exportLocked}
           onChange={(value) => {
             setEndDate(value);
             setCurrentPage(1);
@@ -435,7 +734,7 @@ export default function LogsPage({
           <select
             className={selectBase}
             value={levelFilter}
-            disabled={isExporting}
+            disabled={exportLocked}
             onChange={(e) => {
               setLevelFilter(e.target.value as LevelFilter);
               setCurrentPage(1);
@@ -455,7 +754,7 @@ export default function LogsPage({
           <select
             className={selectBase}
             value={moduleFilter}
-            disabled={isExporting}
+            disabled={exportLocked}
             onChange={(e) => {
               const nextModule = e.target.value;
               setModuleFilter(nextModule);
@@ -481,7 +780,7 @@ export default function LogsPage({
           <select
             className={selectBase}
             value={eventFilter}
-            disabled={isExporting}
+            disabled={exportLocked}
             onChange={(e) => {
               setEventFilter(e.target.value);
               setCurrentPage(1);
@@ -497,7 +796,7 @@ export default function LogsPage({
           </select>
         </label>
 
-        <button className={`${buttonBase} col-span-4 sm:col-span-2 lg:col-span-2`} type="button" disabled={isExporting} onClick={clearFilters}>
+        <button className={`${buttonBase} col-span-4 sm:col-span-2 lg:col-span-2`} type="button" disabled={exportLocked} onClick={clearFilters}>
           <IconLabel icon="refresh" label={t("logs.clearFilters")} />
         </button>
       </section>
@@ -517,11 +816,11 @@ export default function LogsPage({
         <button
           className={`${buttonBase} ${primaryButton} shrink-0`}
           type="button"
-          disabled={isExporting}
+          disabled={exportLocked}
           onClick={() => setExportFormatOpen(true)}
         >
           {isExporting && <span className="loading loading-spinner loading-sm" />}
-          <IconLabel icon="file-down" label={isExporting ? t("logs.exportingAction") : t("logs.exportAction")} />
+          <IconLabel icon="file-down" label={exportLocked ? t("logs.exportingAction") : t("logs.exportAction")} />
         </button>
       </div>
 
@@ -653,22 +952,56 @@ export default function LogsPage({
         <nav className="flex items-center justify-between rounded-box border border-base-300 bg-base-100 px-3 py-2.5" aria-label={t("logs.pagination")}>
           <span className="text-xs font-semibold">{t("logs.pageNumber", { page: remoteHistory.page })}</span>
           <div className="join">
-            <button className="btn join-item btn-sm" disabled={!remoteHistory.hasPrevious || remoteHistory.loading || isExporting} onClick={() => void remoteHistory.onQuery(historyFilters, "previous")}>‹</button>
-            <button className="btn join-item btn-sm" disabled={!remoteHistory.hasNext || remoteHistory.loading || isExporting} onClick={() => void remoteHistory.onQuery(historyFilters, "next")}>›</button>
+            <button className="btn join-item btn-sm" disabled={!remoteHistory.hasPrevious || remoteHistory.loading || exportLocked} onClick={() => void remoteHistory.onQuery(historyFilters, "previous")}>‹</button>
+            <button className="btn join-item btn-sm" disabled={!remoteHistory.hasNext || remoteHistory.loading || exportLocked} onClick={() => void remoteHistory.onQuery(historyFilters, "next")}>›</button>
           </div>
         </nav>
       )}
 
-      {showExportNotice && (exportProgress || exportError) && (
-        <div className="fixed bottom-5 right-5 z-30" aria-label={t("logs.export")}>
-          <section className={`grid w-[min(20rem,calc(100vw-1.5rem))] gap-1.5 p-3 shadow-lg ${surface}`} aria-live="polite">
-            <div className="flex min-w-0 items-center justify-between gap-3">
-              <strong className="truncate text-sm font-bold text-base-content">{exportNoticeTitle}</strong>
-              {exportProgressDeterminate && exportProgress && <span className="shrink-0 text-sm font-bold tabular-nums text-primary">{exportProgress.percent}%</span>}
+      {exportOverlayHost && showExportNotice && (exportProgress || exportError) && createPortal(
+        exportMinimized ? (
+          <button
+            className={`pointer-events-auto flex min-h-12 w-[min(18rem,calc(100vw-1.5rem))] items-center gap-2.5 rounded-full border border-base-300 bg-base-100 px-3 py-2 text-left shadow-xl transition hover:-translate-y-0.5 hover:border-primary/40`}
+            type="button"
+            aria-label={t("logs.exportExpandAction")}
+            title={t("logs.exportExpandAction")}
+            onClick={() => setExportMinimized(false)}
+          >
+            <span className="grid size-8 shrink-0 place-items-center rounded-full bg-primary/12 text-primary">
+              {isExporting ? <span className="loading loading-spinner loading-sm" /> : <AppIcon name="file-down" className="size-4" />}
+            </span>
+            <span className="min-w-0 flex-1">
+              <strong className="block truncate text-xs font-extrabold text-base-content">{exportNoticeTitle}</strong>
+              <span className="block truncate text-[0.68rem] font-semibold tabular-nums text-base-content/55">
+                {exportProgressDeterminate && exportProgress
+                  ? `${exportProgress.percent}% · ${exportProgress.phase === "streaming" ? t("logs.exportingAction") : exportStatusText}`
+                  : exportStatusText}
+                {!exportError && exportEtaText ? ` · ${exportEtaText}` : ""}
+              </span>
+            </span>
+            <span className="text-xs font-black text-primary" aria-hidden="true">⌃</span>
+          </button>
+        ) : (
+          <section className={`pointer-events-auto grid w-[min(21rem,calc(100vw-1.5rem))] gap-2 overflow-hidden border-l-4 border-l-primary p-3.5 shadow-xl ${surface}`} aria-live="polite" aria-label={t("logs.export")}>
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/12 text-primary">
+                <AppIcon name="file-down" className="size-4" />
+              </span>
+              <strong className="min-w-0 flex-1 truncate text-sm font-extrabold text-base-content">{exportNoticeTitle}</strong>
+              {exportProgressDeterminate && exportProgress && <span className="shrink-0 text-sm font-extrabold tabular-nums text-primary">{exportProgress.percent}%</span>}
+              <button
+                className="btn btn-ghost btn-xs btn-circle shrink-0 text-base-content/55"
+                type="button"
+                aria-label={t("logs.exportMinimizeAction")}
+                title={t("logs.exportMinimizeAction")}
+                onClick={() => setExportMinimized(true)}
+              >
+                <span className="-translate-y-0.5 text-lg leading-none" aria-hidden="true">–</span>
+              </button>
             </div>
             {exportProgress && (
               <progress
-                className="progress progress-primary w-full"
+                className="progress progress-primary h-1.5 w-full"
                 value={exportProgressDeterminate ? exportProgress.percent : undefined}
                 max="100"
               />
@@ -678,11 +1011,44 @@ export default function LogsPage({
                 {fileName(exportPath)}
               </span>
             )}
-            <span className={`truncate text-xs font-medium ${exportError ? "text-error" : "text-base-content/60"}`}>
+            <span className={`truncate text-xs font-medium ${exportError ? "text-error" : "text-base-content/70"}`}>
               {exportErrorText || exportStatusText}
             </span>
+            {!exportError && exportEtaText && (
+              <span className="truncate text-xs font-semibold tabular-nums text-base-content/55">
+                {exportEtaText}
+              </span>
+            )}
+            {exportCheckpoint && (
+              <div className="mt-0.5 flex justify-end gap-2 border-t border-base-300/70 pt-2">
+                {isExporting && exportProgress?.phase !== "finishing" && (
+                  <button
+                    className="btn btn-ghost btn-xs font-bold"
+                    type="button"
+                    disabled={exportProgress?.phase === "pausing" || exportProgress?.phase === "canceling"}
+                    onClick={pauseExport}
+                  >
+                    {t("logs.exportPauseAction")}
+                  </button>
+                )}
+                {!isExporting && (
+                  <button className="btn btn-primary btn-xs font-bold" type="button" disabled={!exportAvailable} onClick={resumeExport}>
+                    {t("logs.exportResumeAction")}
+                  </button>
+                )}
+                <button
+                  className="btn btn-ghost btn-xs font-bold text-error"
+                  type="button"
+                  disabled={exportProgress?.phase === "canceling"}
+                  onClick={() => void cancelExport()}
+                >
+                  {t("logs.exportCancelAction")}
+                </button>
+              </div>
+            )}
           </section>
-        </div>
+        ),
+        exportOverlayHost,
       )}
 
       {exportFormatOpen && (
@@ -712,4 +1078,19 @@ export default function LogsPage({
       )}
     </section>
   );
+}
+
+function formatRemainingTime(totalSeconds: number, locale: "zh-CN" | "en"): string {
+  const seconds = Math.max(0, Math.ceil(totalSeconds));
+  if (seconds < 60) return locale === "zh-CN" ? `${seconds} 秒` : `${seconds}s`;
+  const minutes = Math.ceil(seconds / 60);
+  if (minutes < 60) return locale === "zh-CN" ? `${minutes} 分钟` : `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  if (remainder === 0) return locale === "zh-CN" ? `${hours} 小时` : `${hours}h`;
+  return locale === "zh-CN" ? `${hours} 小时 ${remainder} 分钟` : `${hours}h ${remainder}m`;
+}
+
+function isNonResumableHistoryCursorError(error: unknown): boolean {
+  return /日志分页位置已被设备保留策略移除|日志日期内容已变化/i.test(rawErrorText(error));
 }

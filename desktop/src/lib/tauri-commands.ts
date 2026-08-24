@@ -3,7 +3,17 @@ import type { Locale } from "./i18n";
 import type { MachineLog } from "./types";
 import { rawErrorText, type UserFacingErrorContext } from "./user-facing-error";
 
-export type ExportPhase = "querying" | "streaming" | "preparing" | "writing" | "finished";
+export type ExportPhase =
+  | "querying"
+  | "streaming"
+  | "preparing"
+  | "writing"
+  | "pausing"
+  | "paused"
+  | "interrupted"
+  | "canceling"
+  | "finishing"
+  | "finished";
 
 export type ExportProgress = {
   phase: ExportPhase;
@@ -98,8 +108,8 @@ export async function startMachineLogExport(
   path: string,
   locale: Locale,
   format: LogExportFormat,
-): Promise<void> {
-  await invoke("start_machine_log_export", { request: { path, locale, format } });
+): Promise<number> {
+  return await invoke<number>("start_machine_log_export", { request: { path, locale, format } });
 }
 
 export async function appendMachineLogExport(
@@ -112,6 +122,14 @@ export async function appendMachineLogExport(
   return await invoke<number>("append_machine_log_export", {
     request: { path, logs, locale, format, context },
   });
+}
+
+export async function truncateMachineLogExport(
+  path: string,
+  format: LogExportFormat,
+  committedBytes: number,
+): Promise<void> {
+  await invoke("truncate_machine_log_export", { request: { path, format, committedBytes } });
 }
 
 export async function finishMachineLogExport(

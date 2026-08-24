@@ -9,25 +9,36 @@ import {
 import type { MachineLog } from "../miniprogram/services/types";
 
 class MemoryWriter implements BinaryFileWriter {
-  chunks: Uint8Array[] = [];
+  private readonly files = new Map<string, Uint8Array[]>();
+  private latestPath = "";
 
-  async reset(): Promise<void> {
-    this.chunks = [];
+  async write(filePath: string, bytes: Uint8Array): Promise<void> {
+    this.files.set(filePath, [bytes.slice()]);
+    this.latestPath = filePath;
   }
 
-  async append(_filePath: string, bytes: Uint8Array): Promise<void> {
-    this.chunks.push(bytes.slice());
+  async append(filePath: string, bytes: Uint8Array): Promise<void> {
+    const chunks = this.files.get(filePath) ?? [];
+    chunks.push(bytes.slice());
+    this.files.set(filePath, chunks);
+    this.latestPath = filePath;
   }
 
-  async remove(): Promise<void> {
-    this.chunks = [];
+  async read(filePath: string): Promise<Uint8Array> {
+    if (!this.files.has(filePath)) throw new Error("missing file");
+    return this.bytes(filePath);
   }
 
-  bytes(): Uint8Array {
-    const size = this.chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  async remove(filePath: string): Promise<void> {
+    this.files.delete(filePath);
+  }
+
+  bytes(filePath = this.latestPath): Uint8Array {
+    const chunks = this.files.get(filePath) ?? [];
+    const size = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
     const output = new Uint8Array(size);
     let offset = 0;
-    for (const chunk of this.chunks) {
+    for (const chunk of chunks) {
       output.set(chunk, offset);
       offset += chunk.length;
     }
@@ -121,4 +132,76 @@ test("Papa Parse neutralizes spreadsheet formulas in CSV fields", async () => {
 
   const text = new TextDecoder().decode(writer.bytes());
   assert.ok(text.includes("\"'=HYPERLINK(\"\"https://invalid.example\"\")\""));
+});
+
+test("XLSX resumes from its persisted row sidecar", async () => {
+  const writer = new MemoryWriter();
+  const first = new LogXlsxExporter("resume.xlsx", context, writer);
+  await first.start();
+  await first.appendLogs([sample]);
+  const committedBytes = first.committedBytes;
+
+  const resumed = new LogXlsxExporter("resume.xlsx", context, writer);
+  await resumed.resume(committedBytes, false);
+  await resumed.appendLogs([{ ...sample, id: "stored-20260824-2" }]);
+  await resumed.finish();
+
+  const workbook = XLSX.read(writer.bytes("resume.xlsx"), { type: "array" });
+  const rows = XLSX.utils.sheet_to_json<string[]>(workbook.Sheets["设备日志"], { header: 1 });
+  assert.equal(rows.length, 3);
+  assert.equal(rows[1]?.[9], "stored-20260824-1");
+  assert.equal(rows[2]?.[9], "stored-20260824-2");
+});
+
+test("CSV resumes by appending without rewriting its header", async () => {
+  const writer = new MemoryWriter();
+  const first = new LogTextExporter("resume.csv", "csv", context, writer);
+  await first.start();
+  await first.appendLogs([sample]);
+  const committedBytes = first.committedBytes;
+
+  const resumed = new LogTextExporter("resume.csv", "csv", context, writer);
+  await resumed.resume(committedBytes, false);
+  await resumed.appendLogs([{ ...sample, id: "stored-20260824-2" }]);
+  await resumed.finish();
+
+  const text = new TextDecoder().decode(writer.bytes("resume.csv"));
+  assert.equal(text.match(/设备别名/g)?.length, 1);
+  assert.ok(text.includes("stored-20260824-1"));
+  assert.ok(text.includes("stored-20260824-2"));
+});
+
+test("resume truncates a batch that was written but not checkpointed", async () => {
+  const writer = new MemoryWriter();
+  const first = new LogTextExporter("atomic.csv", "csv", context, writer);
+  await first.start();
+  await first.appendLogs([sample]);
+  const committedBytes = first.committedBytes;
+  await first.appendLogs([{ ...sample, id: "uncommitted" }]);
+
+  const resumed = new LogTextExporter("atomic.csv", "csv", context, writer);
+  await resumed.resume(committedBytes, false);
+  await resumed.appendLogs([{ ...sample, id: "committed-after-resume" }]);
+  await resumed.finish();
+
+  const text = new TextDecoder().decode(writer.bytes("atomic.csv"));
+  assert.ok(!text.includes("uncommitted"));
+  assert.ok(text.includes("committed-after-resume"));
+});
+
+test("XLSX resume recognizes a package finished before checkpoint cleanup", async () => {
+  const writer = new MemoryWriter();
+  const first = new LogXlsxExporter("finished.xlsx", context, writer);
+  await first.start();
+  await first.appendLogs([sample]);
+  const committedBytes = first.committedBytes;
+  await first.finish();
+
+  const resumed = new LogXlsxExporter("finished.xlsx", context, writer);
+  await resumed.resume(committedBytes, true);
+  assert.equal(await resumed.finish(), "finished.xlsx");
+
+  const workbook = XLSX.read(writer.bytes("finished.xlsx"), { type: "array" });
+  const rows = XLSX.utils.sheet_to_json<string[]>(workbook.Sheets["设备日志"], { header: 1 });
+  assert.equal(rows.length, 2);
 });

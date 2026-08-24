@@ -25,6 +25,9 @@ import {
   type LogExportFormat,
   type StreamingLogExporter,
 } from "../../services/log-xlsx-export";
+import {
+  logExportTask,
+} from "../../services/log-export-task";
 import { rawErrorText, userFacingErrorText } from "../../services/user-facing-error";
 import {
   loadBleHistoryPage,
@@ -38,7 +41,6 @@ import type {
   DeviceProfile,
   HistoryCursor,
   HistoryFilters,
-  HistoryPage,
   LogLevel,
   MachineLog,
 } from "../../services/types";
@@ -83,9 +85,7 @@ export default function LogsPage() {
   const [historyNextCursor, setHistoryNextCursor] = useState<HistoryCursor | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState("");
-  const [exporting, setExporting] = useState(false);
-  const [exportScanned, setExportScanned] = useState(0);
-  const [exportMatched, setExportMatched] = useState(0);
+  const [exportTask, setExportTask] = useState(logExportTask.getSnapshot());
   const historyPageRef = useRef(1);
   const historyNextCursorRef = useRef<HistoryCursor | null>(null);
   const historyCursors = useRef<Array<HistoryCursor | null>>([null]);
@@ -116,6 +116,9 @@ export default function LogsPage() {
     : "";
   const historyProfileRef = useRef<DeviceProfile | null>(historyProfile);
   historyProfileRef.current = historyProfile;
+  const exportLocked = !["idle", "finished", "failed"].includes(exportTask.status);
+
+  useEffect(() => logExportTask.subscribe(setExportTask), []);
 
   const refreshLogStorage = useCallback(async (profile: DeviceProfile) => {
     setSessionLogStorage(profile.sessionId, "loading");
@@ -218,9 +221,10 @@ export default function LogsPage() {
       setHistoryError("");
       return;
     }
+    if (exportLocked) return;
     const timer = setTimeout(() => void queryHistory("reset"), 250);
     return () => clearTimeout(timer);
-  }, [historyProfileKey, queryHistory]);
+  }, [historyProfileKey, queryHistory, exportLocked]);
 
   // Incoming history can shrink the filtered set under the current page.
   useEffect(() => {
@@ -250,7 +254,7 @@ export default function LogsPage() {
   }
 
   async function exportLogs(): Promise<void> {
-    if (exporting) return;
+    if (exportLocked) return;
     let format: LogExportFormat | null;
     try {
       format = await chooseExportFormat();
@@ -260,72 +264,50 @@ export default function LogsPage() {
     }
     if (!format) return;
     const profile = historyProfileRef.current;
-    const filePath = logExportFilePath(profile?.alias ?? "设备日志", format);
-    const exportContext = {
-      deviceAlias: profile?.alias ?? "",
-      productNumber: profile?.productNumber ?? null,
-      advertisedName: profile?.advertisedName ?? "",
-      profileId: profile?.profileId ?? null,
-      transport: profile?.transport ?? null,
-      address: profile?.address ?? "",
-      firmware: profile?.firmware ?? "",
-      protocolVersion: profile?.protocolVersion ?? "",
-    };
-    const exporter: StreamingLogExporter = format === "xlsx"
-      ? new LogXlsxExporter(filePath, exportContext)
-      : new LogTextExporter(filePath, format, exportContext);
-    setExporting(true);
-    setExportScanned(0);
-    setExportMatched(0);
+    let localExporter: StreamingLogExporter | null = null;
     try {
-      await exporter.start();
-      let matched = 0;
       if (profile) {
         historyGeneration.current += 1;
         setHistoryLoading(false);
-        const requestId = allocateHistoryRequestId();
-        let cursor: HistoryCursor | null = null;
-        let scanned = 0;
-        do {
-          const request: HistoryPageRequest = {
-            requestId,
-            cursor,
-            filters: historyFilters,
-            pageSize: 50,
-            scanSize: 50,
-          };
-          const result: HistoryPage = profile.transport === "bluetooth"
-            ? await loadBleHistoryPage(profile.address, request)
-            : await loadWifiHistoryPage(profile.address, request);
-          const batch = result.records.map(historicalLogToMachineLog);
-          await exporter.appendLogs(batch);
-          scanned += result.scannedRecords;
-          matched += batch.length;
-          setExportScanned(scanned);
-          setExportMatched(matched);
-          cursor = result.nextCursor;
-        } while (cursor !== null);
-      } else {
-        await exporter.appendLogs(filtered);
-        matched = filtered.length;
-        setExportScanned(matched);
-        setExportMatched(matched);
+        await logExportTask.start(
+          profile,
+          historyFilters,
+          format,
+          storageSession?.logStorage?.totalRecords ?? 0,
+        );
+        return;
       }
-      if (matched === 0) {
+
+      const filePath = logExportFilePath("设备日志", format);
+      const exportContext = {
+        deviceAlias: "",
+        productNumber: null,
+        advertisedName: "",
+        profileId: null,
+        transport: null,
+        address: "",
+        firmware: "",
+        protocolVersion: "",
+      };
+      const exporter = format === "xlsx"
+        ? new LogXlsxExporter(filePath, exportContext)
+        : new LogTextExporter(filePath, format, exportContext);
+      localExporter = exporter;
+      await exporter.start();
+      await exporter.appendLogs(filtered);
+      if (filtered.length === 0) {
         await exporter.abort();
         await Taro.showToast({ title: "没有可导出的记录", icon: "none" });
         return;
       }
-      const filePath = await exporter.finish();
+      await exporter.finish();
       await Taro.shareFileMessage({
         filePath,
         fileName: filePath.split("/").pop() ?? `TSYD-SmartLink-日志.${format}`,
       });
     } catch (error) {
-      await exporter.abort();
+      await localExporter?.abort().catch(() => undefined);
       await Taro.showToast({ title: userFacingErrorText(error, "logExport"), icon: "none" });
-    } finally {
-      setExporting(false);
     }
   }
 
@@ -336,9 +318,9 @@ export default function LogsPage() {
           <View>
             <Text className="logs-title">日志</Text>
           </View>
-          <Button className="export-button" disabled={historyLoading || exporting} onClick={() => void exportLogs()}>
+          <Button className="export-button" disabled={historyLoading || exportLocked} onClick={() => void exportLogs()}>
             <AppIcon name="file-down" tone="on-primary" />
-            <Text>{exporting ? `导出中 ${exportMatched} 条` : "导出"}</Text>
+            <Text>{exportLocked ? `导出中 ${exportTask.matched} 条` : "导出"}</Text>
           </Button>
         </View>
 
@@ -356,7 +338,7 @@ export default function LogsPage() {
             <AppIcon name="search" tone="muted" />
             <Input
               className="filter-input"
-              disabled={historyLoading || exporting}
+              disabled={historyLoading || exportLocked}
               value={query}
               placeholder="搜索日志"
               onInput={applyFilter((input: { detail: { value: string } }) =>
@@ -364,7 +346,7 @@ export default function LogsPage() {
               )}
             />
           </View>
-          <Button className={`filter-toggle ${filtersOpen || activeFilterCount > 0 ? "is-active" : ""}`} disabled={exporting} onClick={() => setFiltersOpen((open) => !open)}>
+          <Button className={`filter-toggle ${filtersOpen || activeFilterCount > 0 ? "is-active" : ""}`} disabled={exportLocked} onClick={() => setFiltersOpen((open) => !open)}>
             <Text>筛选{activeFilterCount > 0 ? ` ${activeFilterCount}` : ""}</Text>
           </Button>
         </View>
@@ -372,12 +354,12 @@ export default function LogsPage() {
         {filtersOpen && (
           <View className="log-filters surface">
             <View className="date-filter-row">
-              <DateFilter label="开始日期" value={startDate} disabled={exporting} onChange={applyFilter(setStartDate)} />
-              <DateFilter label="结束日期" value={endDate} disabled={exporting} onChange={applyFilter(setEndDate)} />
+              <DateFilter label="开始日期" value={startDate} disabled={exportLocked} onChange={applyFilter(setStartDate)} />
+              <DateFilter label="结束日期" value={endDate} disabled={exportLocked} onChange={applyFilter(setEndDate)} />
             </View>
             <OptionFilter
               label="等级"
-              disabled={exporting}
+              disabled={exportLocked}
               options={levelOptions.map((option) => option.label)}
               value={levelOptions.findIndex((option) => option.value === level)}
               onChange={applyFilter((index: number) =>
@@ -386,7 +368,7 @@ export default function LogsPage() {
             />
             <OptionFilter
               label="模块"
-              disabled={exporting}
+              disabled={exportLocked}
               options={moduleOptions.map((option) => option.label)}
               value={Math.max(0, moduleOptions.findIndex((option) => option.value === module))}
               onChange={applyFilter((index: number) => {
@@ -403,12 +385,12 @@ export default function LogsPage() {
             />
             <OptionFilter
               label="事件"
-              disabled={exporting}
+              disabled={exportLocked}
               options={eventOptions.map((option) => option.label)}
               value={Math.max(0, eventOptions.findIndex((option) => option.value === event))}
               onChange={applyFilter((index: number) => setEvent(eventOptions[index]?.value ?? "all"))}
             />
-            <Button className="clear-button" disabled={exporting} onClick={clearFilters}>
+            <Button className="clear-button" disabled={exportLocked} onClick={clearFilters}>
               <AppIcon name="refresh" tone="muted" />
               <Text>清除筛选</Text>
             </Button>
@@ -429,12 +411,6 @@ export default function LogsPage() {
             <Text>正在读取第 {historyPage} 页设备历史…</Text>
           </View>
         )}
-        {exporting && (
-          <View className="logs-export-progress surface">
-            <Text>正在读取并写入完整日志：已扫描 {exportScanned} 条，匹配 {exportMatched} 条</Text>
-          </View>
-        )}
-
         {visible.length === 0 ? (
           <View className="logs-empty surface">
             <AppIcon name="search" tone="muted" />
@@ -489,14 +465,14 @@ export default function LogsPage() {
             <View className="log-page-buttons">
               <Button
                 className="page-button"
-                disabled={historyPage === 1 || historyLoading}
+                disabled={historyPage === 1 || historyLoading || exportLocked}
                 onClick={() => void queryHistory("previous")}
               >
                 ‹
               </Button>
               <Button
                 className="page-button"
-                disabled={historyNextCursor === null || historyLoading}
+                disabled={historyNextCursor === null || historyLoading || exportLocked}
                 onClick={() => void queryHistory("next")}
               >
                 ›

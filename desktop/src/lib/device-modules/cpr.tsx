@@ -338,6 +338,7 @@ export function shouldShowCprMode(state: BleStatusEvent["state"] | null | undefi
 
 function CprView({
   profile,
+  connectionState,
   state: rawState,
   onDisconnect,
   disconnecting,
@@ -430,45 +431,31 @@ function CprView({
     }
   }, [historyNextCursor, historyPage, locale, profile.address, profile.transport]);
 
-  const streamAllHistory = useCallback(async (
+  const loadHistoryExportPage = useCallback(async (
     filters: HistoryFilters,
-    onBatch: (logs: MachineLog[], scanned: number, matched: number) => Promise<void>,
-    onProgress: (scanned: number, matched: number) => void,
+    cursor: HistoryCursor | null,
+    exportLocale: Locale,
   ) => {
     const requestId = allocateHistoryRequestId();
     historyGeneration.current += 1;
     setHistoryLoading(false);
     setHistoryError(null);
-    let cursor: HistoryCursor | null = null;
-    let scanned = 0;
-    let matched = 0;
     const deviceFilters = { ...filters, query: "" };
-    do {
-      onProgress(scanned, matched);
-      const result: HistoryPage = profile.transport === "bluetooth"
-        ? await loadBleHistoryPage(
-            profile.address, requestId, cursor, deviceFilters,
-            HISTORY_EXPORT_BATCH_SIZE, HISTORY_EXPORT_BATCH_SIZE,
-          )
-        : await loadWifiHistoryPage(
-            profile.address, requestId, cursor, deviceFilters,
-            HISTORY_EXPORT_BATCH_SIZE, HISTORY_EXPORT_BATCH_SIZE,
-          );
-      const batch = result.records
-        .map(historicalLogToMachineLog)
-        .map((log) => localizeCprLog(log, locale))
-        .filter((log) => machineLogMatchesKeyword(log, filters.query));
-      scanned += result.scannedRecords;
-      if (batch.length > 0) {
-        const nextMatched = matched + batch.length;
-        await onBatch(batch, scanned, nextMatched);
-        matched = nextMatched;
-      }
-      onProgress(scanned, matched);
-      cursor = result.nextCursor;
-    } while (cursor !== null);
-    return { scanned, matched };
-  }, [locale, profile.address, profile.transport]);
+    const result: HistoryPage = profile.transport === "bluetooth"
+      ? await loadBleHistoryPage(
+          profile.address, requestId, cursor, deviceFilters,
+          HISTORY_EXPORT_BATCH_SIZE, HISTORY_EXPORT_BATCH_SIZE,
+        )
+      : await loadWifiHistoryPage(
+          profile.address, requestId, cursor, deviceFilters,
+          HISTORY_EXPORT_BATCH_SIZE, HISTORY_EXPORT_BATCH_SIZE,
+        );
+    const logs = result.records
+      .map(historicalLogToMachineLog)
+      .map((log) => localizeCprLog(log, exportLocale))
+      .filter((log) => machineLogMatchesKeyword(log, filters.query));
+    return { logs, nextCursor: result.nextCursor, scannedRecords: result.scannedRecords };
+  }, [profile.address, profile.transport]);
 
   const refreshLogStorage = useCallback(async () => {
     const generation = ++logStorageGeneration.current;
@@ -643,8 +630,10 @@ function CprView({
           onRefresh={() => void loadBattery()}
         />
       )}
-      {activeTab === "logs" && (
+      <div className={activeTab === "logs" ? "" : "hidden"} aria-hidden={activeTab !== "logs"}>
         <LogsPage
+          active={activeTab === "logs" && connectionState === "connected"}
+          exportAvailable={connectionState === "connected"}
           logs={historyLogs.map((log) => localizeCprLog(log, locale))}
           exportContext={{
             deviceAlias: profile.alias,
@@ -668,10 +657,10 @@ function CprView({
             loading: historyLoading,
             error: historyError,
             onQuery: queryHistory,
-            streamAll: streamAllHistory,
+            loadExportPage: loadHistoryExportPage,
           }}
         />
-      )}
+      </div>
     </div>
   );
 }

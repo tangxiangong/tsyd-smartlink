@@ -2,6 +2,7 @@ import { useEffect, useState, type PropsWithChildren } from "react";
 import { Button, Image, Text, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
 import { AppIcon } from "../app-icon/app-icon";
+import { LogExportOverlay } from "../log-export-overlay/log-export-overlay";
 import { AppThemeContext } from "./theme-context";
 import "./app-chrome.css";
 
@@ -55,6 +56,7 @@ export function AppChrome({ children, page }: PropsWithChildren<{ page: AppPage 
 
       <View className="app-content">{children}</View>
     </View>
+    <LogExportOverlay />
     </AppThemeContext.Provider>
   );
 }

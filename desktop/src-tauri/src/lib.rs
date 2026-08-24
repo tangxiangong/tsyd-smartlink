@@ -129,6 +129,14 @@ struct ExportAbortRequest {
     format: ExportFormat,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportTruncateRequest {
+    path: String,
+    format: ExportFormat,
+    committed_bytes: u64,
+}
+
 #[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct ExportProgress {
@@ -368,12 +376,13 @@ fn export_machine_logs(
 }
 
 #[tauri::command]
-fn start_machine_log_export(request: ExportStartRequest) -> Result<(), String> {
-    create_export_file(&request.path, &request.locale, request.format)
+fn start_machine_log_export(request: ExportStartRequest) -> Result<u64, String> {
+    create_export_file(&request.path, &request.locale, request.format)?;
+    export_file_length(&request.path, request.format)
 }
 
 #[tauri::command]
-fn append_machine_log_export(request: ExportAppendRequest) -> Result<usize, String> {
+fn append_machine_log_export(request: ExportAppendRequest) -> Result<u64, String> {
     append_export_records(
         &request.path,
         &request.logs,
@@ -381,7 +390,7 @@ fn append_machine_log_export(request: ExportAppendRequest) -> Result<usize, Stri
         request.format,
         &request.context,
     )?;
-    Ok(request.logs.len())
+    export_file_length(&request.path, request.format)
 }
 
 #[tauri::command]
@@ -398,7 +407,19 @@ fn abort_machine_log_export(request: ExportAbortRequest) -> Result<(), String> {
     abort_export_file(&request.path, request.format)
 }
 
+#[tauri::command]
+fn truncate_machine_log_export(request: ExportTruncateRequest) -> Result<(), String> {
+    truncate_export_file(&request.path, request.format, request.committed_bytes)
+}
+
 fn create_export_file(path: &str, locale: &str, format: ExportFormat) -> Result<(), String> {
+    if format == ExportFormat::Xlsx {
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("无法清理旧 XLSX 文件：{error}")),
+        }
+    }
     let output_path = export_write_path(path, format);
     let mut file =
         File::create(output_path).map_err(|error| format!("无法创建导出文件：{error}"))?;
@@ -492,11 +513,43 @@ fn export_write_path(path: &str, format: ExportFormat) -> PathBuf {
     }
 }
 
+fn export_file_length(path: &str, format: ExportFormat) -> Result<u64, String> {
+    std::fs::metadata(export_write_path(path, format))
+        .map(|metadata| metadata.len())
+        .map_err(|error| format!("无法读取导出断点：{error}"))
+}
+
+fn truncate_export_file(
+    path: &str,
+    format: ExportFormat,
+    committed_bytes: u64,
+) -> Result<(), String> {
+    let write_path = export_write_path(path, format);
+    let file = OpenOptions::new()
+        .write(true)
+        .open(&write_path)
+        .map_err(|error| format!("无法打开导出断点文件：{error}"))?;
+    let current_bytes = file
+        .metadata()
+        .map_err(|error| format!("无法读取导出断点：{error}"))?
+        .len();
+    if current_bytes < committed_bytes {
+        return Err(format!(
+            "导出文件短于已确认断点：当前 {current_bytes} 字节，断点 {committed_bytes} 字节"
+        ));
+    }
+    file.set_len(committed_bytes)
+        .map_err(|error| format!("无法恢复导出断点：{error}"))
+}
+
 fn finish_export_file(path: &str, format: ExportFormat) -> Result<(), String> {
     if format != ExportFormat::Xlsx {
         return Ok(());
     }
     let rows_path = export_write_path(path, format);
+    if !rows_path.exists() && Path::new(path).is_file() {
+        return Ok(());
+    }
     let package_result = build_xlsx_from_rows(path, &rows_path);
     let cleanup_result = std::fs::remove_file(&rows_path)
         .map_err(|error| format!("无法清理 XLSX 临时文件：{error}"));
@@ -799,6 +852,7 @@ pub fn run() {
             append_machine_log_export,
             finish_machine_log_export,
             abort_machine_log_export,
+            truncate_machine_log_export,
             record_telemetry_diagnostic_event,
             record_wifi_sample_diagnostic_event,
             record_ui_error_diagnostic_event,
@@ -1075,6 +1129,57 @@ mod tests {
     }
 
     #[test]
+    fn resumable_csv_export_truncates_an_uncommitted_batch() {
+        let path = std::env::temp_dir().join(format!(
+            "tsyd-smartlink-resume-export-{}.csv",
+            Uuid::new_v4()
+        ));
+        let path_text = path.to_string_lossy();
+        let log = ExportLogRecord {
+            id: "stored-20260822-atomic".to_string(),
+            date: "2026-08-22".to_string(),
+            time: "12:08:31".to_string(),
+            level: "INFO".to_string(),
+            module: "系统".to_string(),
+            event: "开机".to_string(),
+            summary: "设备已开机".to_string(),
+            integrity: "已校验".to_string(),
+            source: Some("stored".to_string()),
+            history: Some(ExportHistoryRecord {
+                date_yyyymmdd: 20260822,
+                record_index: 1,
+                timestamp_sec: 43_711,
+            }),
+            device_event: Some(ExportDeviceEvent {
+                code: 0x0602,
+                arg0: 0,
+                arg1: 0,
+            }),
+        };
+
+        create_export_file(&path_text, "zh-CN", ExportFormat::Csv).unwrap();
+        let committed_bytes = export_file_length(&path_text, ExportFormat::Csv).unwrap();
+        append_export_records(
+            &path_text,
+            &[log],
+            "zh-CN",
+            ExportFormat::Csv,
+            &test_export_context(),
+        )
+        .unwrap();
+        assert!(export_file_length(&path_text, ExportFormat::Csv).unwrap() > committed_bytes);
+
+        truncate_export_file(&path_text, ExportFormat::Csv, committed_bytes).unwrap();
+
+        assert_eq!(
+            export_file_length(&path_text, ExportFormat::Csv).unwrap(),
+            committed_bytes
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 1);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn txt_export_uses_readable_tab_separated_fields() {
         let path = std::env::temp_dir().join(format!(
             "tsyd-smartlink-stream-export-{}.txt",
@@ -1157,6 +1262,7 @@ mod tests {
             &test_export_context(),
         )
         .unwrap();
+        finish_export_file(&path_text, ExportFormat::Xlsx).unwrap();
         finish_export_file(&path_text, ExportFormat::Xlsx).unwrap();
 
         let mut workbook = open_workbook_auto(&path).unwrap();

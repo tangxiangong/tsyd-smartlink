@@ -3,8 +3,9 @@ import * as XLSX from "xlsx";
 import type { MachineLog } from "./types";
 
 export interface BinaryFileWriter {
-  reset: (filePath: string) => Promise<void>;
+  write: (filePath: string, bytes: Uint8Array) => Promise<void>;
   append: (filePath: string, bytes: Uint8Array) => Promise<void>;
+  read: (filePath: string) => Promise<Uint8Array>;
   remove: (filePath: string) => Promise<void>;
 }
 
@@ -23,7 +24,9 @@ export interface LogExportContext {
 
 export interface StreamingLogExporter {
   readonly filePath: string;
+  readonly committedBytes: number;
   start: () => Promise<void>;
+  resume: (committedBytes: number, readComplete: boolean) => Promise<void>;
   appendLogs: (logs: readonly MachineLog[]) => Promise<void>;
   finish: () => Promise<string>;
   abort: () => Promise<void>;
@@ -39,9 +42,10 @@ const HEADERS = [
 
 /** SheetJS owns the XLSX workbook and package encoding. */
 export class LogXlsxExporter implements StreamingLogExporter {
-  private readonly rows: string[][] = [HEADERS];
   private started = false;
   private finished = false;
+  private byteLength = 0;
+  private finishedArtifactExists = false;
 
   constructor(
     readonly filePath: string,
@@ -49,20 +53,61 @@ export class LogXlsxExporter implements StreamingLogExporter {
     private readonly writer: BinaryFileWriter = wechatBinaryFileWriter(),
   ) {}
 
+  private get rowsFilePath(): string {
+    return `${this.filePath}.rows.jsonl.tmp`;
+  }
+
+  get committedBytes(): number {
+    return this.byteLength;
+  }
+
   async start(): Promise<void> {
     if (this.started) throw new Error("日志工作簿已经开始写入");
     this.started = true;
-    await this.writer.reset(this.filePath);
+    await this.writer.write(this.filePath, new Uint8Array());
+    await this.writer.write(this.rowsFilePath, new Uint8Array());
+    this.byteLength = 0;
+  }
+
+  async resume(committedBytes: number, readComplete: boolean): Promise<void> {
+    if (this.started || this.finished) throw new Error("日志工作簿无法继续写入");
+    try {
+      const rows = await this.writer.read(this.rowsFilePath);
+      if (rows.length < committedBytes) throw new Error("日志工作簿短于已确认断点");
+      if (rows.length > committedBytes) {
+        await this.writer.write(this.rowsFilePath, rows.slice(0, committedBytes));
+      }
+    } catch (error) {
+      if (!readComplete) throw error;
+      const output = await this.writer.read(this.filePath);
+      if (!isXlsxPackage(output)) throw error;
+      this.finishedArtifactExists = true;
+    }
+    this.byteLength = committedBytes;
+    this.started = true;
   }
 
   async appendLogs(logs: readonly MachineLog[]): Promise<void> {
     if (!this.started || this.finished) throw new Error("日志工作簿当前不可写入");
-    this.rows.push(...logs.map((log) => logCells(log, this.context)));
+    if (logs.length === 0) return;
+    const rows = logs.map((log) => JSON.stringify(logCells(log, this.context))).join("\n");
+    const bytes = encoder.encode(`${rows}\n`);
+    await this.writer.append(this.rowsFilePath, bytes);
+    this.byteLength += bytes.length;
   }
 
   async finish(): Promise<string> {
     if (!this.started || this.finished) throw new Error("日志工作簿无法完成写入");
-    const worksheet = XLSX.utils.aoa_to_sheet(this.rows, { dense: true });
+    if (this.finishedArtifactExists) {
+      this.finished = true;
+      return this.filePath;
+    }
+    const storedRows = new TextDecoder().decode(await this.writer.read(this.rowsFilePath));
+    const rows = storedRows
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as string[]);
+    const worksheet = XLSX.utils.aoa_to_sheet([HEADERS, ...rows], { dense: true });
     worksheet["!cols"] = [
       { wch: 18 }, { wch: 20 }, { wch: 20 }, { wch: 10 }, { wch: 12 }, { wch: 22 },
       { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 30 }, { wch: 12 }, { wch: 12 },
@@ -76,14 +121,15 @@ export class LogXlsxExporter implements StreamingLogExporter {
       type: "array",
       compression: true,
     }) as ArrayBuffer;
-    await this.writer.reset(this.filePath);
-    await this.writer.append(this.filePath, new Uint8Array(output));
+    await this.writer.write(this.filePath, new Uint8Array(output));
+    await this.writer.remove(this.rowsFilePath).catch(() => undefined);
     this.finished = true;
     return this.filePath;
   }
 
   async abort(): Promise<void> {
     await this.writer.remove(this.filePath).catch(() => undefined);
+    await this.writer.remove(this.rowsFilePath).catch(() => undefined);
   }
 }
 
@@ -91,6 +137,7 @@ export class LogXlsxExporter implements StreamingLogExporter {
 export class LogTextExporter implements StreamingLogExporter {
   private started = false;
   private finished = false;
+  private byteLength = 0;
 
   constructor(
     readonly filePath: string,
@@ -99,14 +146,30 @@ export class LogTextExporter implements StreamingLogExporter {
     private readonly writer: BinaryFileWriter = wechatBinaryFileWriter(),
   ) {}
 
+  get committedBytes(): number {
+    return this.byteLength;
+  }
+
   async start(): Promise<void> {
     if (this.started) throw new Error("日志文本导出已经开始");
     this.started = true;
-    await this.writer.reset(this.filePath);
     const header = this.format === "csv"
       ? `\uFEFF${Papa.unparse([HEADERS], csvOptions())}\r\n`
       : `\uFEFF${HEADERS.join("\t")}\r\n`;
-    await this.writer.append(this.filePath, encoder.encode(header));
+    const bytes = encoder.encode(header);
+    await this.writer.write(this.filePath, bytes);
+    this.byteLength = bytes.length;
+  }
+
+  async resume(committedBytes: number, _readComplete: boolean): Promise<void> {
+    if (this.started || this.finished) throw new Error("日志文本导出无法继续写入");
+    const bytes = await this.writer.read(this.filePath);
+    if (bytes.length < committedBytes) throw new Error("日志文本文件短于已确认断点");
+    if (bytes.length > committedBytes) {
+      await this.writer.write(this.filePath, bytes.slice(0, committedBytes));
+    }
+    this.byteLength = committedBytes;
+    this.started = true;
   }
 
   async appendLogs(logs: readonly MachineLog[]): Promise<void> {
@@ -116,7 +179,9 @@ export class LogTextExporter implements StreamingLogExporter {
     const content = this.format === "csv"
       ? Papa.unparse(rows, csvOptions())
       : rows.map((row) => row.map(txtCell).join("\t")).join("\r\n");
-    await this.writer.append(this.filePath, encoder.encode(`${content}\r\n`));
+    const bytes = encoder.encode(`${content}\r\n`);
+    await this.writer.append(this.filePath, bytes);
+    this.byteLength += bytes.length;
   }
 
   async finish(): Promise<string> {
@@ -138,10 +203,10 @@ export function logExportFilePath(alias: string, format: LogExportFormat): strin
 export function wechatBinaryFileWriter(): BinaryFileWriter {
   const fileSystem = wx.getFileSystemManager();
   return {
-    reset: (filePath) => new Promise((resolve, reject) => {
+    write: (filePath, bytes) => new Promise((resolve, reject) => {
       fileSystem.writeFile({
         filePath,
-        data: new ArrayBuffer(0),
+        data: exactArrayBuffer(bytes),
         success: () => resolve(),
         fail: reject,
       });
@@ -154,10 +219,21 @@ export function wechatBinaryFileWriter(): BinaryFileWriter {
         fail: reject,
       });
     }),
+    read: (filePath) => new Promise((resolve, reject) => {
+      fileSystem.readFile({
+        filePath,
+        success: ({ data }) => resolve(new Uint8Array(data as ArrayBuffer)),
+        fail: reject,
+      });
+    }),
     remove: (filePath) => new Promise((resolve, reject) => {
       fileSystem.unlink({ filePath, success: () => resolve(), fail: reject });
     }),
   };
+}
+
+function isXlsxPackage(bytes: Uint8Array): boolean {
+  return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
 }
 
 function logCells(log: MachineLog, context: LogExportContext): string[] {

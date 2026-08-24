@@ -198,8 +198,7 @@
 }
 
 .logs-query-loading,
-.logs-query-error,
-.logs-export-progress {
+.logs-query-error {
   margin-bottom: 18rpx;
   padding: 22rpx 24rpx;
   font-size: 24rpx;
@@ -214,9 +213,6 @@
   color: var(--error);
 }
 
-.logs-export-progress {
-  color: var(--primary);
-}
 
 .logs-empty .app-icon {
   width: 58rpx;

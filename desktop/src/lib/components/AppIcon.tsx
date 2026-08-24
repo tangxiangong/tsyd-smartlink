@@ -1,6 +1,6 @@
 import type { CSSProperties, HTMLAttributes } from "react";
 
-export type AppIconName = "devices" | "device" | "cpr-device" | "plus" | "sliders" | "bluetooth" | "wifi" | "search" | "close" | "disconnect" | "trash" | "arrow" | "info" | "language" | "sun" | "moon" | "system" | "refresh" | "update";
+export type AppIconName = "devices" | "device" | "cpr-device" | "plus" | "sliders" | "bluetooth" | "wifi" | "search" | "close" | "disconnect" | "trash" | "arrow" | "info" | "language" | "sun" | "moon" | "system" | "refresh" | "update" | "file-down";
 
 type Props = HTMLAttributes<HTMLSpanElement> & { name: AppIconName };
 

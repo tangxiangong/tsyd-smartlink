@@ -48,6 +48,7 @@ export type DeviceSummary = {
 
 export type DeviceModuleViewProps = {
   profile: DeviceProfile;
+  connectionState: ConnectionState;
   state: unknown;
   onDisconnect: () => void;
   disconnecting: boolean;

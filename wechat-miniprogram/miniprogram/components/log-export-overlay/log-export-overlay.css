@@ -1,0 +1,202 @@
+.log-export-float {
+  position: fixed;
+  right: 24rpx;
+  bottom: calc(24rpx + env(safe-area-inset-bottom));
+  z-index: 1200;
+  width: min(620rpx, calc(100vw - 48rpx));
+  padding: 24rpx;
+  border: 1rpx solid var(--base-300);
+  border-left: 7rpx solid var(--primary);
+  border-radius: 24rpx;
+  background: var(--base-100);
+  box-sizing: border-box;
+  box-shadow: 0 18rpx 54rpx rgba(14, 52, 55, 0.18);
+}
+
+.log-export-float.is-minimized {
+  width: min(430rpx, calc(100vw - 48rpx));
+  min-height: 88rpx;
+  padding: 12rpx 18rpx;
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  border-left-width: 1rpx;
+  border-radius: 46rpx;
+  color: var(--base-content);
+  line-height: normal;
+  text-align: left;
+}
+
+.log-export-float-head {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+}
+
+.log-export-float-icon {
+  width: 58rpx;
+  height: 58rpx;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 18rpx;
+  background: rgba(14, 130, 125, 0.12);
+}
+
+.log-export-float-icon .app-icon {
+  width: 30rpx;
+  height: 30rpx;
+}
+
+.log-export-float-heading,
+.log-export-float-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.log-export-float-title,
+.log-export-file-name,
+.log-export-float-meta,
+.log-export-status,
+.log-export-eta {
+  display: block;
+}
+
+.log-export-float-title {
+  color: var(--base-content);
+  font-size: 24rpx;
+  line-height: 34rpx;
+  font-weight: 800;
+}
+
+.log-export-file-name,
+.log-export-float-meta {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 19rpx;
+  line-height: 28rpx;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.log-export-percent {
+  color: var(--primary);
+  font-size: 25rpx;
+  line-height: 34rpx;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.log-export-minimize {
+  width: 52rpx;
+  height: 52rpx;
+  margin: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--base-200);
+  color: var(--muted);
+  font-size: 34rpx;
+  line-height: 44rpx;
+  font-weight: 700;
+}
+
+.log-export-track {
+  height: 8rpx;
+  margin-top: 20rpx;
+  overflow: hidden;
+  border-radius: 4rpx;
+  background: var(--base-200);
+}
+
+.log-export-track-value {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  transition: width 240ms ease;
+}
+
+.log-export-track-value.is-indeterminate {
+  width: 38%;
+  animation: log-export-indeterminate 1.2s ease-in-out infinite alternate;
+}
+
+.log-export-status {
+  margin-top: 14rpx;
+  color: var(--base-content);
+  font-size: 21rpx;
+  line-height: 32rpx;
+  font-weight: 600;
+}
+
+.log-export-status.is-error {
+  color: var(--error);
+}
+
+.log-export-eta {
+  margin-top: 4rpx;
+  color: var(--muted);
+  font-size: 20rpx;
+  line-height: 30rpx;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.log-export-actions {
+  margin-top: 18rpx;
+  padding-top: 16rpx;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10rpx;
+  border-top: 1rpx solid var(--base-300);
+}
+
+.log-export-action {
+  min-width: 104rpx;
+  height: 58rpx;
+  margin: 0;
+  padding: 0 18rpx;
+  border: 1rpx solid var(--base-300);
+  border-radius: 29rpx;
+  background: var(--base-100);
+  color: var(--base-content);
+  font-size: 21rpx;
+  line-height: 56rpx;
+  font-weight: 700;
+}
+
+.log-export-action.is-primary {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #fff;
+}
+
+.log-export-action.is-danger {
+  border-color: rgba(192, 39, 26, 0.28);
+  color: var(--error);
+}
+
+.log-export-expand-mark {
+  color: var(--primary);
+  font-size: 22rpx;
+  font-weight: 900;
+}
+
+.log-export-spinner {
+  width: 26rpx;
+  height: 26rpx;
+  border: 4rpx solid rgba(14, 130, 125, 0.2);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: log-export-spin 0.8s linear infinite;
+}
+
+@keyframes log-export-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes log-export-indeterminate {
+  from { transform: translateX(-30%); }
+  to { transform: translateX(190%); }
+}

@@ -25,6 +25,18 @@ test("app routes expose desktop information architecture through React pages", (
   }
 });
 
+test("every page chrome mounts the global resumable export overlay", () => {
+  const chrome = readFileSync("miniprogram/components/app-chrome/app-chrome.tsx", "utf8");
+  const overlay = readFileSync(
+    "miniprogram/components/log-export-overlay/log-export-overlay.tsx",
+    "utf8",
+  );
+  assert.match(chrome, /<LogExportOverlay\s*\/>/);
+  assert.match(overlay, /logExportTask\.subscribe/);
+  assert.match(overlay, /最小化导出面板/);
+  assert.match(overlay, /展开导出面板/);
+});
+
 test("migration has no native page templates or stale legacy protocol service", () => {
   assert.deepEqual(globSync("miniprogram/pages/**/*.{wxml,wxss,json}"), []);
   assert.equal(globSync("miniprogram/services/ble-protocol.ts").length, 0);

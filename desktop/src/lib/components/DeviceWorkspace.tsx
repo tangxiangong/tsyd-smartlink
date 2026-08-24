@@ -17,7 +17,7 @@ export default function DeviceWorkspace({
   disconnecting,
   disconnectError,
 }: Props) {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
 
   if (!session) {
     return (
@@ -59,10 +59,11 @@ export default function DeviceWorkspace({
       )}
       <View
         profile={session.profile}
+        connectionState={session.connectionState}
         state={session.moduleState}
         onDisconnect={() => onDisconnect(session.profile.sessionId)}
         disconnecting={disconnecting}
-        key={`${session.profile.sessionId}-${locale}`}
+        key={session.profile.sessionId}
       />
     </div>
   );

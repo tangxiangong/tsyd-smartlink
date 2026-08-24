@@ -64,6 +64,10 @@ describe("i18n", () => {
     expect(translate("en", "logs.exportStreaming", { percent: 45, matched: 18 })).toBe(
       "Log export 45% · 18 exported",
     );
+    expect(translate("zh-CN", "logs.exportEta", { time: "2 分钟" })).toBe("预计剩余 2 分钟");
+    expect(translate("en", "logs.exportInterrupted")).toBe(
+      "Connection lost. Export can continue after reconnecting.",
+    );
   });
 
   test("resolves app-owned messages and standardizes raw Wi-Fi terminology", () => {
