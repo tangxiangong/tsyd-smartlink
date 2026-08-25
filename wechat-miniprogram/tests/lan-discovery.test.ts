@@ -9,6 +9,7 @@ import {
 } from "../miniprogram/services/lan-discovery";
 import {
   lanDeviceId,
+  trustedSavedEndpointMatchesLanProbe,
   trustedRecordForLanDevice,
   trustedWifiDeviceMatchesLanProbe,
 } from "../miniprogram/services/lan-reconnect";
@@ -125,6 +126,42 @@ test("an unnumbered device never inherits trust from its saved endpoint", () => 
       host: "172.20.10.4",
       endpoint: "172.20.10.4:18080",
     }),
+    false,
+  );
+});
+
+test("an unnumbered trusted device matches its exact saved endpoint", () => {
+  assert.equal(
+    trustedSavedEndpointMatchesLanProbe(unnumberedTrustedDevice, unnumberedLanDevice),
+    true,
+  );
+});
+
+test("an unnumbered trusted device rejects a different endpoint", () => {
+  assert.equal(
+    trustedSavedEndpointMatchesLanProbe(unnumberedTrustedDevice, {
+      ...unnumberedLanDevice,
+      host: "172.20.10.4",
+      endpoint: "172.20.10.4:18080",
+    }),
+    false,
+  );
+});
+
+test("a saved endpoint still rejects a different numbered device", () => {
+  assert.equal(
+    trustedSavedEndpointMatchesLanProbe(
+      {
+        ...unnumberedTrustedDevice,
+        deviceId: "TS-3003E00000001",
+        advertisedName: "TS-3003E00000001",
+        productNumber: "TS-3003E00000001",
+      },
+      {
+        ...unnumberedLanDevice,
+        productNumber: "TS-3003E00000002",
+      },
+    ),
     false,
   );
 });

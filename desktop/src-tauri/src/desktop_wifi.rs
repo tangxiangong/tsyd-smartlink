@@ -64,6 +64,16 @@ fn take_request_seq(next_seq: &mut u8) -> u8 {
     seq
 }
 
+/// Returns the exact endpoint saved when the user paired this Wi-Fi device.
+///
+/// Unnumbered devices cannot be rediscovered by identity after DHCP moves them,
+/// but the saved endpoint is still the first tier used by trusted reconnect.
+/// Presence must probe that same tier so the UI does not disable a reconnect
+/// path that the backend can use.
+fn trusted_presence_saved_endpoint(record: &TrustedWifiDeviceRecord) -> Option<SocketAddr> {
+    record.endpoint.parse().ok()
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WifiConnectRequest {
@@ -1289,18 +1299,17 @@ pub async fn wifi_trusted_presence(
             .filter(|record| !active_endpoints.contains(&record.endpoint)),
     )
     .map(|record| async move {
-        if record.product_number.is_none() {
+        let Some(addr) = trusted_presence_saved_endpoint(&record) else {
             crate::diagnostic_log::event(
                 "INFO",
-                "telemetry.trusted.presence.identity_unavailable",
+                "telemetry.trusted.presence.unreachable",
                 &format!(
-                    "device_id={} endpoint={}",
+                    "device_id={} endpoint={} reason=invalid saved endpoint",
                     record.device_id, record.endpoint
                 ),
             );
             return None;
-        }
-        let addr: SocketAddr = record.endpoint.parse().ok()?;
+        };
         match probe_lan_device(addr, Duration::from_millis(TCP_CONNECT_TIMEOUT_MS)).await {
             Ok(connected) if trusted_identity_matches(&record, &connected) => {
                 Some(record.device_id)
@@ -2359,8 +2368,8 @@ mod tests {
         REQUEST_SEQ_MAX, REQUEST_SEQ_MIN, RESPONSE_TIMEOUT_MS, SocketAddr,
         TelemetryStreamSampleEvent, TrustedWifiDeviceRecord, WifiConnectedDto, broadcast, io,
         lan_device_from_probe, lan_discovery_candidates, probe_wifi_auth_result,
-        shutdown_write_half, take_request_seq, trusted_identity_matches, wait_for_response,
-        wifi_auth_result, wifi_connect_error,
+        shutdown_write_half, take_request_seq, trusted_identity_matches,
+        trusted_presence_saved_endpoint, wait_for_response, wifi_auth_result, wifi_connect_error,
     };
 
     #[test]
@@ -2555,6 +2564,33 @@ mod tests {
         };
 
         assert!(!trusted_identity_matches(&record, &connected));
+    }
+
+    #[test]
+    fn unnumbered_trusted_presence_probes_the_saved_endpoint() {
+        let record = TrustedWifiDeviceRecord {
+            device_id: "192.168.1.181:18080".to_string(),
+            advertised_name: "TS-3003E".to_string(),
+            alias: "Training Room".to_string(),
+            endpoint: "192.168.1.181:18080".to_string(),
+            product_number: None,
+            profile_id: Some(1),
+            last_connected_at: "2026-08-25T07:08:27.011Z".to_string(),
+            trusted: true,
+        };
+        let connected = WifiConnectedDto {
+            endpoint: record.endpoint.clone(),
+            protocol_version: "1.0".to_string(),
+            profile_id: 1,
+            firmware: "1.0.0".to_string(),
+            product_number: None,
+        };
+
+        assert_eq!(
+            trusted_presence_saved_endpoint(&record),
+            Some("192.168.1.181:18080".parse().unwrap())
+        );
+        assert!(trusted_identity_matches(&record, &connected));
     }
 
     #[test]

@@ -136,6 +136,18 @@ export async function locateTrustedDevice(
   isCancelled: () => boolean = () => false,
   diagnostics?: LanProbeDiagnostics,
 ): Promise<LanDevice | null> {
+  await refreshWifiInterface();
+  const savedEndpoint = endpointParts(device.endpoint);
+  const saved = await probeLanDevice(savedEndpoint.host, savedEndpoint.port, { diagnostics })
+    .catch(() => null);
+  if (isCancelled()) return null;
+  if (saved && trustedSavedEndpointMatchesLanProbe(device, saved)) return saved;
+
+  // An unnumbered device has no stable identity that can be recovered after its
+  // lease moves. Only its exact saved endpoint is safe to use for trusted
+  // reconnect; a subnet sweep must leave it visible but untrusted.
+  if (!device.productNumber?.trim()) return null;
+
   const found = await findLanDevice({
     isCancelled,
     diagnostics,
@@ -155,16 +167,45 @@ export async function scanTrustedPresence(
 ): Promise<TrustedPresence[]> {
   const devices = await loadTrustedWifiDevices();
   if (devices.length === 0) return [];
-  const discovered = await scanLanDevices(isCancelled, diagnostics, activeWifiEndpoints);
+  await refreshWifiInterface();
+
+  const reachable = new Map<string, string>();
+  for (const device of devices) {
+    if (activeWifiEndpoints.includes(device.endpoint)) {
+      reachable.set(device.deviceId, device.endpoint);
+    }
+  }
+
+  // Presence must probe the same saved-endpoint tier as trusted reconnect.
+  // This is the only recoverable path for an unnumbered device whose lease has
+  // not moved. A broad LAN result still cannot inherit trust by endpoint, and
+  // the authenticated reconnect remains the final credential check.
+  await runBoundedProbes(
+    devices.filter((device) => !reachable.has(device.deviceId)),
+    async (device) => {
+      const endpoint = endpointParts(device.endpoint);
+      const probed = await probeLanDevice(endpoint.host, endpoint.port, { diagnostics });
+      if (probed && trustedSavedEndpointMatchesLanProbe(device, probed)) {
+        reachable.set(device.deviceId, probed.endpoint);
+      }
+      return null;
+    },
+    { isCancelled },
+  );
+
+  // Numbered devices retain a second tier: if DHCP moved them, a subnet sweep
+  // can recover their stable product-number identity and update the endpoint.
+  const missingNumbered = devices.filter(
+    (device) => !reachable.has(device.deviceId) && Boolean(device.productNumber?.trim()),
+  );
+  const discovered = isCancelled() || missingNumbered.length === 0
+    ? []
+    : await scanLanDevices(isCancelled, diagnostics, activeWifiEndpoints);
   return devices.map((device) => ({
     device,
-    reachableAt: activeWifiEndpoints.includes(device.endpoint)
-      ? device.endpoint
-      : device.productNumber === null
-        ? null
-        : discovered.find((entry) =>
-            trustedWifiDeviceMatchesLanProbe(device, entry.device),
-          )?.device.endpoint ?? null,
+    reachableAt: reachable.get(device.deviceId) ?? discovered.find((entry) =>
+      trustedWifiDeviceMatchesLanProbe(device, entry.device),
+    )?.device.endpoint ?? null,
   }));
 }
 
@@ -219,6 +260,24 @@ export function trustedWifiDeviceMatchesLanProbe(
     return device.productNumber?.trim() === expectedProductNumber;
   }
   return false;
+}
+
+/**
+ * Matches the response from one trusted record's exact saved endpoint.
+ *
+ * Unlike a subnet discovery result, an unnumbered response is usable here: the
+ * endpoint is the first trusted-reconnect tier, and a numbered response still
+ * has to match the stored stable identity.
+ */
+export function trustedSavedEndpointMatchesLanProbe(
+  trusted: TrustedWifiDevice,
+  device: LanDevice,
+): boolean {
+  if (device.endpoint !== trusted.endpoint) return false;
+  const expectedProductNumber = trusted.productNumber?.trim();
+  return expectedProductNumber
+    ? device.productNumber?.trim() === expectedProductNumber
+    : !device.productNumber?.trim();
 }
 
 async function rememberedEndpoints(): Promise<Array<{ host: string; port: number }>> {
