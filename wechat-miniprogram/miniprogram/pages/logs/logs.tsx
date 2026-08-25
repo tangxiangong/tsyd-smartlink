@@ -3,7 +3,15 @@ import { Button, Input, Picker, ScrollView, Text, View } from "@tarojs/component
 import Taro from "@tarojs/taro";
 import { AppChrome } from "../../components/app-chrome/app-chrome";
 import { AppIcon } from "../../components/app-icon/app-icon";
+import { IconLabel } from "../../components/icon-label/icon-label";
+import {
+  DeviceWorkspaceHeader,
+  type DeviceWorkspaceTab,
+} from "../../components/device-workspace-header/device-workspace-header";
 import { LogStorageBar } from "../../components/log-storage-bar/log-storage-bar";
+import {
+  disconnectSession,
+} from "../../services/device-controller";
 import {
   countMatchingHistoryRecords,
   historyFiltersActive,
@@ -51,6 +59,7 @@ import type {
 import {
   getSessionLogs,
   historicalLogToMachineLog,
+  setActiveSession,
   setSessionLogStorage,
 } from "../../state/app-store";
 import { useAppStore } from "../../state/use-app-store";
@@ -59,7 +68,7 @@ import "./logs.css";
 type LevelFilter = LogLevel | "all";
 
 const levelOptions: Array<{ value: LevelFilter; label: string }> = [
-  { value: "all", label: "全部等级" },
+  { value: "all", label: "全部级别" },
   { value: "INFO", label: "信息" },
   { value: "WARN", label: "警告" },
   { value: "ERROR", label: "故障" },
@@ -84,37 +93,41 @@ export default function LogsPage() {
   const [event, setEvent] = useState("all");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
+  const [scrollTarget, setScrollTarget] = useState("");
   const [historyLogs, setHistoryLogs] = useState<MachineLog[]>([]);
   const [historyPage, setHistoryPage] = useState(1);
+  const [historyQueryPage, setHistoryQueryPage] = useState(1);
   const [historyNextCursor, setHistoryNextCursor] = useState<HistoryCursor | null>(null);
   const [historyTotalPageCount, setHistoryTotalPageCount] = useState<number | null>(1);
   const [historyCountLoading, setHistoryCountLoading] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState("");
+  const [disconnecting, setDisconnecting] = useState(false);
+  const [disconnectError, setDisconnectError] = useState("");
   const [exportTask, setExportTask] = useState(logExportTask.getSnapshot());
   const historyPageRef = useRef(1);
   const historyNextCursorRef = useRef<HistoryCursor | null>(null);
   const historyCursors = useRef<Array<HistoryCursor | null>>([null]);
   const historyGeneration = useRef(0);
 
-  const localLogs = useMemo(() => {
-    const sessions = snapshot.activeSessionId
-      ? snapshot.sessions.filter((item) => item.profile.sessionId === snapshot.activeSessionId)
-      : snapshot.sessions;
-    return sessions
-      .flatMap(getSessionLogs)
-      .sort((left, right) => `${right.date} ${right.time}`.localeCompare(`${left.date} ${left.time}`));
-  }, [snapshot.activeSessionId, snapshot.sessions]);
-  // 容量条只能描述一台设备。未选中设备时列表会混合多台设备的日志，
-  // 只有恰好一台在线才能确定这条占用条属于谁，否则不显示。
   const storageSession = useMemo(() => {
-    if (snapshot.activeSessionId === null) {
-      return snapshot.sessions.length === 1 ? snapshot.sessions[0] : null;
-    }
-    return (
-      snapshot.sessions.find((item) => item.profile.sessionId === snapshot.activeSessionId) ?? null
-    );
+    return snapshot.sessions.find(
+      (item) => item.profile.sessionId === snapshot.activeSessionId,
+    ) ?? snapshot.sessions[0] ?? null;
   }, [snapshot.activeSessionId, snapshot.sessions]);
+
+  useEffect(() => {
+    if (storageSession && snapshot.activeSessionId !== storageSession.profile.sessionId) {
+      setActiveSession(storageSession.profile.sessionId);
+    }
+  }, [snapshot.activeSessionId, storageSession]);
+  const localLogs = useMemo(
+    () => storageSession
+      ? getSessionLogs(storageSession)
+        .sort((left, right) => `${right.date} ${right.time}`.localeCompare(`${left.date} ${left.time}`))
+      : [],
+    [storageSession],
+  );
   const [storageError, setStorageError] = useState<string | null>(null);
   const historyProfile = storageSession?.profile ?? null;
   const historyProfileKey = historyProfile
@@ -185,6 +198,7 @@ export default function LogsPage() {
     }
     const cursor = historyCursors.current[targetPage - 1] ?? null;
     const generation = ++historyGeneration.current;
+    setHistoryQueryPage(targetPage);
     setHistoryLoading(true);
     setHistoryError("");
     if (action === "reset") {
@@ -284,6 +298,17 @@ export default function LogsPage() {
   function goToPage(page: number): void {
     if (page === logPage.page || page < 1 || page > logPage.totalPages) return;
     setCurrentPage(page);
+    scrollToLogList();
+  }
+
+  function scrollToLogList(): void {
+    setScrollTarget("");
+    Taro.nextTick(() => setScrollTarget("logs-list-start"));
+  }
+
+  async function queryHistoryAndReturnToList(action: "next" | "previous"): Promise<void> {
+    await queryHistory(action);
+    scrollToLogList();
   }
 
   function clearFilters(): void {
@@ -294,6 +319,25 @@ export default function LogsPage() {
     setModule("all");
     setEvent("all");
     setCurrentPage(1);
+  }
+
+  function selectWorkspaceTab(tab: DeviceWorkspaceTab): void {
+    if (tab === "logs") return;
+    void Taro.redirectTo({ url: `/pages/device/device?tab=${tab}` });
+  }
+
+  async function handleDisconnect(): Promise<void> {
+    if (!storageSession || disconnecting) return;
+    setDisconnecting(true);
+    setDisconnectError("");
+    try {
+      await disconnectSession(storageSession.profile);
+      await Taro.redirectTo({ url: "/pages/overview/overview" });
+    } catch (error) {
+      setDisconnectError(userFacingErrorText(error, "deviceDisconnect"));
+    } finally {
+      setDisconnecting(false);
+    }
   }
 
   async function exportLogs(): Promise<void> {
@@ -356,160 +400,203 @@ export default function LogsPage() {
 
   return (
     <AppChrome page="logs">
-      <ScrollView className="screen-scroll logs-scroll" scrollY>
-        <View className="logs-heading">
-          <View>
-            <Text className="logs-title">日志</Text>
+      <ScrollView className="screen-scroll logs-scroll" scrollY scrollIntoView={scrollTarget}>
+        <View className="logs-workspace screen-scroll-content">
+        {!storageSession ? (
+          <View className="logs-no-session surface">
+            <View className="logs-no-session-icon"><AppIcon name="devices" tone="primary" /></View>
+            <Text className="logs-no-session-title">未选择设备</Text>
+            <Button className="primary-button logs-no-session-action" onClick={() => void Taro.redirectTo({ url: "/pages/overview/overview" })}>
+              设备
+            </Button>
           </View>
-          <Button className="export-button" disabled={historyLoading || historyCountLoading || exportLocked} onClick={() => void exportLogs()}>
-            <AppIcon name="file-down" tone="on-primary" />
-            <Text>{exportLocked ? `导出中 ${exportTask.matched} 条` : "导出"}</Text>
-          </Button>
-        </View>
+        ) : (
+        <>
+        <DeviceWorkspaceHeader
+          session={storageSession}
+          activeTab="logs"
+          disconnecting={disconnecting}
+          onSelectTab={selectWorkspaceTab}
+          onDisconnect={() => void handleDisconnect()}
+        />
+        {disconnectError && <View className="disconnect-error" role="alert">{disconnectError}</View>}
+        <View className="logs-section-heading"><Text>日志</Text></View>
+        <LogStorageBar
+          storage={storageSession?.logStorage ?? null}
+          status={storageSession?.logStorageStatus ?? "ready"}
+          error={storageError}
+          onRefresh={storageSession
+            ? () => void refreshLogStorage(storageSession.profile)
+            : undefined}
+          unavailableText={storageSession
+            ? undefined
+            : snapshot.sessions.length === 0
+              ? "连接设备后查看日志占用"
+              : "请选择一台设备查看日志占用"}
+        />
 
-        {storageSession && (
-          <LogStorageBar
-            storage={storageSession.logStorage}
-            status={storageSession.logStorageStatus}
-            error={storageError}
-            onRefresh={() => void refreshLogStorage(storageSession.profile)}
-          />
-        )}
-
-        <View className="log-search-row">
-          <View className="filter-input-shell">
-            <AppIcon name="search" tone="muted" />
-            <Input
-              className="filter-input"
-              disabled={historyLoading || exportLocked}
-              value={query}
-              placeholder="搜索日志"
-              onInput={applyFilter((input: { detail: { value: string } }) =>
-                setQuery(input.detail.value),
-              )}
-            />
-          </View>
-          <Button className={`filter-toggle ${filtersOpen || activeFilterCount > 0 ? "is-active" : ""}`} disabled={exportLocked} onClick={() => setFiltersOpen((open) => !open)}>
-            <Text>筛选{activeFilterCount > 0 ? ` ${activeFilterCount}` : ""}</Text>
-          </Button>
-        </View>
-
-        {filtersOpen && (
-          <View className="log-filters surface">
-            <View className="filter-panel-heading">
-              <View className="filter-panel-title">
+        <View className={`log-filters surface ${filtersOpen ? "filters-open" : ""}`}>
+          <View className="filter-panel-heading">
+            <Button className="filter-panel-toggle" aria-label={filtersOpen ? "收起日志筛选" : "展开日志筛选"} aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>
+            <View className="filter-panel-title">
+              <View className="filter-panel-icon">
                 <AppIcon name="search" tone="primary" />
-                <Text>筛选条件</Text>
-                {activeFilterCount > 0 && <Text className="filter-count-badge">{activeFilterCount} 项</Text>}
               </View>
-              <Button className="clear-button" disabled={exportLocked || activeFilterCount === 0} onClick={clearFilters}>
+              <Text>日志筛选</Text>
+              {activeFilterCount > 0 && <Text className="filter-count-badge">{activeFilterCount} 项</Text>}
+            </View>
+            </Button>
+            <Button className="clear-button" size="mini" aria-label="清除筛选" disabled={exportLocked || activeFilterCount === 0} onClick={clearFilters}>
+              <View className="clear-button-visual">
                 <AppIcon name="refresh" tone="muted" />
-                <Text>清除</Text>
-              </Button>
+              </View>
+            </Button>
+          </View>
+
+          {filtersOpen && (
+          <View className="filter-panel-body">
+          <View className="filter-field filter-keyword-field">
+            <Text className="filter-label">关键词</Text>
+            <View className="filter-input-shell">
+              <AppIcon name="search" tone="muted" />
+              <Input
+                className="filter-input"
+                disabled={historyLoading || exportLocked}
+                value={query}
+                placeholder="搜索日志"
+                onInput={applyFilter((input: { detail: { value: string } }) =>
+                  setQuery(input.detail.value),
+                )}
+              />
             </View>
-            <View className="date-filter-row">
-              <DateFilter label="开始日期" value={startDate} disabled={exportLocked} onChange={applyFilter(setStartDate)} />
-              <DateFilter label="结束日期" value={endDate} disabled={exportLocked} onChange={applyFilter(setEndDate)} />
-            </View>
-            <OptionFilter
-              label="等级"
-              disabled={exportLocked}
-              options={levelOptions.map((option) => option.label)}
-              value={levelOptions.findIndex((option) => option.value === level)}
-              onChange={applyFilter((index: number) =>
-                setLevel(levelOptions[index]?.value ?? "all"),
-              )}
-            />
-            <OptionFilter
-              label="模块"
-              disabled={exportLocked}
-              options={moduleOptions.map((option) => option.label)}
-              value={Math.max(0, moduleOptions.findIndex((option) => option.value === module))}
-              onChange={applyFilter((index: number) => {
-                const nextModule = moduleOptions[index]?.value ?? "all";
-                setModule(nextModule);
-                if (
-                  event !== "all" &&
-                  nextModule !== "all" &&
-                  (Number(event) >> 8) !== Number(nextModule)
-                ) {
-                  setEvent("all");
-                }
-              })}
-            />
-            <OptionFilter
-              label="事件"
-              disabled={exportLocked}
-              options={eventOptions.map((option) => option.label)}
-              value={Math.max(0, eventOptions.findIndex((option) => option.value === event))}
-              onChange={applyFilter((index: number) => setEvent(eventOptions[index]?.value ?? "all"))}
-            />
+          </View>
+
+          <View className="date-filter-row">
+            <DateFilter label="开始日期" value={startDate} disabled={exportLocked} onChange={applyFilter(setStartDate)} />
+            <DateFilter label="结束日期" value={endDate} disabled={exportLocked} onChange={applyFilter(setEndDate)} />
+          </View>
+          <OptionFilter
+            label="级别"
+            disabled={exportLocked}
+            options={levelOptions.map((option) => option.label)}
+            value={levelOptions.findIndex((option) => option.value === level)}
+            onChange={applyFilter((index: number) =>
+              setLevel(levelOptions[index]?.value ?? "all"),
+            )}
+          />
+          <OptionFilter
+            label="模块"
+            disabled={exportLocked}
+            options={moduleOptions.map((option) => option.label)}
+            value={Math.max(0, moduleOptions.findIndex((option) => option.value === module))}
+            onChange={applyFilter((index: number) => {
+              const nextModule = moduleOptions[index]?.value ?? "all";
+              setModule(nextModule);
+              if (
+                event !== "all" &&
+                nextModule !== "all" &&
+                (Number(event) >> 8) !== Number(nextModule)
+              ) {
+                setEvent("all");
+              }
+            })}
+          />
+          <OptionFilter
+            label="事件"
+            disabled={exportLocked}
+            options={eventOptions.map((option) => option.label)}
+            value={Math.max(0, eventOptions.findIndex((option) => option.value === event))}
+            onChange={applyFilter((index: number) => setEvent(eventOptions[index]?.value ?? "all"))}
+          />
+          </View>
+          )}
+        </View>
+
+        <View id="logs-list-start" className="log-list-toolbar surface">
+          <Text className="log-count">
+            {historyProfile
+              ? `第 ${historyPage} 页 · 当前 ${visible.length} 条`
+              : logPage.totalItems === 0
+              ? "0 条机器记录"
+              : `第 ${logPage.startIndex}–${logPage.endIndex} 条，共 ${logPage.totalItems} 条`}
+          </Text>
+          <Button className="export-button" size="mini" disabled={historyLoading || historyCountLoading || exportLocked} onClick={() => void exportLogs()}>
+            <IconLabel icon="file-down" label={exportLocked ? `导出中 ${exportTask.matched} 条` : "导出"} tone="on-primary" />
+          </Button>
+        </View>
+
+        {historyError && (
+          <View className="logs-query-error surface" role="alert">
+            <Text>{historyError}</Text>
           </View>
         )}
-
-        <Text className="log-count">
-          {historyProfile
-            ? `第 ${historyPage} 页，本页 ${visible.length} 条机器记录`
-            : logPage.totalItems === 0
-            ? "0 条机器记录"
-            : `第 ${logPage.startIndex}–${logPage.endIndex} 条，共 ${logPage.totalItems} 条`}
-        </Text>
-
-        {historyError && <View className="logs-query-error surface">{historyError}</View>}
-        {(historyLoading || historyCountLoading) && (
+        {historyLoading ? (
           <View className="logs-query-loading surface">
-            <Text>{historyCountLoading ? "正在统计当前筛选条件下的总页数…" : `正在读取第 ${historyPage} 页设备历史…`}</Text>
-          </View>
-        )}
-        {visible.length === 0 ? (
-          <View className="logs-empty surface">
-            <AppIcon name="search" tone="muted" />
-            <Text>没有匹配的日志</Text>
+            <AppIcon name="refresh" tone="primary" className="query-state-spinner" />
+            <Text>{`正在查询第 ${historyQueryPage} 页`}</Text>
           </View>
         ) : (
           <>
-            <View className="log-list">
-              {visible.map((log) => <LogCard key={log.id} log={log} />)}
-            </View>
-            {!historyProfile && logPage.totalPages > 1 && (
-              <View className="log-pagination surface">
-                <Text className="log-page-status">
-                  第 {logPage.page} 页，共 {logPage.totalPages} 页
-                </Text>
-                <View className="log-page-buttons">
-                  <Button
-                    className="page-button"
-                    disabled={logPage.page === 1}
-                    onClick={() => goToPage(logPage.page - 1)}
-                  >
-                    ‹
-                  </Button>
-                  {pageItems.map((item) =>
-                    typeof item === "number" ? (
-                      <Button
-                        key={item}
-                        className={`page-button ${item === logPage.page ? "is-current" : ""}`}
-                        onClick={() => goToPage(item)}
-                      >
-                        {item}
-                      </Button>
-                    ) : (
-                      <Text key={item} className="page-ellipsis">…</Text>
-                    ),
-                  )}
-                  <Button
-                    className="page-button"
-                    disabled={logPage.page === logPage.totalPages}
-                    onClick={() => goToPage(logPage.page + 1)}
-                  >
-                    ›
-                  </Button>
-                </View>
+            {historyCountLoading && (
+              <View className="logs-query-counting surface">
+                <AppIcon name="refresh" tone="primary" className="query-state-spinner" />
+                <Text>正在统计当前筛选条件下的总页数…</Text>
               </View>
+            )}
+            {visible.length === 0 ? (
+              <View className="logs-empty surface">
+                <AppIcon name="search" tone="muted" />
+                <Text>没有匹配的日志</Text>
+              </View>
+            ) : (
+              <>
+                <View className="log-list">
+                  {visible.map((log) => <LogCard key={log.id} log={log} />)}
+                </View>
+                {!historyProfile && logPage.totalPages > 1 && (
+                  <View className="log-pagination surface">
+                    <Text className="log-page-status">
+                      第 {logPage.page} 页，共 {logPage.totalPages} 页
+                    </Text>
+                    <View className="log-page-buttons">
+                      <Button
+                        className="page-button page-direction"
+                        disabled={logPage.page === 1}
+                        aria-label="上一页"
+                        onClick={() => goToPage(logPage.page - 1)}
+                      >
+                        ‹
+                      </Button>
+                      {pageItems.map((item) =>
+                        typeof item === "number" ? (
+                          <Button
+                            key={item}
+                            className={`page-button ${item === logPage.page ? "is-current" : ""}`}
+                            aria-label={`第 ${item} 页`}
+                            onClick={() => goToPage(item)}
+                          >
+                            {item}
+                          </Button>
+                        ) : (
+                          <Text key={item} className="page-ellipsis">…</Text>
+                        ),
+                      )}
+                      <Button
+                        className="page-button page-direction"
+                        disabled={logPage.page === logPage.totalPages}
+                        aria-label="下一页"
+                        onClick={() => goToPage(logPage.page + 1)}
+                      >
+                        ›
+                      </Button>
+                    </View>
+                  </View>
+                )}
+              </>
             )}
           </>
         )}
-        {historyProfile && (
+        {historyProfile && !historyLoading && (
           <View className="log-pagination surface">
             <Text className="log-page-status">
               {historyTotalPageCount === null
@@ -518,22 +605,27 @@ export default function LogsPage() {
             </Text>
             <View className="log-page-buttons">
               <Button
-                className="page-button"
-                disabled={historyPage === 1 || historyLoading || historyCountLoading || exportLocked}
-                onClick={() => void queryHistory("previous")}
+                className="page-button page-direction"
+                aria-label="上一页"
+                disabled={historyPage === 1 || historyCountLoading || exportLocked}
+                onClick={() => void queryHistoryAndReturnToList("previous")}
               >
                 ‹
               </Button>
               <Button
-                className="page-button"
-                disabled={historyNextCursor === null || historyLoading || historyCountLoading || exportLocked}
-                onClick={() => void queryHistory("next")}
+                className="page-button page-direction"
+                aria-label="下一页"
+                disabled={historyNextCursor === null || historyCountLoading || exportLocked}
+                onClick={() => void queryHistoryAndReturnToList("next")}
               >
                 ›
               </Button>
             </View>
           </View>
         )}
+        </>
+        )}
+        </View>
       </ScrollView>
     </AppChrome>
   );
@@ -542,6 +634,7 @@ export default function LogsPage() {
 async function chooseExportFormat(): Promise<LogExportFormat | null> {
   try {
     const result = await Taro.showActionSheet({
+      alertText: "选择导出格式（导出当前筛选条件下的日志）",
       itemList: ["CSV（逗号分隔）", "TXT（纯文本）", "XLSX（Excel）"],
     });
     return (["csv", "txt", "xlsx"] as const)[result.tapIndex] ?? null;
@@ -563,14 +656,20 @@ function DateFilter({
   disabled?: boolean;
   onChange: (value: string) => void;
 }) {
+  const pickerValue = value || todayIsoDate();
   return (
     <View className="filter-field">
       <Text className="filter-label">{label}</Text>
-      <Picker disabled={disabled} mode="date" value={value || "2026-01-01"} onChange={(change) => onChange(String(change.detail.value))}>
+      <Picker disabled={disabled} mode="date" value={pickerValue} onChange={(change) => onChange(String(change.detail.value))}>
         <View className={`picker-field ${value ? "" : "picker-placeholder"}`}>{value || "请选择日期"}</View>
       </Picker>
     </View>
   );
+}
+
+function todayIsoDate(): string {
+  const today = new Date();
+  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
 }
 
 function OptionFilter({
@@ -601,14 +700,13 @@ function LogCard({ log }: { log: MachineLog }) {
     <View className="log-card surface">
       <View className="log-card-heading">
         <Text className={`badge badge-${levelTone(log.level)}`}>{levelLabel(log.level)}</Text>
-        <Text className="log-time">{log.date} {log.time}</Text>
+        <Text className="log-time">{log.time || "--"}</Text>
       </View>
       <View className="log-record">
-        <Text className="log-event">{log.event}</Text>
-        <Text className="log-module">{log.module}</Text>
+        <Text className="log-event">{log.event || "--"}</Text>
+        <Text className="log-module">{log.module || "--"}</Text>
       </View>
-      <Text className="log-summary">{log.summary}</Text>
-      <Text className="log-integrity">{log.integrity}</Text>
+      <Text className="log-summary">{log.summary || "--"}</Text>
     </View>
   );
 }

@@ -224,7 +224,7 @@ export async function reconnectTrustedWifiDevice(
     if (isExplicitWifiInvalidPin(error)) {
       await deleteTrustedWifiPairingPin(device.deviceId).catch(() => undefined);
       const rejection = new PairingPinRequiredError(`保存的设备 PIN 已失效，请重新输入：${message(error)}`);
-      setConnectionState("failed", rejection.message);
+      setConnectionState("failed", userFacingErrorText(rejection, "wifiConnect"));
       throw rejection;
     }
     throw error;
@@ -291,17 +291,14 @@ async function rememberWifiDevice(
 }
 
 export async function disconnectSession(profile: DeviceProfile): Promise<void> {
-  try {
-    if (profile.transport === "bluetooth") {
-      await stopBleStream(profile.address).catch(() => undefined);
-      await disconnectBleDevice(profile.address);
-    } else {
-      await stopWifiStream(profile.address).catch(() => undefined);
-      await disconnectWifiDevice(profile.address);
-    }
-  } finally {
-    removeSession(profile.sessionId);
+  if (profile.transport === "bluetooth") {
+    await stopBleStream(profile.address).catch(() => undefined);
+    await disconnectBleDevice(profile.address);
+  } else {
+    await stopWifiStream(profile.address).catch(() => undefined);
+    await disconnectWifiDevice(profile.address);
   }
+  removeSession(profile.sessionId);
 }
 
 function message(error: unknown): string {

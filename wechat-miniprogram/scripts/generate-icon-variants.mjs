@@ -5,18 +5,26 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const iconRoot = resolve(root, "shared/assets/icons");
 const names = [
+  "arrow",
   "bluetooth",
   "chevron-left",
   "clipboard-list",
   "close",
   "cpr-device",
+  "device",
   "devices",
+  "disconnect",
   "file-down",
   "info",
+  "language",
+  "moon",
   "plus",
   "refresh",
   "search",
+  "sun",
+  "system",
   "trash",
+  "update",
   "wifi",
 ];
 const tones = {

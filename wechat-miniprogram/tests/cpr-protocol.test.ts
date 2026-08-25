@@ -112,13 +112,14 @@ test("status decoder accepts only firmware-supported facade fault codes", () => 
 
 test("stream sample validity flags keep missing readings null", () => {
   const sample = decodeStreamSamplePayload(
-    [0x31, 0x01, 0x38, 0x04, 0xf4, 0x01, 0x63, 0x01, 98, 0x4b, 0, 0x3b],
+    [0x31, 0x01, 0x38, 0x04, 0xf4, 0x01, 123, 0, 18, 0, 98, 0x4b, 0, 0x7b],
     "session",
   );
   assert.equal(sample.depthMm, 30.5);
   assert.equal(sample.rateBpm, 108);
   assert.equal(sample.tidalVolumeMl, null);
-  assert.equal(sample.etco2Mmhg, 35.5);
+  assert.equal(sample.etco2Mmhg, 12.3);
+  assert.equal(sample.respirationRateBpm, 18);
   assert.equal(sample.spo2Percent, 98);
   assert.equal(sample.pulseRateBpm, 75);
 });

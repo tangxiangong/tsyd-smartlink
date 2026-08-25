@@ -3,7 +3,6 @@ export default defineAppConfig({
     "pages/overview/overview",
     "pages/device/device",
     "pages/logs/logs",
-    "pages/settings/settings",
   ],
   window: {
     navigationBarTextStyle: "black",

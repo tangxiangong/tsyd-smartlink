@@ -1,0 +1,55 @@
+.signal-indicator {
+  position: relative;
+  width: 40rpx;
+  height: 40rpx;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 5rpx;
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+
+.signal-weak {
+  color: var(--error);
+}
+
+.signal-medium {
+  color: var(--warning);
+}
+
+.signal-strong {
+  color: var(--success);
+}
+
+.signal-bar {
+  width: 5rpx;
+  border-radius: 4rpx 4rpx 1rpx 1rpx;
+  background: currentColor;
+  opacity: 0.2;
+}
+
+.signal-bar-1 {
+  height: 10rpx;
+}
+
+.signal-bar-2 {
+  height: 20rpx;
+}
+
+.signal-bar-3 {
+  height: 30rpx;
+}
+
+.signal-bar-active {
+  opacity: 1;
+}
+
+.signal-accessible-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

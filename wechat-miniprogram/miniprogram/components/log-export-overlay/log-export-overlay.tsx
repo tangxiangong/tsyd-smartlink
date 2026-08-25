@@ -59,6 +59,7 @@ export function LogExportOverlay() {
     ? Math.min(100, Math.round((task.scanned / task.total) * 100))
     : 0;
   const status = statusText(task);
+  const railClass = app.sessions.length > 0 ? "with-device-rail" : "";
   const eta = !["finishing", "finished", "failed"].includes(task.status)
     ? task.etaSeconds === null
       ? "正在估算剩余时间"
@@ -86,7 +87,7 @@ export function LogExportOverlay() {
   if (minimized) {
     return (
       <Button
-        className="log-export-float is-minimized"
+        className={`log-export-float is-minimized ${railClass}`}
         aria-label="展开导出面板"
         onClick={() => setMinimized(false)}
       >
@@ -107,7 +108,7 @@ export function LogExportOverlay() {
   }
 
   return (
-    <View className="log-export-float" aria-label="日志导出">
+    <View className={`log-export-float ${railClass}`} aria-label="日志导出">
       <View className="log-export-float-head">
         <View className="log-export-float-icon">
           <AppIcon name="file-down" tone="primary" />

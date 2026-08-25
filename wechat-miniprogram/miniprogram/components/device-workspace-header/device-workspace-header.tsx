@@ -1,0 +1,117 @@
+import { Button, Text, View } from "@tarojs/components";
+import type { BatteryChargeState, DeviceSession } from "../../services/types";
+import { AppIcon } from "../app-icon/app-icon";
+import "./device-workspace-header.css";
+
+export type DeviceWorkspaceTab = "monitor" | "device" | "logs";
+
+type Props = {
+  session: DeviceSession;
+  activeTab: DeviceWorkspaceTab;
+  disconnecting: boolean;
+  onSelectTab: (tab: DeviceWorkspaceTab) => void;
+  onDisconnect: () => void;
+};
+
+export function DeviceWorkspaceHeader({
+  session,
+  activeTab,
+  disconnecting,
+  onSelectTab,
+  onDisconnect,
+}: Props) {
+  const status = session.status;
+  return (
+    <View className="workspace-header surface">
+      <View className="workspace-heading-row">
+        <Text className="workspace-alias">{session.profile.alias}</Text>
+        <View className="workspace-tools">
+          <Battery
+            percent={status?.batteryPercent ?? null}
+            chargeState={status?.chargeState ?? null}
+          />
+          <Button
+            className="workspace-disconnect-button"
+            size="mini"
+            disabled={disconnecting}
+            aria-label={disconnecting ? "正在断开" : "断开"}
+            onClick={onDisconnect}
+          >
+            <View className="workspace-disconnect-visual">
+              {disconnecting
+                ? <View className="workspace-inline-spinner" />
+                : <AppIcon name="disconnect" tone="error" />}
+            </View>
+          </Button>
+        </View>
+      </View>
+      <View className="workspace-tabs" role="tablist" aria-label="设备页面">
+        {([
+          ["monitor", "监护"],
+          ["device", "设备"],
+          ["logs", "日志"],
+        ] as const).map(([tab, label]) => (
+          <Button
+            key={tab}
+            className={`workspace-tab ${activeTab === tab ? "workspace-tab-active" : ""}`}
+            aria-label={label}
+            aria-selected={activeTab === tab}
+            onClick={() => onSelectTab(tab)}
+          >
+            {label}
+          </Button>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function Battery({
+  percent,
+  chargeState,
+}: {
+  percent: number | null;
+  chargeState: BatteryChargeState | null;
+}) {
+  const charging = chargeState === "charging";
+  const complete = chargeState === "complete";
+  const normalizedPercent = percent === null
+    ? 0
+    : Math.min(100, Math.max(0, Math.round(percent)));
+  const fillTone = percent === null
+    ? "unknown"
+    : normalizedPercent <= 20
+      ? "low"
+      : normalizedPercent <= 40
+        ? "medium"
+        : "good";
+  return (
+    <View
+      className={`battery ${charging ? "battery-charging" : ""}`}
+      aria-label={batteryLabel(percent, chargeState)}
+    >
+      <View className="battery-shell">
+        <View
+          className={`battery-fill battery-fill-${fillTone}`}
+          style={{ width: `${normalizedPercent}%` }}
+        />
+        {(charging || complete) && (
+          <Text className={`battery-state-mark ${complete ? "battery-state-complete" : ""}`}>
+            {complete ? "✓" : "ϟ"}
+          </Text>
+        )}
+      </View>
+      <Text className="battery-reading">{percent === null ? "--" : `${normalizedPercent}%`}</Text>
+    </View>
+  );
+}
+
+function batteryLabel(
+  percent: number | null,
+  chargeState: BatteryChargeState | null,
+): string {
+  const reading = percent === null ? "电池电量未知" : `电池电量 ${Math.round(percent)}%`;
+  if (chargeState === "charging") return `正在充电，${reading}`;
+  if (chargeState === "complete") return `充电已完成，${reading}`;
+  return reading;
+}

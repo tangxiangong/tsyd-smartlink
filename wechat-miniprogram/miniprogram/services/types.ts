@@ -1,4 +1,3 @@
-export type ThemeMode = "light" | "dark" | "system";
 export type ConnectionKind = "wifi" | "bluetooth";
 export type ConnectionState = "disconnected" | "discovering" | "connecting" | "connected" | "failed";
 export type LogLevel = "INFO" | "WARN" | "ERROR" | "DEBUG";
@@ -59,6 +58,7 @@ export interface StreamSampleEvent {
   rateBpm: number | null;
   tidalVolumeMl: number | null;
   etco2Mmhg: number | null;
+  respirationRateBpm: number | null;
   spo2Percent: number | null;
   pulseRateBpm: number | null;
   flags: number;
@@ -205,5 +205,5 @@ export interface AppSnapshot {
   connectionKind: ConnectionKind;
   connectionState: ConnectionState;
   connectionError: string;
-  themeMode: ThemeMode;
+  sessionNotice: string;
 }

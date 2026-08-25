@@ -13,11 +13,17 @@
   box-shadow: 0 18rpx 54rpx rgba(14, 52, 55, 0.18);
 }
 
+.log-export-float.with-device-rail {
+  bottom: calc(128rpx + env(safe-area-inset-bottom));
+}
+
 .log-export-float.is-minimized {
   width: min(430rpx, calc(100vw - 48rpx));
   min-height: 88rpx;
   padding: 12rpx 18rpx;
   display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 14rpx;
   border-left-width: 1rpx;
@@ -28,7 +34,10 @@
 }
 
 .log-export-float-head {
+  min-height: 88rpx;
   display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 14rpx;
 }
@@ -74,8 +83,8 @@
 .log-export-float-meta {
   overflow: hidden;
   color: var(--muted);
-  font-size: 19rpx;
-  line-height: 28rpx;
+  font-size: 24rpx;
+  line-height: 34rpx;
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -90,15 +99,15 @@
 }
 
 .log-export-minimize {
-  width: 52rpx;
-  height: 52rpx;
+  width: 88rpx;
+  height: 88rpx;
   margin: 0;
   padding: 0;
   border-radius: 50%;
   background: var(--base-200);
   color: var(--muted);
   font-size: 34rpx;
-  line-height: 44rpx;
+  line-height: 88rpx;
   font-weight: 700;
 }
 
@@ -125,8 +134,8 @@
 .log-export-status {
   margin-top: 14rpx;
   color: var(--base-content);
-  font-size: 21rpx;
-  line-height: 32rpx;
+  font-size: 24rpx;
+  line-height: 34rpx;
   font-weight: 600;
 }
 
@@ -137,8 +146,8 @@
 .log-export-eta {
   margin-top: 4rpx;
   color: var(--muted);
-  font-size: 20rpx;
-  line-height: 30rpx;
+  font-size: 24rpx;
+  line-height: 34rpx;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -147,22 +156,23 @@
   margin-top: 18rpx;
   padding-top: 16rpx;
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 10rpx;
   border-top: 1rpx solid var(--base-300);
 }
 
 .log-export-action {
-  min-width: 104rpx;
-  height: 58rpx;
+  min-width: 128rpx;
+  height: 88rpx;
   margin: 0;
   padding: 0 18rpx;
   border: 1rpx solid var(--base-300);
-  border-radius: 29rpx;
+  border-radius: 22rpx;
   background: var(--base-100);
   color: var(--base-content);
-  font-size: 21rpx;
-  line-height: 56rpx;
+  font-size: 24rpx;
+  line-height: 86rpx;
   font-weight: 700;
 }
 
@@ -179,7 +189,7 @@
 
 .log-export-expand-mark {
   color: var(--primary);
-  font-size: 22rpx;
+  font-size: 24rpx;
   font-weight: 900;
 }
 

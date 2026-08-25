@@ -17,3 +17,16 @@ test("desktop and mini-program use the single shared asset directory", () => {
   assert.ok(readdirSync(`${sharedAssets}/icons`).includes("wifi.svg"));
   assert.ok(readdirSync(`${sharedAssets}/icons`).includes("cpr-device.svg"));
 });
+
+test("every mini-program AppIcon has all generated tone variants", () => {
+  const source = readFileSync("miniprogram/components/app-icon/app-icon.tsx", "utf8");
+  const namesBlock = source.match(/export type AppIconName\s*=([\s\S]*?)export type AppIconTone/)?.[1];
+  assert.ok(namesBlock);
+  const names = [...namesBlock.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+
+  for (const tone of ["content", "error", "muted", "on-primary", "primary"]) {
+    for (const name of names) {
+      assert.equal(existsSync(`${sharedAssets}/icons/variants/${tone}/${name}.svg`), true);
+    }
+  }
+});

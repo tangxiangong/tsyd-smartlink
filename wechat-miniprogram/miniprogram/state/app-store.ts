@@ -13,15 +13,13 @@ import type {
   StatusEvent,
   StreamSampleEvent,
   TargetsEvent,
-  ThemeMode,
   TrendPoint,
 } from "../services/types";
+import { userFacingErrorText } from "../services/user-facing-error";
 import { subscribeTransportEvents, type TransportEvent } from "../transports/transport-events";
 
 type Listener = (snapshot: AppSnapshot) => void;
 const listeners = new Set<Listener>();
-const THEME_STORAGE_KEY = "tsyd-smartlink-theme-v1";
-
 const snapshot: AppSnapshot = {
   sessions: [],
   activeSessionId: null,
@@ -29,7 +27,7 @@ const snapshot: AppSnapshot = {
   connectionKind: "bluetooth",
   connectionState: "disconnected",
   connectionError: "",
-  themeMode: "system",
+  sessionNotice: "",
 };
 
 let hydrated = false;
@@ -37,8 +35,6 @@ let hydrated = false;
 export function hydrateAppStore(): void {
   if (hydrated) return;
   hydrated = true;
-  const theme = wx.getStorageSync(THEME_STORAGE_KEY);
-  snapshot.themeMode = theme === "light" || theme === "dark" ? theme : "system";
   subscribeTransportEvents(handleTransportEvent);
   notify();
 }
@@ -57,12 +53,6 @@ export function getAppSnapshot(): AppSnapshot {
   };
 }
 
-export function setThemeMode(themeMode: ThemeMode): void {
-  snapshot.themeMode = themeMode;
-  wx.setStorageSync(THEME_STORAGE_KEY, themeMode);
-  notify();
-}
-
 export function setConnectionKind(connectionKind: ConnectionKind): void {
   snapshot.connectionKind = connectionKind;
   snapshot.connectionError = "";
@@ -72,6 +62,13 @@ export function setConnectionKind(connectionKind: ConnectionKind): void {
 export function setConnectionState(connectionState: ConnectionState, error = ""): void {
   snapshot.connectionState = connectionState;
   snapshot.connectionError = error;
+  if (connectionState !== "disconnected") snapshot.sessionNotice = "";
+  notify();
+}
+
+export function clearSessionNotice(): void {
+  if (!snapshot.sessionNotice) return;
+  snapshot.sessionNotice = "";
   notify();
 }
 
@@ -110,6 +107,7 @@ export function addSession(profile: DeviceProfile, status: StatusEvent | null = 
   snapshot.activeSessionId = profile.sessionId;
   snapshot.connectionState = "connected";
   snapshot.connectionError = "";
+  snapshot.sessionNotice = "";
   notify();
 }
 
@@ -167,22 +165,60 @@ export function getAlarmCount(session: DeviceSession): number {
 function handleTransportEvent(event: TransportEvent): void {
   if (event.type === "disconnected") {
     removeSession(event.sessionId);
+    snapshot.sessionNotice = sessionDisconnectNotice(event.reason);
+    notify();
     return;
   }
   if (event.type === "error") {
-    snapshot.connectionError = event.message;
-    if (event.sessionId) {
-      updateSession(event.sessionId, (session) => ({ ...session, connectionState: "failed" }));
-    } else {
-      snapshot.connectionState = "failed";
-      notify();
-    }
+    Object.assign(snapshot, reduceTransportErrorState(snapshot, event));
+    notify();
     return;
   }
   if (event.type === "status") reduceStatus(event.payload);
   else if (event.type === "sample") reduceSample(event.payload);
   else if (event.type === "targets") reduceTargets(event.payload);
   else if (event.type === "log") reduceLog(event.payload);
+}
+
+export function sessionDisconnectNotice(reason?: string): string {
+  if (reason === "shutdown") return "设备已关机。";
+  if (reason === "bluetoothDisabled") return "设备蓝牙已关闭。";
+  if (reason === "wifiDisabled") return "设备 Wi-Fi 已关闭。";
+  if (reason === "radioRestart") return "设备无线模块正在重启，请稍后重新连接。";
+  if (reason === "linkLost") return "设备连接已中断，请重新连接。";
+  return "设备已断开。";
+}
+
+export function reduceTransportErrorState(
+  current: AppSnapshot,
+  event: Extract<TransportEvent, { type: "error" }>,
+): AppSnapshot {
+  const next: AppSnapshot = {
+    ...current,
+    sessions: current.sessions.map(cloneSession),
+    devices: current.devices.map((device) => ({ ...device })),
+    connectionError: userFacingErrorText(event.message, "general"),
+  };
+
+  if (event.sessionId && event.fatal) {
+    next.sessions = next.sessions.filter(
+      (session) => session.profile.sessionId !== event.sessionId,
+    );
+    if (next.activeSessionId === event.sessionId) {
+      next.activeSessionId = next.sessions[0]?.profile.sessionId ?? null;
+    }
+    const hasConnectedSession = next.sessions.some(
+      (session) => session.connectionState === "connected",
+    );
+    next.connectionState = hasConnectedSession ? "connected" : "failed";
+    if (hasConnectedSession) next.sessionNotice = next.connectionError;
+  } else if (event.sessionId) {
+    next.sessionNotice = next.connectionError;
+  } else {
+    next.connectionState = "failed";
+  }
+
+  return next;
 }
 
 /**
@@ -236,7 +272,12 @@ export function reduceSessionSample(
           pulseRateBpm: session.sample?.pulseRateBpm ?? null,
         }
       : incoming;
-  const hasAuxiliary = [normalized.etco2Mmhg, normalized.spo2Percent, normalized.pulseRateBpm]
+  const hasAuxiliary = [
+    normalized.etco2Mmhg,
+    normalized.respirationRateBpm,
+    normalized.spo2Percent,
+    normalized.pulseRateBpm,
+  ]
     .some(isReading);
   const hasChartReading = [
     normalized.depthMm,
@@ -339,7 +380,15 @@ function updateSession(
 }
 
 function retainAuxiliarySensors(sample: StreamSampleEvent | null): StreamSampleEvent | null {
-  if (!sample || ![sample.etco2Mmhg, sample.spo2Percent, sample.pulseRateBpm].some(isReading)) {
+  if (
+    !sample ||
+    ![
+      sample.etco2Mmhg,
+      sample.respirationRateBpm,
+      sample.spo2Percent,
+      sample.pulseRateBpm,
+    ].some(isReading)
+  ) {
     return null;
   }
   return { ...sample, depthMm: null, rateBpm: null, tidalVolumeMl: null };

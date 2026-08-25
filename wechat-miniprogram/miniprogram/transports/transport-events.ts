@@ -6,7 +6,7 @@ export type TransportEvent =
   | { type: "targets"; payload: TargetsEvent }
   | { type: "log"; payload: LogEvent }
   | { type: "disconnected"; sessionId: string; message: string; reason?: string }
-  | { type: "error"; sessionId: string | null; message: string };
+  | { type: "error"; sessionId: string | null; message: string; fatal?: boolean };
 
 type Listener = (event: TransportEvent) => void;
 const listeners = new Set<Listener>();

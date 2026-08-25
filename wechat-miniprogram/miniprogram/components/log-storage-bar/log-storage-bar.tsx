@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Text, View } from "@tarojs/components";
+import { Button, Text, View } from "@tarojs/components";
 import {
   buildStorageUsage,
   formatBytes,
@@ -7,6 +7,7 @@ import {
   USAGE_WATERMARK_RATIO,
 } from "../../services/log-storage";
 import type { LogStorageInfo, LogStorageStatus } from "../../services/types";
+import { IconLabel } from "../icon-label/icon-label";
 import "./log-storage-bar.css";
 
 const MODULE_LABELS = [
@@ -24,6 +25,7 @@ type Props = {
   status?: LogStorageStatus;
   error?: string | null;
   onRefresh?: () => void;
+  unavailableText?: string;
 };
 
 function segmentLabel(colorIndex: number): string {
@@ -36,33 +38,48 @@ function segmentLabel(colorIndex: number): string {
  * 桌面端用悬停气泡显示分段容量，小程序没有 hover，因此改成点击选中分段，
  * 容量与条数显示在条形下方的详情行里。
  */
-export function LogStorageBar({ storage, status = "ready", error = null, onRefresh }: Props) {
+export function LogStorageBar({
+  storage,
+  status = "ready",
+  error = null,
+  onRefresh,
+  unavailableText = "设备未提供日志存储信息",
+}: Props) {
   const usage = useMemo(() => buildStorageUsage(storage), [storage]);
   const [selected, setSelected] = useState<number | null>(null);
 
   function headerNote(): string {
     if (status === "loading" && !usage) return "正在读取设备存储…";
-    if (status === "failed") return error ? `读取失败：${error}` : "读取设备存储失败";
-    if (!usage) return "设备未提供日志存储信息";
+    if (status === "failed") return error || "读取日志存储信息失败，请重试。";
+    if (!usage) return unavailableText;
     return `已使用 ${formatBytes(usage.usedBytes)} / ${formatBytes(usage.capacityBytes)}`;
   }
 
   const head = (
     <View className="storage-usage-head">
       <Text className="storage-usage-title">日志占用</Text>
-      <Text className={status === "failed" ? "storage-usage-total is-failed" : "storage-usage-total"}>
-        {headerNote()}
-      </Text>
-      {onRefresh && (
-        <Text
-          className={status === "loading" ? "storage-refresh is-disabled" : "storage-refresh"}
-          onClick={() => {
-            if (status !== "loading") onRefresh();
-          }}
-        >
-          刷新
+      <View className="storage-usage-actions">
+        <Text className={status === "failed" ? "storage-usage-total is-failed" : "storage-usage-total"}>
+          {headerNote()}
         </Text>
-      )}
+        {onRefresh && (
+          <Button
+            className="storage-refresh"
+            size="mini"
+            aria-label={status === "loading" ? "正在刷新日志占用" : "刷新日志占用"}
+            disabled={status === "loading"}
+            onClick={onRefresh}
+          >
+            <IconLabel
+              icon="refresh"
+              label="刷新"
+              tone={status === "loading" ? "muted" : "primary"}
+              className="storage-refresh-visual"
+              iconClassName={status === "loading" ? "storage-refresh-icon is-spinning" : "storage-refresh-icon"}
+            />
+          </Button>
+        )}
+      </View>
     </View>
   );
 
@@ -80,7 +97,7 @@ export function LogStorageBar({ storage, status = "ready", error = null, onRefre
   const active = usage.segments.find((segment) => segment.colorIndex === selected) ?? null;
   const detail = active
     ? `${segmentLabel(active.colorIndex)} · ${formatBytes(active.bytes)} · ${active.records} 条`
-    : `剩余可用 ${formatBytes(usage.freeBytes)}`;
+    : null;
 
   return (
     <View className="storage-usage">
@@ -91,40 +108,45 @@ export function LogStorageBar({ storage, status = "ready", error = null, onRefre
           <View
             className="storage-seg storage-total-used"
             style={{ width: `${usage.usedRatio * 100}%` }}
-            onClick={() => setSelected(null)}
           />
         )}
-        <View className="storage-seg storage-free" onClick={() => setSelected(null)} />
+        <View className="storage-seg storage-free">
+          <Text className="storage-free-value">{formatBytes(usage.freeBytes)}</Text>
+        </View>
         <View className="storage-watermark" style={{ left: `${USAGE_WATERMARK_RATIO * 100}%` }} />
       </View>
 
       {usage.usedBytes > 0 && (
-        <View className="storage-bar storage-bar-composition">
-          {usage.segments.map((segment) => (
-            <View
-              key={segment.colorIndex}
-              className={`storage-seg usage-${segment.colorIndex}${
-                selected === segment.colorIndex ? " is-active" : ""
-              }`}
-              style={{ flexGrow: segment.shareOfUsed }}
-              onClick={() =>
-                setSelected((current) => (current === segment.colorIndex ? null : segment.colorIndex))
-              }
-            />
-          ))}
-        </View>
+        <>
+          <Text className="storage-composition-title">占用构成</Text>
+          <View className="storage-bar-composition">
+            {usage.segments.map((segment) => (
+              <View
+                key={segment.colorIndex}
+                className="storage-composition-hit"
+                role="button"
+                aria-label={`查看${segmentLabel(segment.colorIndex)}占用详情`}
+                style={{ flexGrow: segment.shareOfUsed }}
+                onClick={() =>
+                  setSelected((current) => (current === segment.colorIndex ? null : segment.colorIndex))
+                }
+              >
+                <View className={`storage-composition-swatch usage-${segment.colorIndex}${
+                  selected === segment.colorIndex ? " is-active" : ""
+                }`} />
+              </View>
+            ))}
+          </View>
+        </>
       )}
 
-      <Text className="storage-detail">{detail}</Text>
+      {detail && <Text className="storage-detail">{detail}</Text>}
 
       <View className="storage-legend">
         {usage.segments.map((segment) => (
           <View
             key={segment.colorIndex}
-            className={`storage-legend-item${selected === segment.colorIndex ? " is-active" : ""}`}
-            onClick={() =>
-              setSelected((current) => (current === segment.colorIndex ? null : segment.colorIndex))
-            }
+            className="storage-legend-item"
           >
             <View className={`storage-dot usage-${segment.colorIndex}`} />
             <Text>{segmentLabel(segment.colorIndex)}</Text>

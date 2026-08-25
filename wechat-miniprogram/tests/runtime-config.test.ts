@@ -4,27 +4,48 @@ import test from "node:test";
 
 test("Taro React is the mini-program runtime and desktop remains the declared baseline", () => {
   const packageJson = JSON.parse(readFileSync("package.json", "utf8"));
+  const desktopPackageJson = JSON.parse(readFileSync("../desktop/package.json", "utf8"));
+  const desktopTauriConfig = JSON.parse(readFileSync("../desktop/src-tauri/tauri.conf.json", "utf8"));
+  const taroConfig = readFileSync("config/index.ts", "utf8");
   const readme = readFileSync("README.md", "utf8");
   assert.equal(packageJson.dependencies["@tarojs/react"], "4.2.1");
   assert.equal(packageJson.dependencies.react, "18.3.1");
   assert.match(packageJson.packageManager, /^bun@/);
+  assert.equal(packageJson.version, desktopPackageJson.version);
+  assert.equal(packageJson.version, desktopTauriConfig.version);
+  assert.match(taroConfig, new RegExp(`__APP_VERSION__: JSON\\.stringify\\("${packageJson.version.replaceAll(".", "\\.")}"\\)`));
   assert.match(readme, /desktop/i);
   assert.match(readme, /Taro 4/);
 });
 
 test("app routes expose desktop information architecture through React pages", () => {
   const appConfig = readFileSync("miniprogram/app.config.ts", "utf8");
-  for (const route of ["overview", "device", "logs", "settings"]) {
+  for (const route of ["overview", "device", "logs"]) {
     assert.match(appConfig, new RegExp(`pages/${route}/${route}`));
   }
+  assert.doesNotMatch(appConfig, /pages\/settings\/settings/);
   const source = globSync("miniprogram/pages/**/*.tsx")
     .map((file) => readFileSync(file, "utf8"))
     .join("\n");
-  for (const label of ["设备", "日志", "关键监护指标", "辅助传感器"]) {
+  for (const label of ["设备", "日志", "关键监护指标", "辅助监护传感器"]) {
     assert.match(source, new RegExp(label));
   }
-  assert.match(source, /className="workspace-alias">\{session\.profile\.alias\}<\/Text>/);
+  const workspaceHeader = readFileSync(
+    "miniprogram/components/device-workspace-header/device-workspace-header.tsx",
+    "utf8",
+  );
+  assert.match(workspaceHeader, /className="workspace-alias">\{session\.profile\.alias\}<\/Text>/);
   assert.doesNotMatch(source, /心肺复苏机监护/);
+});
+
+test("local project pins a Skyline-capable base library", () => {
+  const projectConfig = JSON.parse(readFileSync("project.config.json", "utf8"));
+  const appConfig = readFileSync("miniprogram/app.config.ts", "utf8");
+  assert.equal(projectConfig.setting.skylineRenderEnable, true);
+  assert.ok(Number.parseFloat(projectConfig.libVersion) >= 3.0);
+  assert.match(appConfig, /renderer:\s*"skyline"/);
+  assert.match(appConfig, /sdkVersionBegin:\s*"3\.0\.0"/);
+  assert.match(appConfig, /componentFramework:\s*"glass-easel"/);
 });
 
 test("every page chrome mounts the global resumable export overlay", () => {

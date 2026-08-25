@@ -304,6 +304,7 @@ function bindSocket(session: WifiSession): void {
       type: "error",
       sessionId: session.sessionId,
       message: `Wi-Fi 连接已中断：${error.errMsg ?? "未知错误"}`,
+      fatal: true,
     });
   });
 }

@@ -340,16 +340,17 @@ export function decodeStreamSamplePayload(
   payload: ArrayLike<number>,
   sessionId: string,
 ): StreamSampleEvent {
-  const bytes = exactBytes(payload, 12);
-  const flags = bytes[11];
+  const bytes = exactBytes(payload, 14);
+  const flags = bytes[13];
   return {
     sessionId,
     depthMm: fixedX10IfValid(readU16Le(bytes, 0), flags, 0),
     rateBpm: fixedX10IfValid(readU16Le(bytes, 2), flags, 1),
     tidalVolumeMl: valueIfValid(readU16Le(bytes, 4), flags, 2),
     etco2Mmhg: fixedX10IfValid(readU16Le(bytes, 6), flags, 3),
-    spo2Percent: flagIsSet(flags, 4) ? bytes[8] : null,
-    pulseRateBpm: valueIfValid(readU16Le(bytes, 9), flags, 5),
+    respirationRateBpm: valueIfValid(readU16Le(bytes, 8), flags, 6),
+    spo2Percent: flagIsSet(flags, 4) ? bytes[10] : null,
+    pulseRateBpm: valueIfValid(readU16Le(bytes, 11), flags, 5),
     flags,
   };
 }

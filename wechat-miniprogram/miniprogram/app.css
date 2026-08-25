@@ -31,6 +31,11 @@ page {
 
 button {
   margin: 0;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  box-sizing: border-box;
   font-family: inherit;
 }
 
@@ -68,15 +73,15 @@ button::after {
 
 .primary-button,
 .ghost-button {
-  min-height: 72rpx;
+  min-height: 88rpx;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 10rpx;
   padding: 0 24rpx;
   border-radius: 18rpx;
-  font-size: 25rpx;
-  line-height: 72rpx;
+  font-size: 27rpx;
+  line-height: 88rpx;
   font-weight: 800;
 }
 
@@ -99,11 +104,11 @@ button::after {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 34rpx;
+  min-height: 44rpx;
   padding: 0 13rpx;
   border-radius: 999rpx;
-  font-size: 21rpx;
-  line-height: 34rpx;
+  font-size: 23rpx;
+  line-height: 44rpx;
   font-weight: 800;
 }
 

@@ -1,30 +1,41 @@
 .storage-usage {
   margin-bottom: 20rpx;
-  padding: 24rpx 26rpx;
+  padding: 24rpx;
   border: 1rpx solid var(--base-300);
   border-radius: 24rpx;
   background: var(--base-100);
+  box-sizing: border-box;
 }
 
 .storage-usage-head {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16rpx;
-  margin-bottom: 16rpx;
+  flex-direction: column;
+  gap: 10rpx;
+  margin-bottom: 20rpx;
 }
 
 .storage-usage-title {
   color: var(--base-content);
-  font-size: 26rpx;
-  font-weight: 600;
+  font-size: 27rpx;
+  line-height: 38rpx;
+  font-weight: 800;
+}
+
+.storage-usage-actions {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14rpx;
 }
 
 .storage-usage-total {
-  flex: 1 1 auto;
+  min-width: 0;
   color: var(--muted);
   font-size: 24rpx;
-  text-align: right;
+  line-height: 34rpx;
+  font-weight: 650;
+  overflow-wrap: anywhere;
 }
 
 .storage-usage-total.is-failed {
@@ -32,54 +43,103 @@
 }
 
 .storage-refresh {
+  width: 112rpx;
+  min-width: 112rpx;
+  max-width: 112rpx;
+  height: 88rpx;
+  margin: 0;
+  padding: 0;
   flex: 0 0 auto;
-  padding: 4rpx 16rpx;
-  border: 1rpx solid var(--base-300);
-  border-radius: 999rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 44rpx;
+  background: transparent;
   color: var(--primary);
   font-size: 24rpx;
+  line-height: 56rpx;
+  font-weight: 800;
 }
 
-.storage-refresh.is-disabled {
+.storage-refresh-visual {
+  width: 112rpx;
+  min-width: 112rpx;
+  max-width: 112rpx;
+  height: 56rpx;
+  padding: 0 14rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8rpx;
+  border-radius: 14rpx;
+  box-sizing: border-box;
+}
+
+.storage-refresh-icon {
+  width: 26rpx;
+  height: 26rpx;
+  flex: 0 0 auto;
+}
+
+.storage-refresh-icon.is-spinning {
+  animation: log-refresh-spin 0.8s linear infinite;
+}
+
+.storage-refresh:active .storage-refresh-visual {
+  background: var(--base-200);
+}
+
+.storage-refresh[disabled] {
   color: var(--muted);
+  opacity: 0.5;
 }
 
-/* 不用 overflow: hidden 做圆角，首尾段各自圆角即可，选中态的描边才不会被裁。 */
 .storage-bar {
   position: relative;
   display: flex;
-  height: 40rpx;
+  height: 34rpx;
+  margin-top: 0;
   border-radius: 12rpx;
   background: var(--usage-free);
+}
+
+.storage-usage > .storage-bar:last-child {
+  margin-top: 0;
 }
 
 .storage-seg {
   position: relative;
   height: 100%;
   min-width: 4rpx;
-  box-shadow:
-    2rpx 0 0 0 var(--usage-seam) inset,
-    -2rpx 0 0 0 var(--usage-seam) inset;
 }
 
 .storage-seg:first-child {
   border-top-left-radius: 12rpx;
   border-bottom-left-radius: 12rpx;
-  box-shadow: -2rpx 0 0 0 var(--usage-seam) inset;
-}
-
-.storage-seg.is-active {
-  box-shadow:
-    0 0 0 3rpx var(--base-content) inset,
-    2rpx 0 0 0 var(--usage-seam) inset;
 }
 
 .storage-free {
+  min-width: 0;
+  padding-right: 10rpx;
   flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
   border-top-right-radius: 12rpx;
   border-bottom-right-radius: 12rpx;
   background: var(--usage-free);
-  box-shadow: none;
+  box-sizing: border-box;
+}
+
+.storage-free-value {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 24rpx;
+  line-height: 30rpx;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .storage-total-used {
@@ -87,68 +147,114 @@
   background: var(--usage-total-used);
 }
 
-/* 占比条：只表示已用空间的模块构成，因此没有剩余轨道，恒满宽。 */
-.storage-bar-composition {
-  height: 24rpx;
-  margin-top: 12rpx;
-}
-
-.storage-bar-composition .storage-seg:last-child {
-  border-top-right-radius: 12rpx;
-  border-bottom-right-radius: 12rpx;
-}
-
-.storage-bar-composition > .storage-seg {
-  flex-basis: 0;
-}
-
 .storage-watermark {
   position: absolute;
   top: 0;
   bottom: 0;
   width: 2rpx;
-  background: rgba(18, 36, 38, 0.28);
+  background: rgba(18, 36, 38, 0.34);
 }
 
 .theme-dark .storage-watermark {
-  background: rgba(245, 251, 249, 0.3);
+  background: rgba(245, 251, 249, 0.34);
+}
+
+.storage-composition-title {
+  display: block;
+  margin-top: 20rpx;
+  color: var(--muted);
+  font-size: 24rpx;
+  line-height: 34rpx;
+  font-weight: 700;
+}
+
+.storage-bar-composition {
+  height: 88rpx;
+  display: flex;
+  align-items: center;
+}
+
+.storage-composition-hit {
+  min-width: 16rpx;
+  height: 88rpx;
+  flex-basis: 0;
+  display: flex;
+  align-items: center;
+}
+
+.storage-composition-swatch {
+  width: 100%;
+  height: 28rpx;
+  box-shadow:
+    2rpx 0 0 0 var(--usage-seam) inset,
+    -2rpx 0 0 0 var(--usage-seam) inset;
+}
+
+.storage-composition-hit:first-child .storage-composition-swatch {
+  border-top-left-radius: 12rpx;
+  border-bottom-left-radius: 12rpx;
+}
+
+.storage-composition-hit:last-child .storage-composition-swatch {
+  border-top-right-radius: 12rpx;
+  border-bottom-right-radius: 12rpx;
+}
+
+.storage-composition-swatch.is-active {
+  height: 38rpx;
+  box-shadow:
+    0 0 0 3rpx var(--base-content) inset,
+    2rpx 0 0 0 var(--usage-seam) inset;
 }
 
 .storage-detail {
   display: block;
-  margin-top: 14rpx;
+  min-height: 32rpx;
   color: var(--muted);
   font-size: 24rpx;
+  line-height: 34rpx;
 }
 
 .storage-legend {
+  margin-top: 14rpx;
   display: flex;
   flex-wrap: wrap;
-  gap: 12rpx 24rpx;
-  margin-top: 14rpx;
+  gap: 14rpx 28rpx;
 }
 
 .storage-legend-item {
+  width: auto;
+  min-width: 0;
+  min-height: 34rpx;
+  padding: 0;
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 10rpx;
   color: var(--muted);
   font-size: 24rpx;
+  line-height: 34rpx;
+  box-sizing: border-box;
+  word-break: keep-all;
+  overflow-wrap: normal;
+  white-space: nowrap;
 }
 
-.storage-legend-item.is-active {
-  color: var(--base-content);
-  font-weight: 600;
+.storage-legend-item text {
+  word-break: keep-all;
+  overflow-wrap: normal;
+  white-space: nowrap;
 }
 
 .storage-dot {
   width: 16rpx;
   height: 16rpx;
+  flex: 0 0 auto;
   border-radius: 999rpx;
 }
 
-/* 读取设备存储状态时的占位动画。 */
 .storage-bar-loading {
+  margin-top: 0;
   background-image: linear-gradient(
     90deg,
     var(--usage-free) 0%,
@@ -160,13 +266,12 @@
 }
 
 @keyframes storage-bar-shimmer {
-  0% {
-    background-position: 150% 0;
-  }
+  0% { background-position: 150% 0; }
+  100% { background-position: -50% 0; }
+}
 
-  100% {
-    background-position: -50% 0;
-  }
+@keyframes log-refresh-spin {
+  to { transform: rotate(360deg); }
 }
 
 .usage-0 { background: var(--usage-0); }
@@ -177,3 +282,10 @@
 .usage-5 { background: var(--usage-5); }
 .usage-6 { background: var(--usage-6); }
 .usage-7 { background: var(--usage-7); }
+
+@media (prefers-reduced-motion: reduce) {
+  .storage-bar-loading,
+  .storage-refresh-icon.is-spinning {
+    animation: none;
+  }
+}

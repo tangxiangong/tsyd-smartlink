@@ -8,6 +8,9 @@ export default defineConfig<"vite">({
   outputRoot: "dist",
   framework: "react",
   compiler: "vite",
+  defineConstants: {
+    __APP_VERSION__: JSON.stringify("0.2.1"),
+  },
   cache: {
     enable: true,
   },

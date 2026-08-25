@@ -2,6 +2,7 @@ import { useEffect, useId } from "react";
 import { Canvas, Text, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
 import type { TrendPoint } from "../../services/types";
+import { useAppDarkTheme } from "../app-chrome/theme-context";
 import "./metric-chart.css";
 
 type ValueKey = "depth" | "rate" | "tidalVolume" | "etco2";
@@ -19,11 +20,14 @@ interface Props {
 export function MetricChart({ title, unit, valueKey, targetKey, tone, points }: Props) {
   const reactId = useId();
   const canvasId = `metric-${valueKey}-${reactId.replace(/[^a-zA-Z0-9]/g, "")}`;
+  const dark = useAppDarkTheme();
+  const hasValues = points.some((point) => isNumber(point[valueKey]));
 
   useEffect(() => {
-    const timer = setTimeout(() => draw(canvasId, points, valueKey, targetKey), 0);
+    if (!hasValues) return;
+    const timer = setTimeout(() => draw(canvasId, points, valueKey, targetKey, tone, dark), 0);
     return () => clearTimeout(timer);
-  }, [canvasId, points, targetKey, valueKey]);
+  }, [canvasId, dark, hasValues, points, targetKey, tone, valueKey]);
 
   return (
     <View className={`chart-card chart-${tone}`}>
@@ -31,7 +35,11 @@ export function MetricChart({ title, unit, valueKey, targetKey, tone, points }: 
         <Text className="chart-title">{title}</Text>
         <Text className="chart-unit">{unit}</Text>
       </View>
-      <Canvas id={canvasId} canvasId={canvasId} type="2d" className="chart-canvas" />
+      {hasValues ? (
+        <Canvas id={canvasId} canvasId={canvasId} type="2d" className="chart-canvas" />
+      ) : (
+        <View className="chart-empty">暂无有效读数</View>
+      )}
     </View>
   );
 }
@@ -41,6 +49,8 @@ function draw(
   points: TrendPoint[],
   valueKey: ValueKey,
   targetKey?: TargetKey,
+  tone: Props["tone"] = "accent",
+  dark = false,
 ): void {
   Taro.createSelectorQuery()
     .select(`#${id}`)
@@ -54,7 +64,7 @@ function draw(
       canvas.width = result.width * ratio;
       canvas.height = result.height * ratio;
       context.scale(ratio, ratio);
-      renderChart(context, result.width, result.height, points, valueKey, targetKey);
+      renderChart(context, result.width, result.height, points, valueKey, targetKey, tone, dark);
     });
 }
 
@@ -65,43 +75,64 @@ function renderChart(
   points: TrendPoint[],
   valueKey: ValueKey,
   targetKey?: TargetKey,
+  tone: Props["tone"] = "accent",
+  dark = false,
 ): void {
-  const padding = { top: 12, right: 10, bottom: 21, left: 34 };
+  const padding = { top: 14, right: 42, bottom: 28, left: 42 };
   const chartWidth = Math.max(1, width - padding.left - padding.right);
   const chartHeight = Math.max(1, height - padding.top - padding.bottom);
   const values = points.map((point) => point[valueKey]).filter(isNumber);
   const targets = targetKey ? points.map((point) => point[targetKey]) : [];
   const validTargets = targets.filter(isNumber);
-  const max = Math.max(1, ...values, ...validTargets);
-  const min = Math.min(0, ...values, ...validTargets);
-  const range = Math.max(1, max - min);
+  const markers = [...values, ...validTargets];
+  const markerMin = Math.min(...markers);
+  const markerMax = Math.max(...markers);
+  const markerSpan = Math.max(markerMax - markerMin, Math.abs(markerMax || markerMin) * 0.04, 1);
+  const min = markerMin - markerSpan * 0.2;
+  const max = markerMax + markerSpan * 0.2;
+  const range = max - min;
+  const palette = dark
+    ? { background: "#18363d", grid: "#385057", text: "#b6c9c6", target: "#b6c9c6" }
+    : { background: "#f3f7f7", grid: "#dce7e8", text: "#5d6f73", target: "#5d6f73" };
+  const lineColor = {
+    accent: dark ? "#2bb6ac" : "#0e827d",
+    info: dark ? "#7fb2ff" : "#2563eb",
+    ok: dark ? "#56cf72" : "#15803d",
+    warn: dark ? "#f0b84f" : "#b7791f",
+  }[tone];
 
   context.clearRect(0, 0, width, height);
-  context.fillStyle = "#ffffff";
+  context.fillStyle = palette.background;
   context.fillRect(0, 0, width, height);
-  context.strokeStyle = "#dfe9ea";
+  context.strokeStyle = palette.grid;
   context.lineWidth = 1;
-  context.font = "10px sans-serif";
-  context.fillStyle = "#6d7f82";
+  context.font = "12px sans-serif";
+  context.fillStyle = palette.text;
 
-  for (let index = 0; index <= 3; index += 1) {
-    const y = padding.top + (chartHeight / 3) * index;
+  for (let index = 0; index <= 2; index += 1) {
+    const y = padding.top + (chartHeight / 2) * index;
+    const label = formatAxis(max - (range / 2) * index);
     context.beginPath();
     context.moveTo(padding.left, y);
     context.lineTo(width - padding.right, y);
     context.stroke();
-    context.fillText(formatAxis(max - (range / 3) * index), 2, y + 3);
+    context.textAlign = "left";
+    context.fillText(label, 2, y + 3);
+    context.textAlign = "right";
+    context.fillText(label, width - 2, y + 3);
   }
 
   if (validTargets.length > 0) {
     context.setLineDash([4, 4]);
-    context.strokeStyle = "#d79a25";
-    drawSeries(context, targets, points.length, padding, chartWidth, chartHeight, min, range);
+    context.strokeStyle = palette.target;
+    context.lineWidth = 1.5;
+    drawSeries(context, targets, points.length, padding, chartWidth, chartHeight, min, range, false, false);
     context.setLineDash([]);
   }
 
-  context.strokeStyle = "#0e827d";
-  context.lineWidth = 2;
+  context.strokeStyle = lineColor;
+  context.fillStyle = palette.background;
+  context.lineWidth = 2.5;
   drawSeries(
     context,
     points.map((point) => point[valueKey]),
@@ -111,14 +142,21 @@ function renderChart(
     chartHeight,
     min,
     range,
+    true,
+    true,
   );
 
-  const latest = points[points.length - 1];
-  if (latest) {
-    context.fillStyle = "#52676a";
-    context.font = "10px sans-serif";
-    context.fillText(latest.minute, Math.max(padding.left, width - padding.right - 48), height - 5);
-  }
+  context.fillStyle = palette.text;
+  context.font = "12px sans-serif";
+  const tickIndexes = Array.from(new Set([0, Math.floor((points.length - 1) / 2), points.length - 1]));
+  tickIndexes.forEach((index) => {
+    const point = points[index];
+    if (!point) return;
+    const x = padding.left + (chartWidth * index) / Math.max(1, points.length - 1);
+    context.textAlign = index === 0 ? "left" : index === points.length - 1 ? "right" : "center";
+    context.fillText(point.minute, x, height - 5);
+  });
+  context.textAlign = "left";
 }
 
 function drawSeries(
@@ -130,23 +168,57 @@ function drawSeries(
   chartHeight: number,
   min: number,
   range: number,
+  showPoints: boolean,
+  smooth: boolean,
 ): void {
-  context.beginPath();
-  let started = false;
+  const runs: Array<Array<{ x: number; y: number }>> = [];
+  let run: Array<{ x: number; y: number }> = [];
   values.forEach((value, index) => {
     if (value === null) {
-      started = false;
+      if (run.length > 0) runs.push(run);
+      run = [];
       return;
     }
     const x = padding.left + (chartWidth * index) / Math.max(1, pointCount - 1);
     const y = padding.top + chartHeight - ((value - min) / range) * chartHeight;
-    if (started) context.lineTo(x, y);
-    else {
-      context.moveTo(x, y);
-      started = true;
-    }
+    run.push({ x, y });
   });
-  context.stroke();
+  if (run.length > 0) runs.push(run);
+
+  for (const points of runs) {
+    context.beginPath();
+    context.moveTo(points[0].x, points[0].y);
+    for (let index = 0; index < points.length - 1; index += 1) {
+      const previous = points[Math.max(0, index - 1)];
+      const current = points[index];
+      const next = points[index + 1];
+      const following = points[Math.min(points.length - 1, index + 2)];
+      if (smooth && points.length > 2) {
+        context.bezierCurveTo(
+          current.x + (next.x - previous.x) / 6,
+          current.y + (next.y - previous.y) / 6,
+          next.x - (following.x - current.x) / 6,
+          next.y - (following.y - current.y) / 6,
+          next.x,
+          next.y,
+        );
+      } else {
+        context.lineTo(next.x, next.y);
+      }
+    }
+    context.stroke();
+  }
+
+  if (!showPoints) return;
+  values.forEach((value, index) => {
+    if (value === null) return;
+    const x = padding.left + (chartWidth * index) / Math.max(1, pointCount - 1);
+    const y = padding.top + chartHeight - ((value - min) / range) * chartHeight;
+    context.beginPath();
+    context.arc(x, y, 2.5, 0, Math.PI * 2);
+    context.fill();
+    context.stroke();
+  });
 }
 
 function isNumber(value: number | null): value is number {

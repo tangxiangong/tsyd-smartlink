@@ -1,0 +1,30 @@
+.icon-label {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10rpx;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+.icon-label > .app-icon {
+  flex: 0 0 auto;
+}
+
+.icon-label-stacked {
+  flex-direction: column;
+  justify-content: center;
+  gap: 2rpx;
+}
+
+.icon-label-text {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  word-break: keep-all;
+  white-space: nowrap;
+}

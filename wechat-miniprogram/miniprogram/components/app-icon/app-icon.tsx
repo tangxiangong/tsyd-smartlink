@@ -3,18 +3,26 @@ import { useAppDarkTheme } from "../app-chrome/theme-context";
 import "./app-icon.css";
 
 export type AppIconName =
+  | "arrow"
   | "bluetooth"
   | "chevron-left"
   | "clipboard-list"
   | "close"
   | "cpr-device"
+  | "device"
   | "devices"
+  | "disconnect"
   | "file-down"
   | "info"
+  | "language"
+  | "moon"
   | "plus"
   | "refresh"
   | "search"
+  | "sun"
+  | "system"
   | "trash"
+  | "update"
   | "wifi";
 
 export type AppIconTone = "content" | "error" | "muted" | "on-primary" | "primary";
