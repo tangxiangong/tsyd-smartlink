@@ -17,6 +17,7 @@ use crate::host_wifi;
 const NETWORK_CHANGE_TIMEOUT: Duration = Duration::from_secs(20);
 const NETWORK_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const NETWORK_REJOIN_RETRY_INTERVAL: Duration = Duration::from_millis(500);
+#[cfg(target_os = "macos")]
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(25);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -653,12 +654,11 @@ mod windows_wlan {
     use windows_sys::Win32::{
         Foundation::HANDLE,
         NetworkManagement::WiFi::{
-            WLAN_API_VERSION_2_0, WLAN_AVAILABLE_NETWORK_LIST, WLAN_CONNECTION_ATTRIBUTES,
-            WLAN_CONNECTION_PARAMETERS, WLAN_INTERFACE_INFO, WlanCloseHandle, WlanConnect,
-            WlanDisconnect, WlanEnumInterfaces, WlanFreeMemory, WlanGetAvailableNetworkList,
-            WlanOpenHandle, WlanQueryInterface, dot11_BSS_type_any, wlan_connection_mode_profile,
-            wlan_connection_mode_temporary_profile, wlan_interface_state_connected,
-            wlan_intf_opcode_current_connection,
+            WLAN_API_VERSION_2_0, WLAN_CONNECTION_ATTRIBUTES, WLAN_CONNECTION_PARAMETERS,
+            WLAN_INTERFACE_INFO, WlanCloseHandle, WlanConnect, WlanDisconnect, WlanEnumInterfaces,
+            WlanFreeMemory, WlanOpenHandle, WlanQueryInterface, dot11_BSS_type_any,
+            wlan_connection_mode_profile, wlan_connection_mode_temporary_profile,
+            wlan_interface_state_connected, wlan_intf_opcode_current_connection,
         },
     };
     use zeroize::{Zeroize, Zeroizing};
@@ -804,34 +804,6 @@ mod windows_wlan {
             return Ok(Some(NetworkSnapshot { ssid, restore_id }));
         }
         Ok(None)
-    }
-
-    fn interface_has_ssid(
-        handle: &Handle,
-        interface: &WLAN_INTERFACE_INFO,
-        expected_ssid: &str,
-    ) -> Result<bool, String> {
-        let mut list = ptr::null_mut::<WLAN_AVAILABLE_NETWORK_LIST>();
-        result_code(
-            unsafe {
-                WlanGetAvailableNetworkList(
-                    handle.0,
-                    &interface.InterfaceGuid,
-                    0,
-                    ptr::null(),
-                    &mut list,
-                )
-            },
-            "读取 Windows WiFi 网络",
-        )?;
-        let memory = WlanMemory(list.cast());
-        let list = unsafe { &*list };
-        let found =
-            unsafe { slice::from_raw_parts(list.Network.as_ptr(), list.dwNumberOfItems as usize) }
-                .iter()
-                .any(|network| ssid(&network.dot11Ssid).as_deref() == Some(expected_ssid));
-        drop(memory);
-        Ok(found)
     }
 
     fn connect(

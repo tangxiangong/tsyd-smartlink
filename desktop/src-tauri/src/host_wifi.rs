@@ -1,3 +1,4 @@
+#[cfg(target_os = "macos")]
 use std::process::{Command, Output};
 
 use serde::Serialize;
@@ -238,13 +239,14 @@ fn macos_wifi_ssid(output: &str) -> Option<String> {
     (!ssid.is_empty() && !ssid.eq_ignore_ascii_case("none")).then(|| ssid.to_string())
 }
 
+#[cfg(target_os = "macos")]
 fn command_output(command: &mut Command, action: &str) -> Result<Output, String> {
     command
         .output()
         .map_err(|error| format!("{action}失败：{error}"))
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(target_os = "macos")]
 fn stdout_text(output: Output, action: &str) -> Result<String, String> {
     if !output.status.success() {
         return Err(format!("{action}失败"));
