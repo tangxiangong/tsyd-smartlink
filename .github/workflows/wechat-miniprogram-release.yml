@@ -1,4 +1,4 @@
-# 当 GitHub Release（tag 命名为 vX.Y.Z）发布时，构建微信小程序，
+# 当 GitHub Release（tag 命名为 miniprogram-vX.Y.Z）发布时，构建微信小程序，
 # 将 Taro 的 dist/ 产物打包后上传到该 Release 的 Assets。
 name: wechat-miniprogram-release
 
@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   build:
-    if: startsWith(github.event.release.tag_name, 'v')
+    if: startsWith(github.event.release.tag_name, 'miniprogram-v')
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     permissions:
@@ -41,13 +41,16 @@ jobs:
         working-directory: wechat-miniprogram
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: zip -qr "../TSYD-SmartLink-WeChat-${RELEASE_TAG}.zip" dist
+        run: |
+          VERSION_TAG="${RELEASE_TAG#miniprogram-}"
+          zip -qr "../TSYD-SmartLink-WeChat-${VERSION_TAG}.zip" dist
 
       - name: Upload build output to release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: >-
-          gh release upload "$RELEASE_TAG"
-          "TSYD-SmartLink-WeChat-${RELEASE_TAG}.zip"
-          --clobber
+        run: |
+          VERSION_TAG="${RELEASE_TAG#miniprogram-}"
+          gh release upload "$RELEASE_TAG" \
+            "TSYD-SmartLink-WeChat-${VERSION_TAG}.zip" \
+            --clobber

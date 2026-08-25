@@ -9,7 +9,7 @@ export default defineConfig<"vite">({
   framework: "react",
   compiler: "vite",
   defineConstants: {
-    __APP_VERSION__: JSON.stringify("0.2.1"),
+    __APP_VERSION__: JSON.stringify("0.2.2"),
   },
   cache: {
     enable: true,
