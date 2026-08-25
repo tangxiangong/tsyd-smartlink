@@ -21,14 +21,25 @@ const device: BleDevice = {
   trusted: false,
 };
 
-test("bluetooth pairing remembers the device in the bluetooth trusted store", async () => {
-  const profile = await connectBleDevice(device, "一号设备", "123456");
+test("bluetooth pairing remembers the device only after explicit consent", async () => {
+  const profile = await connectBleDevice(device, "一号设备", "123456", true);
   try {
     assert.equal(profile.transport, "bluetooth");
     const stored = ble.storedTrustedDevices();
     assert.equal(stored.length, 1);
     assert.equal(stored[0].peripheralId, "peripheral-1");
     assert.equal(stored[0].pairingPin, "123456");
+  } finally {
+    await disconnectBleDevice(device.peripheralId);
+  }
+});
+
+test("bluetooth pairing without trust does not save the PIN", async () => {
+  ble.seedStorage("tsyd-smartlink-trusted-devices-v2-encrypted", []);
+  const profile = await connectBleDevice(device, "临时连接", "123456", false);
+  try {
+    assert.equal(profile.transport, "bluetooth");
+    assert.deepEqual(ble.storedTrustedDevices(), []);
   } finally {
     await disconnectBleDevice(device.peripheralId);
   }

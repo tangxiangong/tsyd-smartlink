@@ -618,6 +618,7 @@ export default function App() {
         profileId?: number;
       };
       pairingPin?: string;
+      rememberTrust?: boolean;
     },
   ) {
     const manageBusy = control?.manageBusy ?? true;
@@ -697,7 +698,7 @@ export default function App() {
       }
       const { connected, status } = bootstrap;
       if (isCancelled()) throw new Error("已取消 Wi-Fi 配网");
-      const trustedWifi = control?.trustedWifi
+      const trustedWifi = control?.trustedWifi && control.rememberTrust
           ? await trustWifiDevice({
             deviceId: control.trustedWifi.deviceId,
             advertisedName: control.trustedWifi.advertisedName,
@@ -815,6 +816,7 @@ export default function App() {
         lastConnectedAt,
         pairingPin,
         rememberTrust: false,
+        telemetrySession: false,
       });
       connectedPeripheralId = connected.peripheralId;
       connectedPeripheralId = null;
@@ -848,6 +850,7 @@ export default function App() {
     isCancelled: () => boolean,
     alias: string,
     pairingPin: string,
+    rememberTrust: boolean,
   ) {
     const trustedDevice = result.sourcePeripheralId
       ? bluetoothDevices.find(
@@ -860,13 +863,14 @@ export default function App() {
       true,
       trustedDevice,
       {
-        displayName: result.deviceDisplayName,
+        displayName: alias,
         isCancelled,
         trustedWifi: {
           advertisedName: result.deviceDisplayName,
           alias,
         },
         pairingPin,
+        rememberTrust,
       },
     );
   }
@@ -875,6 +879,7 @@ export default function App() {
     target: LanWifiDevice,
     alias: string,
     pairingPin: string,
+    rememberTrust: boolean,
   ) {
     const separator = target.endpoint.lastIndexOf(":");
     const port = Number(target.endpoint.slice(separator + 1));
@@ -896,8 +901,9 @@ export default function App() {
       true,
       undefined,
       {
-        displayName: target.advertisedName,
+        displayName: alias,
         pairingPin,
+        rememberTrust,
         trustedWifi: {
           deviceId: existingTrust?.deviceId ?? target.deviceId,
           advertisedName: canonicalDeviceName(
@@ -982,7 +988,12 @@ export default function App() {
     }
   }
 
-  async function connectBluetooth(target: BleDevice, alias: string, pairingPin?: string) {
+  async function connectBluetooth(
+    target: BleDevice,
+    alias: string,
+    pairingPin: string | undefined,
+    rememberTrust: boolean,
+  ) {
     if (connectingRef.current) return "failed" as const;
     const feedbackGeneration = resetConnectionFeedback();
     const pendingSessionId = `ble:${target.peripheralId}`;
@@ -998,12 +1009,13 @@ export default function App() {
         advertisedName: target.advertisedName,
         lastConnectedAt,
         pairingPin,
+        rememberTrust,
       });
       const profile: DeviceProfile = {
         sessionId: `ble:${connected.peripheralId}`,
         transport: "bluetooth",
         address: connected.peripheralId,
-        trustedDeviceId: connected.peripheralId,
+        trustedDeviceId: rememberTrust ? connected.peripheralId : null,
         alias: connected.alias,
         advertisedName: connected.advertisedName,
         protocolVersion: connected.protocolVersion,
@@ -1020,17 +1032,23 @@ export default function App() {
         throw new Error("蓝牙会话地址与连接结果不一致");
       }
       registerSession(session, connectionGeneration);
-      setBluetoothDevices((current) => current.map((device) => device.peripheralId === connected.peripheralId ? { ...device, alias: connected.alias, lastConnected: true, trusted: true } : device));
-      setTrustedDevices((current) => [
-        {
-          peripheralId: connected.peripheralId,
-          advertisedName: connected.advertisedName,
-          alias: connected.alias,
-          lastConnectedAt,
-          trusted: true,
-        },
-        ...current.filter((device) => device.peripheralId !== connected.peripheralId),
-      ]);
+      setBluetoothDevices((current) => current.map((device) =>
+        device.peripheralId === connected.peripheralId
+          ? { ...device, alias: connected.alias, lastConnected: true, trusted: rememberTrust }
+          : device,
+      ));
+      if (rememberTrust) {
+        setTrustedDevices((current) => [
+          {
+            peripheralId: connected.peripheralId,
+            advertisedName: connected.advertisedName,
+            alias: connected.alias,
+            lastConnectedAt,
+            trusted: true,
+          },
+          ...current.filter((device) => device.peripheralId !== connected.peripheralId),
+        ]);
+      }
       setActiveSessionId(profile.sessionId);
       setActivePage("device");
       loadLogStorageInto(

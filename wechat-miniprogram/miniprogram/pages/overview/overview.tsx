@@ -91,6 +91,7 @@ export default function OverviewPage() {
   const [pendingDevice, setPendingDevice] = useState<BleDevice | null>(null);
   const [deviceAlias, setDeviceAlias] = useState("");
   const [pairingPin, setPairingPin] = useState("");
+  const [rememberTrust, setRememberTrust] = useState(false);
   const [requiresPin, setRequiresPin] = useState(true);
   const [ssid, setSsid] = useState("");
   const [wifiPassword, setWifiPassword] = useState("");
@@ -265,6 +266,7 @@ export default function OverviewPage() {
       ),
     );
     setPairingPin("");
+    setRememberTrust(false);
   }
 
   async function selectLanDevice(entry: DiscoveredLanDevice): Promise<void> {
@@ -298,7 +300,12 @@ export default function OverviewPage() {
     if (!pendingLanDevice || !lanAlias.trim() || busy || !/^[0-9]{6}$/.test(pairingPin)) return;
     setBusy(true);
     try {
-      const profile = await connectLanWifiDevice(pendingLanDevice, lanAlias.trim(), pairingPin);
+      const profile = await connectLanWifiDevice(
+        pendingLanDevice,
+        lanAlias.trim(),
+        pairingPin,
+        rememberTrust,
+      );
       setActiveSession(profile.sessionId);
       setPendingLanDevice(null);
       setAdding(false);
@@ -326,6 +333,7 @@ export default function OverviewPage() {
 
   async function selectDevice(device: BleDevice): Promise<void> {
     setPairingPin("");
+    setRememberTrust(false);
     setWifiPassword("");
     setDeviceAlias(defaultDeviceAlias(device.advertisedName, device.alias));
     // `device.trusted` is Bluetooth trust only; Wi-Fi onboarding never borrows it.
@@ -339,7 +347,7 @@ export default function OverviewPage() {
       setPendingDevice(device);
       return;
     }
-    await connectDevice(device);
+    await connectDevice(device, undefined, true);
   }
 
   async function detectCurrentWifi(): Promise<void> {
@@ -369,20 +377,25 @@ export default function OverviewPage() {
     await connectDevice(pendingDevice, pairingPin || undefined);
   }
 
-  async function connectDevice(device: BleDevice, pin?: string): Promise<void> {
+  async function connectDevice(
+    device: BleDevice,
+    pin?: string,
+    trustChoice = rememberTrust,
+  ): Promise<void> {
     if (busy) return;
     setBusy(true);
     try {
       const alias = deviceAlias.trim() || defaultDeviceAlias(device.advertisedName, device.alias);
       const profile =
         snapshot.connectionKind === "bluetooth"
-          ? await establishBluetoothSession(device, alias, pin)
+          ? await establishBluetoothSession(device, alias, pin, trustChoice)
           : await provisionAndEstablishWifiSession(
               device,
               alias,
               pin ?? "",
               ssid.trim(),
               wifiPassword,
+              trustChoice,
             );
       setActiveSession(profile.sessionId);
       setPendingDevice(null);
@@ -417,6 +430,7 @@ export default function OverviewPage() {
         ssid.trim(),
         openNetwork ? "" : wifiPassword,
         (phase) => setOnboardingPhase(phase),
+        rememberTrust,
       );
       provisioned = {
         ...provisioned,
@@ -504,6 +518,7 @@ export default function OverviewPage() {
     setSelectedSoftApDevice(null);
     setDeviceAlias("");
     setSoftApAlias("");
+    setRememberTrust(false);
     setLanScanError("");
     setAdding(false);
   }
@@ -512,6 +527,7 @@ export default function OverviewPage() {
     setSelectedSoftApDevice(device);
     setSoftApAlias(defaultDeviceAlias(device.ssid, device.displayName));
     setPairingPin("");
+    setRememberTrust(false);
   }
 
   function openSession(sessionId: string): void {
@@ -531,6 +547,8 @@ export default function OverviewPage() {
       const profile = await establishBluetoothSession(
         { ...scannedDevice, trusted: true, alias: trustedDevice.alias },
         trustedDevice.alias,
+        undefined,
+        true,
       );
       setActiveSession(profile.sessionId);
       await Taro.redirectTo({ url: "/pages/device/device" });
@@ -1326,6 +1344,18 @@ export default function OverviewPage() {
                           }
                         />
                       </View>
+                      <View
+                        className={`trust-device-row ${rememberTrust ? "is-checked" : ""}`}
+                        role="checkbox"
+                        aria-checked={rememberTrust}
+                        onClick={() => !busy && setRememberTrust((value) => !value)}
+                      >
+                        <View className="trust-device-check">{rememberTrust ? "✓" : ""}</View>
+                        <View className="trust-device-copy">
+                          <Text className="trust-device-label">信任此设备</Text>
+                          <Text className="trust-device-hint">信任后将安全保存 PIN，便于下次快速连接。</Text>
+                        </View>
+                      </View>
                       <View className="field compact-field">
                         <Text className="field-label">目标 Wi-Fi 名称</Text>
                         <Input
@@ -1378,7 +1408,7 @@ export default function OverviewPage() {
       {pendingLanDevice && (
         <View className="pairing-backdrop">
           <View className="pairing-modal">
-            <Text className="pairing-title">信任局域网设备</Text>
+            <Text className="pairing-title">连接局域网设备</Text>
             <Text className="pairing-device">
               {pendingLanDevice.alias ?? identifyDevice(
                 pendingLanDevice.deviceId,
@@ -1408,6 +1438,18 @@ export default function OverviewPage() {
                   setPairingPin(event.detail.value.replace(/\D/g, "").slice(0, 6))
                 }
               />
+            </View>
+            <View
+              className={`trust-device-row ${rememberTrust ? "is-checked" : ""}`}
+              role="checkbox"
+              aria-checked={rememberTrust}
+              onClick={() => !busy && setRememberTrust((value) => !value)}
+            >
+              <View className="trust-device-check">{rememberTrust ? "✓" : ""}</View>
+              <View className="trust-device-copy">
+                <Text className="trust-device-label">信任此设备</Text>
+                <Text className="trust-device-hint">信任后将安全保存 PIN，便于下次快速连接。</Text>
+              </View>
             </View>
             {connectionFlowError && (
               <Text className="pairing-error">{connectionFlowError}</Text>
@@ -1456,18 +1498,32 @@ export default function OverviewPage() {
               </View>
             )}
             {requiresPin && (
-              <View className="field">
-                <Text className="field-label">设备 PIN</Text>
-                <Input
-                  className="field-input"
-                  password
-                  type="number"
-                  maxlength={6}
-                  value={pairingPin}
-                  placeholder="请输入六位设备 PIN"
-                  onInput={(event) => setPairingPin(event.detail.value.replace(/\D/g, "").slice(0, 6))}
-                />
-              </View>
+              <>
+                <View className="field">
+                  <Text className="field-label">设备 PIN</Text>
+                  <Input
+                    className="field-input"
+                    password
+                    type="number"
+                    maxlength={6}
+                    value={pairingPin}
+                    placeholder="请输入六位设备 PIN"
+                    onInput={(event) => setPairingPin(event.detail.value.replace(/\D/g, "").slice(0, 6))}
+                  />
+                </View>
+                <View
+                  className={`trust-device-row ${rememberTrust ? "is-checked" : ""}`}
+                  role="checkbox"
+                  aria-checked={rememberTrust}
+                  onClick={() => !busy && setRememberTrust((value) => !value)}
+                >
+                  <View className="trust-device-check">{rememberTrust ? "✓" : ""}</View>
+                  <View className="trust-device-copy">
+                    <Text className="trust-device-label">信任此设备</Text>
+                    <Text className="trust-device-hint">信任后将安全保存 PIN，便于下次快速连接。</Text>
+                  </View>
+                </View>
+              </>
             )}
 
             {snapshot.connectionKind === "wifi" && (

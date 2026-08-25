@@ -17,6 +17,8 @@ export interface WifiSessionRequest {
   profileId?: number;
   /** Shared device credential; the telemetry link authenticates with it too. */
   pairingPin: string;
+  /** Persist the device identity and PIN only after explicit user consent. */
+  rememberTrust: boolean;
 }
 
 export interface WifiOnboardingHandoff extends WifiSessionRequest {
@@ -31,6 +33,7 @@ export async function startSoftApOnboarding(
   targetSsid: string,
   targetPassword: string,
   onPhase?: (phase: SoftApOnboardingPhase) => void,
+  rememberTrust = false,
 ): Promise<WifiOnboardingHandoff> {
   const identity = parseSoftApIdentity(setupSsid);
   if (!identity) throw new Error("所选热点不是设备配网热点");
@@ -51,6 +54,7 @@ export async function startSoftApOnboarding(
     advertisedName: identity.displayName,
     targetSsid,
     pairingPin,
+    rememberTrust,
     // The outcome only reaches the phone over the restored target network, so
     // reaching this point already proves the phone rejoined it.
     networkRecovery: "restored",

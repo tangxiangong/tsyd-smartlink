@@ -59,11 +59,12 @@ export async function establishBluetoothSession(
   device: BleDevice,
   alias: string,
   pairingPin?: string,
+  rememberTrust = false,
 ): Promise<DeviceProfile> {
   setConnectionState("connecting");
   let profile: DeviceProfile | null = null;
   try {
-    profile = await connectBleDevice(device, alias, pairingPin);
+    profile = await connectBleDevice(device, alias, pairingPin, rememberTrust);
     await startBleStream(profile.address);
     const status = await getBleStatus(profile.address);
     addSession(profile, status);
@@ -94,6 +95,7 @@ export async function provisionAndEstablishWifiSession(
   pairingPin: string,
   ssid: string,
   password: string,
+  rememberTrust = false,
 ): Promise<DeviceProfile> {
   if (!/^[0-9]{6}$/.test(pairingPin)) throw new PairingPinRequiredError("请输入六位设备 PIN");
   setConnectionState("connecting");
@@ -111,6 +113,7 @@ export async function provisionAndEstablishWifiSession(
       advertisedName: device.advertisedName,
       // The PIN is one shared device credential; the telemetry link re-presents it.
       pairingPin,
+      rememberTrust,
     });
     return wifiProfile;
   } catch (error) {
@@ -158,7 +161,7 @@ export async function establishWifiEndpointSession(
       await disconnectWifiDevice(profile.address).catch(() => undefined);
       throw new Error("已取消本次配网");
     }
-    await rememberWifiDevice(profile, handoff);
+    if (handoff.rememberTrust) await rememberWifiDevice(profile, handoff);
     addSession(profile, status);
     void loadWifiLogStorage(profile.address)
       .then((info) => setSessionLogStorage(profile!.sessionId, "ready", info))
@@ -217,6 +220,7 @@ export async function reconnectTrustedWifiDevice(
         advertisedName: device.advertisedName,
         profileId: device.profileId ?? located.profileId,
         pairingPin: device.pairingPin,
+        rememberTrust: true,
       },
       isCancelled,
     );
@@ -241,6 +245,7 @@ export async function connectLanWifiDevice(
   discovered: DiscoveredLanDevice,
   alias: string,
   pairingPin: string,
+  rememberTrust = false,
 ): Promise<DeviceProfile> {
   if (!/^[0-9]{6}$/.test(pairingPin)) throw new PairingPinRequiredError("请输入六位设备 PIN");
   const existingTrust = (await loadTrustedWifiDevices()).find(
@@ -266,6 +271,7 @@ export async function connectLanWifiDevice(
     ),
     profileId: discovered.device.profileId,
     pairingPin,
+    rememberTrust,
   });
 }
 

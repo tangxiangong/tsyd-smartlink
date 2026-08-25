@@ -51,16 +51,18 @@ type Props = {
     isCancelled: () => boolean,
     alias: string,
     pairingPin: string,
+    rememberTrust: boolean,
   ) => boolean | Promise<boolean>;
   onConnectLanWifi: (
     device: LanWifiDevice,
     alias: string,
     pairingPin: string,
+    rememberTrust: boolean,
   ) => boolean | Promise<boolean>;
   onConnectTrustedWifi: (
     device: TrustedWifiDevice,
   ) => TrustedWifiConnectResult | Promise<TrustedWifiConnectResult>;
-  onConnectBluetooth: (device: BleDevice, alias: string, pairingPin?: string) => BleConnectAttemptResult | Promise<BleConnectAttemptResult>;
+  onConnectBluetooth: (device: BleDevice, alias: string, pairingPin: string | undefined, rememberTrust: boolean) => BleConnectAttemptResult | Promise<BleConnectAttemptResult>;
   onRefresh: () => void;
   onOpenSession: (sessionId: string) => void;
   onDisconnect: (sessionId: string) => void;
@@ -153,7 +155,7 @@ export default function OverviewPage(props: Props) {
   async function quickConnect(device: BleDevice, alias: string) {
     setQuickConnectingId(device.peripheralId);
     try {
-      const result = await props.onConnectBluetooth(device, alias);
+      const result = await props.onConnectBluetooth(device, alias, undefined, true);
       if (result === "pairing-required") {
         props.onKindChange("bluetooth");
         setInitialPairingDevice(device);

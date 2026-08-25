@@ -1316,7 +1316,8 @@
   line-height: 28rpx;
 }
 
-.open-network-row {
+.open-network-row,
+.trust-device-row {
   min-height: 82rpx;
   margin-top: 18rpx;
   padding: 0 18rpx;
@@ -1330,11 +1331,13 @@
   font-weight: 650;
 }
 
-.open-network-row.is-checked {
+.open-network-row.is-checked,
+.trust-device-row.is-checked {
   color: var(--base-content);
 }
 
-.open-network-check {
+.open-network-check,
+.trust-device-check {
   width: 34rpx;
   height: 34rpx;
   display: flex;
@@ -1348,9 +1351,32 @@
   box-sizing: border-box;
 }
 
-.open-network-row.is-checked .open-network-check {
+.open-network-row.is-checked .open-network-check,
+.trust-device-row.is-checked .trust-device-check {
   border-color: var(--primary);
   background: var(--primary);
+}
+
+.trust-device-copy {
+  min-width: 0;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3rpx;
+}
+
+.trust-device-label {
+  color: var(--base-content);
+  font-size: 24rpx;
+  line-height: 30rpx;
+  font-weight: 750;
+}
+
+.trust-device-hint {
+  color: var(--muted);
+  font-size: 24rpx;
+  line-height: 30rpx;
+  font-weight: 500;
 }
 
 .softap-start {
@@ -1422,6 +1448,7 @@
 .softap-start,
 .field-input,
 .open-network-row,
+.trust-device-row,
 .pairing-actions button,
 .forget-actions button {
   min-height: 88rpx;
@@ -1710,6 +1737,7 @@
 .device-option-select:active,
 .method-card:active,
 .open-network-row:active,
+.trust-device-row:active,
 .session-card-main:active {
   opacity: 0.72;
 }
@@ -1867,7 +1895,8 @@
   line-height: 88rpx;
 }
 
-.open-network-row {
+.open-network-row,
+.trust-device-row {
   min-height: 88rpx;
 }
 

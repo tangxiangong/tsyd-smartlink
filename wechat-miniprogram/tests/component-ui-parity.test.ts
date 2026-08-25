@@ -102,6 +102,7 @@ test("all icon and text buttons keep one horizontal Skyline layout", () => {
 test("overview uses semantic signal and complete trust and pairing actions", () => {
   const source = read("miniprogram/pages/overview/overview.tsx");
   const css = read("miniprogram/pages/overview/overview.css");
+  const controller = read("miniprogram/services/device-controller.ts");
   const trustedSection = source.match(
     /<View className="device-section trusted-section">([\s\S]*?)<View className="device-section active-section">/,
   )?.[1] ?? "";
@@ -113,9 +114,16 @@ test("overview uses semantic signal and complete trust and pairing actions", () 
   assert.doesNotMatch(source, /dBm/);
   assert.match(source, /断开并忘记/);
   assert.match(source, /正在连接/);
-  assert.match(source, /信任局域网设备/);
+  assert.match(source, /连接局域网设备/);
   assert.match(source, /设备别名/);
   assert.match(source, /设备 PIN/);
+  assert.match(source, /信任此设备/);
+  assert.match(source, /aria-checked=\{rememberTrust\}/);
+  assert.match(source, /connectLanWifiDevice\([\s\S]*rememberTrust/);
+  assert.match(source, /establishBluetoothSession\([\s\S]*rememberTrust/);
+  assert.match(source, /startSoftApOnboarding\([\s\S]*rememberTrust/);
+  assert.match(css, /\.trust-device-row/);
+  assert.match(controller, /if \(handoff\.rememberTrust\) await rememberWifiDevice/);
   assert.match(source, /配对并连接/);
   assert.match(source, /settings-button" size="mini" aria-label="关于"/);
   assert.match(source, /about-modal/);

@@ -89,14 +89,17 @@ pub struct BleConnectRequest {
     pub last_connected_at: String,
     #[serde(default)]
     pub pairing_pin: Option<String>,
-    /// Whether this link is a Bluetooth pairing. WiFi provisioning borrows the
-    /// BLE link as onboarding transport only, so it opts out: it neither reads
-    /// nor writes the Bluetooth trusted-device store and must carry its own PIN.
-    #[serde(default = "remember_trust_default")]
+    /// Whether this connection may read or write the Bluetooth trusted-device
+    /// store. A one-time connection supplies its PIN but leaves this false.
+    #[serde(default)]
     pub remember_trust: bool,
+    /// Whether this is a full telemetry session. WiFi onboarding uses a
+    /// short-lived control link with a tighter notification idle timeout.
+    #[serde(default = "true_default")]
+    pub telemetry_session: bool,
 }
 
-fn remember_trust_default() -> bool {
+fn true_default() -> bool {
     true
 }
 
@@ -966,7 +969,7 @@ impl DesktopBleSession {
         let notify_peripheral = peripheral.clone();
         let notify_tx_characteristic = tx_characteristic.clone();
         let notify_rx_characteristic = rx_characteristic.clone();
-        let notification_idle_timeout = if request.remember_trust {
+        let notification_idle_timeout = if request.telemetry_session {
             DEVICE_FRAME_HEALTH_CHECK_INTERVAL
         } else {
             ONBOARDING_NOTIFICATION_IDLE_TIMEOUT
@@ -3035,6 +3038,7 @@ mod tests {
             last_connected_at: "2026-07-24T12:00:00Z".to_string(),
             pairing_pin: Some("123456".to_string()),
             remember_trust: true,
+            telemetry_session: true,
         };
 
         let (pin, source) = block_on(resolve_pairing_pin(&request, false)).unwrap();
@@ -3052,6 +3056,7 @@ mod tests {
             last_connected_at: "2026-07-24T12:00:00Z".to_string(),
             pairing_pin: None,
             remember_trust: true,
+            telemetry_session: true,
         };
 
         let error = block_on(resolve_pairing_pin(&request, false)).unwrap_err();
@@ -3067,6 +3072,7 @@ mod tests {
             last_connected_at: "2026-07-24T12:00:00Z".to_string(),
             pairing_pin: None,
             remember_trust,
+            telemetry_session: true,
         }
     }
 
@@ -3099,12 +3105,13 @@ mod tests {
     }
 
     #[test]
-    fn a_request_without_the_flag_still_pairs_over_bluetooth() {
+    fn a_request_without_the_flag_does_not_store_trust() {
         let request: BleConnectRequest = serde_json::from_str(
             r#"{"peripheralId":"device-1","alias":"a","advertisedName":"TS-3003E","lastConnectedAt":"2026-07-24T12:00:00Z"}"#,
         )
         .unwrap();
-        assert!(request.remember_trust);
+        assert!(!request.remember_trust);
+        assert!(request.telemetry_session);
     }
 
     #[test]

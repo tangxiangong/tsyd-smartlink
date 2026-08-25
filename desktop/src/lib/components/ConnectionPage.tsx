@@ -68,11 +68,13 @@ type Props = {
     isCancelled: () => boolean,
     alias: string,
     pairingPin: string,
+    rememberTrust: boolean,
   ) => boolean | Promise<boolean>;
   onConnectLanWifi: (
     device: LanWifiDevice,
     alias: string,
     pairingPin: string,
+    rememberTrust: boolean,
   ) => boolean | Promise<boolean>;
   onConnectTrustedWifi: (
     deviceId: string,
@@ -80,7 +82,8 @@ type Props = {
   onConnectBluetooth: (
     device: BleDevice,
     alias: string,
-    pairingPin?: string,
+    pairingPin: string | undefined,
+    rememberTrust: boolean,
   ) => BleConnectAttemptResult | Promise<BleConnectAttemptResult>;
   onRequestForget: (device: BleDevice) => void;
   onRefresh: () => void;
@@ -110,6 +113,7 @@ export default function ConnectionPage(props: Props) {
   const [onboarding, setOnboarding] =
     useState<WifiOnboardingControllerState>(controller.snapshot());
   const [pairingPinDraft, setPairingPinDraft] = useState("");
+  const [rememberTrust, setRememberTrust] = useState(false);
   const [aliasDraft, setAliasDraft] = useState(
     props.initialPairingDevice
       ? defaultDeviceAlias(
@@ -353,12 +357,6 @@ export default function ConnectionPage(props: Props) {
     }
   }
 
-  function connector() {
-    return props.connectionKind === "wifi"
-      ? props.onConnectWifiDevice
-      : props.onConnectBluetooth;
-  }
-
   function openPairingDialog(device: BleDevice, aliasDefault?: string) {
     setPendingLanDevice(null);
     setPendingDevice(device);
@@ -368,6 +366,7 @@ export default function ConnectionPage(props: Props) {
         defaultDeviceAlias(device.advertisedName, locale),
     );
     setPairingPinDraft("");
+    setRememberTrust(false);
   }
 
   function openLanPairingDialog(device: LanWifiDevice) {
@@ -382,6 +381,7 @@ export default function ConnectionPage(props: Props) {
       ),
     );
     setPairingPinDraft("");
+    setRememberTrust(false);
   }
 
   async function selectDevice(device: BleDevice) {
@@ -408,7 +408,9 @@ export default function ConnectionPage(props: Props) {
     }
 
     const alias = device.alias ?? device.advertisedName;
-    const result = await connector()(device, alias);
+    const result = props.connectionKind === "wifi"
+      ? await props.onConnectWifiDevice(device, alias)
+      : await props.onConnectBluetooth(device, alias, undefined, true);
     if (result === "pairing-required") openPairingDialog(device);
   }
 
@@ -418,6 +420,7 @@ export default function ConnectionPage(props: Props) {
     setPendingLanDevice(null);
     setAliasDraft("");
     setPairingPinDraft("");
+    setRememberTrust(false);
   }
 
   async function connectTelemetry(
@@ -431,6 +434,7 @@ export default function ConnectionPage(props: Props) {
       isCancelled,
       aliasDraft.trim() || result.deviceDisplayName,
       pairingPinDraft,
+      rememberTrust,
     );
     if (!connected) {
       throw new Error("telemetry connection failed");
@@ -444,6 +448,7 @@ export default function ConnectionPage(props: Props) {
         pendingLanDevice,
         aliasDraft.trim(),
         pairingPinDraft,
+        rememberTrust,
       );
       if (connected) closePairingDialog();
       return;
@@ -482,10 +487,11 @@ export default function ConnectionPage(props: Props) {
       if (connected) closePairingDialog();
       return;
     }
-    const result = await connector()(
+    const result = await props.onConnectBluetooth(
       pendingDevice,
       alias,
       pairingPinDraft,
+      rememberTrust,
     );
     if (result === "connected") closePairingDialog();
   }
@@ -1031,6 +1037,23 @@ export default function ConnectionPage(props: Props) {
                       )
                     }
                   />
+                </label>
+                <label className="flex cursor-pointer items-start gap-3 rounded-xl bg-base-200/70 px-3.5 py-3">
+                  <input
+                    className="checkbox checkbox-primary checkbox-sm mt-0.5"
+                    type="checkbox"
+                    checked={rememberTrust}
+                    disabled={isBusy}
+                    onChange={(event) => setRememberTrust(event.target.checked)}
+                  />
+                  <span className="grid gap-0.5">
+                    <span className="text-sm font-bold text-base-content">
+                      {t("connection.trustDevice")}
+                    </span>
+                    <span className="text-xs leading-5 text-base-content/55">
+                      {t("connection.trustDeviceHint")}
+                    </span>
+                  </span>
                 </label>
               </div>
               <div className="modal-action mt-0">

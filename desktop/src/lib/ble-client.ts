@@ -27,10 +27,13 @@ export type BleConnectInput = {
   lastConnectedAt: string;
   pairingPin?: string;
   /**
-   * Defaults to true. WiFi provisioning passes false: the BLE link is onboarding
-   * transport there, so it must not read or write the Bluetooth trusted store.
+   * Allows this connection to read or write the Bluetooth trusted store. New
+   * PIN connections must pass the user's explicit choice; trusted reconnects
+   * pass true, while Wi-Fi onboarding always passes false.
    */
-  rememberTrust?: boolean;
+  rememberTrust: boolean;
+  /** False only for the short-lived BLE transport used during Wi-Fi onboarding. */
+  telemetrySession?: boolean;
 };
 
 export type BleConnectAttemptResult = "connected" | "pairing-required" | "failed";

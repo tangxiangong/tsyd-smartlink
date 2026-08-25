@@ -156,15 +156,16 @@ export async function scanBleDevices(): Promise<BleDevice[]> {
 }
 
 /**
- * Opens a Bluetooth telemetry session, reusing and refreshing the Bluetooth
- * trusted-device credential.
+ * Opens a Bluetooth telemetry session. Stored trust is used or refreshed only
+ * when the caller passes explicit consent.
  */
 export async function connectBleDevice(
   device: BleDevice,
   alias: string,
   pairingPin?: string,
+  rememberTrust = false,
 ): Promise<DeviceProfile> {
-  return establishBleLink(device, alias, pairingPin, true);
+  return establishBleLink(device, alias, pairingPin, rememberTrust, true);
 }
 
 /**
@@ -179,7 +180,7 @@ export async function connectBleForWifiOnboarding(
   alias: string,
   pairingPin: string,
 ): Promise<DeviceProfile> {
-  return establishBleLink(device, alias, pairingPin, false);
+  return establishBleLink(device, alias, pairingPin, false, false);
 }
 
 async function establishBleLink(
@@ -187,6 +188,7 @@ async function establishBleLink(
   alias: string,
   pairingPin: string | undefined,
   useTrustedStore: boolean,
+  telemetryWatchdogEnabled: boolean,
 ): Promise<DeviceProfile> {
   let pinSource: "provided" | "encrypted";
   let resolvedPin: string;
@@ -195,7 +197,7 @@ async function establishBleLink(
     resolvedPin = pairingPin;
     pinSource = "provided";
   } else if (!useTrustedStore) {
-    throw new PairingPinRequiredError("Wi-Fi 配网需要输入设备 PIN");
+    throw new PairingPinRequiredError("当前连接需要输入设备 PIN");
   } else {
     const record = await trustedCredential(device.peripheralId);
     if (!record?.pairingPin) throw new PairingPinRequiredError("加密凭据尚未保存，请重新输入 PIN");
@@ -232,7 +234,7 @@ async function establishBleLink(
       frameListeners: new Set(),
       writeQueue: Promise.resolve(),
       active: true,
-      telemetryWatchdogEnabled: useTrustedStore,
+      telemetryWatchdogEnabled,
       watchdogTimer: null,
       pendingClose: null,
       historyRequestId: 0,
