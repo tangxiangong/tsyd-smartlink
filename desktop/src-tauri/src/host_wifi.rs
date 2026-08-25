@@ -629,15 +629,6 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn connected_wifi_device_parser_returns_active_wifi_interface() {
-        assert_eq!(
-            super::parse_connected_wifi_device("wlan0:wifi:connected"),
-            Some("wlan0")
-        );
-    }
-
     #[cfg(target_os = "windows")]
     #[test]
     fn windows_profile_parser_returns_key_material() {

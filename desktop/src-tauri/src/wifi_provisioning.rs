@@ -797,9 +797,11 @@ mod windows_wlan {
                 return Err("Windows 当前 WiFi 名称无效".to_string());
             };
             let profile_name = utf16(&attributes.strProfileName);
-            let restore_id = (!profile_name.is_empty())
-                .then(|| encode_profile_id(&interface, &profile_name))
-                .unwrap_or_default();
+            let restore_id = if profile_name.is_empty() {
+                String::new()
+            } else {
+                encode_profile_id(&interface, &profile_name)
+            };
             drop(memory);
             return Ok(Some(NetworkSnapshot { ssid, restore_id }));
         }

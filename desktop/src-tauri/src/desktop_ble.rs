@@ -3004,6 +3004,7 @@ mod tests {
         assert!(!allowed_device_name("CPR"));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn scan_advertisement_id_accepts_device_updates_from_current_scan() {
         let id = Uuid::nil().into();
@@ -3012,6 +3013,7 @@ mod tests {
         assert!(scan_advertisement_id(&event).is_some());
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn scan_advertisement_id_rejects_connection_cache_events() {
         let id = Uuid::nil().into();

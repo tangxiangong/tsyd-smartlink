@@ -1,7 +1,5 @@
 //! SoftAP onboarding for the per-device product-number identity.
 
-#[cfg(target_os = "linux")]
-use std::process::{Command, Output, Stdio};
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
@@ -60,9 +58,6 @@ impl Drop for PlatformScanPermit {
         PLATFORM_SCAN_ACTIVE.store(false, Ordering::Release);
     }
 }
-
-#[cfg(target_os = "linux")]
-const COMMAND_TIMEOUT: Duration = Duration::from_secs(25);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -784,39 +779,6 @@ fn normalize_softaps(
             .then_with(|| left.ssid.cmp(&right.ssid))
     });
     normalized
-}
-
-#[cfg(target_os = "linux")]
-fn command_output(command: &mut Command, action: &str) -> Result<Output, String> {
-    command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(|_| format!("{action}失败"))?;
-    let deadline = std::time::Instant::now() + COMMAND_TIMEOUT;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => {
-                return child
-                    .wait_with_output()
-                    .map_err(|_| format!("{action}失败"));
-            }
-            Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("{action}超时"));
-            }
-            Err(_) => return Err(format!("{action}失败")),
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn stdout_text(output: Output, action: &str) -> Result<String, String> {
-    if !output.status.success() {
-        return Err(format!("{action}失败"));
-    }
-    String::from_utf8(output.stdout).map_err(|_| format!("{action}返回了无效文本"))
 }
 
 #[cfg(target_os = "macos")]
