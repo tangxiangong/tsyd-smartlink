@@ -32,8 +32,10 @@ smartlink/
 
 CI 通过全球加速域名上传，并在网络中断时重试整个更新对象。带版本号的更新包
 和独立 `.sig` 会先上传并检查公开可读，`stable/latest.json` 最后上传。清单的
-`notes` 来自 GitHub Release 正文，且清单内仍保留 Tauri updater 验证所需的内嵌
-签名。这样客户端不会读到尚未完整上传或缺少发布信息的版本。
+`notes` 按版本倒序汇总截至当前版本的全部 GitHub Release 正文，且清单内仍保留
+Tauri updater 验证所需的内嵌签名。客户端根据已安装版本筛选更新范围，所以跨多个
+版本升级时不会漏掉中间版本的说明。这样客户端也不会读到尚未完整上传或缺少发布
+信息的版本。
 
 ## GitHub Actions 配置
 
@@ -60,9 +62,10 @@ CI 通过全球加速域名上传，并在网络中断时重试整个更新对�
    `tauri.conf.json` 的版本完全一致，不一致时立即停止发布；
 2. 为 Windows x64、macOS x64/arm64、Linux x64/arm64 构建并签名；
 3. 把产物和原始 `latest.json` 保留在 GitHub Release；
-4. 校验 Windows x64、macOS Intel 和 macOS Apple Silicon 均存在后，将下载地址
+4. 读取全部正式 GitHub Release，按版本生成累计更新说明；
+5. 校验 Windows x64、macOS Intel 和 macOS Apple Silicon 均存在后，将下载地址
    改写为 COS 默认域名，并过滤 Linux 条目；
-5. 上传更新包，最后发布 `smartlink/stable/latest.json`。
+6. 上传更新包，最后发布 `smartlink/stable/latest.json`。
 
 若五个平台已构建成功、仅 COS 上传因网络中断失败，可手动运行
 `desktop-publish-cos` 工作流并填写现有 Release tag。该工作流会复用签名资产，

@@ -142,8 +142,9 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           gh release download "$RELEASE_TAG" --dir desktop/release-assets
-          gh release view "$RELEASE_TAG" --json body --jq .body \
-            > desktop/release-assets/release-notes.md
+          gh api "repos/{owner}/{repo}/releases?per_page=100" --paginate --slurp \
+            | jq '[.[][] | select(.draft == false and .prerelease == false) | {tagName: .tag_name, body: .body, publishedAt: .published_at}]' \
+            > desktop/release-assets/release-history.json
 
       - name: Prepare COS updater release
         working-directory: desktop

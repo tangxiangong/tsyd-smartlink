@@ -70,6 +70,60 @@ describe("checkForUpdates", () => {
 });
 
 describe("releaseNotesForDisplay", () => {
+  test("shows every skipped release newer than the installed version", () => {
+    expect(releaseNotesForDisplay([
+      "# TSYD SmartLink v0.5.0",
+      "",
+      "## 新增功能",
+      "- 增加五代功能。",
+      "",
+      "# TSYD SmartLink v0.4.0",
+      "",
+      "## 问题修复",
+      "- 修复四代问题。",
+      "",
+      "# TSYD SmartLink v0.3.0",
+      "",
+      "## 优化改进",
+      "- 优化三代体验。",
+      "",
+      "# TSYD SmartLink v0.2.0",
+      "",
+      "- 当前版本内容。",
+    ].join("\n"), "0.2.0")).toBe([
+      "## v0.5.0",
+      "",
+      "## 新增功能",
+      "- 增加五代功能。",
+      "",
+      "## v0.4.0",
+      "",
+      "## 问题修复",
+      "- 修复四代问题。",
+      "",
+      "## v0.3.0",
+      "",
+      "## 优化改进",
+      "- 优化三代体验。",
+    ].join("\n"));
+  });
+
+  test("shows only the current release when no newer release exists", () => {
+    expect(releaseNotesForDisplay([
+      "# TSYD SmartLink v0.5.0",
+      "",
+      "- 最新版本内容。",
+      "",
+      "# TSYD SmartLink v0.4.0",
+      "",
+      "- 旧版本内容。",
+    ].join("\n"), "0.5.0")).toBe([
+      "## v0.5.0",
+      "",
+      "- 最新版本内容。",
+    ].join("\n"));
+  });
+
   test("removes the complete changelog section from Chinese release notes", () => {
     expect(releaseNotesForDisplay([
       "TSYD SmartLink Desktop 0.1.0 首个正式发布版本。",
@@ -97,6 +151,29 @@ describe("releaseNotesForDisplay", () => {
     ].join("\n"))).toBe([
       "## Support",
       "Contact support@example.com",
+    ].join("\n"));
+  });
+
+  test("removes a complete changelog without swallowing the next release", () => {
+    expect(releaseNotesForDisplay([
+      "# TSYD SmartLink v0.5.0",
+      "",
+      "- 最新版本内容。",
+      "",
+      "## 完整变更",
+      "https://github.com/example/compare/v0.4.0...v0.5.0",
+      "",
+      "# TSYD SmartLink v0.4.0",
+      "",
+      "- 中间版本内容。",
+    ].join("\n"), "0.3.0")).toBe([
+      "## v0.5.0",
+      "",
+      "- 最新版本内容。",
+      "",
+      "## v0.4.0",
+      "",
+      "- 中间版本内容。",
     ].join("\n"));
   });
 });

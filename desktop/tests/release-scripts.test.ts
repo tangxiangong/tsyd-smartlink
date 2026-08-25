@@ -3,7 +3,10 @@ import {
   createUpdaterBuildConfig,
   matchingSourceVersion,
 } from "../scripts/generate-updater-config.mjs";
-import { rewriteUpdaterManifest } from "../scripts/prepare-cos-release.mjs";
+import {
+  buildCumulativeReleaseNotes,
+  rewriteUpdaterManifest,
+} from "../scripts/prepare-cos-release.mjs";
 import {
   createCosClientOptions,
   createUploadParameters,
@@ -15,6 +18,10 @@ import { cleanupKeys } from "../scripts/reset-cos-release.mjs";
 const bucket = "smartlink-release-1250000000";
 const region = "ap-guangzhou";
 const releaseTag = "v1.2.3";
+const releaseHistory = [
+  { tagName: "v1.2.3", body: "Published release notes" },
+  { tagName: "v1.2.2", body: "Previous release notes" },
+];
 
 describe("createUpdaterBuildConfig", () => {
   test("requires the release tag to match source and writes the COS endpoint", () => {
@@ -88,12 +95,20 @@ describe("rewriteUpdaterManifest", () => {
         bucket,
         region,
         availableAssets: assets,
-        releaseNotes: "Published release notes",
+        releaseHistory,
       },
     );
 
     expect(result.referencedAssets).toEqual(assets);
-    expect(result.manifest.notes).toBe("Published release notes");
+    expect(result.manifest.notes).toBe([
+      "# TSYD SmartLink v1.2.3",
+      "",
+      "Published release notes",
+      "",
+      "# TSYD SmartLink v1.2.2",
+      "",
+      "Previous release notes",
+    ].join("\n"));
     expect(result.manifest.platforms["windows-x86_64-nsis"].url).toBe(
       `https://${bucket}.cos.${region}.myqcloud.com/` +
         "smartlink/releases/v1.2.3/windows-x86_64-nsis.zip",
@@ -131,7 +146,7 @@ describe("rewriteUpdaterManifest", () => {
         bucket,
         region,
         availableAssets: assets,
-        releaseNotes: "Release notes",
+        releaseHistory,
       },
     );
 
@@ -166,7 +181,7 @@ describe("rewriteUpdaterManifest", () => {
         bucket,
         region,
         availableAssets: new Set(["windows.zip"]),
-        releaseNotes: "Release notes",
+        releaseHistory,
       },
     )).toThrow("darwin-x86_64");
   });
@@ -200,15 +215,39 @@ describe("rewriteUpdaterManifest", () => {
       bucket,
       region,
       availableAssets: assets,
-      releaseNotes: "",
-    })).toThrow("Release notes");
+      releaseHistory: [{ tagName: "v1.2.2", body: "Previous release notes" }],
+    })).toThrow("v1.2.3");
     expect(() => rewriteUpdaterManifest(manifest, {
       releaseTag,
       bucket,
       region,
       availableAssets: assets,
-      releaseNotes: "Release notes",
+      releaseHistory,
     })).toThrow("windows.exe.sig");
+  });
+});
+
+describe("buildCumulativeReleaseNotes", () => {
+  test("sorts semantic versions newest first and excludes future releases", () => {
+    expect(buildCumulativeReleaseNotes([
+      { tagName: "v1.2.2", body: "One point two point two" },
+      { tagName: "v1.10.0", body: "Future release" },
+      { tagName: "v1.2.3", body: "Current release" },
+      { tagName: "v1.2.10", body: "One point two point ten" },
+      { tagName: "not-a-desktop-release", body: "Ignored" },
+    ], "v1.2.10")).toBe([
+      "# TSYD SmartLink v1.2.10",
+      "",
+      "One point two point ten",
+      "",
+      "# TSYD SmartLink v1.2.3",
+      "",
+      "Current release",
+      "",
+      "# TSYD SmartLink v1.2.2",
+      "",
+      "One point two point two",
+    ].join("\n"));
   });
 });
 
