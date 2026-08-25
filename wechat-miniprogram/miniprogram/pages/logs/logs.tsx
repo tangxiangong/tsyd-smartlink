@@ -14,6 +14,7 @@ import {
 } from "../../services/device-controller";
 import {
   countMatchingHistoryRecords,
+  formatLogTimestamp,
   historyFiltersActive,
   historyTotalPages,
   loadMatchingHistoryPage,
@@ -700,7 +701,7 @@ function LogCard({ log }: { log: MachineLog }) {
     <View className="log-card surface">
       <View className="log-card-heading">
         <Text className={`badge badge-${levelTone(log.level)}`}>{levelLabel(log.level)}</Text>
-        <Text className="log-time">{log.time || "--"}</Text>
+        <Text className="log-time">{formatLogTimestamp(log)}</Text>
       </View>
       <View className="log-record">
         <Text className="log-event">{log.event || "--"}</Text>

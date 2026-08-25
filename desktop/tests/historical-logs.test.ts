@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { localizeCprLog } from "../src/lib/cpr-log-i18n";
 import {
   countMatchingHistoryRecords,
+  formatLogTimestamp,
   historicalLogToMachineLog,
   historyFiltersActive,
   loadMatchingHistoryPage,
@@ -22,6 +23,11 @@ const storedLog: MachineLog = {
 };
 
 describe("stored history keyword filtering", () => {
+  test("formats the date and time shown in the log list", () => {
+    expect(formatLogTimestamp(storedLog)).toBe("2026-08-22 10:00:00");
+    expect(formatLogTimestamp({ date: "--", time: "10:00:00" })).toBe("10:00:00");
+  });
+
   test("keeps the device day and marks verified flash records", () => {
     const log = historicalLogToMachineLog({
       dateYyyymmdd: 20260723,

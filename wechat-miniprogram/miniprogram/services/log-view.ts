@@ -22,6 +22,12 @@ export function historyFiltersActive(filters: HistoryFilters): boolean {
   );
 }
 
+export function formatLogTimestamp(log: Pick<MachineLog, "date" | "time">): string {
+  const date = log.date.trim();
+  const time = log.time.trim();
+  return [date, time].filter((part) => part && part !== "--").join(" ") || "--";
+}
+
 export async function loadMatchingHistoryPage(
   cursor: HistoryCursor | null,
   pageSize: number,

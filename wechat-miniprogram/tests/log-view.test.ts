@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   countMatchingHistoryRecords,
   DEFAULT_LOG_PAGE_SIZE,
+  formatLogTimestamp,
   historyFiltersActive,
   historyTotalPages,
   loadMatchingHistoryPage,
@@ -109,6 +110,11 @@ const storedWarning: MachineLog = {
   source: "stored",
   deviceEvent: { code: 0x0301, arg0: 24, arg1: 0 },
 };
+
+test("log list timestamps include the date", () => {
+  assert.equal(formatLogTimestamp(storedWarning), "2026-08-24 10:20:30");
+  assert.equal(formatLogTimestamp({ date: "2026-08-24", time: "--" }), "2026-08-24");
+});
 
 test("machine log filters compare module and event IDs instead of display labels", () => {
   assert.equal(machineLogMatchesFilters(storedWarning, {

@@ -59,6 +59,12 @@ export function historicalLogToMachineLog(log: HistoricalLogRecord): MachineLog 
   };
 }
 
+export function formatLogTimestamp(log: Pick<MachineLog, "date" | "time">): string {
+  const date = log.date.trim();
+  const time = log.time.trim();
+  return [date, time].filter((part) => part && part !== "--").join(" ") || "--";
+}
+
 /** 按用户当前看到的本地化字段匹配关键词，避免英文界面仍用中文后端文案筛选。 */
 export function machineLogMatchesKeyword(log: MachineLog, query: string): boolean {
   const normalized = query.trim().toLowerCase();

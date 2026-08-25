@@ -21,7 +21,7 @@ import { resolveLocalizedText, type LocalizedText } from "$lib/i18n";
 import { useI18n } from "$lib/i18n-react";
 import type { LogStorageStatus } from "$lib/device-kernel/types";
 import { paginateLogs, paginationItems } from "$lib/log-view";
-import { machineLogMatchesKeyword } from "$lib/historical-logs";
+import { formatLogTimestamp, machineLogMatchesKeyword } from "$lib/historical-logs";
 import {
   clearLogExportCheckpoint,
   estimateLogExportRemainingSeconds,
@@ -888,7 +888,7 @@ export default function LogsPage({
             <table className="table table-pin-rows" aria-label={t("logs.eventView")}>
               <thead>
                 <tr className="bg-base-200 text-xs font-bold text-base-content/60">
-                  <th className="w-[7.4rem] text-left">{t("logs.time")}</th>
+                  <th className="w-[11.5rem] text-left">{t("logs.time")}</th>
                   <th className="w-16 text-left">{t("logs.level")}</th>
                   <th className="w-[12rem] text-left">{t("logs.record")}</th>
                   <th className="text-left">{t("logs.summary")}</th>
@@ -897,7 +897,7 @@ export default function LogsPage({
               <tbody>
                 {visibleLogs.map((log) => (
                   <tr key={log.id} className="hover:bg-primary/8">
-                    <td className="whitespace-nowrap text-sm font-semibold tabular-nums text-base-content/65">{log.time}</td>
+                    <td className="whitespace-nowrap text-sm font-semibold tabular-nums text-base-content/65">{formatLogTimestamp(log)}</td>
                     <td>
                       <span className={levelBadge(log.level)}>{levelLabel(log.level)}</span>
                     </td>
@@ -918,7 +918,7 @@ export default function LogsPage({
               <li key={log.id} className={`grid gap-1.5 p-3 ${surface}`}>
                 <div className="flex items-center justify-between gap-2">
                   <span className={levelBadge(log.level)}>{levelLabel(log.level)}</span>
-                  <time className="text-xs font-semibold tabular-nums text-base-content/60">{log.time}</time>
+                  <time className="whitespace-nowrap text-xs font-semibold tabular-nums text-base-content/60">{formatLogTimestamp(log)}</time>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-semibold">
                   <span>{log.event}</span>
