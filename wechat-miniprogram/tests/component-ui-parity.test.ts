@@ -91,6 +91,11 @@ test("all icon and text buttons keep one horizontal Skyline layout", () => {
   assert.match(overviewCss, /\.device-option-select\s*\{[^}]*flex-direction:\s*row;[^}]*flex-wrap:\s*nowrap/s);
   assert.match(logsCss, /\.filter-panel-toggle\s*\{[^}]*flex-direction:\s*row;[^}]*flex-wrap:\s*nowrap/s);
   assert.match(exportCss, /\.log-export-float\.is-minimized\s*\{[^}]*flex-direction:\s*row;[^}]*flex-wrap:\s*nowrap/s);
+  assert.match(exportCss, /\.log-export-float-heading,[^{]*\.log-export-float-copy\s*\{[^}]*width:\s*0;[^}]*flex:\s*1 1 auto;[^}]*overflow:\s*hidden/s);
+  assert.match(exportCss, /\.log-export-minimize\s*\{[^}]*width:\s*88rpx;[^}]*min-width:\s*88rpx;[^}]*max-width:\s*88rpx;[^}]*flex:\s*0 0 88rpx/s);
+  assert.match(exportCss, /\.log-export-actions\s*\{[^}]*flex-wrap:\s*nowrap/s);
+  assert.match(exportCss, /\.log-export-action\s*\{[^}]*width:\s*160rpx;[^}]*max-width:\s*160rpx;[^}]*flex:\s*0 0 160rpx/s);
+  assert.match(exportCss, /\.log-export-spinner\s*\{[^}]*border-radius:\s*999rpx;[^}]*box-sizing:\s*border-box/s);
   assert.match(chromeCss, /\.device-tab-surface\s*\{[^}]*flex-direction:\s*row;[^}]*flex-wrap:\s*nowrap/s);
 });
 
@@ -351,9 +356,11 @@ test("logs render only desktop list fields and keep filters and storage meaning 
   assert.match(storageCss, /\.storage-legend\s*\{[^}]*flex-wrap:\s*wrap/s);
   assert.match(storageCss, /\.storage-legend\s*\{[^}]*gap:\s*14rpx 28rpx/s);
   assert.match(storageCss, /\.storage-legend-item text\s*\{[^}]*word-break:\s*keep-all;[^}]*white-space:\s*nowrap/s);
-  assert.match(storageCss, /\.storage-refresh\s*\{[^}]*height:\s*88rpx;[^}]*background:\s*transparent/s);
-  assert.match(storageCss, /\.storage-refresh-visual\s*\{[^}]*height:\s*56rpx/s);
+  assert.match(storageCss, /\.storage-refresh\s*\{[^}]*width:\s*136rpx;[^}]*height:\s*88rpx;[^}]*background:\s*transparent/s);
+  assert.match(storageCss, /\.storage-refresh-visual\s*\{[^}]*width:\s*136rpx;[^}]*height:\s*56rpx/s);
+  assert.match(storageCss, /\.storage-refresh-label\s*\{[^}]*flex:\s*0 0 auto;[^}]*overflow:\s*visible;[^}]*white-space:\s*nowrap/s);
   assert.match(storage, /iconClassName=\{status === "loading" \? "storage-refresh-icon is-spinning" : "storage-refresh-icon"\}/);
+  assert.match(storage, /labelClassName="storage-refresh-label"/);
   assert.match(source, /<AppIcon name="refresh" tone="primary" className="query-state-spinner" \/>/);
   assert.doesNotMatch(css, /\.query-state-spinner\s*\{[^}]*border:/s);
 });
@@ -362,6 +369,9 @@ test("fixed overlays leave room for the persistent device rail", () => {
   const exportCss = read("miniprogram/components/log-export-overlay/log-export-overlay.css");
   const deviceCss = read("miniprogram/pages/device/device.css");
   assert.match(exportCss, /\.log-export-float\.with-device-rail\s*\{[^}]*bottom:\s*calc\(128rpx/s);
+  assert.match(exportCss, /\.log-export-float\s*\{[^}]*width:\s*620rpx;[^}]*max-width:\s*calc\(100vw - 48rpx\)/s);
+  assert.match(exportCss, /\.log-export-float\.is-minimized\s*\{[^}]*width:\s*430rpx;[^}]*max-width:\s*calc\(100vw - 48rpx\)/s);
+  assert.doesNotMatch(exportCss, /width:\s*min\(/);
   assert.match(deviceCss, /\.alarm-floating-shell\s*\{[^}]*bottom:\s*calc\(128rpx/s);
   assert.match(deviceCss, /\.alarm-toast-region\s*\{[^}]*top:\s*calc\(env\(safe-area-inset-top\) \+ 280rpx\)/s);
   assert.match(deviceCss, /\.has-session-notice \.alarm-toast-region\s*\{[^}]*368rpx/s);

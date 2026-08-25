@@ -99,7 +99,7 @@ export function LogExportOverlay() {
         <View className="log-export-float-copy">
           <Text className="log-export-float-title">日志导出</Text>
           <Text className="log-export-float-meta">
-            {determinate ? `${percent}% · ${shortStatus(task)}` : shortStatus(task)}{eta ? ` · ${eta}` : ""}
+            {determinate ? `${percent}% · ${shortStatus(task)}` : shortStatus(task)}
           </Text>
         </View>
         <Text className="log-export-expand-mark">⌃</Text>

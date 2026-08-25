@@ -76,6 +76,7 @@ export function LogStorageBar({
               tone={status === "loading" ? "muted" : "primary"}
               className="storage-refresh-visual"
               iconClassName={status === "loading" ? "storage-refresh-icon is-spinning" : "storage-refresh-icon"}
+              labelClassName="storage-refresh-label"
             />
           </Button>
         )}

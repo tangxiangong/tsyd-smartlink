@@ -43,9 +43,9 @@
 }
 
 .storage-refresh {
-  width: 112rpx;
-  min-width: 112rpx;
-  max-width: 112rpx;
+  width: 136rpx;
+  min-width: 136rpx;
+  max-width: 136rpx;
   height: 88rpx;
   margin: 0;
   padding: 0;
@@ -63,11 +63,11 @@
 }
 
 .storage-refresh-visual {
-  width: 112rpx;
-  min-width: 112rpx;
-  max-width: 112rpx;
+  width: 136rpx;
+  min-width: 136rpx;
+  max-width: 136rpx;
   height: 56rpx;
-  padding: 0 14rpx;
+  padding: 0 12rpx;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -80,6 +80,15 @@
   width: 26rpx;
   height: 26rpx;
   flex: 0 0 auto;
+}
+
+.storage-refresh-label {
+  min-width: 48rpx;
+  flex: 0 0 auto;
+  overflow: visible;
+  line-height: 34rpx;
+  word-break: keep-all;
+  white-space: nowrap;
 }
 
 .storage-refresh-icon.is-spinning {
