@@ -1,10 +1,12 @@
 import type { DeviceProfile } from "$lib/device-kernel";
-import { CPR_MODEL_NAME } from "$lib/device-identification";
+import { recognizedDeviceModelName } from "$lib/device-identification";
 import { useI18n } from "$lib/i18n-react";
 import AppIcon from "./AppIcon";
 
 type Props = {
   profile: DeviceProfile;
+  modelName?: string;
+  connectionLabel?: string;
 };
 
 function formatVersion(value: string | number | null | undefined) {
@@ -13,14 +15,14 @@ function formatVersion(value: string | number | null | undefined) {
   return /^v/i.test(normalized) ? `V${normalized.slice(1)}` : `V${normalized}`;
 }
 
-export default function DeviceVersionInfo({ profile }: Props) {
+export default function DeviceVersionInfo({ profile, modelName, connectionLabel }: Props) {
   const { t } = useI18n();
-  const transport = profile.transport === "wifi" ? "Wi-Fi" : t("status.bluetooth");
+  const transport = connectionLabel ?? (profile.transport === "wifi" ? "Wi-Fi" : t("status.bluetooth"));
   const fields = [
     [t("device.reportedFirmware"), formatVersion(profile.firmware)],
     [t("device.protocol"), formatVersion(profile.protocolVersion)],
     [t("device.connection"), transport],
-    [t("device.model"), profile.profileId === 1 ? CPR_MODEL_NAME : "--"],
+    [t("device.model"), modelName ?? recognizedDeviceModelName(profile.advertisedName, profile.profileId) ?? "--"],
     [t("device.productNumber"), profile.productNumber ?? t("device.unnumbered")],
   ];
 

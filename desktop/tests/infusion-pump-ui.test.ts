@@ -1,0 +1,397 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, test } from "bun:test";
+import { deviceRegistry } from "../src/lib/device-kernel";
+import {
+  INFUSION_MODES,
+  INFUSION_PUMP_DEFAULT_MODEL,
+  INFUSION_PUMP_LOCAL_SESSION_ID,
+  INFUSION_SPECIAL_STATE_MOCKS,
+  calculateInfusionRemainingSeconds,
+  calculateMockAccumulatedVolume,
+  calculateInfusionVisualization,
+  calculateProgramPresetVolume,
+  createInfusionPumpModuleState,
+  formatInfusionCountdown,
+  infusionVisibleParameterIds,
+  parseInfusionDuration,
+  resolveInfusionRemainingTime,
+} from "../src/lib/device-modules/infusion-pump";
+import {
+  createInfusionPumpLocalSession,
+  ensureInfusionPumpLocalSession,
+} from "../src/lib/infusion-pump-local-session";
+
+describe("infusion-pump local session", () => {
+  test("uses TS-1003AH and the dedicated device module by default", () => {
+    const session = createInfusionPumpLocalSession("zh-CN");
+
+    expect(INFUSION_PUMP_DEFAULT_MODEL).toBe("TS-1003AH");
+    expect(session.profile.sessionId).toBe(INFUSION_PUMP_LOCAL_SESSION_ID);
+    expect(session.profile.advertisedName).toStartWith("TS-1003AH");
+    expect(session.profile.alias).toBe("输液泵");
+    expect(session.moduleId).toBe("tsyd-infusion-pump");
+    expect(deviceRegistry.resolve(session.profile)?.id).toBe(session.moduleId);
+    expect(session.summary).toMatchObject({
+      runState: "running",
+      batteryPercent: null,
+      alarmCount: 2,
+    });
+  });
+
+  test("reuses the existing local session instead of creating duplicates", () => {
+    const first = createInfusionPumpLocalSession("zh-CN");
+    expect(ensureInfusionPumpLocalSession(first, "zh-CN")).toBe(first);
+
+    const localized = ensureInfusionPumpLocalSession(first, "en");
+    expect(localized.profile.sessionId).toBe(first.profile.sessionId);
+    expect(localized.profile.alias).toBe("Infusion Pump");
+  });
+});
+
+describe("infusion mode parameters", () => {
+  test("contains all eight modes from the UI specification", () => {
+    expect(INFUSION_MODES).toEqual([
+      "dropRate",
+      "volume",
+      "weight",
+      "drugLibrary",
+      "program",
+      "timeVolume",
+      "neonatal",
+      "micro",
+    ]);
+  });
+
+  test("hides only drop rate in weight, drug, and program modes", () => {
+    for (const mode of ["weight", "drugLibrary", "program"] as const) {
+      const ids = infusionVisibleParameterIds(mode);
+      expect(ids).not.toContain("dropRate");
+      expect(ids).toContain("remainingTime");
+    }
+  });
+
+  test("shows remaining time with time-volume parameters", () => {
+    const ids = infusionVisibleParameterIds("timeVolume");
+    expect(ids).toContain("dropRate");
+    expect(ids).toContain("remainingTime");
+    expect(ids).toContain("totalInfusionTime");
+    expect(ids).toContain("infusedTime");
+  });
+
+  test("adds each mode-specific parameter group", () => {
+    expect(infusionVisibleParameterIds("weight")).toEqual(expect.arrayContaining([
+      "drugConcentration", "doseRate", "weight",
+    ]));
+    expect(infusionVisibleParameterIds("drugLibrary")).toEqual(expect.arrayContaining([
+      "drugConcentration", "doseRate", "drug", "weight",
+    ]));
+    expect(infusionVisibleParameterIds("program")).toContain("stageDelay");
+    expect(infusionVisibleParameterIds("program")).not.toContain("configuredStages");
+    expect(infusionVisibleParameterIds("program")).not.toContain("currentStage");
+  });
+});
+
+describe("infusion visualization", () => {
+  test("derives animation timing and volume progress from the displayed values", () => {
+    const metrics = calculateInfusionVisualization({
+      flowRateMlPerHour: 60,
+      dropFactorDropsPerMl: 20,
+      presetVolumeMl: 500,
+      accumulatedVolumeMl: 36.8,
+    });
+
+    expect(metrics).toMatchObject({
+      dropsPerMinute: 20,
+      dropIntervalSeconds: 3,
+      remainingVolumeMl: 463.2,
+    });
+    expect(metrics.completionPercentage).toBeCloseTo(7.36, 8);
+  });
+
+  test("clamps accumulated volume to the configured total", () => {
+    expect(calculateInfusionVisualization({
+      flowRateMlPerHour: 0,
+      dropFactorDropsPerMl: 20,
+      presetVolumeMl: 100,
+      accumulatedVolumeMl: 120,
+    })).toMatchObject({
+      dropsPerMinute: 0,
+      dropIntervalSeconds: 0,
+      completionPercentage: 100,
+      remainingVolumeMl: 0,
+    });
+  });
+
+  test("parses and formats the protocol-ready remaining-time countdown", () => {
+    expect(parseInfusionDuration("07:42:18")).toBe(27_738);
+    expect(formatInfusionCountdown(27_737)).toBe("07:42:17");
+    expect(formatInfusionCountdown(-1)).toBe("00:00:00");
+    expect(parseInfusionDuration("07:72:18")).toBeNull();
+  });
+
+  test("calculates a countdown when the protocol does not provide one", () => {
+    const telemetry = {
+      remainingTime: "",
+      flowRateMlPerHour: 60,
+      presetVolumeMl: 500,
+      accumulatedVolumeMl: 50,
+    };
+
+    expect(calculateInfusionRemainingSeconds(telemetry)).toBe(27_000);
+    expect(resolveInfusionRemainingTime(telemetry)).toBe("07:30:00");
+    expect(resolveInfusionRemainingTime({ ...telemetry, flowRateMlPerHour: 0 })).toBe("--:--:--");
+  });
+
+  test("calculates the programming preset from every stage", () => {
+    expect(calculateProgramPresetVolume([
+      { id: 1, volume: "50 mL", time: "00:30:00", flowRate: "100 mL/h" },
+      { id: 2, volume: "60 mL", time: "01:00:00", flowRate: "60 mL/h" },
+      { id: 3, volume: "invalid", time: "00:00:00", flowRate: "0 mL/h" },
+    ])).toBe(110);
+  });
+
+  test("gives every special condition independent values and animation timing", () => {
+    expect(Object.keys(INFUSION_SPECIAL_STATE_MOCKS)).toEqual(["kvo", "bolus", "prime"]);
+    expect(new Set(Object.values(INFUSION_SPECIAL_STATE_MOCKS).map(
+      (parameters) => parameters.flowRateMlPerHour,
+    )).size).toBe(3);
+    expect(new Set(Object.values(INFUSION_SPECIAL_STATE_MOCKS).map(
+      (parameters) => parameters.presetVolumeMl,
+    )).size).toBe(3);
+
+    const dropPeriods = Object.values(INFUSION_SPECIAL_STATE_MOCKS).map((parameters) =>
+      calculateInfusionVisualization({ ...parameters, dropFactorDropsPerMl: 20 }).dropIntervalSeconds
+    );
+    expect(new Set(dropPeriods).size).toBe(3);
+    for (const parameters of Object.values(INFUSION_SPECIAL_STATE_MOCKS)) {
+      expect(resolveInfusionRemainingTime(parameters)).not.toBe("--:--:--");
+    }
+  });
+
+  test("advances local mock volume at the configured physical flow rate", () => {
+    expect(calculateMockAccumulatedVolume({
+      flowRateMlPerHour: 60,
+      presetVolumeMl: 500,
+      accumulatedVolumeMl: 36.8,
+    }, 60)).toBeCloseTo(37.8, 8);
+    expect(calculateMockAccumulatedVolume({
+      flowRateMlPerHour: 60,
+      presetVolumeMl: 37,
+      accumulatedVolumeMl: 36.8,
+    }, 60)).toBe(37);
+  });
+
+  test("provides eight mock programming stages", () => {
+    const state = createInfusionPumpModuleState().state as {
+      telemetry: {
+        currentStage: number;
+        flowRateMlPerHour: number;
+        programStages: Array<{ id: number; flowRate: string }>;
+      };
+    };
+
+    expect(state.telemetry.programStages).toHaveLength(8);
+    const currentStage = state.telemetry.programStages.find(
+      (stage) => stage.id === state.telemetry.currentStage,
+    );
+    expect(currentStage?.flowRate).toBe(`${state.telemetry.flowRateMlPerHour} mL/h`);
+  });
+});
+
+describe("infusion-pump UI boundaries", () => {
+  const infusion = readFileSync("src/lib/device-modules/infusion-pump.tsx", "utf8");
+  const styles = readFileSync("src/app.css", "utf8");
+  const cpr = readFileSync("src/lib/device-modules/cpr.tsx", "utf8");
+  const realtime = readFileSync("src/lib/components/RealtimePage.tsx", "utf8");
+  const alarms = readFileSync("src/lib/components/RealtimeAlarmCenter.tsx", "utf8");
+  const logs = readFileSync("src/lib/components/LogsPage.tsx", "utf8");
+
+  test("does not render or request battery data for the infusion pump", () => {
+    expect(infusion).not.toContain("BatteryIndicator");
+    expect(infusion).not.toContain("getBleBattery");
+    expect(infusion).not.toContain("getWifiBattery");
+  });
+
+  test("removes storage and filters only for infusion-pump logs", () => {
+    expect(infusion).toContain("showStorage={false}");
+    expect(infusion).toContain("showFilters={false}");
+    expect(logs).toContain("showStorage = true");
+    expect(logs).toContain("showFilters = true");
+    expect(cpr).not.toContain("showStorage={false}");
+    expect(cpr).not.toContain("showFilters={false}");
+  });
+
+  test("shares the exact realtime alarm center with the CPR workspace", () => {
+    expect(infusion).toContain("<RealtimeAlarmCenter logs={logs} />");
+    expect(realtime).toContain("<RealtimeAlarmCenter logs={recentLogs} />");
+    expect(alarms).toContain("3_000");
+    expect(alarms).toContain("clearAllAlarms");
+    expect(alarms).toContain("clearAlarm");
+  });
+
+  test("uses only a pressure level bar and does not render trend charts", () => {
+    expect(infusion).toContain("function PressureIndicator");
+    expect(infusion).toContain("pressure-level-band");
+    expect(infusion).toContain("pressure-level-labels");
+    expect(infusion).toContain('"--pressure-position"');
+    expect(infusion).toContain('pressureLevel === "low" ? "is-active"');
+    expect(styles).toContain(".pressure-display");
+    expect(styles).toContain("background: #ef625c;");
+    expect(infusion).not.toContain("pressure-gauge");
+    expect(styles).not.toContain(".pressure-gauge");
+    expect(styles).not.toContain(".infusion-pressure-readout > span");
+    expect(infusion).not.toContain("pressure-gauge-reading");
+    expect(infusion).not.toContain('t("infusion.pressureStable")');
+    expect(styles).not.toContain(".pressure-gauge-reading");
+    expect(infusion).not.toContain("MetricChart");
+    expect(infusion).not.toContain("infusion.trends");
+  });
+
+  test("implements the infusion pump as a reusable device module", () => {
+    expect(infusion).toContain('id: "tsyd-infusion-pump"');
+    expect(infusion).toContain("type InfusionPumpTelemetry");
+    expect(infusion).toContain("state: rawState");
+  });
+
+  test("integrates every parameter into one card-free infusion panel", () => {
+    expect(infusion).toContain('className="infusion-animation-card"');
+    expect(infusion).toContain('className="infusion-detail-grid"');
+    expect(infusion).toContain("INFUSION_ANIMATION_PARAMETER_IDS.has(definition.id)");
+    expect(infusion).toContain("MERGED_TEMPERATURE_PARAMETER_IDS.has(definition.id)");
+    expect(infusion).toContain("function InlineParameter");
+    expect(infusion).toContain("function TemperatureReadout");
+    expect(infusion).toContain('<TemperatureReadout telemetry={telemetry} showData={!isStandby} />');
+    expect(infusion).toContain('className="infusion-temperature-icon"');
+    expect(infusion).toContain('className="infusion-live-side is-left"');
+    expect(infusion).toContain('className="infusion-live-side is-right"');
+    expect(infusion).toContain('className="infusion-set-brand"');
+    expect(styles).toContain(".infusion-temperature-readings");
+    expect(styles).toContain(".infusion-temperature-icon");
+    expect(styles).toContain('"left animation right"');
+    expect(styles).toContain(".infusion-detail-item");
+    expect(infusion).not.toContain("function ParameterCard");
+    expect(infusion).not.toContain("function TemperatureCard");
+    expect(infusion).not.toContain('className="infusion-parameter-card-grid"');
+    expect(styles).not.toContain(".infusion-parameter-card-grid");
+    expect(styles).not.toContain(".pressure-gauge-card");
+    expect(styles).not.toContain(".infusion-temperature-card");
+    expect(infusion).toContain('className="infusion-live-readout is-flow-rate"');
+    expect(infusion).toContain('className="infusion-live-readout is-drop-rate"');
+    expect(infusion).toContain('className="infusion-volume-readouts"');
+    expect(infusion).toContain('className="infusion-countdown"');
+    expect(infusion).toContain('"remainingTime",');
+    expect(infusion).toContain("useInfusionCountdown");
+    expect(infusion).toContain("1_000");
+    expect(infusion).toContain("calculateMockAccumulatedVolume");
+    expect(infusion).toContain("mockAccumulatedVolume");
+    expect(infusion).toContain("setMockAccumulatedVolume");
+    expect(infusion).toContain("programStages: MOCK_INFUSION_TELEMETRY.programStages");
+    expect(infusion).toContain("currentStage: MOCK_INFUSION_TELEMETRY.currentStage");
+    expect(infusion).toContain("performance.now()");
+    expect(infusion).toContain('className="infusion-bottle-tube"');
+    expect(infusion).toContain('transform="translate(-45 0)"');
+    expect(infusion).toContain('className="infusion-bottle-connector"');
+    expect(infusion).toContain("M95 144 C126 164 151 142 142 116 S151 65 176 67 S197 44 220 36");
+    expect(infusion).toContain('className="infusion-drip-chamber-liquid"');
+    expect(infusion).not.toContain('className="infusion-bottle-remaining"');
+    expect(styles).toContain(".infusion-live-stage");
+    expect(styles).toContain("row-gap: 0.75rem;");
+    expect(styles).not.toContain("margin-bottom: -0.45rem;");
+    expect(styles).not.toContain("grid-template-columns: minmax(0, 1fr) minmax(20rem, 1fr)");
+    expect(styles).toContain("width: min(100%, 56rem);");
+    expect(styles).not.toContain("infusion-pump-head");
+    expect(styles).not.toContain("infusion-pump-rotor");
+  });
+
+  test("keeps the temporary mode switch floating outside the formal layout", () => {
+    expect(infusion).toContain('<details className="infusion-mode-debug-control">');
+    expect(infusion).toContain("statusBadge(runStateBadgeTones[telemetry.runState])");
+    expect(infusion).toContain('t("infusion.runStateSelector")');
+    expect(infusion).toContain('<option value="idle">');
+    expect(infusion).toContain('<option value="paused">');
+    expect(infusion).toContain("manualRunState");
+    expect(infusion).toContain("function changeManualSpecialState");
+    expect(infusion).toContain("INFUSION_SPECIAL_STATE_MOCKS[manualSpecialState]");
+    expect(infusion).toContain("onSpecialStateChange={changeManualSpecialState}");
+    expect(infusion).toContain('manualRunState !== "running"');
+    expect(infusion).toContain("function changeManualRunState");
+    expect(infusion).toContain("onRunStateChange={changeManualRunState}");
+    expect(infusion).toContain('key={telemetry.runState === "idle" ? "idle" : "active"}');
+    expect(infusion).toContain('const isStandby = telemetry.runState === "idle"');
+    expect(infusion).toContain('telemetry.runState !== "idle"');
+    expect(infusion).toContain('!(activeSpecialState && telemetry.runState === "running")');
+    expect(infusion).not.toContain("infusion-run-state");
+    expect(infusion).toContain("!isStandby && showRemainingTime");
+    expect(infusion).toContain('mode === "drugLibrary"');
+    expect(infusion).toContain('definition.id === "drug"');
+    expect(infusion).toContain('className="infusion-bottle-drug"');
+    expect(infusion).toContain("!isStandby && detailParameters.length > 0");
+    expect(infusion).toContain("detailParameters.map");
+    expect(styles).toContain(".infusion-bottle-drug");
+    expect(styles).toContain("justify-self: center;");
+    expect(styles).not.toContain("margin-left: 30%;");
+    expect(infusion).toContain('showData={!isStandby}');
+    expect(infusion).toContain('isStandby\n              ? "--"');
+    expect(infusion).toContain('{showData ? (');
+    expect(infusion).toContain(') : <strong>--</strong>}');
+    expect(infusion).not.toContain('{showData && <i style={{ "--pressure-position"');
+    expect(infusion).toContain('{!isStandby && <circle className="infusion-chamber-drop"');
+    expect(styles).toContain("grid-template-columns: 11rem minmax(16rem, 18rem) 11rem;");
+    expect(styles).toContain("grid-template-rows: 2.75rem 1.2rem 10rem;");
+    expect(styles).toContain("grid-template-rows: 2.75rem 1.2rem 10rem minmax(7rem, auto);");
+    expect(styles).toContain("grid-template-columns: 5.25rem;");
+    expect(styles).toContain("width: 5.25rem;");
+    expect(styles).not.toContain(".infusion-run-state");
+    expect(styles).not.toContain(".infusion-live-stage.is-standby");
+    expect(styles).toContain("position: fixed");
+    expect(styles).toContain(".infusion-mode-debug-popover");
+  });
+
+  test("keeps the regular mode heading while showing a special-condition badge", () => {
+    expect(infusion).toContain("telemetry.specialState");
+    expect(infusion).toContain(": modeLabelKeys[mode]");
+    expect(infusion).toContain("{activeSpecialState && (");
+    expect(infusion).toContain('!(activeSpecialState && telemetry.runState === "running")');
+    expect(infusion).toContain("{t(currentModeLabelKey)}");
+    expect(infusion).toContain('className="infusion-mode-heading"');
+    expect(styles).toContain(".infusion-mode-heading h2::before");
+    expect(styles).toContain("font-size: clamp(1.35rem, 2.2vw, 1.85rem);");
+    expect(infusion).not.toContain("activeSpecialState?.labelKey ?? modeLabelKeys[mode]");
+    expect(infusion).not.toContain('t("infusion.parameters")');
+  });
+
+  test("shows program delay above a complete eight-stage progress timeline", () => {
+    expect(infusion).toContain("function ProgramStageTimeline");
+    expect(infusion).toContain('className="program-stage-delay"');
+    expect(infusion).toContain("{telemetry.stageDelay}");
+    expect(styles).toContain(".program-stage-delay");
+    expect(infusion).toContain('aria-current={stage.state === "current" ? "step" : undefined}');
+    expect(styles).toContain(".program-timeline");
+    expect(infusion).toContain("currentStageIndex / (stages.length - 1)");
+    expect(infusion).toContain('className="program-timeline-track"');
+    expect(infusion).toContain('className="program-timeline-rail"');
+    expect(infusion).toContain('width: `${progressPercentage}%`');
+    expect(styles).toContain("width: min(calc(100% - 2.5rem), 42rem);");
+    expect(styles).toContain("justify-content: space-between;");
+    expect(infusion).toContain('className="program-current-stage-parameters"');
+    expect(infusion).toContain('className="program-stage-tooltip"');
+    expect(infusion).toContain('role="tooltip"');
+    expect(infusion).toContain('stage.state !== "current"');
+    expect(styles).toContain(".program-stage:hover .program-stage-tooltip");
+    expect(styles).toContain(".program-current-stage-parameters");
+    expect(styles).toContain(".program-stage.is-current");
+    expect(infusion).not.toContain('className="program-stage-details"');
+    expect(styles).not.toContain(".program-stage-details");
+    expect(infusion).toContain("infusion.program.currentSummary");
+    expect(styles).not.toContain("overflow-x: auto;");
+    expect(infusion).toContain('{!isStandby && mode === "program" && <ProgramStageTimeline telemetry={telemetry} />}');
+    expect(styles).not.toContain(".program-stage-card");
+  });
+
+  test("drives infusion motion from the calculated physical drop interval", () => {
+    expect(infusion).toContain('"--infusion-drop-period": `${metrics.dropIntervalSeconds}s`');
+    expect(infusion).toContain('"--infusion-progress": `${metrics.completionPercentage}%`');
+    expect(styles).toContain("var(--infusion-drop-period)");
+    expect(styles).not.toContain("animation: infusion-drop 1.6s");
+  });
+});

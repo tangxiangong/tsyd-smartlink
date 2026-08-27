@@ -1,6 +1,6 @@
 import type { Locale } from "./i18n";
 
-export type DeviceType = "cpr" | "unknown";
+export type DeviceType = "cpr" | "infusionPump" | "unknown";
 
 export type DevicePresentation = {
   type: DeviceType;
@@ -9,6 +9,25 @@ export type DevicePresentation = {
 
 export const CPR_MODEL_NAME = "TS-3003E";
 export const CPR_PROFILE_ID = 1;
+export const INFUSION_PUMP_MODELS = ["TS-1003AH", "TS-1003BH"] as const;
+
+export function infusionPumpModelName(advertisedName: string): string | null {
+  const normalized = advertisedName.trim().toUpperCase();
+  return INFUSION_PUMP_MODELS.find((model) => normalized.startsWith(model)) ?? null;
+}
+
+export function recognizedDeviceModelName(
+  advertisedName: string,
+  profileId?: number | null,
+): string | null {
+  if (
+    profileId === CPR_PROFILE_ID ||
+    advertisedName.trim().toUpperCase().startsWith(CPR_MODEL_NAME)
+  ) {
+    return CPR_MODEL_NAME;
+  }
+  return infusionPumpModelName(advertisedName);
+}
 
 export function identifyDevice(
   advertisedName: string,
@@ -22,6 +41,13 @@ export function identifyDevice(
     return {
       type: "cpr",
       displayName: locale === "zh-CN" ? "心肺复苏机" : "CPR Device",
+    };
+  }
+
+  if (infusionPumpModelName(advertisedName)) {
+    return {
+      type: "infusionPump",
+      displayName: locale === "zh-CN" ? "输液泵" : "Infusion Pump",
     };
   }
 
@@ -60,7 +86,5 @@ export function canonicalDeviceName(
   advertisedName: string,
   profileId?: number | null,
 ): string {
-  return profileId === CPR_PROFILE_ID
-    ? CPR_MODEL_NAME
-    : advertisedName.trim();
+  return recognizedDeviceModelName(advertisedName, profileId) ?? advertisedName.trim();
 }

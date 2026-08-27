@@ -12,7 +12,13 @@ export default function DeviceTypeIcon({
 }: Props) {
   return (
     <AppIcon
-      name={type === "cpr" ? "cpr-device" : "device"}
+      name={
+        type === "cpr"
+          ? "cpr-device"
+          : type === "infusionPump"
+            ? "infusion-pump"
+            : "device"
+      }
       className={className}
     />
   );

@@ -3,6 +3,7 @@ import {
   canonicalDeviceName,
   defaultDeviceAlias,
   identifyDevice,
+  recognizedDeviceModelName,
 } from "../src/lib/device-identification";
 import { rssiSignal } from "../src/lib/signal";
 
@@ -28,6 +29,17 @@ describe("identifyDevice", () => {
       displayName: "心肺复苏机",
     });
   });
+
+  test("identifies both supported infusion-pump models without a protocol profile", () => {
+    expect(identifyDevice("TS-1003AH-PREVIEW", "zh-CN")).toEqual({
+      type: "infusionPump",
+      displayName: "输液泵",
+    });
+    expect(identifyDevice("ts-1003bh-20260001", "en")).toEqual({
+      type: "infusionPump",
+      displayName: "Infusion Pump",
+    });
+  });
 });
 
 describe("defaultDeviceAlias", () => {
@@ -50,11 +62,27 @@ describe("defaultDeviceAlias", () => {
       "心肺复苏机",
     );
   });
+
+  test("uses the same localized alias for both infusion-pump models", () => {
+    expect(defaultDeviceAlias("TS-1003AH-20260001", "zh-CN")).toBe("输液泵");
+    expect(defaultDeviceAlias("TS-1003BH-20260002", "en")).toBe("Infusion Pump");
+  });
 });
 
 describe("canonicalDeviceName", () => {
   test("separates an unnumbered LAN endpoint from its persisted model name", () => {
     expect(canonicalDeviceName("172.20.10.3:18080", 1)).toBe("TS-3003E");
+  });
+
+  test("keeps the exact infusion-pump model while dropping trailing identity suffixes", () => {
+    expect(canonicalDeviceName("TS-1003AH-LOCAL")).toBe("TS-1003AH");
+    expect(canonicalDeviceName("ts-1003bh-20260002")).toBe("TS-1003BH");
+  });
+});
+
+describe("recognizedDeviceModelName", () => {
+  test("does not turn an unknown endpoint into a visible model", () => {
+    expect(recognizedDeviceModelName("172.20.10.3:18080", 0x22)).toBeNull();
   });
 });
 

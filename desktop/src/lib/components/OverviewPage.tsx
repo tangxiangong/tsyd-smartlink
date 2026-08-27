@@ -64,6 +64,7 @@ type Props = {
   ) => TrustedWifiConnectResult | Promise<TrustedWifiConnectResult>;
   onConnectBluetooth: (device: BleDevice, alias: string, pairingPin: string | undefined, rememberTrust: boolean) => BleConnectAttemptResult | Promise<BleConnectAttemptResult>;
   onRefresh: () => void;
+  onOpenInfusionPump: () => void;
   onOpenSession: (sessionId: string) => void;
   onDisconnect: (sessionId: string) => void;
   disconnectingSessionId: string | null;
@@ -177,12 +178,22 @@ export default function OverviewPage(props: Props) {
 
   return (
     <section className="grid gap-4">
-      <header className="flex min-h-12 items-center justify-between gap-4">
+      <header className="flex min-h-12 flex-wrap items-center justify-between gap-4">
         <h1 className="m-0 text-2xl font-extrabold tracking-[-0.03em]">{t("nav.connectShort")}</h1>
-        <button className="btn btn-primary gap-2 font-bold" type="button" onClick={openConnectionPage}>
-          <AppIcon name="plus" className="size-4" />
-          {t("overview.add")}
-        </button>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <button
+            className="btn btn-outline gap-2 font-bold"
+            type="button"
+            onClick={props.onOpenInfusionPump}
+          >
+            <AppIcon name="infusion-pump" className="size-4" />
+            {t("overview.infusionPumpTemporary")}
+          </button>
+          <button className="btn btn-primary gap-2 font-bold" type="button" onClick={openConnectionPage}>
+            <AppIcon name="plus" className="size-4" />
+            {t("overview.add")}
+          </button>
+        </div>
       </header>
 
       <div className="grid grid-cols-3 overflow-hidden rounded-2xl border border-base-300 bg-base-100 shadow-sm" aria-label={t("overview.stats")}>

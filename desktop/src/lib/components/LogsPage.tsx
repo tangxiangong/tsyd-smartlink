@@ -59,6 +59,8 @@ type Props = {
   storageError?: string | null;
   onRefreshStorage?: () => void;
   showHeading?: boolean;
+  showStorage?: boolean;
+  showFilters?: boolean;
   active?: boolean;
   exportAvailable?: boolean;
   exportContext?: LogExportContext;
@@ -82,6 +84,8 @@ export default function LogsPage({
   storageError = null,
   onRefreshStorage,
   showHeading = true,
+  showStorage = true,
+  showFilters = true,
   active = true,
   exportAvailable = true,
   exportContext,
@@ -690,13 +694,16 @@ export default function LogsPage({
         </div>
       )}
 
-      <LogStorageBar
-        storage={storage}
-        status={storageStatus}
-        error={storageError}
-        onRefresh={onRefreshStorage}
-      />
+      {showStorage && (
+        <LogStorageBar
+          storage={storage}
+          status={storageStatus}
+          error={storageError}
+          onRefresh={onRefreshStorage}
+        />
+      )}
 
+      {showFilters && (
       <section className={`grid gap-3 p-3.5 sm:p-4 ${softSurface}`} aria-label={t("logs.filters")}>
         <div className="flex min-h-8 items-center justify-between gap-3 border-b border-base-300/70 pb-3">
           <div className="flex items-center gap-2.5">
@@ -832,6 +839,7 @@ export default function LogsPage({
         </label>
         </div>
       </section>
+      )}
 
       <div ref={listStartRef} className="flex flex-wrap items-center justify-between gap-3 rounded-box border border-base-300 bg-base-100 px-3.5 py-2.5">
         <span className="text-xs font-semibold text-base-content/60">
@@ -879,7 +887,11 @@ export default function LogsPage({
 
       {filteredLogs.length === 0 ? (
         <section className={`grid min-h-72 place-content-center gap-2.5 p-4 text-center text-base-content/55 ${surface}`} aria-label={t("logs.eventList")}>
-          <IconLabel icon="search" label={t("logs.noMatches")} size={20} />
+          <IconLabel
+            icon="search"
+            label={t(showFilters ? "logs.noMatches" : "logs.noRecords")}
+            size={20}
+          />
         </section>
       ) : (
         <>
@@ -1098,7 +1110,9 @@ export default function LogsPage({
           <section className={`grid w-full max-w-sm gap-3 p-5 shadow-2xl ${surface}`} role="dialog" aria-modal="true" aria-labelledby="log-export-format-title" onMouseDown={(event) => event.stopPropagation()}>
             <div>
               <h2 id="log-export-format-title" className="m-0 text-lg font-extrabold">{t("logs.exportFormatTitle")}</h2>
-              <p className="m-0 mt-1 text-sm text-base-content/55">{t("logs.exportFormatHint")}</p>
+              <p className="m-0 mt-1 text-sm text-base-content/55">
+                {t(showFilters ? "logs.exportFormatHint" : "logs.exportAllFormatHint")}
+              </p>
             </div>
             {(["csv", "txt", "xlsx"] as const).map((format) => (
               <button
