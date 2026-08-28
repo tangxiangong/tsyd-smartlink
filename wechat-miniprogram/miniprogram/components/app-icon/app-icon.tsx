@@ -14,6 +14,7 @@ export type AppIconName =
   | "disconnect"
   | "file-down"
   | "info"
+  | "infusion-pump"
   | "language"
   | "moon"
   | "plus"

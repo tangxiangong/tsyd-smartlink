@@ -3,6 +3,7 @@ import { Button, Image, ScrollView, Text, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
 import { clearSessionNotice, setActiveSession } from "../../state/app-store";
 import { useAppStore } from "../../state/use-app-store";
+import { deviceTypeIcon, identifyDevice } from "../../services/device-identification";
 import { AppIcon } from "../app-icon/app-icon";
 import { LogExportOverlay } from "../log-export-overlay/log-export-overlay";
 import { AppThemeContext } from "./theme-context";
@@ -112,7 +113,8 @@ export function AppChrome({ children, page }: PropsWithChildren<{ page: AppPage 
             <View className="device-tab-devices">
               {snapshot.sessions.map((session, index) => {
                 const selected = page !== "overview" && activeSessionId === session.profile.sessionId;
-                const fault = session.status?.state === "fault";
+                const runState = session.infusionTelemetry?.runState ?? session.status?.state;
+                const fault = runState === "fault";
                 const online = session.connectionState === "connected";
                 const label = session.profile.productNumber || session.profile.alias || `设备 ${index + 1}`;
                 return (
@@ -126,7 +128,13 @@ export function AppChrome({ children, page }: PropsWithChildren<{ page: AppPage 
                   >
                     <View className={`device-tab-surface ${selected ? "device-tab-selected" : ""}`}>
                       <Text className="device-tab-index">{index + 1}</Text>
-                      <AppIcon name={session.profile.profileId === 1 ? "cpr-device" : "device"} tone={selected ? "primary" : "muted"} />
+                      <AppIcon
+                        name={deviceTypeIcon(identifyDevice(
+                          session.profile.advertisedName,
+                          session.profile.profileId,
+                        ).type)}
+                        tone={selected ? "primary" : "muted"}
+                      />
                       <View className={`device-tab-state ${fault ? "device-tab-fault" : online ? "device-tab-online" : "device-tab-offline"}`} />
                     </View>
                   </Button>

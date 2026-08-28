@@ -1,0 +1,8 @@
+.infusion-logs-workspace .log-list-toolbar {
+  margin-bottom: 0;
+}
+
+.infusion-logs-workspace .logs-empty .app-icon {
+  width: 52rpx;
+  height: 52rpx;
+}

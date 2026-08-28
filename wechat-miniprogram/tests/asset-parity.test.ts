@@ -16,6 +16,7 @@ test("desktop and mini-program use the single shared asset directory", () => {
   }
   assert.ok(readdirSync(`${sharedAssets}/icons`).includes("wifi.svg"));
   assert.ok(readdirSync(`${sharedAssets}/icons`).includes("cpr-device.svg"));
+  assert.ok(readdirSync(`${sharedAssets}/icons`).includes("infusion-pump.svg"));
 });
 
 test("every mini-program AppIcon has all generated tone variants", () => {

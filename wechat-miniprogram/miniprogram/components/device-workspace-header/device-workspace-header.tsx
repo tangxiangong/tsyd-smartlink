@@ -9,6 +9,8 @@ type Props = {
   session: DeviceSession;
   activeTab: DeviceWorkspaceTab;
   disconnecting: boolean;
+  showBattery?: boolean;
+  modelName?: string;
   onSelectTab: (tab: DeviceWorkspaceTab) => void;
   onDisconnect: () => void;
 };
@@ -17,6 +19,8 @@ export function DeviceWorkspaceHeader({
   session,
   activeTab,
   disconnecting,
+  showBattery = true,
+  modelName,
   onSelectTab,
   onDisconnect,
 }: Props) {
@@ -24,12 +28,17 @@ export function DeviceWorkspaceHeader({
   return (
     <View className="workspace-header surface">
       <View className="workspace-heading-row">
-        <Text className="workspace-alias">{session.profile.alias}</Text>
+        <View className="workspace-title-group">
+          <Text className="workspace-alias">{session.profile.alias}</Text>
+          {modelName && <Text className="workspace-model badge badge-info">{modelName}</Text>}
+        </View>
         <View className="workspace-tools">
-          <Battery
-            percent={status?.batteryPercent ?? null}
-            chargeState={status?.chargeState ?? null}
-          />
+          {showBattery && (
+            <Battery
+              percent={status?.batteryPercent ?? null}
+              chargeState={status?.chargeState ?? null}
+            />
+          )}
           <Button
             className="workspace-disconnect-button"
             size="mini"

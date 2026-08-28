@@ -98,6 +98,28 @@
   box-shadow: 0 3rpx 12rpx rgba(18, 36, 38, 0.07);
 }
 
+.infusion-preview-button {
+  width: 72rpx;
+  min-width: 72rpx;
+  max-width: 72rpx;
+  height: 72rpx;
+  min-height: 72rpx;
+  padding: 0;
+  flex: 0 0 72rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1rpx solid var(--base-300);
+  border-radius: 36rpx;
+  background: var(--base-100);
+  box-shadow: 0 3rpx 12rpx rgba(18, 36, 38, 0.07);
+}
+
+.infusion-preview-button .app-icon {
+  width: 40rpx;
+  height: 40rpx;
+}
+
 .settings-button .app-icon {
   width: 40rpx;
   height: 40rpx;

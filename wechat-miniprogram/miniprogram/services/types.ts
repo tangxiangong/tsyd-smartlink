@@ -14,6 +14,50 @@ export type CprMode =
   | "ccv"
   | "child";
 
+export type InfusionMode =
+  | "dropRate"
+  | "volume"
+  | "weight"
+  | "drugLibrary"
+  | "program"
+  | "timeVolume"
+  | "neonatal"
+  | "micro";
+
+export type InfusionSpecialState = "kvo" | "bolus" | "prime";
+
+export interface InfusionProgramStage {
+  id: number;
+  volumeMl: number;
+  durationSeconds: number;
+  flowRateMlPerHour: number;
+}
+
+export interface InfusionPumpTelemetry {
+  runState: RunState;
+  mode: InfusionMode;
+  specialState: InfusionSpecialState | null;
+  flowRateMlPerHour: number;
+  dropFactorDropsPerMl: number;
+  presetVolumeMl: number;
+  accumulatedVolumeMl: number;
+  remainingTimeSeconds: number | null;
+  pressureKpa: number;
+  pressureScaleMaxKpa: number;
+  infusionSetBrand: string;
+  heaterSetTemperatureC: number;
+  heaterCurrentTemperatureC: number;
+  drugConcentrationMgPerMl: number;
+  doseRateMicrogramsPerKgMinute: number;
+  weightKg: number;
+  drug: string;
+  stageDelaySeconds: number;
+  currentStage: number;
+  totalInfusionTimeSeconds: number;
+  infusedTimeSeconds: number;
+  programStages: InfusionProgramStage[];
+}
+
 export interface BleDevice {
   peripheralId: string;
   advertisedName: string;
@@ -184,6 +228,8 @@ export interface DeviceSession {
   lastSampleAtMs: number | null;
   /** Arrival time of the last sample that actually carried SpO2 or pulse rate. */
   lastPulseOxSampleAtMs: number | null;
+  /** Reserved for the infusion-pump profile decoder; local UI preview uses the same contract. */
+  infusionTelemetry?: InfusionPumpTelemetry | null;
 }
 
 export interface WifiNetwork {

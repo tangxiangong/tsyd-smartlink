@@ -23,6 +23,16 @@ test("an unrecognised model falls back instead of claiming a type", () => {
   assert.equal(deviceTypeIcon(presentation.type), "devices");
 });
 
+test("both infusion pump models use the infusion workspace presentation", () => {
+  for (const name of ["TS-1003AH", "TS-1003AH12345678", "TS-1003BH", "ts-1003bh-setup"]) {
+    const presentation = identifyDevice(name);
+    assert.equal(presentation.type, "infusionPump");
+    assert.equal(presentation.displayName, "输液泵");
+    assert.equal(deviceTypeIcon(presentation.type), "infusion-pump");
+    assert.match(canonicalDeviceName(name), /^TS-1003[AB]H$/);
+  }
+});
+
 test("a LAN endpoint is identified by its protocol profile", () => {
   const presentation = identifyDevice("172.20.10.3:18080", 1);
   assert.equal(presentation.type, "cpr");

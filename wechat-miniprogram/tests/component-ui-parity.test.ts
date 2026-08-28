@@ -244,6 +244,8 @@ test("overview uses semantic signal and complete trust and pairing actions", () 
 
 test("device workspace exposes desktop tabs, alarms, auxiliary readings and truthful empty values", () => {
   const source = read("miniprogram/pages/device/device.tsx");
+  const alarmSource = read("miniprogram/components/realtime-alarm-center/realtime-alarm-center.tsx");
+  const workspaceSource = `${source}\n${alarmSource}`;
   const header = read("miniprogram/components/device-workspace-header/device-workspace-header.tsx");
   const headerCss = read("miniprogram/components/device-workspace-header/device-workspace-header.css");
   const css = read("miniprogram/pages/device/device.css");
@@ -277,7 +279,7 @@ test("device workspace exposes desktop tabs, alarms, auxiliary readings and trut
     "满充容量",
     "设备暂未提供有效电量计数据。",
   ]) {
-    assert.match(source, new RegExp(label));
+    assert.match(workspaceSource, new RegExp(label));
   }
   for (const label of ["监护", "设备", "日志"]) {
     assert.match(header, new RegExp(label));
@@ -317,7 +319,7 @@ test("device workspace exposes desktop tabs, alarms, auxiliary readings and trut
   assert.doesNotMatch(source, /<Text>\{loading \? "读取中…" : "刷新"\}<\/Text>/);
   assert.match(css, /\.battery-refresh-button\s*\{[^}]*width:\s*88rpx;[^}]*min-height:\s*88rpx;[^}]*margin-left:\s*auto/s);
   assert.match(css, /\.battery-refresh-visual\s*\{[^}]*width:\s*64rpx;[^}]*height:\s*64rpx/s);
-  assert.match(source, /className="alarm-floating-spacer"/);
+  assert.match(workspaceSource, /className="alarm-floating-spacer"/);
   assert.match(css, /\.alarm-floating-spacer\s*\{[^}]*height:\s*112rpx;[^}]*flex:\s*0 0 112rpx/s);
 });
 

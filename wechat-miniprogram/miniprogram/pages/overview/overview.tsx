@@ -39,6 +39,8 @@ import {
 import { userFacingErrorText } from "../../services/user-facing-error";
 import {
   getAlarmCount,
+  openInfusionPumpPreviewSession,
+  removeSession,
   setActiveSession,
   setConnectionKind,
   setConnectionState,
@@ -125,7 +127,9 @@ export default function OverviewPage() {
   const wifiScanAttempt = useRef(0);
   const lanScanAttempt = useRef(0);
   const online = snapshot.sessions.filter((session) => session.connectionState === "connected");
-  const running = online.filter((session) => session.status?.state === "running").length;
+  const running = online.filter((session) => (
+    session.infusionTelemetry?.runState ?? session.status?.state
+  ) === "running").length;
   const alarms = online.reduce((count, session) => count + getAlarmCount(session), 0);
   const bleScanning = snapshot.connectionState === "discovering";
   const ConnectionBody = (
@@ -136,6 +140,7 @@ export default function OverviewPage() {
     : "";
   const bluetoothAdapterUnavailable = snapshot.connectionState === "failed" &&
     snapshot.connectionError.includes("蓝牙适配器不可用");
+
   const trustedAvailability = trustedDevices.map((trustedDevice) => {
     // Keyed on the peripheral, and only against Bluetooth sessions: a Wi-Fi
     // session carries the same advertised name and used to read as "connected".
@@ -627,12 +632,18 @@ export default function OverviewPage() {
     setDisconnectingSessionId(profile.sessionId);
     setSessionActionError("");
     try {
-      await disconnectSession(profile);
+      if (profile.sessionId === "local:infusion-pump") removeSession(profile.sessionId);
+      else await disconnectSession(profile);
     } catch (error) {
       setSessionActionError(userFacingErrorText(error, "deviceDisconnect"));
     } finally {
       setDisconnectingSessionId(null);
     }
+  }
+
+  function openInfusionPumpPreview(): void {
+    openInfusionPumpPreviewSession();
+    void Taro.redirectTo({ url: "/pages/device/device" });
   }
 
   function requestForget(candidate: ForgetCandidate): void {
@@ -702,6 +713,9 @@ export default function OverviewPage() {
             <Text className="overview-title">设备</Text>
           </View>
           <View className="overview-actions">
+            <Button className="infusion-preview-button" size="mini" aria-label="输液泵 UI（临时）" onClick={openInfusionPumpPreview}>
+              <AppIcon name="infusion-pump" tone="primary" />
+            </Button>
             <Button className="add-button" size="mini" onClick={openConnection}>
               <IconLabel icon="plus" label="添加" tone="on-primary" />
             </Button>
@@ -964,6 +978,7 @@ export default function OverviewPage() {
                       )?.device
                     : undefined;
                   const disconnecting = disconnectingSessionId === session.profile.sessionId;
+                  const runState = session.infusionTelemetry?.runState ?? session.status?.state;
                   return (
                     <View key={session.profile.sessionId} className="session-card mobile-card">
                       <View className="session-card-main" role="button" aria-label={`打开 ${presentation.displayName}`} onClick={() => openSession(session.profile.sessionId)}>
@@ -973,18 +988,20 @@ export default function OverviewPage() {
                         <View className="session-copy">
                           <View className="session-title-row">
                             <Text className="session-name">{presentation.displayName || "--"}</Text>
-                            <Text className={`badge badge-${stateTone(session.status?.state)}`}>
-                              {stateLabel(session.status?.state)}
+                            <Text className={`badge badge-${stateTone(runState)}`}>
+                              {stateLabel(runState)}
                             </Text>
                           </View>
                           <Text className="session-model">
-                            {session.profile.productNumber?.trim() || presentation.displayName || "--"}
+                            {session.profile.productNumber?.trim() || session.profile.advertisedName || presentation.displayName || "--"}
                           </Text>
                         </View>
                       </View>
                       <View className="session-footer">
                         <Text className="session-transport">
-                          {session.profile.transport === "wifi" ? "Wi-Fi" : "蓝牙"}
+                          {session.profile.sessionId === "local:infusion-pump"
+                            ? "UI 预览"
+                            : session.profile.transport === "wifi" ? "Wi-Fi" : "蓝牙"}
                         </Text>
                         <View className="session-actions">
                           <Button

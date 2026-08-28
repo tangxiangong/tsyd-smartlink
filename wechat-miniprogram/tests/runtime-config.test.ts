@@ -23,6 +23,7 @@ test("app routes expose desktop information architecture through React pages", (
   for (const route of ["overview", "device", "logs"]) {
     assert.match(appConfig, new RegExp(`pages/${route}/${route}`));
   }
+  assert.match(appConfig, /pages\/infusion-logs\/infusion-logs/);
   assert.doesNotMatch(appConfig, /pages\/settings\/settings/);
   const source = globSync("miniprogram/pages/**/*.tsx")
     .map((file) => readFileSync(file, "utf8"))

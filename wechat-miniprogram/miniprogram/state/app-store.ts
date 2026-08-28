@@ -16,6 +16,12 @@ import type {
   TrendPoint,
 } from "../services/types";
 import { userFacingErrorText } from "../services/user-facing-error";
+import {
+  INFUSION_PUMP_DEFAULT_MODEL,
+  INFUSION_PUMP_LOCAL_SESSION_ID,
+  MOCK_INFUSION_TELEMETRY,
+  createInfusionPumpMockLogs,
+} from "../services/infusion-pump";
 import { subscribeTransportEvents, type TransportEvent } from "../transports/transport-events";
 
 type Listener = (snapshot: AppSnapshot) => void;
@@ -99,6 +105,7 @@ export function addSession(profile: DeviceProfile, status: StatusEvent | null = 
     lastSync: status ? nowTime() : "--",
     lastSampleAtMs: null,
     lastPulseOxSampleAtMs: null,
+    infusionTelemetry: null,
   };
   snapshot.sessions = [
     ...snapshot.sessions.filter((item) => item.profile.sessionId !== profile.sessionId),
@@ -108,6 +115,52 @@ export function addSession(profile: DeviceProfile, status: StatusEvent | null = 
   snapshot.connectionState = "connected";
   snapshot.connectionError = "";
   snapshot.sessionNotice = "";
+  notify();
+}
+
+export function openInfusionPumpPreviewSession(): void {
+  const existing = snapshot.sessions.find(
+    (session) => session.profile.sessionId === INFUSION_PUMP_LOCAL_SESSION_ID,
+  );
+  if (existing) {
+    snapshot.activeSessionId = existing.profile.sessionId;
+    notify();
+    return;
+  }
+
+  const profile: DeviceProfile = {
+    sessionId: INFUSION_PUMP_LOCAL_SESSION_ID,
+    transport: "bluetooth",
+    address: INFUSION_PUMP_LOCAL_SESSION_ID,
+    alias: "输液泵",
+    advertisedName: INFUSION_PUMP_DEFAULT_MODEL,
+    protocolVersion: "",
+    profileId: 0,
+    firmware: "",
+    productNumber: null,
+  };
+  const logs = createInfusionPumpMockLogs();
+  const session: DeviceSession = {
+    profile,
+    connectionState: "connected",
+    status: null,
+    sample: null,
+    targets: null,
+    points: [],
+    liveLogs: logs.filter((log) => log.source === "realtime"),
+    storedLogs: logs.filter((log) => log.source !== "realtime"),
+    logStorage: null,
+    logStorageStatus: "ready",
+    lastSync: "10:33:00",
+    lastSampleAtMs: null,
+    lastPulseOxSampleAtMs: null,
+    infusionTelemetry: {
+      ...MOCK_INFUSION_TELEMETRY,
+      programStages: MOCK_INFUSION_TELEMETRY.programStages.map((stage) => ({ ...stage })),
+    },
+  };
+  snapshot.sessions = [...snapshot.sessions, session];
+  snapshot.activeSessionId = profile.sessionId;
   notify();
 }
 
@@ -159,7 +212,8 @@ export function getSessionLogs(session: DeviceSession): MachineLog[] {
 
 export function getAlarmCount(session: DeviceSession): number {
   const logCount = session.liveLogs.filter((log) => log.level === "WARN" || log.level === "ERROR").length;
-  return logCount + (session.status?.state === "fault" ? 1 : 0);
+  const runState = session.infusionTelemetry?.runState ?? session.status?.state;
+  return logCount + (runState === "fault" ? 1 : 0);
 }
 
 function handleTransportEvent(event: TransportEvent): void {
@@ -448,6 +502,12 @@ function cloneSession(session: DeviceSession): DeviceSession {
     liveLogs: session.liveLogs.map((log) => ({ ...log })),
     storedLogs: session.storedLogs.map((log) => ({ ...log })),
     logStorage: session.logStorage ? { ...session.logStorage } : null,
+    infusionTelemetry: session.infusionTelemetry
+      ? {
+          ...session.infusionTelemetry,
+          programStages: session.infusionTelemetry.programStages.map((stage) => ({ ...stage })),
+        }
+      : null,
   };
 }
 

@@ -8,15 +8,19 @@ import {
   type DeviceWorkspaceTab,
 } from "../../components/device-workspace-header/device-workspace-header";
 import { MetricChart } from "../../components/metric-chart/metric-chart";
+import { RealtimeAlarmCenter } from "../../components/realtime-alarm-center/realtime-alarm-center";
+import { identifyDevice } from "../../services/device-identification";
+import { InfusionPumpWorkspace } from "./infusion-pump-workspace";
 import type { BatteryDetails, DeviceSession, RunState } from "../../services/types";
 import { disconnectSession, getBatteryDetails } from "../../services/device-controller";
 import { userFacingErrorText } from "../../services/user-facing-error";
-import { setActiveSession } from "../../state/app-store";
+import { openInfusionPumpPreviewSession, setActiveSession } from "../../state/app-store";
 import { useAppStore } from "../../state/use-app-store";
 import "./device.css";
 
 export default function DevicePage() {
   const snapshot = useAppStore();
+  const previewInfusion = Taro.getCurrentInstance().router?.params.preview === "infusion";
   const session =
     snapshot.sessions.find((item) => item.profile.sessionId === snapshot.activeSessionId) ??
     snapshot.sessions[0] ??
@@ -28,16 +32,26 @@ export default function DevicePage() {
     }
   }, [session, snapshot.activeSessionId]);
 
+  useEffect(() => {
+    if (!session && previewInfusion) openInfusionPumpPreviewSession();
+  }, [previewInfusion, session]);
+
+  const deviceType = session
+    ? identifyDevice(session.profile.advertisedName, session.profile.profileId).type
+    : null;
+
   return (
     <AppChrome page="device">
       <ScrollView className="screen-scroll device-scroll" scrollY>
         <View className="screen-scroll-content">
         {!session ? (
           <EmptyWorkspace />
-        ) : session.profile.profileId !== 1 ? (
-          <UnsupportedWorkspace profileId={session.profile.profileId} />
-        ) : (
+        ) : deviceType === "infusionPump" ? (
+          <InfusionPumpWorkspace key={session.profile.sessionId} session={session} />
+        ) : deviceType === "cpr" ? (
           <DeviceWorkspace key={session.profile.sessionId} session={session} />
+        ) : (
+          <UnsupportedWorkspace profileId={session.profile.profileId} />
         )}
         </View>
       </ScrollView>
@@ -84,24 +98,6 @@ function DeviceWorkspace({ session }: { session: DeviceSession }) {
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectError, setDisconnectError] = useState("");
 
-  const alarms = useMemo(
-    () => session.liveLogs.filter((log) => log.level === "WARN" || log.level === "ERROR"),
-    [session.liveLogs],
-  );
-  const [seenAlarmIds, setSeenAlarmIds] = useState<string[]>(() => alarms.map((alarm) => alarm.id));
-  const [activeAlarmIds, setActiveAlarmIds] = useState<string[]>([]);
-  const [clearedAlarmIds, setClearedAlarmIds] = useState<string[]>([]);
-  const [alarmHistoryOpen, setAlarmHistoryOpen] = useState(false);
-  const alarmTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-  const alarmHistory = useMemo(
-    () => alarms.filter((alarm) => !clearedAlarmIds.includes(alarm.id)),
-    [alarms, clearedAlarmIds],
-  );
-  const activeAlarms = activeAlarmIds
-    .map((id) => alarmHistory.find((alarm) => alarm.id === id))
-    .filter((alarm): alarm is DeviceSession["liveLogs"][number] => Boolean(alarm));
-  const warningAlarmCount = alarmHistory.filter((alarm) => alarm.level === "WARN").length;
-  const errorAlarmCount = alarmHistory.filter((alarm) => alarm.level === "ERROR").length;
   const hasCo2Reading = isReading(sample?.etco2Mmhg ?? null) || isReading(sample?.respirationRateBpm ?? null);
   const hasPulseOx = isReading(sample?.spo2Percent ?? null) || isReading(sample?.pulseRateBpm ?? null);
 
@@ -157,46 +153,6 @@ function DeviceWorkspace({ session }: { session: DeviceSession }) {
     };
   }, [activeTab, loadBattery]);
 
-  useEffect(() => {
-    const unseenAlarmIds = alarmHistory
-      .filter((alarm) => !seenAlarmIds.includes(alarm.id))
-      .map((alarm) => alarm.id);
-    if (unseenAlarmIds.length === 0) return;
-    const nextActiveIds = unseenAlarmIds.slice(0, 3);
-    setSeenAlarmIds((current) => Array.from(new Set([...current, ...unseenAlarmIds])));
-    setActiveAlarmIds((current) => Array.from(new Set([...nextActiveIds, ...current])).slice(0, 3));
-    nextActiveIds.forEach((id) => {
-      if (alarmTimersRef.current.has(id)) return;
-      const timer = setTimeout(() => dismissAlarm(id), 3000);
-      alarmTimersRef.current.set(id, timer);
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [alarmHistory, seenAlarmIds]);
-
-  useEffect(() => () => {
-    alarmTimersRef.current.forEach((timer) => clearTimeout(timer));
-    alarmTimersRef.current.clear();
-  }, []);
-
-  function dismissAlarm(id: string): void {
-    const timer = alarmTimersRef.current.get(id);
-    if (timer !== undefined) clearTimeout(timer);
-    alarmTimersRef.current.delete(id);
-    setActiveAlarmIds((current) => current.filter((alarmId) => alarmId !== id));
-  }
-
-  function clearAlarm(id: string): void {
-    dismissAlarm(id);
-    setClearedAlarmIds((current) => Array.from(new Set([...current, id])));
-  }
-
-  function clearAllAlarms(): void {
-    alarmHistory.forEach((alarm) => dismissAlarm(alarm.id));
-    setClearedAlarmIds((current) => Array.from(new Set([...current, ...alarmHistory.map((alarm) => alarm.id)])));
-    setActiveAlarmIds([]);
-    setAlarmHistoryOpen(false);
-  }
-
   async function handleDisconnect(): Promise<void> {
     if (disconnecting) return;
     setDisconnecting(true);
@@ -221,18 +177,6 @@ function DeviceWorkspace({ session }: { session: DeviceSession }) {
 
   return (
     <View className="workspace">
-      {activeAlarms.length > 0 && (
-        <View className="alarm-toast-region" aria-live="assertive">
-          {activeAlarms.map((alarm) => (
-            <View key={alarm.id} className={`alarm-toast ${alarm.level === "ERROR" ? "is-error" : "is-warning"}`}>
-              <Text className="alarm-toast-level">{alarm.level === "ERROR" ? "故障" : "警告"}</Text>
-              <Text className="alarm-toast-summary">{alarm.summary}</Text>
-              <Button className="alarm-toast-close" aria-label={`关闭提示：${alarm.summary}`} onClick={() => dismissAlarm(alarm.id)}>×</Button>
-            </View>
-          ))}
-        </View>
-      )}
-
       <DeviceWorkspaceHeader
         session={session}
         activeTab={activeTab}
@@ -258,39 +202,7 @@ function DeviceWorkspace({ session }: { session: DeviceSession }) {
           <BatteryDetailsPanel details={batteryDetails} loading={batteryLoading} error={batteryError} onRefresh={() => void loadBattery()} />
         </View>
       )}
-
-      {alarmHistory.length > 0 && (
-        <>
-          <View className="alarm-floating-spacer" aria-hidden="true" />
-          <View className="alarm-floating-shell">
-            {alarmHistoryOpen && (
-              <View className="alarm-history-panel surface" aria-label="本次连接故障与警告">
-                <View className="alarm-history-heading">
-                  <Text className="alarm-history-title">本次连接故障与警告</Text>
-                  <Button className="alarm-clear-all" onClick={clearAllAlarms}>清除全部</Button>
-                </View>
-                <View className="alarm-history-list">
-                  {alarmHistory.map((alarm) => (
-                    <View key={alarm.id} className="alarm-history-row">
-                      <Text className={`badge ${alarm.level === "ERROR" ? "badge-error" : "badge-warning"}`}>{alarm.level === "ERROR" ? "故障" : "警告"}</Text>
-                      <View className="alarm-history-copy">
-                        <Text className="alarm-history-event">{alarm.event}</Text>
-                        <Text className="alarm-history-summary">{alarm.summary}</Text>
-                        <Text className="alarm-history-time">{alarm.time}</Text>
-                      </View>
-                      <Button className="alarm-clear-one" aria-label={`清除报警：${alarm.summary}`} onClick={() => clearAlarm(alarm.id)}>清除</Button>
-                    </View>
-                  ))}
-                </View>
-              </View>
-            )}
-            <Button className="alarm-summary-button" aria-label={`显示本次连接报警，警告 ${warningAlarmCount} 条，故障 ${errorAlarmCount} 条`} onClick={() => setAlarmHistoryOpen((open) => !open)}>
-              <Text className="badge badge-warning">警告 {warningAlarmCount}</Text>
-              <Text className="badge badge-error">故障 {errorAlarmCount}</Text>
-            </Button>
-          </View>
-        </>
-      )}
+      <RealtimeAlarmCenter logs={session.liveLogs} />
     </View>
   );
 }

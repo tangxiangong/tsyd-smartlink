@@ -3,6 +3,7 @@ export default defineAppConfig({
     "pages/overview/overview",
     "pages/device/device",
     "pages/logs/logs",
+    "pages/infusion-logs/infusion-logs",
   ],
   window: {
     navigationBarTextStyle: "black",
