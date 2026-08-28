@@ -29,7 +29,7 @@ const companyContact = {
 const toolbarButton = "btn btn-ghost btn-sm btn-square size-9 min-h-9";
 const toolbarIcon = "size-5";
 
-function ReleaseNotesPanel({
+export function ReleaseNotesPanel({
   emptyText,
   notes,
   title,
@@ -56,6 +56,9 @@ function ReleaseNotesPanel({
       </header>
       <div className="max-h-56 overflow-y-auto px-4 py-3 text-sm leading-6 text-base-content/75">
         {lines.map((line, index) => {
+          if (line.startsWith("# ")) {
+            return <h4 key={index} className="mb-1 mt-3 first:mt-0 text-base font-extrabold text-base-content">{line.slice(2)}</h4>;
+          }
           if (line.startsWith("## ")) {
             return <h4 key={index} className="mb-1 mt-3 first:mt-0 text-sm font-extrabold text-base-content">{line.slice(3)}</h4>;
           }
