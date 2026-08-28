@@ -868,10 +868,11 @@
   z-index: 45;
   width: calc(100vw - 48rpx);
   max-width: 650rpx;
+  padding-bottom: 100rpx;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  gap: 12rpx;
+  align-items: stretch;
+  box-sizing: border-box;
 }
 
 .alarm-floating-spacer {
@@ -880,8 +881,17 @@
 }
 
 .alarm-summary-button {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 236rpx;
+  min-width: 236rpx;
+  max-width: 236rpx;
+  height: 88rpx;
   min-height: 88rpx;
+  max-height: 88rpx;
   padding: 0 14rpx;
+  margin: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -932,6 +942,19 @@
   font-weight: 750;
 }
 
+.alarm-clear-one {
+  min-width: 72rpx;
+  min-height: 72rpx;
+  padding: 0 8rpx;
+  flex: 0 0 72rpx;
+}
+
+.alarm-clear-all {
+  margin-left: auto;
+  flex: 0 0 auto;
+  text-align: right;
+}
+
 .alarm-history-list {
   display: flex;
   flex-direction: column;
@@ -939,18 +962,23 @@
 
 .alarm-history-row {
   min-width: 0;
-  padding: 16rpx 0;
+  padding: 14rpx 0 16rpx;
   display: flex;
+  flex-direction: column;
   align-items: flex-start;
-  gap: 12rpx;
+  gap: 5rpx;
   border-bottom: 1rpx solid var(--base-300);
 }
 
 .alarm-history-row:last-child { border-bottom: 0; }
 
-.alarm-history-copy {
+.alarm-history-row-heading {
+  width: 100%;
   min-width: 0;
-  flex: 1;
+  min-height: 72rpx;
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
 }
 
 .alarm-history-event,
@@ -960,6 +988,8 @@
 }
 
 .alarm-history-event {
+  min-width: 0;
+  flex: 1;
   overflow: hidden;
   color: var(--base-content);
   font-size: 24rpx;
@@ -971,11 +1001,13 @@
 
 .alarm-history-summary,
 .alarm-history-time {
-  margin-top: 4rpx;
+  width: 100%;
   color: var(--muted);
   font-size: 24rpx;
   line-height: 30rpx;
   font-weight: 600;
+  white-space: normal;
+  word-break: break-all;
 }
 
 .theme-dark .alarm-toast {

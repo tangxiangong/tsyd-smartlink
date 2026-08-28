@@ -320,7 +320,11 @@ test("device workspace exposes desktop tabs, alarms, auxiliary readings and trut
   assert.match(css, /\.battery-refresh-button\s*\{[^}]*width:\s*88rpx;[^}]*min-height:\s*88rpx;[^}]*margin-left:\s*auto/s);
   assert.match(css, /\.battery-refresh-visual\s*\{[^}]*width:\s*64rpx;[^}]*height:\s*64rpx/s);
   assert.match(workspaceSource, /className="alarm-floating-spacer"/);
+  assert.match(alarmSource, /className="alarm-history-row-heading"/);
   assert.match(css, /\.alarm-floating-spacer\s*\{[^}]*height:\s*112rpx;[^}]*flex:\s*0 0 112rpx/s);
+  assert.match(css, /\.alarm-history-row\s*\{[^}]*flex-direction:\s*column/s);
+  assert.match(css, /\.alarm-clear-all\s*\{[^}]*margin-left:\s*auto/s);
+  assert.match(css, /\.alarm-summary-button\s*\{[^}]*position:\s*absolute;[^}]*right:\s*0;[^}]*bottom:\s*0;[^}]*width:\s*236rpx;[^}]*height:\s*88rpx/s);
 });
 
 test("logs render only desktop list fields and keep filters and storage meaning visible", () => {

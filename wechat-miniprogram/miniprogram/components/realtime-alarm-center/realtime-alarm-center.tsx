@@ -89,13 +89,13 @@ export function RealtimeAlarmCenter({ logs }: { logs: readonly MachineLog[] }) {
                 <View className="alarm-history-list">
                   {alarmHistory.map((alarm) => (
                     <View key={alarm.id} className="alarm-history-row">
-                      <Text className={`badge ${alarm.level === "ERROR" ? "badge-error" : "badge-warning"}`}>{alarm.level === "ERROR" ? "故障" : "警告"}</Text>
-                      <View className="alarm-history-copy">
+                      <View className="alarm-history-row-heading">
+                        <Text className={`badge ${alarm.level === "ERROR" ? "badge-error" : "badge-warning"}`}>{alarm.level === "ERROR" ? "故障" : "警告"}</Text>
                         <Text className="alarm-history-event">{alarm.event}</Text>
-                        <Text className="alarm-history-summary">{alarm.summary}</Text>
-                        <Text className="alarm-history-time">{alarm.time}</Text>
+                        <Button className="alarm-clear-one" aria-label={`清除报警：${alarm.summary}`} onClick={() => clearAlarm(alarm.id)}>清除</Button>
                       </View>
-                      <Button className="alarm-clear-one" aria-label={`清除报警：${alarm.summary}`} onClick={() => clearAlarm(alarm.id)}>清除</Button>
+                      <Text className="alarm-history-summary">{alarm.summary}</Text>
+                      <Text className="alarm-history-time">{alarm.time}</Text>
                     </View>
                   ))}
                 </View>
