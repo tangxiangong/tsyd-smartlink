@@ -889,7 +889,7 @@ function InfusionMonitor({
     : modeLabelKeys[mode];
 
   return (
-    <section className="relative grid gap-4 sm:gap-5">
+    <section className="liquid-monitor-page relative grid gap-4 sm:gap-5">
       <RealtimeAlarmCenter logs={logs} />
 
       {showDebugModeSwitch && (
@@ -1066,8 +1066,8 @@ function InfusionPumpView({
   const modelName = infusionPumpModelName(profile.advertisedName) ?? INFUSION_PUMP_DEFAULT_MODEL;
 
   return (
-    <div className="grid gap-4 sm:gap-5">
-      <header className="overflow-hidden rounded-box border border-base-300 bg-base-100 shadow-sm">
+    <div className="liquid-device-workspace grid gap-4 sm:gap-5">
+      <header className="liquid-workspace-header liquid-surface overflow-hidden rounded-box border border-base-300 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-5">
           <div className="min-w-0">
             <div className="flex min-w-0 items-center gap-2">
@@ -1080,14 +1080,14 @@ function InfusionPumpView({
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-3">
-            <div role="tablist" className="grid min-w-[21rem] grid-cols-3 rounded-xl border border-base-300 bg-base-200 p-1">
+            <div role="tablist" className="liquid-tab-switcher grid min-w-[21rem] grid-cols-3 rounded-xl p-1">
               {(["monitor", "device", "logs"] as const).map((tab) => (
                 <button
                   key={tab}
                   role="tab"
-                  className={`min-h-10 rounded-lg px-4 text-sm font-bold transition-colors ${
+                  className={`liquid-tab-button min-h-10 rounded-lg px-4 text-sm font-bold ${
                     activeTab === tab
-                      ? "bg-base-100 text-primary shadow-sm"
+                      ? "liquid-tab-button-active text-primary"
                       : "text-base-content/55 hover:text-base-content"
                   }`}
                   aria-selected={activeTab === tab}
@@ -1125,7 +1125,7 @@ function InfusionPumpView({
       </div>
 
       {activeTab === "device" && (
-        <section className="overflow-hidden rounded-box border border-base-300 bg-base-100 shadow-sm" aria-label={t("device.deviceTab")}>
+        <section className="liquid-detail-panel liquid-surface overflow-hidden rounded-box border border-base-300 shadow-sm" aria-label={t("device.deviceTab")}>
           <DeviceVersionInfo
             profile={profile}
             modelName={modelName}

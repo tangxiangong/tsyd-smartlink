@@ -31,7 +31,7 @@ export default function DeviceVersionInfo({ profile, modelName, connectionLabel 
       className="border-b border-base-300"
       aria-label={t("device.versionInfo")}
     >
-      <div className="flex items-center gap-3 border-b border-base-300 bg-base-200/55 px-4 py-4 sm:px-5">
+      <div className="liquid-version-header flex items-center gap-3 border-b border-base-300 px-4 py-4 sm:px-5">
         <span className="grid size-9 place-items-center rounded-xl bg-primary/10 text-primary">
           <AppIcon name="info" className="size-4" />
         </span>
@@ -40,7 +40,7 @@ export default function DeviceVersionInfo({ profile, modelName, connectionLabel 
           {profile.advertisedName || profile.alias}
         </span>
       </div>
-      <dl className="m-0 grid grid-cols-2 bg-base-100 sm:grid-cols-5">
+      <dl className="liquid-version-grid m-0 grid grid-cols-2 sm:grid-cols-5">
         {fields.map(([label, value], index) => (
           <div
             key={label}

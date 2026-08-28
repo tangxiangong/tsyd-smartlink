@@ -177,12 +177,12 @@ export default function OverviewPage(props: Props) {
   }
 
   return (
-    <section className="grid gap-4">
+    <section className="liquid-overview grid gap-4">
       <header className="flex min-h-12 flex-wrap items-center justify-between gap-4">
         <h1 className="m-0 text-2xl font-extrabold tracking-[-0.03em]">{t("nav.connectShort")}</h1>
         <div className="flex flex-wrap items-center justify-end gap-2">
           <button
-            className="btn btn-outline gap-2 font-bold"
+            className="liquid-secondary-action btn btn-outline gap-2 font-bold"
             type="button"
             onClick={props.onOpenInfusionPump}
           >
@@ -196,7 +196,7 @@ export default function OverviewPage(props: Props) {
         </div>
       </header>
 
-      <div className="grid grid-cols-3 overflow-hidden rounded-2xl border border-base-300 bg-base-100 shadow-sm" aria-label={t("overview.stats")}>
+      <div className="liquid-stats grid grid-cols-3 overflow-hidden rounded-2xl" aria-label={t("overview.stats")}>
         {[
           [t("overview.online"), online.length, "text-primary"],
           [t("overview.running"), running, "text-success"],
@@ -221,7 +221,7 @@ export default function OverviewPage(props: Props) {
         </div>
       )}
 
-      <section className="overflow-hidden rounded-2xl border border-base-300 bg-base-100 shadow-sm">
+      <section className="liquid-panel overflow-hidden rounded-2xl">
         <header className="flex items-center justify-between gap-4 border-b border-base-300 px-4 py-3.5 sm:px-5">
           <h2 className="m-0 text-base font-extrabold">
             {t("overview.trustedDevices")}
@@ -276,7 +276,7 @@ export default function OverviewPage(props: Props) {
               return (
                 <article
                   key={trustedDevice.peripheralId}
-                  className={`group relative overflow-hidden rounded-xl border p-4 transition-[border-color,box-shadow,transform] ${
+                  className={`liquid-device-card group relative overflow-hidden rounded-xl border p-4 transition-[border-color,box-shadow,transform] ${
                     displayPresence === "offline"
                       ? "border-base-300 bg-base-200/35"
                       : "border-primary/25 bg-base-100 hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-md"
@@ -412,7 +412,7 @@ export default function OverviewPage(props: Props) {
               return (
                 <article
                   key={trustedDeviceId}
-                  className={`group relative overflow-hidden rounded-xl border p-4 transition-[border-color,box-shadow,transform] ${
+                  className={`liquid-device-card group relative overflow-hidden rounded-xl border p-4 transition-[border-color,box-shadow,transform] ${
                     presence === "offline"
                       ? "border-base-300 bg-base-200/35"
                       : "border-primary/25 bg-base-100 hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-md"
@@ -519,7 +519,7 @@ export default function OverviewPage(props: Props) {
 
       {props.sessions.length === 0 ? (
         <button
-          className="group grid min-h-72 place-items-center rounded-2xl border border-dashed border-base-300 bg-base-100 text-base-content/45 transition-colors hover:border-primary/40 hover:text-primary"
+          className="liquid-empty-state group grid min-h-72 place-items-center rounded-2xl border border-dashed text-base-content/45 transition-colors hover:border-primary/40 hover:text-primary"
           type="button"
           onClick={openConnectionPage}
         >
@@ -545,7 +545,7 @@ export default function OverviewPage(props: Props) {
               const trustedDeviceId = session.profile.trustedDeviceId;
               const disconnecting = props.disconnectingSessionId === session.profile.sessionId;
               return (
-                <article key={session.profile.sessionId} className="rounded-2xl border border-base-300 bg-base-100 p-4 shadow-sm transition-[transform,border-color,box-shadow] hover:-translate-y-0.5 hover:border-primary/35 hover:shadow-md">
+                <article key={session.profile.sessionId} className="liquid-device-card rounded-2xl border border-base-300 bg-base-100 p-4 shadow-sm transition-[transform,border-color,box-shadow] hover:-translate-y-0.5 hover:border-primary/35 hover:shadow-md">
                   <div className="flex items-start gap-3">
                     <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
                       <DeviceTypeIcon type={presentation.type} />

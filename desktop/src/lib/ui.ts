@@ -1,9 +1,9 @@
 // Shared class helpers. Everything is expressed in daisyUI semantic tokens so
 // the two clinical themes (cpr-light / cpr-dark) drive colour automatically.
 
-export const surface = "rounded-box border border-base-300 bg-base-100 shadow-sm";
+export const surface = "liquid-surface rounded-box border border-base-300 shadow-sm";
 
-export const softSurface = "rounded-box border border-base-300 bg-base-200";
+export const softSurface = "liquid-soft-surface rounded-box border border-base-300";
 
 // daisyUI already paints a focus ring on .btn/.input; this keeps bespoke
 // clickable elements (nav items, segments) consistent and keyboard-visible.

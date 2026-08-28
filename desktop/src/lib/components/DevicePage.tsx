@@ -35,13 +35,13 @@ export default function DevicePage({ profile, details, loading, error, onRefresh
 
   return (
     <section
-      className="overflow-hidden rounded-box border border-base-300 bg-base-100 shadow-sm"
+      className="liquid-device-page liquid-surface overflow-hidden rounded-box border border-base-300 shadow-sm"
       aria-label={t("device.deviceTab")}
     >
       <DeviceVersionInfo profile={profile} />
 
       <section aria-labelledby="battery-section-title">
-        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-base-300 bg-base-200/55 px-4 py-4 sm:px-5">
+        <header className="liquid-battery-header flex flex-wrap items-center justify-between gap-4 border-b border-base-300 px-4 py-4 sm:px-5">
           <div className="flex items-center gap-3">
             <span className="grid size-9 place-items-center rounded-xl bg-primary/10 text-primary">
               <AppIcon name="device" className="size-4" />
@@ -59,7 +59,7 @@ export default function DevicePage({ profile, details, loading, error, onRefresh
         </header>
 
         {visibleError && (
-          <div className="border-b border-error/20 bg-error/8 px-4 py-3 text-sm font-semibold text-error sm:px-5" role="alert">
+          <div className="liquid-error-banner border-b px-4 py-3 text-sm font-semibold text-error sm:px-5" role="alert">
             {visibleError}
           </div>
         )}

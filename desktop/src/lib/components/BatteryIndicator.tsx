@@ -49,14 +49,14 @@ export default function BatteryIndicator({ percent, chargeState, compact = false
           />
           {(isCharging || isComplete) && (
             <svg
-              viewBox="0 0 16 16"
-              className={`absolute inset-1/2 size-3 -translate-x-1/2 -translate-y-1/2 drop-shadow-sm ${isCharging ? "battery-charge-bolt text-primary-content" : "text-success-content"}`}
+              viewBox="0 0 20 20"
+              className={`absolute inset-1/2 -translate-x-1/2 -translate-y-1/2 ${compact ? "size-2.5" : "size-3.5"} ${isCharging ? "battery-charge-bolt" : "text-success-content drop-shadow-sm"}`}
               fill="currentColor"
             >
               {isCharging ? (
-                <path d="M9.2 1 3.8 8.4h3.3L6.5 15l5.7-8H8.8z" />
+                <path d="M11.6 1.4 4.2 10.8h4.4l-.8 7.8 8-11H11z" />
               ) : (
-                <path d="m2.6 8.2 3.1 3.1 7.7-7.6 1.2 1.2-8.9 8.8-4.3-4.3z" />
+                <path d="m3.2 10.2 3.9 3.9 9.6-9.5 1.5 1.5-11.1 11-5.4-5.4z" />
               )}
             </svg>
           )}

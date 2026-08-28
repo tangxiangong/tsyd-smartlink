@@ -17,7 +17,7 @@ export default function DeviceTabRail({ sessions, activePage, activeSessionId, o
   const { locale, t } = useI18n();
 
   return (
-    <aside className="hidden w-[4.5rem] shrink-0 border-r border-base-300 bg-base-100 px-2 py-3 sm:flex sm:flex-col" aria-label={t("device.switcher")}>
+    <aside className="liquid-tab-rail hidden w-[4.5rem] shrink-0 px-2 py-3 sm:flex sm:flex-col" aria-label={t("device.switcher")}>
       <button
         className={`relative grid aspect-square w-full place-items-center rounded-xl transition-colors ${activePage === "overview" ? "bg-primary text-primary-content shadow-sm" : "text-base-content/55 hover:bg-base-200 hover:text-base-content"}`}
         type="button"

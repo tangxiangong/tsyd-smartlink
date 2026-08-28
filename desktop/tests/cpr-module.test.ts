@@ -5,6 +5,7 @@ import {
   HISTORY_EXPORT_BATCH_SIZE,
   HISTORY_PAGE_SIZE,
   cprDeviceModule,
+  historyTargetPage,
   historyTotalPages,
   refreshCprState,
   reduceCprState,
@@ -57,6 +58,13 @@ describe("reduceCprState", () => {
     expect(historyTotalPages(10)).toBe(1);
     expect(historyTotalPages(11)).toBe(2);
     expect(historyTotalPages(101)).toBe(11);
+  });
+
+  test("targets numbered history pages and clamps them to the counted range", () => {
+    expect(historyTargetPage(7, 2, 12)).toBe(7);
+    expect(historyTargetPage("next", 12, 12)).toBe(12);
+    expect(historyTargetPage("previous", 1, 12)).toBe(1);
+    expect(historyTargetPage(9, 2, 4)).toBe(4);
   });
 
   test("shows target-versus-actual comparison only while CPR is active", () => {

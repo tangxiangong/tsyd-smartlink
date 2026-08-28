@@ -21,7 +21,7 @@ export default function DeviceWorkspace({
 
   if (!session) {
     return (
-      <section className="grid min-h-[28rem] place-items-center rounded-[1.25rem] border border-dashed border-base-300 bg-base-100 p-6 text-center">
+      <section className="liquid-surface grid min-h-[28rem] place-items-center rounded-[1.25rem] border border-dashed border-base-300 p-6 text-center">
         <div className="max-w-md">
           <span className="mx-auto grid size-14 place-items-center rounded-2xl bg-primary/10 text-primary">
             <AppIcon name="devices" className="size-7" />
@@ -38,7 +38,7 @@ export default function DeviceWorkspace({
   const module = deviceRegistry.byId(session.moduleId);
   if (!module) {
     return (
-      <section className="grid min-h-[28rem] place-items-center rounded-[1.25rem] border border-base-300 bg-base-100 p-6 text-center">
+      <section className="liquid-surface grid min-h-[28rem] place-items-center rounded-[1.25rem] border border-base-300 p-6 text-center">
         <div className="max-w-lg">
           <span className="badge badge-warning badge-soft font-semibold">
             Profile {session.profile.profileId}

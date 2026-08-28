@@ -26,7 +26,7 @@ const companyContact = {
   email: "tsydmed@126.com",
 } as const;
 
-const toolbarButton = "btn btn-ghost btn-sm btn-square size-9 min-h-9";
+const toolbarButton = "liquid-toolbar-button btn btn-ghost btn-sm btn-square size-10 min-h-10";
 const toolbarIcon = "size-5";
 
 export function ReleaseNotesPanel({
@@ -104,15 +104,15 @@ export default function StatusBar({ sessions, themeMode, onThemeChange, onNaviga
 
   return (
     <>
-      <header className="navbar sticky top-0 z-30 min-h-16 gap-3 border-b border-base-300 bg-base-100/95 px-3 backdrop-blur sm:px-5">
+      <header className="liquid-topbar navbar sticky top-0 z-30 min-h-16 gap-3 px-3 sm:px-5">
         <button className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg text-left" type="button" onClick={() => onNavigate("overview")}>
           <img className="h-7 w-[4.4rem] shrink-0 rounded-md bg-white/75 object-contain px-1 py-0.5" src="/logo.png" alt={t("app.logoAlt")} />
           <p className="m-0 truncate text-sm font-extrabold leading-tight sm:text-base">{t("app.shortName")}</p>
         </button>
 
-        <div className="flex items-center gap-1.5">
-          <span className={statusBadge(connected > 0 ? "ok" : "muted")}>{t("status.deviceOnline", { count: connected })}</span>
-          {alarms > 0 && <span className={statusBadge("danger")}>{t("status.activeAlarms", { count: alarms })}</span>}
+        <div className="liquid-topbar-actions flex items-center gap-2">
+          <span className={`liquid-connection-capsule ${statusBadge(connected > 0 ? "ok" : "muted")}`}>{t("status.deviceOnline", { count: connected })}</span>
+          {alarms > 0 && <span className={`liquid-connection-capsule liquid-connection-capsule-danger ${statusBadge("danger")}`}>{t("status.activeAlarms", { count: alarms })}</span>}
 
           <details ref={themeMenuRef} className="dropdown dropdown-end">
             <summary className={toolbarButton} title={t("toolbar.theme")} aria-label={t("toolbar.theme")} onClick={() => languageMenuRef.current?.removeAttribute("open")}><AppIcon name={themeIcon} className={toolbarIcon} /></summary>
@@ -138,7 +138,7 @@ export default function StatusBar({ sessions, themeMode, onThemeChange, onNaviga
 
       {updater.open && (
         <dialog className="modal modal-open">
-          <div className="modal-box max-w-lg">
+          <div className="liquid-dialog liquid-update-dialog modal-box max-w-lg">
             <div className="flex items-center justify-between gap-3">
               <h2 className="m-0 text-lg font-extrabold">{t("toolbar.checkUpdates")}</h2>
               <button
@@ -244,12 +244,12 @@ export default function StatusBar({ sessions, themeMode, onThemeChange, onNaviga
 
       {aboutOpen && (
         <dialog className="modal modal-open">
-          <div className="modal-box max-w-md text-center">
+          <div className="liquid-dialog liquid-about-dialog modal-box max-w-md text-center">
             <button className="btn btn-ghost btn-sm btn-square absolute right-3 top-3" type="button" aria-label={t("connection.close")} onClick={() => setAboutOpen(false)}><AppIcon name="close" className="size-5" /></button>
             <img className="mx-auto h-12 w-28 object-contain" src="/logo.png" alt={t("app.logoAlt")} />
             <h2 className="m-0 mt-4 text-xl font-extrabold">{t("app.name")}</h2>
             <p className="m-0 mt-2 text-sm font-bold tabular-nums text-base-content/50">v{version ?? "—"}</p>
-            <dl className="mt-5 divide-y divide-base-300 rounded-box border border-base-300 bg-base-200/55 px-4 text-left text-sm">
+            <dl className="liquid-dialog-inset mt-5 divide-y divide-base-300 rounded-box border px-4 text-left text-sm">
               <div className="grid grid-cols-[4.5rem_1fr] gap-3 py-3">
                 <dt className="font-bold text-base-content/55">{t("about.phone")}</dt>
                 <dd className="m-0 select-text font-semibold tabular-nums">{companyContact.phone}</dd>

@@ -201,7 +201,7 @@ export default function RealtimeAlarmCenter({ logs }: Props) {
           )}
 
           <button
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-warning/35 bg-base-100/95 px-2.5 font-extrabold shadow-xl backdrop-blur transition-transform hover:-translate-y-0.5"
+            className="liquid-alarm-capsule inline-flex min-h-10 items-center gap-1.5 rounded-full px-2.5 font-extrabold transition-transform hover:-translate-y-0.5"
             type="button"
             aria-expanded={alarmHistoryOpen}
             aria-label={t("realtime.showAlarmInfo", {

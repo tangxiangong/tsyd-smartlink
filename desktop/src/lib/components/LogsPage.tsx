@@ -68,7 +68,7 @@ type Props = {
     page: number; queryingPage: number; totalPages: number | null; counting: boolean;
     hasPrevious: boolean; hasNext: boolean; loading: boolean;
     error: string | null;
-    onQuery: (filters: HistoryFilters, action: "reset" | "next" | "previous") => void | Promise<void>;
+    onQuery: (filters: HistoryFilters, action: "reset" | "next" | "previous" | number) => void | Promise<void>;
     loadExportPage: (
       filters: HistoryFilters,
       cursor: HistoryCursor | null,
@@ -179,6 +179,12 @@ export default function LogsPage({
   const pageItems = useMemo(
     () => paginationItems(logPage.page, logPage.totalPages),
     [logPage.page, logPage.totalPages],
+  );
+  const remotePageItems = useMemo(
+    () => remoteHistory?.totalPages == null
+      ? []
+      : paginationItems(remoteHistory.page, remoteHistory.totalPages),
+    [remoteHistory?.page, remoteHistory?.totalPages],
   );
 
   useEffect(() => {
@@ -685,7 +691,7 @@ export default function LogsPage({
   }, [currentPage, logPage.page]);
 
   return (
-    <section className={pageShell} aria-labelledby="logs-title">
+    <section className={`liquid-logs-page ${pageShell}`} aria-labelledby="logs-title">
       {showHeading && (
         <div className={pageHeading}>
           <div>
@@ -727,13 +733,13 @@ export default function LogsPage({
           </button>
         </div>
 
-        <div className="grid grid-cols-12 items-end gap-3 xl:grid-cols-[minmax(15rem,1.8fr)_repeat(2,minmax(8.5rem,1fr))_repeat(2,minmax(8.5rem,1fr))_minmax(12rem,1.35fr)]">
-          <label className={`${fieldLabel} col-span-12 md:col-span-6 xl:col-auto`}>
+        <div className="grid grid-cols-12 items-end gap-3">
+          <label className={`${fieldLabel} col-span-12 md:col-span-4 xl:col-span-2`}>
             <span className={fieldLabelText}>{t("logs.keyword")}</span>
             <span className="relative block">
               <AppIcon name="search" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-base-content/35" />
               <input
-                className={`${inputBase} pl-9`}
+                className={`liquid-filter-input ${inputBase} pl-9`}
                 type="search"
                 value={query}
                 disabled={exportLocked}
@@ -748,7 +754,7 @@ export default function LogsPage({
           </label>
 
         <DateField
-          className="col-span-6 md:col-span-3 xl:col-auto"
+          className="col-span-6 md:col-span-4 xl:col-span-2"
           label={t("logs.startDate")}
           ariaLabel={t("logs.startDateAria")}
           value={startDate}
@@ -760,7 +766,7 @@ export default function LogsPage({
         />
 
         <DateField
-          className="col-span-6 md:col-span-3 xl:col-auto"
+          className="col-span-6 md:col-span-4 xl:col-span-2"
           label={t("logs.endDate")}
           ariaLabel={t("logs.endDateAria")}
           value={endDate}
@@ -771,10 +777,10 @@ export default function LogsPage({
           }}
         />
 
-        <label className={`${fieldLabel} col-span-6 md:col-span-3 xl:col-auto`}>
+        <label className={`${fieldLabel} col-span-6 md:col-span-4 xl:col-span-2`}>
           <span className={fieldLabelText}>{t("logs.level")}</span>
           <select
-            className={selectBase}
+            className={`liquid-filter-select ${selectBase}`}
             value={levelFilter}
             disabled={exportLocked}
             onChange={(e) => {
@@ -791,10 +797,10 @@ export default function LogsPage({
           </select>
         </label>
 
-        <label className={`${fieldLabel} col-span-6 md:col-span-3 xl:col-auto`}>
+        <label className={`${fieldLabel} col-span-6 md:col-span-4 xl:col-span-2`}>
           <span className={fieldLabelText}>{t("logs.module")}</span>
           <select
-            className={selectBase}
+            className={`liquid-filter-select ${selectBase}`}
             value={moduleFilter}
             disabled={exportLocked}
             onChange={(e) => {
@@ -817,10 +823,10 @@ export default function LogsPage({
           </select>
         </label>
 
-        <label className={`${fieldLabel} col-span-12 md:col-span-6 xl:col-auto`}>
+        <label className={`${fieldLabel} col-span-12 md:col-span-4 xl:col-span-2`}>
           <span className={fieldLabelText}>{t("logs.event")}</span>
           <select
-            className={selectBase}
+            className={`liquid-filter-select ${selectBase}`}
             value={eventFilter}
             disabled={exportLocked}
             onChange={(e) => {
@@ -841,7 +847,7 @@ export default function LogsPage({
       </section>
       )}
 
-      <div ref={listStartRef} className="flex flex-wrap items-center justify-between gap-3 rounded-box border border-base-300 bg-base-100 px-3.5 py-2.5">
+      <div ref={listStartRef} className="liquid-surface flex flex-wrap items-center justify-between gap-3 rounded-box border border-base-300 px-3.5 py-2.5">
         <span className="text-xs font-semibold text-base-content/60">
           {remoteHistory
             ? t("logs.remotePageRecordCount", { page: remoteHistory.page, count: filteredLogs.length })
@@ -865,7 +871,7 @@ export default function LogsPage({
       </div>
 
       {remoteHistory?.error && (
-        <div className="alert alert-error text-sm">
+        <div className="liquid-error-banner alert text-sm text-error">
           {userFacingErrorText(locale, remoteHistory.error, "logHistory")}
         </div>
       )}
@@ -943,7 +949,7 @@ export default function LogsPage({
 
           {!remoteHistory && logPage.totalPages > 1 && (
             <nav
-              className="flex flex-wrap items-center justify-between gap-3 rounded-box border border-base-300 bg-base-100 px-3 py-2.5"
+              className="liquid-surface flex flex-wrap items-center justify-between gap-3 rounded-box border border-base-300 px-3 py-2.5"
               aria-label={t("logs.pagination")}
             >
               <span className="text-xs font-semibold tabular-nums text-base-content/55">
@@ -999,15 +1005,32 @@ export default function LogsPage({
       )}
 
       {remoteHistory && (
-        <nav className="flex items-center justify-between rounded-box border border-base-300 bg-base-100 px-3 py-2.5" aria-label={t("logs.pagination")}>
+        <nav className="liquid-surface flex items-center justify-between rounded-box border border-base-300 px-3 py-2.5" aria-label={t("logs.pagination")}>
           <span className="text-xs font-semibold tabular-nums text-base-content/55">
             {remoteHistory.totalPages === null
               ? t("logs.pageStatusCounting", { page: remoteHistory.page })
               : t("logs.pageStatus", { page: remoteHistory.page, total: remoteHistory.totalPages })}
           </span>
-          <div className="join">
-            <button className="btn join-item btn-sm" disabled={!remoteHistory.hasPrevious || remoteHistory.loading || remoteHistory.counting || exportLocked} onClick={() => void remoteHistory.onQuery(historyFilters, "previous")}>‹</button>
-            <button className="btn join-item btn-sm" disabled={!remoteHistory.hasNext || remoteHistory.loading || remoteHistory.counting || exportLocked} onClick={() => void remoteHistory.onQuery(historyFilters, "next")}>›</button>
+          <div className="liquid-pagination join" role="group" aria-label={t("logs.pagination")}>
+            <button className="btn join-item btn-sm min-w-9" disabled={!remoteHistory.hasPrevious || remoteHistory.loading || remoteHistory.counting || exportLocked} onClick={() => void remoteHistory.onQuery(historyFilters, "previous")} aria-label={t("logs.previousPage")} title={t("logs.previousPage")}>‹</button>
+            {remotePageItems.map((item) =>
+              typeof item === "number" ? (
+                <button
+                  key={item}
+                  className={`btn join-item btn-sm min-w-9 font-bold ${item === remoteHistory.page ? "liquid-pagination-active text-primary" : "liquid-pagination-button"}`}
+                  type="button"
+                  disabled={remoteHistory.loading || remoteHistory.counting || exportLocked}
+                  onClick={() => void remoteHistory.onQuery(historyFilters, item)}
+                  aria-current={item === remoteHistory.page ? "page" : undefined}
+                  aria-label={t("logs.pageNumber", { page: item })}
+                >
+                  {item}
+                </button>
+              ) : (
+                <span key={item} className="liquid-pagination-button join-item grid min-w-8 place-content-center px-1 text-sm font-bold text-base-content/40" aria-hidden="true">…</span>
+              ),
+            )}
+            <button className="btn join-item btn-sm min-w-9" disabled={!remoteHistory.hasNext || remoteHistory.loading || remoteHistory.counting || exportLocked} onClick={() => void remoteHistory.onQuery(historyFilters, "next")} aria-label={t("logs.nextPage")} title={t("logs.nextPage")}>›</button>
           </div>
         </nav>
       )}

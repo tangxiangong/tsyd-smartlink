@@ -62,7 +62,7 @@ export default function RealtimePage({
   const showRunDetails = realtime.runState !== "idle";
 
   return (
-    <section className="relative grid gap-4 sm:gap-5">
+    <section className="liquid-monitor-page relative grid gap-4 sm:gap-5">
       <RealtimeAlarmCenter logs={recentLogs} />
 
       <section
@@ -93,7 +93,7 @@ export default function RealtimePage({
       </section>
 
       {realtime.fault && (
-        <section className="grid gap-2 rounded-box border border-error/35 bg-error/10 px-3.5 py-3" role="alert" aria-label={t("realtime.currentFault")}>
+        <section className="liquid-error-banner grid gap-2 rounded-box px-3.5 py-3" role="alert" aria-label={t("realtime.currentFault")}>
           <div className="flex flex-wrap items-center gap-2">
             <span className="badge badge-error badge-sm font-bold">{t("realtime.currentFault")}</span>
             <strong className="text-sm font-extrabold text-error">{realtime.fault.title}</strong>
@@ -110,7 +110,7 @@ export default function RealtimePage({
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
           {showRunDetails && (
             <article
-              className="col-span-2 grid min-h-[7rem] grid-rows-[auto_minmax(0,1fr)] gap-2 overflow-hidden rounded-box border border-base-300 border-t-[3px] border-t-primary bg-gradient-to-b from-primary/12 to-base-100 p-3.5 shadow-sm sm:col-span-1"
+              className="liquid-metric-card col-span-2 grid min-h-[7rem] grid-rows-[auto_minmax(0,1fr)] gap-2 overflow-hidden rounded-box border border-base-300 border-t-[3px] border-t-primary bg-gradient-to-b from-primary/12 to-base-100 p-3.5 shadow-sm sm:col-span-1"
               aria-label={t("realtime.mode")}
             >
               <span className="truncate text-xs font-bold uppercase tracking-[0.08em] text-base-content/50">{t("realtime.mode")}</span>

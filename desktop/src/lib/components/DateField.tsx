@@ -29,7 +29,7 @@ export default function DateField({ className = "", label, ariaLabel, value, onC
     <div className={`${fieldLabel} relative ${className}`}>
       <span className={fieldLabelText}>{label}</span>
       <button
-        className={`${inputBase} flex h-10 items-center justify-between text-left font-semibold tabular-nums`}
+        className={`liquid-date-trigger ${inputBase} flex h-10 items-center justify-between text-left font-semibold tabular-nums`}
         type="button"
         aria-label={ariaLabel}
         aria-expanded={open}
@@ -46,10 +46,10 @@ export default function DateField({ className = "", label, ariaLabel, value, onC
       </button>
 
       {open && (
-        <div className="absolute left-0 top-full z-40 mt-1.5 grid w-72 gap-2 rounded-box border border-base-300 bg-base-100 p-3 shadow-xl">
+        <div className="liquid-date-popover liquid-popover absolute left-0 top-full z-40 mt-1.5 grid w-72 gap-2 rounded-box border p-3">
           <div className="flex items-center justify-between gap-2">
             <button
-              className={`${buttonBase} btn-square btn-sm`}
+              className={`liquid-calendar-nav ${buttonBase} btn-square btn-sm`}
               type="button"
               aria-label={t("datePicker.previousMonth")}
               onClick={() => setVisibleMonth((current) => addMonths(current, -1))}
@@ -58,7 +58,7 @@ export default function DateField({ className = "", label, ariaLabel, value, onC
             </button>
             <strong className="text-sm font-bold">{formatCalendarMonthTitle(locale, visibleMonth)}</strong>
             <button
-              className={`${buttonBase} btn-square btn-sm`}
+              className={`liquid-calendar-nav ${buttonBase} btn-square btn-sm`}
               type="button"
               aria-label={t("datePicker.nextMonth")}
               onClick={() => setVisibleMonth((current) => addMonths(current, 1))}
@@ -79,8 +79,8 @@ export default function DateField({ className = "", label, ariaLabel, value, onC
               return (
                 <button
                   key={day.isoDate}
-                  className={`btn btn-xs h-8 min-h-0 rounded-field px-0 text-xs font-bold tabular-nums ${
-                    selected ? "btn-primary" : day.inMonth ? "btn-ghost" : "btn-ghost text-base-content/30"
+                  className={`liquid-calendar-day btn btn-xs h-8 min-h-0 rounded-field px-0 text-xs font-bold tabular-nums ${
+                    selected ? "liquid-calendar-day-active text-primary-content" : day.inMonth ? "btn-ghost" : "btn-ghost text-base-content/30"
                   }`}
                   type="button"
                   aria-label={t("datePicker.chooseDate", { date: day.isoDate })}

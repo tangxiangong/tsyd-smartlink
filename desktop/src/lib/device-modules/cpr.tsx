@@ -345,6 +345,21 @@ export function shouldShowCprMode(state: BleStatusEvent["state"] | null | undefi
   return state === "running" || state === "paused";
 }
 
+export function historyTargetPage(
+  action: "reset" | "next" | "previous" | number,
+  currentPage: number,
+  totalPages: number | null,
+) {
+  const requestedPage = typeof action === "number"
+    ? action
+    : action === "next"
+      ? currentPage + 1
+      : action === "previous"
+        ? currentPage - 1
+        : 1;
+  return Math.max(1, totalPages == null ? requestedPage : Math.min(requestedPage, totalPages));
+}
+
 function CprView({
   profile,
   connectionState,
@@ -419,12 +434,11 @@ function CprView({
 
   const queryHistory = useCallback(async (
     filters: HistoryFilters,
-    action: "reset" | "next" | "previous",
+    action: "reset" | "next" | "previous" | number,
   ) => {
-    const targetPage = action === "next" ? historyPage + 1 : action === "previous" ? Math.max(1, historyPage - 1) : 1;
+    const targetPage = historyTargetPage(action, historyPage, historyTotalPageCount);
     if (action === "next" && historyNextCursor) historyCursors.current[targetPage - 1] = historyNextCursor;
     if (action === "reset") historyCursors.current = [null];
-    let cursor = historyCursors.current[targetPage - 1] ?? null;
     const generation = ++historyGeneration.current;
     setHistoryQueryingPage(targetPage);
     setHistoryLoading(true);
@@ -437,6 +451,27 @@ function CprView({
       setHistoryTotalPageCount(historyFiltersActive(filters) ? null : historyTotalPages(storedLogCount));
     }
     try {
+      let cursor = historyCursors.current[targetPage - 1];
+      if (cursor === undefined) {
+        let cachedPageIndex = historyCursors.current.length - 1;
+        let walkingCursor = historyCursors.current[cachedPageIndex] ?? null;
+        while (cachedPageIndex < targetPage - 1) {
+          // Page 1 legitimately starts with a null cursor. A null cursor after
+          // any loaded page means the device has no further history.
+          if (cachedPageIndex > 0 && walkingCursor === null) break;
+          const skipped = await loadMatchingHistoryPage(
+            walkingCursor,
+            HISTORY_PAGE_SIZE,
+            (chunkCursor, remaining) => loadHistoryChunk(filters, chunkCursor, remaining),
+          );
+          if (historyGeneration.current !== generation) return;
+          cachedPageIndex += 1;
+          walkingCursor = skipped.nextCursor;
+          historyCursors.current[cachedPageIndex] = walkingCursor;
+        }
+        cursor = historyCursors.current[targetPage - 1];
+      }
+      if (cursor === undefined) throw new Error("History page cursor unavailable");
       // 一个可见页面应包含最多 10 条匹配记录，而不是固定扫描 10 条原始记录。
       const result = await loadMatchingHistoryPage(
         cursor,
@@ -445,6 +480,7 @@ function CprView({
       );
       if (historyGeneration.current !== generation) return;
       cursor = result.nextCursor;
+      historyCursors.current[targetPage] = cursor;
       setHistoryLogs(result.logs);
       setHistoryNextCursor(cursor);
       setHistoryPage(targetPage);
@@ -470,7 +506,7 @@ function CprView({
         setHistoryCountLoading(false);
       }
     }
-  }, [historyNextCursor, historyPage, loadHistoryChunk, storedLogCount]);
+  }, [historyNextCursor, historyPage, historyTotalPageCount, loadHistoryChunk, storedLogCount]);
 
   const loadHistoryExportPage = useCallback(async (
     filters: HistoryFilters,
@@ -584,8 +620,8 @@ function CprView({
   }, [state, t]);
 
   return (
-    <div className="grid gap-4 sm:gap-5">
-      <header className="overflow-hidden rounded-box border border-base-300 bg-base-100 shadow-sm">
+    <div className="liquid-device-workspace grid gap-4 sm:gap-5">
+      <header className="liquid-workspace-header liquid-surface overflow-hidden rounded-box border border-base-300 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-5">
           <div className="min-w-0">
             <div className="flex min-w-0 items-center gap-2">
@@ -599,12 +635,12 @@ function CprView({
               percent={state.status?.batteryPercent ?? null}
               chargeState={state.status?.chargeState ?? null}
             />
-            <div role="tablist" className="grid min-w-[21rem] grid-cols-3 rounded-xl border border-base-300 bg-base-200 p-1">
+            <div role="tablist" className="liquid-tab-switcher grid min-w-[21rem] grid-cols-3 rounded-xl p-1">
               <button
                 role="tab"
-                className={`min-h-10 rounded-lg px-4 text-sm font-bold transition-colors ${
+                className={`liquid-tab-button min-h-10 rounded-lg px-4 text-sm font-bold ${
                   activeTab === "monitor"
-                    ? "bg-base-100 text-primary shadow-sm"
+                    ? "liquid-tab-button-active text-primary"
                     : "text-base-content/55 hover:text-base-content"
                 }`}
                 aria-selected={activeTab === "monitor"}
@@ -614,9 +650,9 @@ function CprView({
               </button>
               <button
                 role="tab"
-                className={`min-h-10 rounded-lg px-4 text-sm font-bold transition-colors ${
+                className={`liquid-tab-button min-h-10 rounded-lg px-4 text-sm font-bold ${
                   activeTab === "device"
-                    ? "bg-base-100 text-primary shadow-sm"
+                    ? "liquid-tab-button-active text-primary"
                     : "text-base-content/55 hover:text-base-content"
                 }`}
                 aria-selected={activeTab === "device"}
@@ -626,9 +662,9 @@ function CprView({
               </button>
               <button
                 role="tab"
-                className={`min-h-10 rounded-lg px-4 text-sm font-bold transition-colors ${
+                className={`liquid-tab-button min-h-10 rounded-lg px-4 text-sm font-bold ${
                   activeTab === "logs"
-                    ? "bg-base-100 text-primary shadow-sm"
+                    ? "liquid-tab-button-active text-primary"
                     : "text-base-content/55 hover:text-base-content"
                 }`}
                 aria-selected={activeTab === "logs"}

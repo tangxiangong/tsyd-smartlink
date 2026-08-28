@@ -17,7 +17,7 @@ export default function MetricCard({ metric }: Props) {
 
   return (
     <article
-      className={`min-h-[7rem] overflow-hidden rounded-box border border-base-300 border-t-[3px] bg-gradient-to-b to-base-100 p-3.5 shadow-sm transition-colors duration-300 ${toneClasses[metric.status]} ${
+      className={`liquid-metric-card min-h-[7rem] overflow-hidden rounded-box border border-base-300 border-t-[3px] bg-gradient-to-b to-base-100 p-3.5 shadow-sm transition-colors duration-300 ${toneClasses[metric.status]} ${
         metric.target ? "grid content-between gap-2" : "grid grid-rows-[auto_minmax(0,1fr)] gap-2"
       }`}
     >
