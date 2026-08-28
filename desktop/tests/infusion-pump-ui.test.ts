@@ -1,10 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
-import { deviceRegistry } from "../src/lib/device-kernel";
 import {
   INFUSION_MODES,
-  INFUSION_PUMP_DEFAULT_MODEL,
-  INFUSION_PUMP_LOCAL_SESSION_ID,
   INFUSION_SPECIAL_STATE_MOCKS,
   calculateInfusionRemainingSeconds,
   calculateMockAccumulatedVolume,
@@ -16,38 +13,6 @@ import {
   parseInfusionDuration,
   resolveInfusionRemainingTime,
 } from "../src/lib/device-modules/infusion-pump";
-import {
-  createInfusionPumpLocalSession,
-  ensureInfusionPumpLocalSession,
-} from "../src/lib/infusion-pump-local-session";
-
-describe("infusion-pump local session", () => {
-  test("uses TS-1003AH and the dedicated device module by default", () => {
-    const session = createInfusionPumpLocalSession("zh-CN");
-
-    expect(INFUSION_PUMP_DEFAULT_MODEL).toBe("TS-1003AH");
-    expect(session.profile.sessionId).toBe(INFUSION_PUMP_LOCAL_SESSION_ID);
-    expect(session.profile.advertisedName).toStartWith("TS-1003AH");
-    expect(session.profile.alias).toBe("输液泵");
-    expect(session.moduleId).toBe("tsyd-infusion-pump");
-    expect(deviceRegistry.resolve(session.profile)?.id).toBe(session.moduleId);
-    expect(session.summary).toMatchObject({
-      runState: "running",
-      batteryPercent: null,
-      alarmCount: 2,
-    });
-  });
-
-  test("reuses the existing local session instead of creating duplicates", () => {
-    const first = createInfusionPumpLocalSession("zh-CN");
-    expect(ensureInfusionPumpLocalSession(first, "zh-CN")).toBe(first);
-
-    const localized = ensureInfusionPumpLocalSession(first, "en");
-    expect(localized.profile.sessionId).toBe(first.profile.sessionId);
-    expect(localized.profile.alias).toBe("Infusion Pump");
-  });
-});
-
 describe("infusion mode parameters", () => {
   test("contains all eight modes from the UI specification", () => {
     expect(INFUSION_MODES).toEqual([

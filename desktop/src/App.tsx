@@ -48,12 +48,10 @@ import {
 } from "$lib/wifi-client";
 import { createDeviceSession, deviceRegistry, reduceDeviceSession, refreshDeviceSession, type DeviceEvent, type DeviceProfile, type DeviceSession } from "$lib/device-kernel";
 import { cprPulseOxReadings } from "$lib/device-modules/cpr";
-import { INFUSION_PUMP_LOCAL_SESSION_ID } from "$lib/device-modules/infusion-pump";
 import { canonicalDeviceName } from "$lib/device-identification";
 import { forgetTrustedDeviceConnections } from "$lib/forget-device";
 import { resolveLocalizedText, translate, type LocalizedText } from "$lib/i18n";
 import { useI18n } from "$lib/i18n-react";
-import { ensureInfusionPumpLocalSession } from "$lib/infusion-pump-local-session";
 import {
   LOG_EXPORT_CHECKPOINT_CHANGED_EVENT,
   loadLogExportCheckpoint,
@@ -106,14 +104,9 @@ export default function App() {
   const [themeMode, setThemeMode] = useState<ThemeMode>("system");
   const [systemPrefersDark, setSystemPrefersDark] = useState(false);
   const [sessions, setSessions] = useState<DeviceSession[]>([]);
-  const [infusionPumpLocalSession, setInfusionPumpLocalSession] = useState<DeviceSession | null>(null);
   const visibleSessions = useMemo(
     () => sessions.filter((session) => session.connectionState !== "disconnected"),
     [sessions],
-  );
-  const workspaceSessions = useMemo(
-    () => infusionPumpLocalSession ? [...visibleSessions, infusionPumpLocalSession] : visibleSessions,
-    [infusionPumpLocalSession, visibleSessions],
   );
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [selectedKind, setSelectedKind] = useState<ConnectionKind>("bluetooth");
@@ -171,12 +164,6 @@ export default function App() {
 
   useEffect(() => {
     localeRef.current = locale;
-  }, [locale]);
-
-  useEffect(() => {
-    setInfusionPumpLocalSession((current) =>
-      current ? ensureInfusionPumpLocalSession(current, locale) : current,
-    );
   }, [locale]);
 
   useEffect(() => {
@@ -535,22 +522,6 @@ export default function App() {
     activeSessionIdRef.current = sessionId;
     setActiveSessionId(sessionId);
     setActivePage("device");
-  }
-
-  function openInfusionPump() {
-    setInfusionPumpLocalSession((current) => ensureInfusionPumpLocalSession(current, locale));
-    activeSessionIdRef.current = INFUSION_PUMP_LOCAL_SESSION_ID;
-    setActiveSessionId(INFUSION_PUMP_LOCAL_SESSION_ID);
-    setActivePage("device");
-  }
-
-  function closeInfusionPumpLocalSession() {
-    setInfusionPumpLocalSession(null);
-    if (activeSessionIdRef.current === INFUSION_PUMP_LOCAL_SESSION_ID) {
-      activeSessionIdRef.current = null;
-      setActiveSessionId(null);
-      setActivePage("overview");
-    }
   }
 
   async function refresh() {
@@ -1186,8 +1157,8 @@ export default function App() {
       <a href="#main-content" className="skip-link btn btn-primary btn-sm">{t("app.skipToMain")}</a>
       <StatusBar sessions={visibleSessions} themeMode={themeMode} onThemeChange={setThemeMode} onNavigate={navigate} />
       <div className="flex min-h-0 flex-1">
-        {workspaceSessions.length > 0 && (
-          <DeviceTabRail sessions={workspaceSessions} activePage={activePage} activeSessionId={activeSessionId} onOpenHome={() => setActivePage("overview")} onSelectSession={openSession} />
+        {visibleSessions.length > 0 && (
+          <DeviceTabRail sessions={visibleSessions} activePage={activePage} activeSessionId={activeSessionId} onOpenHome={() => setActivePage("overview")} onSelectSession={openSession} />
         )}
         <main id="main-content" className="app-main min-h-0 min-w-0 flex-1 overflow-y-auto px-3 py-3 sm:px-5 sm:py-5" aria-live="polite">
           {sessionNotice && (
@@ -1219,7 +1190,6 @@ export default function App() {
                 onConnectTrustedWifi={connectTrustedWifi}
                 onConnectBluetooth={connectBluetooth}
                 onRefresh={() => void refresh()}
-                onOpenInfusionPump={openInfusionPump}
                 onOpenSession={openSession}
                 onDisconnect={(sessionId) => void disconnectSession(sessionId)}
                 disconnectingSessionId={disconnectingSessionId}
@@ -1243,21 +1213,6 @@ export default function App() {
               />
             </div>
           ))}
-          {infusionPumpLocalSession && (
-            <div
-              className={activePage === "device" && activeSessionId === infusionPumpLocalSession.profile.sessionId
-                ? "page-enter mx-auto w-full max-w-7xl"
-                : "hidden"}
-            >
-              <DeviceWorkspace
-                session={infusionPumpLocalSession}
-                onOpenDevices={() => setActivePage("overview")}
-                onDisconnect={closeInfusionPumpLocalSession}
-                disconnecting={false}
-                disconnectError=""
-              />
-            </div>
-          )}
         </main>
       </div>
       <div
