@@ -106,7 +106,7 @@ export default function StatusBar({ sessions, themeMode, onThemeChange, onNaviga
     <>
       <header className="liquid-topbar navbar sticky top-0 z-30 min-h-16 gap-3 px-3 sm:px-5">
         <button className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg text-left" type="button" onClick={() => onNavigate("overview")}>
-          <img className="h-7 w-[4.4rem] shrink-0 rounded-md bg-white/75 object-contain px-1 py-0.5" src="/logo.png" alt={t("app.logoAlt")} />
+          <img className="h-7 w-[4.4rem] shrink-0 rounded-md object-contain px-1 py-0.5" src="/logo.png" alt={t("app.logoAlt")} />
           <p className="m-0 truncate text-sm font-extrabold leading-tight sm:text-base">{t("app.shortName")}</p>
         </button>
 
