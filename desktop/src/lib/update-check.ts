@@ -45,6 +45,7 @@ const defaultUpdateCheckDependencies: UpdateCheckDependencies = {
 };
 
 const hiddenReleaseNoteSections = new Set(["完整变更", "full changelog"]);
+const redundantReleaseNoteHeadings = new Set(["更新公告", "release notes"]);
 const semanticVersionPattern =
   /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
 const releaseVersionHeadingPattern =
@@ -110,6 +111,12 @@ function splitVersionedReleaseNotes(notes: string): VersionedReleaseNotes[] | nu
   for (const line of notes.split(/\r?\n/)) {
     const heading = releaseVersionHeadingPattern.exec(line);
     if (heading) {
+      if (current && current.version === heading[1]) {
+        if (current.lines.every((existingLine) => !existingLine.trim())) {
+          current.lines = [];
+        }
+        continue;
+      }
       if (current) releases.push(current);
       current = { version: heading[1], lines: [] };
       continue;
@@ -133,9 +140,10 @@ function releaseNotesAfterVersion(notes: string, currentVersion: string) {
     return comparison !== null && comparison > 0;
   });
   const visibleReleases = newerReleases.length > 0 ? newerReleases : releases.slice(0, 1);
+  const showVersionHeadings = visibleReleases.length > 1;
   return visibleReleases
     .map((release) => [
-      `## v${release.version}`,
+      ...(showVersionHeadings ? [`## v${release.version}`] : []),
       ...release.lines,
     ].join("\n").trim())
     .join("\n\n");
@@ -162,6 +170,9 @@ export function releaseNotesForDisplay(
       }
       if (hiddenReleaseNoteSections.has(heading[2].trim().toLowerCase())) {
         hiddenHeadingLevel = headingLevel;
+        continue;
+      }
+      if (redundantReleaseNoteHeadings.has(heading[2].trim().toLowerCase())) {
         continue;
       }
     }

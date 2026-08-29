@@ -249,6 +249,27 @@ describe("buildCumulativeReleaseNotes", () => {
       "One point two point two",
     ].join("\n"));
   });
+
+  test("does not duplicate a release title already present in its body", () => {
+    expect(buildCumulativeReleaseNotes([
+      {
+        tagName: "v0.2.3",
+        body: [
+          "# TSYD SmartLink v0.2.3",
+          "",
+          "## 更新公告",
+          "",
+          "- 显示具体更新内容。",
+        ].join("\n"),
+      },
+    ], "v0.2.3")).toBe([
+      "# TSYD SmartLink v0.2.3",
+      "",
+      "## 更新公告",
+      "",
+      "- 显示具体更新内容。",
+    ].join("\n"));
+  });
 });
 
 describe("retryableUploadError", () => {

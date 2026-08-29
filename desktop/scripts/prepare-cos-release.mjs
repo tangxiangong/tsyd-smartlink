@@ -82,7 +82,14 @@ export function buildCumulativeReleaseNotes(releaseHistory, releaseTag) {
   const releases = releaseHistory
     .map((release) => {
       const tagMatch = RELEASE_TAG_PATTERN.exec(release?.tagName ?? "");
-      const notes = typeof release?.body === "string" ? release.body.trim() : "";
+      let notes = typeof release?.body === "string" ? release.body.trim() : "";
+      if (tagMatch && notes) {
+        const [firstLine, ...remainingLines] = notes.split(/\r?\n/);
+        const titleMatch = /^#\s+TSYD SmartLink(?: Desktop)?\s+v(.+?)\s*$/i.exec(firstLine);
+        if (titleMatch?.[1] === tagMatch[1]) {
+          notes = remainingLines.join("\n").trim();
+        }
+      }
       return tagMatch && notes
         ? { tagName: release.tagName, version: tagMatch[1], notes }
         : null;

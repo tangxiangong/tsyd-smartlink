@@ -118,9 +118,25 @@ describe("releaseNotesForDisplay", () => {
       "",
       "- 旧版本内容。",
     ].join("\n"), "0.5.0")).toBe([
-      "## v0.5.0",
-      "",
       "- 最新版本内容。",
+    ].join("\n"));
+  });
+
+  test("keeps current release details when the manifest repeats its version heading", () => {
+    expect(releaseNotesForDisplay([
+      "# TSYD SmartLink v0.2.3",
+      "",
+      "# TSYD SmartLink v0.2.3",
+      "",
+      "## 更新公告",
+      "",
+      "- 修复更新说明正文缺失的问题。",
+      "",
+      "## 完整变更",
+      "",
+      "https://github.com/example/compare/v0.2.2...v0.2.3",
+    ].join("\n"), "0.2.3")).toBe([
+      "- 修复更新说明正文缺失的问题。",
     ].join("\n"));
   });
 
