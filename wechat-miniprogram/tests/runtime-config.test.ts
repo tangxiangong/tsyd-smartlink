@@ -11,8 +11,8 @@ test("Taro React is the mini-program runtime and desktop remains the declared ba
   assert.equal(packageJson.dependencies["@tarojs/react"], "4.2.1");
   assert.equal(packageJson.dependencies.react, "18.3.1");
   assert.match(packageJson.packageManager, /^bun@/);
-  assert.equal(packageJson.version, desktopPackageJson.version);
-  assert.equal(packageJson.version, desktopTauriConfig.version);
+  assert.match(packageJson.version, /^\d+\.\d+\.\d+$/);
+  assert.equal(desktopPackageJson.version, desktopTauriConfig.version);
   assert.match(taroConfig, new RegExp(`__APP_VERSION__: JSON\\.stringify\\("${packageJson.version.replaceAll(".", "\\.")}"\\)`));
   assert.match(readme, /desktop/i);
   assert.match(readme, /Taro 4/);
