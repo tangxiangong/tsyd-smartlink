@@ -1953,6 +1953,13 @@
   backdrop-filter: blur(18px) saturate(138%);
 }
 
+[data-theme="cpr-dark"] .liquid-connection-capsule.badge-neutral {
+  color: var(--color-neutral-content);
+  background:
+    linear-gradient(130deg, color-mix(in srgb, white 14%, transparent), transparent 46%),
+    color-mix(in srgb, var(--glass-surface-strong) 88%, var(--color-neutral-content) 4%);
+}
+
 .liquid-toolbar-button {
   position: relative;
   overflow: hidden;
