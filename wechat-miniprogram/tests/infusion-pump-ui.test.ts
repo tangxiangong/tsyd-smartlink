@@ -12,6 +12,7 @@ import {
 } from "../miniprogram/services/infusion-pump";
 import {
   addSession,
+  getAlarmCount,
   getAppSnapshot,
   hydrateAppStore,
   removeSession,
@@ -29,6 +30,7 @@ test("production mini-program contains no infusion mock session or preview entry
   for (const source of [overview, device, workspace, store, service]) {
     assert.doesNotMatch(source, /local:infusion-pump|openInfusionPumpPreviewSession|MOCK_INFUSION|createInfusionPumpMockLogs/);
   }
+  assert.match(overview, /"报警设备"/);
   assert.doesNotMatch(overview, /infusion-preview-button|输液泵 UI（临时）/);
   assert.doesNotMatch(device, /previewInfusion|params\.preview/);
   assert.doesNotMatch(workspace, /infusion-debug-|UI 预览/);
@@ -71,6 +73,9 @@ test("real profile 2 session bootstraps STATUS and never falls back to mock tele
     faultCode: session.infusionTelemetry.faultCode,
     chargeState: session.infusionTelemetry.chargeState,
     flowRateMlPerHour: session.infusionTelemetry.flowRateMlPerHour,
+    pressureKpa: session.infusionTelemetry.pressureKpa,
+    heaterSetTemperatureC: session.infusionTelemetry.heaterSetTemperatureC,
+    drugConcentrationMgPerMl: session.infusionTelemetry.drugConcentrationMgPerMl,
   }, {
     runState: "fault",
     runtimeSeconds: 42,
@@ -78,7 +83,28 @@ test("real profile 2 session bootstraps STATUS and never falls back to mock tele
     faultCode: 12,
     chargeState: "charging",
     flowRateMlPerHour: 0,
+    pressureKpa: null,
+    heaterSetTemperatureC: null,
+    drugConcentrationMgPerMl: null,
   });
+  assert.equal(session?.logStorageStatus, "ready");
+  assert.equal(session && getAlarmCount(session), 1);
+
+  emitTransportEvent({
+    type: "log",
+    payload: {
+      sessionId: profile.sessionId,
+      level: "ERROR",
+      module: "输液泵",
+      eventName: "系统故障",
+      code: 0x020c,
+      arg0: 0,
+      arg1: 0,
+      summary: "设备报警：系统故障",
+    },
+  });
+  session = getAppSnapshot().sessions.find((item) => item.profile.sessionId === profile.sessionId);
+  assert.equal(session && getAlarmCount(session), 1);
 
   emitTransportEvent({
     type: "infusion",
@@ -130,6 +156,7 @@ test("real profile 2 session bootstraps STATUS and never falls back to mock tele
     drug: "",
     programStages: [],
   });
+  assert.equal(session && getAlarmCount(session), 0);
   removeSession(profile.sessionId);
 });
 
@@ -206,10 +233,11 @@ test("infusion workspace keeps desktop boundaries while using Skyline-safe mobil
   assert.doesNotMatch(device, /params\.preview|openInfusionPumpPreviewSession/);
   assert.match(workspace, /showBattery=\{false\}/);
   assert.doesNotMatch(workspace, /getBatteryDetails|MetricChart/);
-  assert.match(workspace, /<RealtimeAlarmCenter logs=\{session\.liveLogs\}/);
+  assert.match(workspace, /<RealtimeAlarmCenter logs=\{session\.liveLogs\} currentAlarm=\{currentAlarm\}/);
   assert.match(device, /<RealtimeAlarmCenter logs=\{session\.liveLogs\}/);
   assert.match(alarms, /3_000/);
   assert.match(alarms, /clearAllAlarms/);
+  assert.match(alarms, /alarm\.id !== currentAlarm\?\.id/);
   assert.match(workspace, /infusionModeSupportsDropRate/);
   assert.match(workspace, /src="\/assets\/infusion-pump-apparatus\.svg"/);
   assert.match(workspace, /setInterval\(\(\) => setMotionTimeMs\(Date\.now\(\)\), 50\)/);
@@ -223,4 +251,7 @@ test("infusion workspace keeps desktop boundaries while using Skyline-safe mobil
   assert.doesNotMatch(styles, /\binset\s*:|:not\(|@media \(max-width: 360px\)/);
   assert.doesNotMatch(logs, /LogStorageBar|日志筛选|filter-/);
   assert.match(logs, /exporter\.appendLogs\(logs\)/);
+  const controller = readFileSync("miniprogram/services/device-controller.ts", "utf8");
+  assert.match(controller, /if \(profile\.profileId === 1\) \{\s*void loadBleLogStorage/);
+  assert.match(controller, /if \(profile\.profileId === 1\) \{\s*void loadWifiLogStorage/);
 });

@@ -4,6 +4,8 @@ import {
   appendInfusionTextChunk,
   decodeInfusionFrame,
   decodeInfusionLogFrame,
+  infusionAlarmLevel,
+  infusionAlarmName,
   INFUSION_PROFILE_ID,
 } from "../miniprogram/protocol/infusion-protocol";
 
@@ -38,9 +40,35 @@ test("infusion realtime logs accept only readable WARN/ERROR alarms", () => {
   assert.equal(log.module, "输液泵");
   assert.equal(log.eventName, "交流电源断开");
   assert.equal(log.code, 0x0210);
+
+  const sensorAlarms = [
+    [9, "上气泡传感器故障"],
+    [10, "上压力传感器故障"],
+    [18, "下气泡传感器故障"],
+    [19, "下压力传感器故障"],
+  ] as const;
+  sensorAlarms.forEach(([alarmId, eventName]) => {
+    assert.equal(infusionAlarmName(alarmId), eventName);
+    assert.equal(infusionAlarmLevel(alarmId), "ERROR");
+    const sensorLog = decodeInfusionLogFrame({
+      profileId: 2,
+      opcode: 0x30,
+      seq: 0x81,
+      payload: Uint8Array.of(2, 1, alarmId, 2, 0, 0, 0, 0),
+    }, "wifi:pump");
+    assert.ok(sensorLog);
+    assert.equal(sensorLog.eventName, eventName);
+    assert.equal(sensorLog.code, 0x0200 + alarmId);
+  });
 });
 
 test("infusion status and mode details include ownership fields", () => {
+  assert.equal(decodeInfusionFrame({
+    profileId: 2,
+    opcode: 0x04,
+    seq: 1,
+    payload: Uint8Array.of(3, 0, 0, 0, 0, 0, 50, 20, 0, 0),
+  }), null);
   const status = decodeInfusionFrame({
     profileId: 2,
     opcode: 0x04,
@@ -73,6 +101,37 @@ test("infusion status and mode details include ownership fields", () => {
       totalInfusionTimeSeconds: 0,
       infusedTimeSeconds: 0,
     },
+  );
+});
+
+test("infusion optional values preserve protocol invalid markers", () => {
+  const details = new Uint8Array(28).fill(0xff);
+  details.set([1, 1, 7, 0]);
+  details[14] = 0;
+  details[15] = 0;
+  assert.deepEqual(
+    decodeInfusionFrame({ profileId: 2, opcode: 0x20, seq: 2, payload: details }),
+    {
+      generation: 7,
+      drugConcentrationMgPerMl: null,
+      doseRateMicrogramsPerKgMinute: null,
+      weightKg: null,
+      currentStage: 0,
+      configuredStages: 0,
+      stageDelaySeconds: null,
+      totalInfusionTimeSeconds: null,
+      infusedTimeSeconds: null,
+    },
+  );
+});
+
+test("infusion mode details reject stages outside the eight-stage contract", () => {
+  const details = new Uint8Array(28);
+  details.set([1, 1, 7, 0]);
+  details[14] = 8;
+  assert.equal(
+    decodeInfusionFrame({ profileId: 2, opcode: 0x20, seq: 2, payload: details }),
+    null,
   );
 });
 

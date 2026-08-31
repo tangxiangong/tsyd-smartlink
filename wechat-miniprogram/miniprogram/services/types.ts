@@ -46,20 +46,20 @@ export interface InfusionPumpTelemetry {
   presetVolumeMl: number;
   accumulatedVolumeMl: number;
   remainingTimeSeconds: number | null;
-  pressureKpa: number;
+  pressureKpa: number | null;
   pressureScaleMaxKpa: number;
   infusionSetBrand: string;
-  heaterSetTemperatureC: number;
-  heaterCurrentTemperatureC: number;
-  drugConcentrationMgPerMl: number;
-  doseRateMicrogramsPerKgMinute: number;
-  weightKg: number;
+  heaterSetTemperatureC: number | null;
+  heaterCurrentTemperatureC: number | null;
+  drugConcentrationMgPerMl: number | null;
+  doseRateMicrogramsPerKgMinute: number | null;
+  weightKg: number | null;
   drug: string;
-  stageDelaySeconds: number;
+  stageDelaySeconds: number | null;
   currentStage: number;
   configuredStages: number;
-  totalInfusionTimeSeconds: number;
-  infusedTimeSeconds: number;
+  totalInfusionTimeSeconds: number | null;
+  infusedTimeSeconds: number | null;
   programStages: InfusionProgramStage[];
 }
 

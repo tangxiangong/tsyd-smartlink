@@ -6,6 +6,7 @@ import type { MachineLog } from "$lib/types";
 
 type Props = {
   logs: MachineLog[];
+  currentAlarm?: MachineLog | null;
 };
 
 function alarmSeverityLabel(
@@ -20,7 +21,7 @@ function alarmSeverityLabel(
  * Existing alarms populate history without replaying old toasts; only alarm
  * records appended after mount produce the three-second stacked notification.
  */
-export default function RealtimeAlarmCenter({ logs }: Props) {
+export default function RealtimeAlarmCenter({ logs, currentAlarm = null }: Props) {
   const { t } = useI18n();
   const [activeAlarmIds, setActiveAlarmIds] = useState<string[]>([]);
   const [seenAlarmIds, setSeenAlarmIds] = useState<string[]>(() =>
@@ -32,20 +33,30 @@ export default function RealtimeAlarmCenter({ logs }: Props) {
   const [alarmHistoryOpen, setAlarmHistoryOpen] = useState(false);
   const alarmTimersRef = useRef(new Map<string, number>());
 
-  const alarmHistory = useMemo(
-    () =>
-      logs.filter(
-        (log) =>
-          (log.level === "ERROR" || log.level === "WARN") &&
-          !clearedAlarmIds.includes(log.id),
-      ),
-    [clearedAlarmIds, logs],
-  );
+  const alarmHistory = useMemo(() => {
+    const alarms = logs.filter(
+      (log) => (log.level === "ERROR" || log.level === "WARN")
+        && !clearedAlarmIds.includes(log.id),
+    );
+    const currentCode = currentAlarm?.deviceEvent?.code;
+    const hasCurrentEvent = currentCode !== undefined
+      && alarms.some((alarm) => alarm.deviceEvent?.code === currentCode);
+    return currentAlarm && !hasCurrentEvent
+      ? [currentAlarm, ...alarms]
+      : alarms;
+  }, [clearedAlarmIds, currentAlarm, logs]);
   const warningAlarmCount = alarmHistory.filter((alarm) => alarm.level === "WARN").length;
   const errorAlarmCount = alarmHistory.filter((alarm) => alarm.level === "ERROR").length;
-  const activeAlarms = activeAlarmIds
+  const timedActiveAlarms = activeAlarmIds
     .map((id) => alarmHistory.find((alarm) => alarm.id === id))
     .filter((alarm): alarm is MachineLog => Boolean(alarm));
+  const currentCode = currentAlarm?.deviceEvent?.code;
+  const activeAlarms = currentAlarm
+    ? [
+        currentAlarm,
+        ...timedActiveAlarms.filter((alarm) => alarm.deviceEvent?.code !== currentCode),
+      ].slice(0, 3)
+    : timedActiveAlarms;
 
   function dismissAlarm(id: string) {
     const timer = alarmTimersRef.current.get(id);
@@ -68,17 +79,22 @@ export default function RealtimeAlarmCenter({ logs }: Props) {
   }
 
   useEffect(() => {
-    const unseenAlarmIds = alarmHistory
-      .filter((alarm) => !seenAlarmIds.includes(alarm.id))
-      .map((alarm) => alarm.id);
+    const unseenAlarms = alarmHistory.filter((alarm) => !seenAlarmIds.includes(alarm.id));
+    const unseenAlarmIds = unseenAlarms.map((alarm) => alarm.id);
 
     if (unseenAlarmIds.length === 0) return;
 
-    const newAlarmIds = unseenAlarmIds.slice(0, 3);
+    const newAlarmIds = unseenAlarms
+      .filter((alarm) => alarm.id !== currentAlarm?.id
+        && alarm.deviceEvent?.code !== currentCode)
+      .slice(0, 3)
+      .map((alarm) => alarm.id);
     setSeenAlarmIds((current) => Array.from(new Set([...current, ...unseenAlarmIds])));
-    setActiveAlarmIds((current) =>
-      Array.from(new Set([...newAlarmIds, ...current])).slice(0, 3),
-    );
+    if (newAlarmIds.length > 0) {
+      setActiveAlarmIds((current) =>
+        Array.from(new Set([...newAlarmIds, ...current])).slice(0, 3),
+      );
+    }
 
     newAlarmIds.forEach((id) => {
       if (alarmTimersRef.current.has(id)) return;
@@ -127,15 +143,17 @@ export default function RealtimeAlarmCenter({ logs }: Props) {
                 {alarmSeverityLabel(alarm.level, t)}
               </span>
               <span className="min-w-0 truncate text-sm font-semibold">{alarm.summary}</span>
-              <button
-                className="btn btn-ghost btn-xs btn-circle pointer-events-auto ml-auto shrink-0 text-current hover:bg-black/10"
-                type="button"
-                aria-label={t("realtime.dismissAlert", { summary: alarm.summary })}
-                title={t("realtime.dismissAlert", { summary: alarm.summary })}
-                onClick={() => dismissAlarm(alarm.id)}
-              >
-                ×
-              </button>
+              {alarm.id !== currentAlarm?.id && (
+                <button
+                  className="btn btn-ghost btn-xs btn-circle pointer-events-auto ml-auto shrink-0 text-current hover:bg-black/10"
+                  type="button"
+                  aria-label={t("realtime.dismissAlert", { summary: alarm.summary })}
+                  title={t("realtime.dismissAlert", { summary: alarm.summary })}
+                  onClick={() => dismissAlarm(alarm.id)}
+                >
+                  ×
+                </button>
+              )}
             </div>
           ))}
         </div>

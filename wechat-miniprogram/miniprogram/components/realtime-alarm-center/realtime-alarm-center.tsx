@@ -2,7 +2,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Text, View } from "@tarojs/components";
 import type { MachineLog } from "../../services/types";
 
-export function RealtimeAlarmCenter({ logs }: { logs: readonly MachineLog[] }) {
+export function RealtimeAlarmCenter({
+  logs,
+  currentAlarm = null,
+}: {
+  logs: readonly MachineLog[];
+  currentAlarm?: MachineLog | null;
+}) {
   const alarms = useMemo(
     () => logs.filter((log) => log.level === "WARN" || log.level === "ERROR"),
     [logs],
@@ -12,24 +18,41 @@ export function RealtimeAlarmCenter({ logs }: { logs: readonly MachineLog[] }) {
   const [clearedAlarmIds, setClearedAlarmIds] = useState<string[]>([]);
   const [alarmHistoryOpen, setAlarmHistoryOpen] = useState(false);
   const alarmTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-  const alarmHistory = useMemo(
-    () => alarms.filter((alarm) => !clearedAlarmIds.includes(alarm.id)),
-    [alarms, clearedAlarmIds],
-  );
-  const activeAlarms = activeAlarmIds
+  const alarmHistory = useMemo(() => {
+    const visibleAlarms = alarms.filter((alarm) => !clearedAlarmIds.includes(alarm.id));
+    const currentCode = currentAlarm?.deviceEvent?.code;
+    const hasCurrentEvent = currentCode !== undefined
+      && visibleAlarms.some((alarm) => alarm.deviceEvent?.code === currentCode);
+    return currentAlarm && !hasCurrentEvent
+      ? [currentAlarm, ...visibleAlarms]
+      : visibleAlarms;
+  }, [alarms, clearedAlarmIds, currentAlarm]);
+  const timedActiveAlarms = activeAlarmIds
     .map((id) => alarmHistory.find((alarm) => alarm.id === id))
     .filter((alarm): alarm is MachineLog => Boolean(alarm));
+  const currentCode = currentAlarm?.deviceEvent?.code;
+  const activeAlarms = currentAlarm
+    ? [
+        currentAlarm,
+        ...timedActiveAlarms.filter((alarm) => alarm.deviceEvent?.code !== currentCode),
+      ].slice(0, 3)
+    : timedActiveAlarms;
   const warningAlarmCount = alarmHistory.filter((alarm) => alarm.level === "WARN").length;
   const errorAlarmCount = alarmHistory.filter((alarm) => alarm.level === "ERROR").length;
 
   useEffect(() => {
-    const unseenAlarmIds = alarmHistory
-      .filter((alarm) => !seenAlarmIds.includes(alarm.id))
-      .map((alarm) => alarm.id);
+    const unseenAlarms = alarmHistory.filter((alarm) => !seenAlarmIds.includes(alarm.id));
+    const unseenAlarmIds = unseenAlarms.map((alarm) => alarm.id);
     if (unseenAlarmIds.length === 0) return;
-    const nextActiveIds = unseenAlarmIds.slice(0, 3);
+    const nextActiveIds = unseenAlarms
+      .filter((alarm) => alarm.id !== currentAlarm?.id
+        && alarm.deviceEvent?.code !== currentCode)
+      .slice(0, 3)
+      .map((alarm) => alarm.id);
     setSeenAlarmIds((current) => Array.from(new Set([...current, ...unseenAlarmIds])));
-    setActiveAlarmIds((current) => Array.from(new Set([...nextActiveIds, ...current])).slice(0, 3));
+    if (nextActiveIds.length > 0) {
+      setActiveAlarmIds((current) => Array.from(new Set([...nextActiveIds, ...current])).slice(0, 3));
+    }
     nextActiveIds.forEach((id) => {
       if (alarmTimersRef.current.has(id)) return;
       const timer = setTimeout(() => dismissAlarm(id), 3_000);
@@ -70,7 +93,9 @@ export function RealtimeAlarmCenter({ logs }: { logs: readonly MachineLog[] }) {
             <View key={alarm.id} className={`alarm-toast ${alarm.level === "ERROR" ? "is-error" : "is-warning"}`}>
               <Text className="alarm-toast-level">{alarm.level === "ERROR" ? "故障" : "警告"}</Text>
               <Text className="alarm-toast-summary">{alarm.summary}</Text>
-              <Button className="alarm-toast-close" aria-label={`关闭提示：${alarm.summary}`} onClick={() => dismissAlarm(alarm.id)}>×</Button>
+              {alarm.id !== currentAlarm?.id && (
+                <Button className="alarm-toast-close" aria-label={`关闭提示：${alarm.summary}`} onClick={() => dismissAlarm(alarm.id)}>×</Button>
+              )}
             </View>
           ))}
         </View>

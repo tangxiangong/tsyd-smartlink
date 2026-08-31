@@ -3,6 +3,8 @@ import {
   appendInfusionTextChunk,
   decodeInfusionFrame,
   decodeInfusionLogFrame,
+  infusionAlarmLevel,
+  infusionAlarmName,
   INFUSION_PROFILE_ID,
 } from "../src/lib/infusion-protocol";
 
@@ -50,6 +52,11 @@ describe("infusion profile 0x0002", () => {
   test("rejects malformed and foreign profile pages", () => {
     expect(decodeInfusionFrame({ ...frame(0x20, [1, 0]), profileId: 1 })).toBeNull();
     expect(decodeInfusionFrame(frame(0x20, [2, 0, 0, 0]))).toBeNull();
+    expect(decodeInfusionFrame(frame(0x04, [3, 0, 0, 0, 0, 0, 50, 20, 0, 0]))).toBeNull();
+    const invalidProgram = new Array(28).fill(0);
+    invalidProgram.splice(0, 4, 1, 1, 1, 0);
+    invalidProgram[14] = 8;
+    expect(decodeInfusionFrame(frame(0x20, invalidProgram))).toBeNull();
   });
 
   test("accepts only WARN/ERROR alarm events with readable names", () => {
@@ -63,6 +70,21 @@ describe("infusion profile 0x0002", () => {
     expect(decodeInfusionLogFrame(frame(0x30, [2, 1, 1, 2, 0, 0, 0, 0]))).toMatchObject({
       level: "ERROR",
       eventName: "气泡报警",
+    });
+    const sensorAlarms = [
+      [9, "上气泡传感器故障"],
+      [10, "上压力传感器故障"],
+      [18, "下气泡传感器故障"],
+      [19, "下压力传感器故障"],
+    ] as const;
+    sensorAlarms.forEach(([alarmId, eventName]) => {
+      expect(infusionAlarmName(alarmId)).toBe(eventName);
+      expect(infusionAlarmLevel(alarmId)).toBe("ERROR");
+      expect(decodeInfusionLogFrame(frame(0x30, [2, 1, alarmId, 2, 0, 0, 0, 0]))).toMatchObject({
+        level: "ERROR",
+        eventName,
+        code: 0x0200 + alarmId,
+      });
     });
   });
 

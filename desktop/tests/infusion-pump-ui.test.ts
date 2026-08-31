@@ -7,6 +7,7 @@ import {
   calculateMockAccumulatedVolume,
   calculateInfusionVisualization,
   calculateProgramPresetVolume,
+  createInfusionCurrentAlarm,
   createInfusionPumpModuleState,
   formatInfusionCountdown,
   infusionVisibleParameterIds,
@@ -190,8 +191,66 @@ describe("infusion profile state ownership", () => {
       batteryPercent: 27,
       faultCode: 12,
       chargeState: "charging",
+      pressureKpa: null,
+      heaterSetTemperatureC: null,
+      heaterCurrentTemperatureC: null,
+      drugConcentrationMgPerMl: null,
+      doseRateMicrogramsPerKgMinute: null,
+      weightKg: null,
     });
     expect(result.summary).toMatchObject({ runState: "fault", batteryPercent: 27, alarmCount: 1 });
+  });
+
+  test("derives the current readable alarm from STATUS and counts only active state", () => {
+    const current = createInfusionCurrentAlarm(18, "20:01:02", receivedAt);
+    expect(current).toMatchObject({
+      id: "infusion-current-alarm-18",
+      level: "ERROR",
+      event: "下气泡传感器故障",
+      summary: "当前设备报警：下气泡传感器故障",
+      deviceEvent: { code: 0x0212 },
+    });
+
+    const initial = createInfusionPumpModuleState();
+    const faulted = reduceInfusionPumpState(initial.state, {
+      type: "status",
+      payload: { ...status, faultCode: 18 },
+      receivedAt,
+    });
+    const logged = reduceInfusionPumpState(faulted.state, {
+      type: "log",
+      payload: {
+        sessionId: status.sessionId,
+        level: "ERROR",
+        module: "输液泵",
+        eventName: "下气泡传感器故障",
+        code: 0x0212,
+        arg0: 0,
+        arg1: 0,
+        summary: "设备报警：下气泡传感器故障",
+      },
+      receivedAt,
+    });
+    expect(logged.summary.alarmCount).toBe(1);
+
+    const cleared = reduceInfusionPumpState(logged.state, {
+      type: "status",
+      payload: { ...status, state: "idle", faultCode: 0 },
+      receivedAt,
+    });
+    expect(cleared.summary.alarmCount).toBe(0);
+    expect((cleared.state as any).logs).toHaveLength(1);
+  });
+
+  test("keeps unknown device values empty and never substitutes English demo data", () => {
+    const source = readFileSync("src/lib/device-modules/infusion-pump.tsx", "utf8");
+    const localizedParameter = source.slice(
+      source.indexOf("function localizedParameter"),
+      source.indexOf("function initialLogs"),
+    );
+    expect(localizedParameter).not.toContain("Dopamine");
+    expect(localizedParameter).not.toContain("TSYD 20 drops/mL");
+    expect(localizedParameter).toContain('unit: "drops/mL"');
   });
 
   test("STATUS and sample arrival order preserve both status and live values", () => {
@@ -272,6 +331,8 @@ describe("infusion-pump UI boundaries", () => {
   const realtime = readFileSync("src/lib/components/RealtimePage.tsx", "utf8");
   const alarms = readFileSync("src/lib/components/RealtimeAlarmCenter.tsx", "utf8");
   const logs = readFileSync("src/lib/components/LogsPage.tsx", "utf8");
+  const app = readFileSync("src/App.tsx", "utf8");
+  const i18n = readFileSync("src/lib/i18n.ts", "utf8");
 
   test("does not render or request battery data for the infusion pump", () => {
     expect(infusion).not.toContain("BatteryIndicator");
@@ -286,14 +347,19 @@ describe("infusion-pump UI boundaries", () => {
     expect(logs).toContain("showFilters = true");
     expect(cpr).not.toContain("showStorage={false}");
     expect(cpr).not.toContain("showFilters={false}");
+    expect(app.match(/if \(profile\.profileId === 1\) \{/g)).toHaveLength(3);
   });
 
   test("shares the exact realtime alarm center with the CPR workspace", () => {
-    expect(infusion).toContain("<RealtimeAlarmCenter logs={logs} />");
+    expect(infusion).toContain("<RealtimeAlarmCenter logs={logs} currentAlarm={currentAlarm} />");
     expect(realtime).toContain("<RealtimeAlarmCenter logs={recentLogs} />");
+    expect(alarms).toContain("currentAlarm = null");
+    expect(alarms).toContain("alarm.id !== currentAlarm?.id");
     expect(alarms).toContain("3_000");
     expect(alarms).toContain("clearAllAlarms");
     expect(alarms).toContain("clearAlarm");
+    expect(i18n).toContain('"overview.alarms": "报警设备"');
+    expect(i18n).toContain('"overview.alarms": "Devices with alarms"');
   });
 
   test("uses only a pressure level bar and does not render trend charts", () => {
@@ -399,7 +465,7 @@ describe("infusion-pump UI boundaries", () => {
     expect(styles).not.toContain("margin-left: 30%;");
     expect(infusion).toContain('showData={!isStandby}');
     expect(infusion).toContain('isStandby\n              ? "--"');
-    expect(infusion).toContain('{showData ? (');
+    expect(infusion).toContain('{showData && value !== null && max > 0 ? (');
     expect(infusion).toContain(') : <strong>--</strong>}');
     expect(infusion).not.toContain('{showData && <i style={{ "--pressure-position"');
     expect(infusion).toContain('{!isStandby && <circle className="infusion-chamber-drop"');

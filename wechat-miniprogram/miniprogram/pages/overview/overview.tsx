@@ -718,7 +718,7 @@ export default function OverviewPage() {
           {[
             ["已连接设备", online.length, "stat-primary"],
             ["运行中", running, "stat-success"],
-            ["活动报警", alarms, alarms > 0 ? "stat-error" : ""],
+            ["报警设备", alarms, alarms > 0 ? "stat-error" : ""],
           ].map(([label, value, tone], index) => (
             <View key={String(label)} className={`stat ${index > 0 ? "stat-divider" : ""}`}>
               <Text className={`stat-value ${tone}`}>{value}</Text>

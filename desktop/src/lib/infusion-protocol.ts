@@ -97,7 +97,7 @@ export function decodeInfusionLogFrame(frame: DeviceFrameEvent): InfusionLogEven
   const code = u16(payload, 2);
   const arg0 = u16(payload, 4);
   const arg1 = u16(payload, 6);
-  const isAlarm = code >= 0x0201 && code <= 0x0211;
+  const isAlarm = code >= 0x0201 && code <= 0x0213;
   if (!isAlarm) return null;
   const label = infusionAlarmName(code - 0x0200);
   return {
@@ -112,8 +112,12 @@ export function decodeInfusionLogFrame(frame: DeviceFrameEvent): InfusionLogEven
   };
 }
 
-function infusionAlarmName(alarm: number): string {
-  return ["", "气泡报警", "泵门开启", "下游阻塞", "上游阻塞", "输液完成", "输液速度异常", "电池电量耗尽", "主从通信异常", "气泡传感器故障", "阻塞传感器故障", "温度过高", "系统故障", "泵故障", "电池电量低", "加热器故障", "交流电源断开", "长时间未操作"][alarm] ?? "设备报警";
+export function infusionAlarmName(alarm: number): string {
+  return ["", "气泡报警", "泵门开启", "下游阻塞", "上游阻塞", "输液完成", "输液速度异常", "电池电量耗尽", "主从通信异常", "上气泡传感器故障", "上压力传感器故障", "温度过高", "系统故障", "泵故障", "电池电量低", "加热器故障", "交流电源断开", "长时间未操作", "下气泡传感器故障", "下压力传感器故障"][alarm] ?? "设备报警";
+}
+
+export function infusionAlarmLevel(alarm: number): "WARN" | "ERROR" {
+  return alarm >= 1 && (alarm <= 13 || alarm === 18 || alarm === 19) ? "ERROR" : "WARN";
 }
 
 function decodeStatus(payload: Uint8Array): InfusionTelemetryPatch | null {
@@ -121,13 +125,14 @@ function decodeStatus(payload: Uint8Array): InfusionTelemetryPatch | null {
   const runState: InfusionRunState[] = ["idle", "running", "paused", "fault"];
   const state = runState[payload[0]];
   const mode = modes[payload[1]];
-  if (!state || !mode || payload[6] > 100 && payload[6] !== 0xff || payload[9] > 2) return null;
+  const faultCode = u16(payload, 7);
+  if (!state || !mode || payload[6] > 100 && payload[6] !== 0xff || faultCode > 19 || payload[9] > 2) return null;
   return {
     runState: state,
     mode,
     runtimeSeconds: u32(payload, 2),
     batteryPercent: payload[6] === 0xff ? null : payload[6],
-    faultCode: u16(payload, 7),
+    faultCode,
     chargeState: (["notCharging", "charging", "complete"] as const)[payload[9]],
   };
 }
@@ -153,7 +158,7 @@ function decodeSamplePage(payload: Uint8Array): InfusionTelemetryPatch | null {
         heaterCurrentTemperatureC: (payload[3] & 4) !== 0 ? u16(payload, 30) / 10 : null,
       };
     case 1:
-      if (payload.length !== 28) return null;
+      if (payload.length !== 28 || payload[14] > 7 || payload[15] > 8) return null;
       return {
         generation,
         drugConcentrationMgPerMl: optionalU32(payload, 4, 100),

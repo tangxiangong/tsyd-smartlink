@@ -18,6 +18,8 @@ import type { I18nKey, Locale } from "$lib/i18n";
 import { useI18n } from "$lib/i18n-react";
 import {
   appendInfusionTextChunk,
+  infusionAlarmLevel,
+  infusionAlarmName,
   type InfusionTextAssembly,
   type InfusionTextChunk,
 } from "$lib/infusion-protocol";
@@ -109,14 +111,14 @@ export type InfusionPumpTelemetry = {
   presetVolumeMl: number;
   accumulatedVolumeMl: number;
   remainingTime: string;
-  pressureKpa: number;
+  pressureKpa: number | null;
   pressureScaleMaxKpa: number;
   infusionSetBrand: string;
-  heaterSetTemperatureC: number;
-  heaterCurrentTemperatureC: number;
-  drugConcentrationMgPerMl: number;
-  doseRateMicrogramsPerKgMinute: number;
-  weightKg: number;
+  heaterSetTemperatureC: number | null;
+  heaterCurrentTemperatureC: number | null;
+  drugConcentrationMgPerMl: number | null;
+  doseRateMicrogramsPerKgMinute: number | null;
+  weightKg: number | null;
   drug: string;
   stageDelay: string;
   currentStage: number;
@@ -408,14 +410,14 @@ function parameterDefinitions(
     flowRate: { id: "flowRate", labelKey: "infusion.parameter.flowRate", value: telemetry.flowRateMlPerHour.toFixed(1), unit: "mL/h" },
     presetVolume: { id: "presetVolume", labelKey: "infusion.parameter.presetVolume", value: telemetry.presetVolumeMl.toFixed(0), unit: "mL" },
     remainingTime: { id: "remainingTime", labelKey: "infusion.parameter.remainingTime", value: resolveInfusionRemainingTime(telemetry) },
-    pressure: { id: "pressure", labelKey: "infusion.parameter.pressure", value: telemetry.pressureKpa.toFixed(0), unit: "kPa" },
-    infusionSetBrand: { id: "infusionSetBrand", labelKey: "infusion.parameter.infusionSetBrand", value: `${telemetry.infusionSetBrand} ${telemetry.dropFactorDropsPerMl} 滴/mL` },
+    pressure: { id: "pressure", labelKey: "infusion.parameter.pressure", value: fixedOrUnknown(telemetry.pressureKpa, 0), unit: "kPa" },
+    infusionSetBrand: { id: "infusionSetBrand", labelKey: "infusion.parameter.infusionSetBrand", value: `${telemetry.infusionSetBrand} ${telemetry.dropFactorDropsPerMl}`, unit: "滴/mL" },
     accumulatedVolume: { id: "accumulatedVolume", labelKey: "infusion.parameter.accumulatedVolume", value: telemetry.accumulatedVolumeMl.toFixed(1), unit: "mL" },
-    heaterSetTemperature: { id: "heaterSetTemperature", labelKey: "infusion.parameter.heaterSetTemperature", value: telemetry.heaterSetTemperatureC.toFixed(1), unit: "℃" },
-    heaterCurrentTemperature: { id: "heaterCurrentTemperature", labelKey: "infusion.parameter.heaterCurrentTemperature", value: telemetry.heaterCurrentTemperatureC.toFixed(1), unit: "℃" },
-    drugConcentration: { id: "drugConcentration", labelKey: "infusion.parameter.drugConcentration", value: telemetry.drugConcentrationMgPerMl.toFixed(1), unit: "mg/mL" },
-    doseRate: { id: "doseRate", labelKey: "infusion.parameter.doseRate", value: telemetry.doseRateMicrogramsPerKgMinute.toFixed(1), unit: "μg/kg/min" },
-    weight: { id: "weight", labelKey: "infusion.parameter.weight", value: telemetry.weightKg.toFixed(0), unit: "kg" },
+    heaterSetTemperature: { id: "heaterSetTemperature", labelKey: "infusion.parameter.heaterSetTemperature", value: fixedOrUnknown(telemetry.heaterSetTemperatureC, 1), unit: "℃" },
+    heaterCurrentTemperature: { id: "heaterCurrentTemperature", labelKey: "infusion.parameter.heaterCurrentTemperature", value: fixedOrUnknown(telemetry.heaterCurrentTemperatureC, 1), unit: "℃" },
+    drugConcentration: { id: "drugConcentration", labelKey: "infusion.parameter.drugConcentration", value: fixedOrUnknown(telemetry.drugConcentrationMgPerMl, 1), unit: "mg/mL" },
+    doseRate: { id: "doseRate", labelKey: "infusion.parameter.doseRate", value: fixedOrUnknown(telemetry.doseRateMicrogramsPerKgMinute, 1), unit: "μg/kg/min" },
+    weight: { id: "weight", labelKey: "infusion.parameter.weight", value: fixedOrUnknown(telemetry.weightKg, 0), unit: "kg" },
     drug: { id: "drug", labelKey: "infusion.parameter.drug", value: telemetry.drug },
     configuredStages: { id: "configuredStages", labelKey: "infusion.parameter.configuredStages", value: String(telemetry.configuredStages), unit: "阶段" },
     stageDelay: { id: "stageDelay", labelKey: "infusion.parameter.stageDelay", value: telemetry.stageDelay },
@@ -431,10 +433,13 @@ function localizedParameter(
 ): ParameterDefinition {
   if (locale === "zh-CN") return definition;
   if (definition.id === "dropRate") return { ...definition, unit: "drops/min" };
-  if (definition.id === "infusionSetBrand") return { ...definition, value: "TSYD 20 drops/mL" };
-  if (definition.id === "drug") return { ...definition, value: "Dopamine" };
+  if (definition.id === "infusionSetBrand") return { ...definition, unit: "drops/mL" };
   if (definition.id === "configuredStages") return { ...definition, unit: "stages" };
   return definition;
+}
+
+function fixedOrUnknown(value: number | null, digits: number): string {
+  return value === null ? "--" : value.toFixed(digits);
 }
 
 function initialLogs(locale: Locale): MachineLog[] {
@@ -493,14 +498,14 @@ function emptyLiveTelemetry(): InfusionPumpTelemetry {
     presetVolumeMl: 0,
     accumulatedVolumeMl: 0,
     remainingTime: "",
-    pressureKpa: 0,
+    pressureKpa: null,
     pressureScaleMaxKpa: 0,
     infusionSetBrand: "",
-    heaterSetTemperatureC: 0,
-    heaterCurrentTemperatureC: 0,
-    drugConcentrationMgPerMl: 0,
-    doseRateMicrogramsPerKgMinute: 0,
-    weightKg: 0,
+    heaterSetTemperatureC: null,
+    heaterCurrentTemperatureC: null,
+    drugConcentrationMgPerMl: null,
+    doseRateMicrogramsPerKgMinute: null,
+    weightKg: null,
     drug: "",
     stageDelay: "",
     currentStage: 0,
@@ -524,9 +529,29 @@ function summary(state: InfusionPumpState): DeviceSummary {
   return {
     runState: state.telemetry.runState,
     batteryPercent: state.telemetry.batteryPercent,
-    alarmCount: state.logs.filter((log) => log.level === "WARN" || log.level === "ERROR").length
-      + (state.telemetry.faultCode !== 0 || state.telemetry.runState === "fault" ? 1 : 0),
+    alarmCount: state.telemetry.faultCode !== 0 || state.telemetry.runState === "fault" ? 1 : 0,
     lastSync: state.lastSync,
+  };
+}
+
+export function createInfusionCurrentAlarm(
+  faultCode: number,
+  lastSync: string,
+  receivedAt = new Date(),
+): MachineLog | null {
+  if (!Number.isInteger(faultCode) || faultCode <= 0 || faultCode > 19) return null;
+  const event = infusionAlarmName(faultCode);
+  return {
+    id: `infusion-current-alarm-${faultCode}`,
+    date: receivedAt.toLocaleDateString("zh-CN"),
+    time: lastSync,
+    level: infusionAlarmLevel(faultCode),
+    module: "输液泵",
+    event,
+    summary: `当前设备报警：${event}`,
+    integrity: "需复核",
+    source: "realtime",
+    deviceEvent: { code: 0x0200 + faultCode, arg0: 0, arg1: 0 },
   };
 }
 
@@ -603,13 +628,13 @@ export function reduceInfusionPumpState(
   if (patch.presetVolumeMl !== undefined) telemetry.presetVolumeMl = patch.presetVolumeMl;
   if (patch.accumulatedVolumeMl !== undefined) telemetry.accumulatedVolumeMl = patch.accumulatedVolumeMl;
   if (patch.remainingTimeSeconds !== undefined) telemetry.remainingTime = patch.remainingTimeSeconds === null ? "" : formatInfusionCountdown(patch.remainingTimeSeconds);
-  if (patch.pressureKpa !== undefined) telemetry.pressureKpa = patch.pressureKpa ?? 0;
+  if (patch.pressureKpa !== undefined) telemetry.pressureKpa = patch.pressureKpa;
   if (patch.pressureScaleMaxKpa !== undefined) telemetry.pressureScaleMaxKpa = patch.pressureScaleMaxKpa;
-  if (patch.heaterSetTemperatureC !== undefined) telemetry.heaterSetTemperatureC = patch.heaterSetTemperatureC ?? 0;
-  if (patch.heaterCurrentTemperatureC !== undefined) telemetry.heaterCurrentTemperatureC = patch.heaterCurrentTemperatureC ?? 0;
-  if (patch.drugConcentrationMgPerMl !== undefined) telemetry.drugConcentrationMgPerMl = patch.drugConcentrationMgPerMl ?? 0;
-  if (patch.doseRateMicrogramsPerKgMinute !== undefined) telemetry.doseRateMicrogramsPerKgMinute = patch.doseRateMicrogramsPerKgMinute ?? 0;
-  if (patch.weightKg !== undefined) telemetry.weightKg = patch.weightKg ?? 0;
+  if (patch.heaterSetTemperatureC !== undefined) telemetry.heaterSetTemperatureC = patch.heaterSetTemperatureC;
+  if (patch.heaterCurrentTemperatureC !== undefined) telemetry.heaterCurrentTemperatureC = patch.heaterCurrentTemperatureC;
+  if (patch.drugConcentrationMgPerMl !== undefined) telemetry.drugConcentrationMgPerMl = patch.drugConcentrationMgPerMl;
+  if (patch.doseRateMicrogramsPerKgMinute !== undefined) telemetry.doseRateMicrogramsPerKgMinute = patch.doseRateMicrogramsPerKgMinute;
+  if (patch.weightKg !== undefined) telemetry.weightKg = patch.weightKg;
   if (patch.stageDelaySeconds !== undefined) telemetry.stageDelay = patch.stageDelaySeconds === null ? "" : formatInfusionCountdown(patch.stageDelaySeconds);
   if (patch.currentStage !== undefined) telemetry.currentStage = patch.currentStage + 1;
   if (patch.configuredStages !== undefined) telemetry.configuredStages = patch.configuredStages;
@@ -650,9 +675,9 @@ function resetGenerationTelemetry(current: InfusionPumpTelemetry): InfusionPumpT
   return {
     ...current,
     infusionSetBrand: "",
-    drugConcentrationMgPerMl: 0,
-    doseRateMicrogramsPerKgMinute: 0,
-    weightKg: 0,
+    drugConcentrationMgPerMl: null,
+    doseRateMicrogramsPerKgMinute: null,
+    weightKg: null,
     drug: "",
     stageDelay: "",
     currentStage: 0,
@@ -705,7 +730,7 @@ function TemperatureReadout({
         {readings.map(([labelKey, value]) => (
           <div key={labelKey}>
             <span>{t(labelKey)}</span>
-            <strong>{showData ? <>{value.toFixed(1)} <em>℃</em></> : "--"}</strong>
+            <strong>{showData && value !== null ? <>{value.toFixed(1)} <em>℃</em></> : "--"}</strong>
           </div>
         ))}
       </div>
@@ -732,7 +757,7 @@ function InfusionAnimation({
   supportingParameters: ParameterDefinition[];
   mode: InfusionMode;
 }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const isStandby = telemetry.runState === "idle";
   const resolvedRemainingTime = resolveInfusionRemainingTime(telemetry);
   const remainingTime = useInfusionCountdown(
@@ -774,7 +799,7 @@ function InfusionAnimation({
           <strong>
             {isStandby
               ? "--"
-              : <>{telemetry.infusionSetBrand} · {telemetry.dropFactorDropsPerMl} 滴/mL</>}
+              : <>{telemetry.infusionSetBrand} · {telemetry.dropFactorDropsPerMl} {locale === "zh-CN" ? "滴/mL" : "drops/mL"}</>}
           </strong>
         </div>
 
@@ -905,18 +930,20 @@ function PressureIndicator({
   max,
   showData,
 }: {
-  value: number;
+  value: number | null;
   max: number;
   showData: boolean;
 }) {
   const { t } = useI18n();
-  const percentage = Math.min(100, Math.max(0, (value / max) * 100));
+  const percentage = value === null || max <= 0
+    ? 0
+    : Math.min(100, Math.max(0, (value / max) * 100));
   const pressureLevel = percentage < 33 ? "low" : percentage < 67 ? "medium" : "high";
 
   return (
     <div className="infusion-detail-item infusion-pressure-readout">
       <span>{t("infusion.parameter.pressure")}</span>
-      {showData ? (
+      {showData && value !== null && max > 0 ? (
         <div
           className="pressure-display"
           role="img"
@@ -1025,6 +1052,7 @@ function InfusionMonitor({
   onModeChange,
   telemetry,
   logs,
+  currentAlarm,
   showDebugModeSwitch,
   onSpecialStateChange,
   onRunStateChange,
@@ -1033,6 +1061,7 @@ function InfusionMonitor({
   onModeChange: (mode: InfusionMode) => void;
   telemetry: InfusionPumpTelemetry;
   logs: MachineLog[];
+  currentAlarm: MachineLog | null;
   showDebugModeSwitch: boolean;
   onSpecialStateChange: (state: InfusionSpecialState | null) => void;
   onRunStateChange: (state: InfusionRunState) => void;
@@ -1075,7 +1104,7 @@ function InfusionMonitor({
 
   return (
     <section className="liquid-monitor-page relative grid gap-4 sm:gap-5">
-      <RealtimeAlarmCenter logs={logs} />
+      <RealtimeAlarmCenter logs={logs} currentAlarm={currentAlarm} />
 
       {showDebugModeSwitch && (
         <details className="infusion-mode-debug-control">
@@ -1248,6 +1277,12 @@ function InfusionPumpView({
     () => isLocalSession ? initialLogs(locale) : state.logs,
     [isLocalSession, locale, state.logs],
   );
+  const currentAlarm = useMemo(
+    () => isLocalSession
+      ? null
+      : createInfusionCurrentAlarm(telemetry.faultCode, state.lastSync),
+    [isLocalSession, state.lastSync, telemetry.faultCode],
+  );
   const modelName = infusionPumpModelName(profile.advertisedName) ?? INFUSION_PUMP_DEFAULT_MODEL;
 
   return (
@@ -1303,6 +1338,7 @@ function InfusionPumpView({
           onModeChange={setManualMode}
           telemetry={telemetry}
           logs={logs}
+          currentAlarm={currentAlarm}
           showDebugModeSwitch={isLocalSession}
           onSpecialStateChange={changeManualSpecialState}
           onRunStateChange={changeManualRunState}

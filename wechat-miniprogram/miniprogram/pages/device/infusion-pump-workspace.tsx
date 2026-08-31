@@ -8,6 +8,10 @@ import {
 } from "../../components/device-workspace-header/device-workspace-header";
 import { RealtimeAlarmCenter } from "../../components/realtime-alarm-center/realtime-alarm-center";
 import {
+  infusionAlarmLevel,
+  infusionAlarmName,
+} from "../../protocol/infusion-protocol";
+import {
   INFUSION_MODE_LABELS,
   INFUSION_RUN_STATE_LABELS,
   INFUSION_SPECIAL_LABELS,
@@ -22,6 +26,7 @@ import type {
   DeviceSession,
   InfusionProgramStage,
   InfusionPumpTelemetry,
+  MachineLog,
   RunState,
 } from "../../services/types";
 import { disconnectSession } from "../../services/device-controller";
@@ -36,6 +41,10 @@ export function InfusionPumpWorkspace({ session }: { session: DeviceSession }) {
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectError, setDisconnectError] = useState("");
   const telemetry = session.infusionTelemetry;
+  const currentAlarm = useMemo(
+    () => createInfusionCurrentAlarm(telemetry?.faultCode ?? 0, session.lastSync),
+    [session.lastSync, telemetry?.faultCode],
+  );
   const modelName = infusionPumpDisplayModel(
     session.profile.productNumber,
     session.profile.advertisedName,
@@ -84,7 +93,7 @@ export function InfusionPumpWorkspace({ session }: { session: DeviceSession }) {
       ) : (
         <InfusionDevicePanel session={session} modelName={modelName} />
       )}
-      <RealtimeAlarmCenter logs={session.liveLogs} />
+      <RealtimeAlarmCenter logs={session.liveLogs} currentAlarm={currentAlarm} />
     </View>
   );
 }
@@ -254,12 +263,16 @@ function ValueReadout({ label, value, unit, align = "left" }: { label: string; v
 }
 
 function PressureBar({ telemetry, standby }: { telemetry: InfusionPumpTelemetry; standby: boolean }) {
-  const percentage = Math.max(0, Math.min(100, telemetry.pressureKpa / telemetry.pressureScaleMaxKpa * 100));
+  const pressure = telemetry.pressureKpa;
+  const hasPressure = pressure !== null && telemetry.pressureScaleMaxKpa > 0;
+  const percentage = pressure === null || telemetry.pressureScaleMaxKpa <= 0
+    ? 0
+    : Math.max(0, Math.min(100, pressure / telemetry.pressureScaleMaxKpa * 100));
   const active = percentage < 33 ? "low" : percentage < 67 ? "medium" : "high";
   return (
     <View className="infusion-pressure">
       <Text className="infusion-value-label">压力</Text>
-      {standby ? <Text className="infusion-empty-value">--</Text> : (
+      {standby || !hasPressure ? <Text className="infusion-empty-value">--</Text> : (
         <View className="pressure-scale">
           <View className="pressure-band">
             <View className="is-low" /><View className="is-medium" /><View className="is-high" />
@@ -281,8 +294,8 @@ function TemperatureReadout({ telemetry, standby }: { telemetry: InfusionPumpTel
     <View className="infusion-temperature">
       <View className="temperature-icon"><View className="temperature-column"><View className="temperature-mercury" /></View><View className="temperature-bulb" /></View>
       <View className="temperature-values">
-        <View><Text>设置</Text><Text>{standby ? "--" : telemetry.heaterSetTemperatureC.toFixed(1)}{!standby && <Text> ℃</Text>}</Text></View>
-        <View><Text>当前</Text><Text>{standby ? "--" : telemetry.heaterCurrentTemperatureC.toFixed(1)}{!standby && <Text> ℃</Text>}</Text></View>
+        <View><Text>设置</Text><Text>{standby ? "--" : formatOptionalNumber(telemetry.heaterSetTemperatureC, 1)}{!standby && telemetry.heaterSetTemperatureC !== null && <Text> ℃</Text>}</Text></View>
+        <View><Text>当前</Text><Text>{standby ? "--" : formatOptionalNumber(telemetry.heaterCurrentTemperatureC, 1)}{!standby && telemetry.heaterCurrentTemperatureC !== null && <Text> ℃</Text>}</Text></View>
       </View>
     </View>
   );
@@ -292,9 +305,9 @@ function ModeDetails({ telemetry }: { telemetry: InfusionPumpTelemetry }) {
   const details: Array<{ label: string; value: string }> = [];
   if (telemetry.mode === "weight" || telemetry.mode === "drugLibrary") {
     details.push(
-      { label: "药物浓度", value: `${telemetry.drugConcentrationMgPerMl.toFixed(1)} mg/mL` },
-      { label: "剂量速度", value: `${telemetry.doseRateMicrogramsPerKgMinute.toFixed(1)} μg/kg/min` },
-      { label: "体重", value: `${telemetry.weightKg.toFixed(1)} kg` },
+      { label: "药物浓度", value: formatOptionalMeasurement(telemetry.drugConcentrationMgPerMl, 1, "mg/mL") },
+      { label: "剂量速度", value: formatOptionalMeasurement(telemetry.doseRateMicrogramsPerKgMinute, 1, "μg/kg/min") },
+      { label: "体重", value: formatOptionalMeasurement(telemetry.weightKg, 1, "kg") },
     );
   }
   if (telemetry.mode === "timeVolume") {
@@ -405,4 +418,33 @@ function runStateTone(runState: RunState): string {
 function formatVersion(value: string | number | null | undefined): string {
   if (value === null || value === undefined || value === "") return "--";
   return String(value);
+}
+
+function formatOptionalNumber(value: number | null, digits: number): string {
+  return value === null ? "--" : value.toFixed(digits);
+}
+
+function formatOptionalMeasurement(value: number | null, digits: number, unit: string): string {
+  return value === null ? "--" : `${value.toFixed(digits)} ${unit}`;
+}
+
+export function createInfusionCurrentAlarm(
+  faultCode: number,
+  lastSync: string,
+  receivedAt = new Date(),
+): MachineLog | null {
+  if (!Number.isInteger(faultCode) || faultCode <= 0 || faultCode > 19) return null;
+  const event = infusionAlarmName(faultCode);
+  return {
+    id: `infusion-current-alarm-${faultCode}`,
+    date: receivedAt.toLocaleDateString("zh-CN"),
+    time: lastSync,
+    level: infusionAlarmLevel(faultCode),
+    module: "输液泵",
+    event,
+    summary: `当前设备报警：${event}`,
+    integrity: "需复核",
+    source: "realtime",
+    deviceEvent: { code: 0x0200 + faultCode, arg0: 0, arg1: 0 },
+  };
 }

@@ -69,12 +69,14 @@ export async function establishBluetoothSession(
     await startBleStream(profile.address);
     const status = await getBleStatus(profile.address);
     addSession(profile, status);
-    void loadBleLogStorage(profile.address)
-      .then((info) => setSessionLogStorage(profile!.sessionId, "ready", info))
-      .catch((error) => {
-        console.warn("读取蓝牙日志占用失败", error);
-        setSessionLogStorage(profile!.sessionId, "failed");
-      });
+    if (profile.profileId === 1) {
+      void loadBleLogStorage(profile.address)
+        .then((info) => setSessionLogStorage(profile!.sessionId, "ready", info))
+        .catch((error) => {
+          console.warn("读取蓝牙日志占用失败", error);
+          setSessionLogStorage(profile!.sessionId, "failed");
+        });
+    }
     return profile;
   } catch (error) {
     if (profile) await disconnectBleDevice(profile.address).catch(() => undefined);
@@ -166,12 +168,14 @@ export async function establishWifiEndpointSession(
     }
     if (handoff.rememberTrust) await rememberWifiDevice(profile, handoff);
     addSession(profile, status);
-    void loadWifiLogStorage(profile.address)
-      .then((info) => setSessionLogStorage(profile!.sessionId, "ready", info))
-      .catch((error) => {
-        console.warn("读取 Wi-Fi 日志占用失败", error);
-        setSessionLogStorage(profile!.sessionId, "failed");
-      });
+    if (profile.profileId === 1) {
+      void loadWifiLogStorage(profile.address)
+        .then((info) => setSessionLogStorage(profile!.sessionId, "ready", info))
+        .catch((error) => {
+          console.warn("读取 Wi-Fi 日志占用失败", error);
+          setSessionLogStorage(profile!.sessionId, "failed");
+        });
+    }
     return profile;
   } catch (error) {
     if (profile) await disconnectWifiDevice(profile.address).catch(() => undefined);

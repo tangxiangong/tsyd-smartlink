@@ -770,7 +770,9 @@ export default function App() {
       connectionAttempt = null;
       setActiveSessionId(profile.sessionId);
       setActivePage("device");
-      loadLogStorageInto(profile.sessionId, () => loadWifiLogStorage(connected.endpoint), "WiFi");
+      if (profile.profileId === 1) {
+        loadLogStorageInto(profile.sessionId, () => loadWifiLogStorage(connected.endpoint), "WiFi");
+      }
       return true;
     } catch (error) {
       if (connectionAttempt !== null) {
@@ -978,7 +980,9 @@ export default function App() {
       );
       setActiveSessionId(profile.sessionId);
       setActivePage("device");
-      loadLogStorageInto(profile.sessionId, () => loadWifiLogStorage(connected.endpoint), "WiFi");
+      if (profile.profileId === 1) {
+        loadLogStorageInto(profile.sessionId, () => loadWifiLogStorage(connected.endpoint), "WiFi");
+      }
       return "connected" as const;
     } catch (error) {
       if (connectedEndpoint !== null) {
@@ -1069,11 +1073,13 @@ export default function App() {
       }
       setActiveSessionId(profile.sessionId);
       setActivePage("device");
-      loadLogStorageInto(
-        profile.sessionId,
-        () => loadBleLogStorage(connected.peripheralId),
-        "Bluetooth",
-      );
+      if (profile.profileId === 1) {
+        loadLogStorageInto(
+          profile.sessionId,
+          () => loadBleLogStorage(connected.peripheralId),
+          "Bluetooth",
+        );
+      }
       return "connected" as const;
     } catch (error) {
       connectionAttemptEventsRef.current.cancel(pendingSessionId, connectionGeneration);

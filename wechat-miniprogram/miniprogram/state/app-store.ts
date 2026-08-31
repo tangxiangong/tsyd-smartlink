@@ -100,7 +100,7 @@ export function addSession(profile: DeviceProfile, status: StatusEvent | null = 
     liveLogs: [],
     storedLogs: [],
     logStorage: null,
-    logStorageStatus: "loading",
+    logStorageStatus: profile.profileId === 1 ? "loading" : "ready",
     lastSync: status ? nowTime() : "--",
     lastSampleAtMs: null,
     lastPulseOxSampleAtMs: null,
@@ -169,6 +169,9 @@ export function getAlarmCount(session: DeviceSession): number {
   const logCount = session.liveLogs.filter((log) => log.level === "WARN" || log.level === "ERROR").length;
   const runState = session.infusionTelemetry?.runState ?? session.status?.state;
   const faultCode = session.infusionTelemetry?.faultCode ?? session.status?.faultCode ?? 0;
+  if (session.profile.profileId === 2) {
+    return runState === "fault" || faultCode !== 0 ? 1 : 0;
+  }
   return logCount + (runState === "fault" || faultCode !== 0 ? 1 : 0);
 }
 
@@ -408,18 +411,18 @@ function reduceInfusion(sessionId: string, patch: InfusionTelemetryPatch): void 
     if (patch.presetVolumeMl !== undefined) telemetry.presetVolumeMl = patch.presetVolumeMl;
     if (patch.accumulatedVolumeMl !== undefined) telemetry.accumulatedVolumeMl = patch.accumulatedVolumeMl;
     if (patch.remainingTimeSeconds !== undefined) telemetry.remainingTimeSeconds = patch.remainingTimeSeconds;
-    if (patch.pressureKpa !== undefined) telemetry.pressureKpa = patch.pressureKpa ?? 0;
+    if (patch.pressureKpa !== undefined) telemetry.pressureKpa = patch.pressureKpa;
     if (patch.pressureScaleMaxKpa !== undefined) telemetry.pressureScaleMaxKpa = patch.pressureScaleMaxKpa;
-    if (patch.heaterSetTemperatureC !== undefined) telemetry.heaterSetTemperatureC = patch.heaterSetTemperatureC ?? 0;
-    if (patch.heaterCurrentTemperatureC !== undefined) telemetry.heaterCurrentTemperatureC = patch.heaterCurrentTemperatureC ?? 0;
-    if (patch.drugConcentrationMgPerMl !== undefined) telemetry.drugConcentrationMgPerMl = patch.drugConcentrationMgPerMl ?? 0;
-    if (patch.doseRateMicrogramsPerKgMinute !== undefined) telemetry.doseRateMicrogramsPerKgMinute = patch.doseRateMicrogramsPerKgMinute ?? 0;
-    if (patch.weightKg !== undefined) telemetry.weightKg = patch.weightKg ?? 0;
-    if (patch.stageDelaySeconds !== undefined) telemetry.stageDelaySeconds = patch.stageDelaySeconds ?? 0;
+    if (patch.heaterSetTemperatureC !== undefined) telemetry.heaterSetTemperatureC = patch.heaterSetTemperatureC;
+    if (patch.heaterCurrentTemperatureC !== undefined) telemetry.heaterCurrentTemperatureC = patch.heaterCurrentTemperatureC;
+    if (patch.drugConcentrationMgPerMl !== undefined) telemetry.drugConcentrationMgPerMl = patch.drugConcentrationMgPerMl;
+    if (patch.doseRateMicrogramsPerKgMinute !== undefined) telemetry.doseRateMicrogramsPerKgMinute = patch.doseRateMicrogramsPerKgMinute;
+    if (patch.weightKg !== undefined) telemetry.weightKg = patch.weightKg;
+    if (patch.stageDelaySeconds !== undefined) telemetry.stageDelaySeconds = patch.stageDelaySeconds;
     if (patch.currentStage !== undefined) telemetry.currentStage = patch.currentStage + 1;
     if (patch.configuredStages !== undefined) telemetry.configuredStages = patch.configuredStages;
-    if (patch.totalInfusionTimeSeconds !== undefined) telemetry.totalInfusionTimeSeconds = patch.totalInfusionTimeSeconds ?? 0;
-    if (patch.infusedTimeSeconds !== undefined) telemetry.infusedTimeSeconds = patch.infusedTimeSeconds ?? 0;
+    if (patch.totalInfusionTimeSeconds !== undefined) telemetry.totalInfusionTimeSeconds = patch.totalInfusionTimeSeconds;
+    if (patch.infusedTimeSeconds !== undefined) telemetry.infusedTimeSeconds = patch.infusedTimeSeconds;
     if (patch.textChunk) {
       const key = patch.textChunk.kind;
       const appended = appendInfusionTextChunk(textAssemblies[key], patch.textChunk);
@@ -477,20 +480,20 @@ function emptyInfusionTelemetry(status: StatusEvent | null = null): InfusionPump
     presetVolumeMl: 0,
     accumulatedVolumeMl: 0,
     remainingTimeSeconds: null,
-    pressureKpa: 0,
+    pressureKpa: null,
     pressureScaleMaxKpa: 0,
     infusionSetBrand: "",
-    heaterSetTemperatureC: 0,
-    heaterCurrentTemperatureC: 0,
-    drugConcentrationMgPerMl: 0,
-    doseRateMicrogramsPerKgMinute: 0,
-    weightKg: 0,
+    heaterSetTemperatureC: null,
+    heaterCurrentTemperatureC: null,
+    drugConcentrationMgPerMl: null,
+    doseRateMicrogramsPerKgMinute: null,
+    weightKg: null,
     drug: "",
-    stageDelaySeconds: 0,
+    stageDelaySeconds: null,
     currentStage: 0,
     configuredStages: 0,
-    totalInfusionTimeSeconds: 0,
-    infusedTimeSeconds: 0,
+    totalInfusionTimeSeconds: null,
+    infusedTimeSeconds: null,
     programStages: [],
   };
 }
@@ -499,15 +502,15 @@ function resetInfusionGeneration(current: InfusionPumpTelemetry): InfusionPumpTe
   return {
     ...current,
     infusionSetBrand: "",
-    drugConcentrationMgPerMl: 0,
-    doseRateMicrogramsPerKgMinute: 0,
-    weightKg: 0,
+    drugConcentrationMgPerMl: null,
+    doseRateMicrogramsPerKgMinute: null,
+    weightKg: null,
     drug: "",
-    stageDelaySeconds: 0,
+    stageDelaySeconds: null,
     currentStage: 0,
     configuredStages: 0,
-    totalInfusionTimeSeconds: 0,
-    infusedTimeSeconds: 0,
+    totalInfusionTimeSeconds: null,
+    infusedTimeSeconds: null,
     programStages: [],
   };
 }
