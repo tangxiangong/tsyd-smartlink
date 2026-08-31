@@ -14,13 +14,12 @@ import { InfusionPumpWorkspace } from "./infusion-pump-workspace";
 import type { BatteryDetails, DeviceSession, RunState } from "../../services/types";
 import { disconnectSession, getBatteryDetails } from "../../services/device-controller";
 import { userFacingErrorText } from "../../services/user-facing-error";
-import { openInfusionPumpPreviewSession, setActiveSession } from "../../state/app-store";
+import { setActiveSession } from "../../state/app-store";
 import { useAppStore } from "../../state/use-app-store";
 import "./device.css";
 
 export default function DevicePage() {
   const snapshot = useAppStore();
-  const previewInfusion = Taro.getCurrentInstance().router?.params.preview === "infusion";
   const session =
     snapshot.sessions.find((item) => item.profile.sessionId === snapshot.activeSessionId) ??
     snapshot.sessions[0] ??
@@ -31,10 +30,6 @@ export default function DevicePage() {
       setActiveSession(session.profile.sessionId);
     }
   }, [session, snapshot.activeSessionId]);
-
-  useEffect(() => {
-    if (!session && previewInfusion) openInfusionPumpPreviewSession();
-  }, [previewInfusion, session]);
 
   const deviceType = session
     ? identifyDevice(session.profile.advertisedName, session.profile.profileId).type

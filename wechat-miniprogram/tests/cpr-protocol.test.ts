@@ -39,6 +39,16 @@ test("auth request round-trips six digit PIN", () => {
   assert.deepEqual([...decoded.payload], [...pin]);
 });
 
+test("profile 0x0002 transports a complete 32-byte realtime page", () => {
+  const payload = new Uint8Array(32).fill(0x5a);
+  const encoded = encodeCprFrame(createCprFrame(FrameType.StreamSample, 9, payload, 2));
+  const decoded = decodeCprFrame(encoded);
+
+  assert.equal(decoded.profileId, 2);
+  assert.equal(decoded.payload.length, 32);
+  assert.deepEqual([...decoded.payload], [...payload]);
+});
+
 test("SoftAP onboarding frame numbers and payloads match desktop", () => {
   assert.deepEqual(
     [

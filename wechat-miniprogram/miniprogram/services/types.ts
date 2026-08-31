@@ -37,6 +37,10 @@ export interface InfusionPumpTelemetry {
   runState: RunState;
   mode: InfusionMode;
   specialState: InfusionSpecialState | null;
+  runtimeSeconds: number;
+  batteryPercent: number | null;
+  faultCode: number;
+  chargeState: BatteryChargeState;
   flowRateMlPerHour: number;
   dropFactorDropsPerMl: number;
   presetVolumeMl: number;
@@ -53,6 +57,7 @@ export interface InfusionPumpTelemetry {
   drug: string;
   stageDelaySeconds: number;
   currentStage: number;
+  configuredStages: number;
   totalInfusionTimeSeconds: number;
   infusedTimeSeconds: number;
   programStages: InfusionProgramStage[];
@@ -117,7 +122,7 @@ export interface TargetsEvent {
 
 export interface LogEvent {
   sessionId: string;
-  level: "WARN" | "ERROR";
+  level: LogLevel;
   module: string;
   eventName: string;
   code: number;
@@ -228,8 +233,13 @@ export interface DeviceSession {
   lastSampleAtMs: number | null;
   /** Arrival time of the last sample that actually carried SpO2 or pulse rate. */
   lastPulseOxSampleAtMs: number | null;
-  /** Reserved for the infusion-pump profile decoder; local UI preview uses the same contract. */
+  /** Reserved for the infusion-pump profile decoder. */
   infusionTelemetry?: InfusionPumpTelemetry | null;
+  infusionGeneration?: number | null;
+  infusionTextAssemblies?: Partial<Record<
+    "infusionSetBrand" | "drug",
+    { total: number; bytes: number[]; received: boolean[] }
+  >>;
 }
 
 export interface WifiNetwork {

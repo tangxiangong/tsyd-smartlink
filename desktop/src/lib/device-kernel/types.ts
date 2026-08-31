@@ -10,6 +10,7 @@ import type {
   LogStorageInfo,
   MachineLog,
 } from "$lib/types";
+import type { InfusionTelemetryPatch } from "$lib/infusion-protocol";
 
 export type DeviceProfile = {
   sessionId: string;
@@ -29,6 +30,7 @@ export type DeviceEvent =
   | { type: "sample"; payload: BleStreamSampleEvent; receivedAt: Date }
   | { type: "targets"; payload: BleTargetsEvent; receivedAt: Date }
   | { type: "log"; payload: BleLogEvent; receivedAt: Date }
+  | { type: "infusion"; payload: InfusionTelemetryPatch; receivedAt: Date }
   | { type: "history"; payload: MachineLog[]; receivedAt: Date }
   | {
       type: "log-storage";

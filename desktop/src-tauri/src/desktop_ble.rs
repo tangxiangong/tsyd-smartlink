@@ -207,6 +207,7 @@ struct DesktopBleInner {
     rx_write_type: Option<WriteType>,
     notify_task: Option<tauri::async_runtime::JoinHandle<()>>,
     next_seq: u8,
+    profile_id: u16,
     generation: u64,
     app: Option<AppHandle>,
 }
@@ -666,6 +667,7 @@ impl Default for DesktopBleSession {
                 rx_write_type: None,
                 notify_task: None,
                 next_seq: 1,
+                profile_id: CPR_PROFILE_ID,
                 generation: 1,
                 app: None,
             })),
@@ -983,6 +985,7 @@ impl DesktopBleSession {
             inner.notify_characteristic = Some(tx_characteristic);
             inner.rx_characteristic = Some(rx_characteristic);
             inner.rx_write_type = Some(rx_write_type);
+            inner.profile_id = profile_id_for_advertised_name(&request.advertised_name);
             inner.notify_task = None;
             inner.app = Some(app.clone());
             inner.generation
@@ -1626,7 +1629,8 @@ impl DesktopBleSession {
     pub async fn wifi_scan(&self) -> Result<Vec<BleWifiNetworkDto>, String> {
         let _lifecycle = self.lifecycle.lock().await;
         let seq = self.next_seq().await;
-        let frame = CprFrame::new(FrameType::WifiScanRequest, seq, &[])
+        let profile_id = self.inner.lock().await.profile_id;
+        let frame = CprFrame::new_for_profile(profile_id, FrameType::WifiScanRequest, seq, &[])
             .map_err(|_| "无法创建 WiFi 扫描请求".to_string())?;
         let mut responses = self.responses.subscribe();
         self.write_frame(&frame).await?;
@@ -1635,8 +1639,13 @@ impl DesktopBleSession {
             let mut payload = Vec::<u8>::new();
             let mut received = Vec::<bool>::new();
             loop {
-                let response =
-                    wait_for_response(&mut responses, seq, &[FrameType::WifiScanResult]).await?;
+                let response = wait_for_response(
+                    &mut responses,
+                    profile_id,
+                    seq,
+                    &[FrameType::WifiScanResult],
+                )
+                .await?;
                 let chunk = response.payload();
                 if chunk.len() < 3 {
                     return Err("设备返回的 WiFi 扫描结果长度无效".to_string());
@@ -1704,13 +1713,19 @@ impl DesktopBleSession {
         }
 
         let seq = self.next_seq().await;
-        let frame = CprFrame::new(FrameType::WifiProvisionCommit, seq, &[])
+        let profile_id = self.inner.lock().await.profile_id;
+        let frame = CprFrame::new_for_profile(profile_id, FrameType::WifiProvisionCommit, seq, &[])
             .map_err(|_| "无法创建 WiFi 配网提交请求".to_string())?;
         let mut responses = self.responses.subscribe();
         self.write_frame(&frame).await?;
         let response = timeout(
             WIFI_OPERATION_TIMEOUT,
-            wait_for_response(&mut responses, seq, &[FrameType::WifiProvisionResult]),
+            wait_for_response(
+                &mut responses,
+                profile_id,
+                seq,
+                &[FrameType::WifiProvisionResult],
+            ),
         )
         .await
         .map_err(|_| BleWifiProvisionError::TimedOut)??;
@@ -1825,7 +1840,8 @@ impl DesktopBleSession {
         response_timeout: Duration,
     ) -> Result<CprFrame, String> {
         let seq = self.next_seq().await;
-        let frame = CprFrame::new(frame_type, seq, payload)
+        let profile_id = self.inner.lock().await.profile_id;
+        let frame = CprFrame::new_for_profile(profile_id, frame_type, seq, payload)
             .map_err(|error| format!("无法创建蓝牙命令帧：{error:?}"))?;
 
         for attempt in 0..=response_retries {
@@ -1844,7 +1860,7 @@ impl DesktopBleSession {
 
             match timeout(
                 response_timeout,
-                wait_for_response(&mut responses, seq, expected),
+                wait_for_response(&mut responses, profile_id, seq, expected),
             )
             .await
             {
@@ -2370,12 +2386,13 @@ fn discover_transparent_characteristics(
 
 async fn wait_for_response(
     responses: &mut broadcast::Receiver<DeviceFrame>,
+    profile_id: u16,
     seq: u8,
     expected: &[FrameType],
 ) -> Result<CprFrame, String> {
     loop {
         match responses.recv().await {
-            Ok(frame) if frame.profile_id() == CPR_PROFILE_ID && frame.seq() == seq => {
+            Ok(frame) if frame.profile_id() == profile_id && frame.seq() == seq => {
                 let frame = CprFrame::try_from(&frame)
                     .map_err(|error| format!("无法解码蓝牙 CPR 响应：{error:?}"))?;
                 if expected.contains(&frame.frame_type()) {
@@ -2402,6 +2419,56 @@ async fn emit_decoded_frame(
     frame: &CprFrame,
 ) {
     let session_id = format!("ble:{}", peripheral.id());
+    if frame.profile_id() == crate::cpr_protocol::INFUSION_PROFILE_ID {
+        match frame.frame_type() {
+            FrameType::LogEvent => {
+                if let Ok(ack) = CprFrame::new_for_profile(
+                    frame.profile_id(),
+                    FrameType::LogAck,
+                    frame.seq(),
+                    &[],
+                ) {
+                    let _ = peripheral
+                        .write(rx_characteristic, &ack.encode(), write_type)
+                        .await;
+                }
+            }
+            FrameType::SessionClosing => match SessionCloseReason::decode(frame.payload()) {
+                Ok(reason) => {
+                    if let Ok(ack) = CprFrame::new_for_profile(
+                        frame.profile_id(),
+                        FrameType::Ack,
+                        frame.seq(),
+                        &[],
+                    ) {
+                        let encoded = ack.encode();
+                        let _ = timeout(
+                            Duration::from_millis(250),
+                            peripheral.write(rx_characteristic, &encoded, write_type),
+                        )
+                        .await;
+                    }
+                    let peripheral_id = peripheral.id().to_string();
+                    let _ = emit_remote_closing(
+                        app,
+                        Some(&peripheral_id),
+                        reason.event_reason(),
+                        reason.message(),
+                    );
+                }
+                Err(error) => {
+                    let _ = emit_connection_state(
+                        app,
+                        "error",
+                        None,
+                        Some(&format!("无法解码设备关闭通知：{error:?}")),
+                    );
+                }
+            },
+            _ => {}
+        }
+        return;
+    }
     match frame.frame_type() {
         FrameType::Status => match StatusPayload::decode(frame.payload()) {
             Ok(status) => {
@@ -2820,6 +2887,15 @@ fn disconnect_confirmation_decision(
 fn next_generation(current: u64) -> u64 {
     let next = current.wrapping_add(1);
     if next == 0 { 1 } else { next }
+}
+
+fn profile_id_for_advertised_name(advertised_name: &str) -> u16 {
+    let normalized = advertised_name.trim().to_ascii_uppercase();
+    if normalized.starts_with("TS-1003A") || normalized.starts_with("TS-1003B") {
+        crate::cpr_protocol::INFUSION_PROFILE_ID
+    } else {
+        CPR_PROFILE_ID
+    }
 }
 
 #[cfg(test)]
@@ -3241,6 +3317,7 @@ mod tests {
             rx_write_type: None,
             notify_task: None,
             next_seq: 1,
+            profile_id: CPR_PROFILE_ID,
             generation,
             app: None,
         }))

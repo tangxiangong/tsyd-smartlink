@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import DeviceWorkspace from "$lib/components/DeviceWorkspace";
 import DeviceTabRail from "$lib/components/DeviceTabRail";
 import OverviewPage from "$lib/components/OverviewPage";
@@ -48,7 +49,8 @@ import {
 } from "$lib/wifi-client";
 import { createDeviceSession, deviceRegistry, reduceDeviceSession, refreshDeviceSession, type DeviceEvent, type DeviceProfile, type DeviceSession } from "$lib/device-kernel";
 import { cprPulseOxReadings } from "$lib/device-modules/cpr";
-import { canonicalDeviceName } from "$lib/device-identification";
+import { canonicalDeviceName, infusionPumpModelName } from "$lib/device-identification";
+import { decodeInfusionFrame, decodeInfusionLogFrame, type DeviceFrameEvent } from "$lib/infusion-protocol";
 import { forgetTrustedDeviceConnections } from "$lib/forget-device";
 import { resolveLocalizedText, translate, type LocalizedText } from "$lib/i18n";
 import { useI18n } from "$lib/i18n-react";
@@ -349,6 +351,18 @@ export default function App() {
     async function subscribe() {
       try {
         const listeners = await Promise.all([
+          listen<DeviceFrameEvent>("device-frame", ({ payload }) => {
+            const decoded = decodeInfusionFrame(payload);
+            if (decoded) {
+              dispatch(payload.sessionId, {
+                type: "infusion",
+                payload: decoded,
+                receivedAt: new Date(),
+              });
+            }
+            const log = decodeInfusionLogFrame(payload);
+            if (log) dispatch(payload.sessionId, { type: "log", payload: log, receivedAt: new Date() });
+          }),
           listenBleStatus((payload) => {
             const receivedAt = new Date();
             if (!dispatch(payload.sessionId, { type: "status", payload, receivedAt })) return;
@@ -619,6 +633,7 @@ export default function App() {
       };
       pairingPin?: string;
       rememberTrust?: boolean;
+      profileId?: number;
     },
   ) {
     const manageBusy = control?.manageBusy ?? true;
@@ -657,6 +672,7 @@ export default function App() {
             host,
             port,
             pairingPin: control?.pairingPin,
+            profileId: control?.profileId,
           });
           void recordTelemetryDiagnosticEvent({
             endpoint: `${host.trim()}:${port}`,
@@ -871,6 +887,7 @@ export default function App() {
         },
         pairingPin,
         rememberTrust,
+        profileId: infusionPumpModelName(result.deviceDisplayName) ? 2 : 1,
       },
     );
   }
@@ -904,6 +921,7 @@ export default function App() {
         displayName: alias,
         pairingPin,
         rememberTrust,
+        profileId: target.profileId,
         trustedWifi: {
           deviceId: existingTrust?.deviceId ?? target.deviceId,
           advertisedName: canonicalDeviceName(

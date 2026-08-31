@@ -5,8 +5,7 @@ import { AppChrome } from "../../components/app-chrome/app-chrome";
 import { AppIcon } from "../../components/app-icon/app-icon";
 import { DeviceWorkspaceHeader, type DeviceWorkspaceTab } from "../../components/device-workspace-header/device-workspace-header";
 import { IconLabel } from "../../components/icon-label/icon-label";
-import { infusionPumpModelName } from "../../services/device-identification";
-import { INFUSION_PUMP_DEFAULT_MODEL, INFUSION_PUMP_LOCAL_SESSION_ID } from "../../services/infusion-pump";
+import { infusionPumpDisplayModel } from "../../services/device-identification";
 import { disconnectSession } from "../../services/device-controller";
 import { formatLogTimestamp, paginateLogs, paginationItems } from "../../services/log-view";
 import {
@@ -18,7 +17,7 @@ import {
 } from "../../services/log-xlsx-export";
 import { rawErrorText, userFacingErrorText } from "../../services/user-facing-error";
 import type { LogLevel, MachineLog } from "../../services/types";
-import { getSessionLogs, removeSession, setActiveSession } from "../../state/app-store";
+import { getSessionLogs, setActiveSession } from "../../state/app-store";
 import { useAppStore } from "../../state/use-app-store";
 import "../logs/logs.css";
 import "./infusion-logs.css";
@@ -26,8 +25,9 @@ import "./infusion-logs.css";
 export default function InfusionLogsPage() {
   const snapshot = useAppStore();
   const session = snapshot.sessions.find((item) => (
-    item.profile.sessionId === snapshot.activeSessionId && infusionPumpModelName(item.profile.advertisedName)
-  )) ?? snapshot.sessions.find((item) => infusionPumpModelName(item.profile.advertisedName)) ?? null;
+    item.profile.sessionId === snapshot.activeSessionId
+    && item.profile.profileId === 2
+  )) ?? snapshot.sessions.find((item) => item.profile.profileId === 2) ?? null;
   const [currentPage, setCurrentPage] = useState(1);
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectError, setDisconnectError] = useState("");
@@ -38,8 +38,12 @@ export default function InfusionLogsPage() {
   const page = paginateLogs(logs, currentPage);
   const items = paginationItems(page.page, page.totalPages);
   const modelName = session
-    ? infusionPumpModelName(session.profile.advertisedName) ?? INFUSION_PUMP_DEFAULT_MODEL
-    : INFUSION_PUMP_DEFAULT_MODEL;
+    ? infusionPumpDisplayModel(
+        session.profile.productNumber,
+        session.profile.advertisedName,
+        "输液泵",
+      )
+    : "输液泵";
 
   useEffect(() => {
     if (session && snapshot.activeSessionId !== session.profile.sessionId) {
@@ -57,8 +61,7 @@ export default function InfusionLogsPage() {
     setDisconnecting(true);
     setDisconnectError("");
     try {
-      if (session.profile.sessionId === INFUSION_PUMP_LOCAL_SESSION_ID) removeSession(session.profile.sessionId);
-      else await disconnectSession(session.profile);
+      await disconnectSession(session.profile);
       await Taro.redirectTo({ url: "/pages/overview/overview" });
     } catch (error) {
       setDisconnectError(userFacingErrorText(error, "deviceDisconnect"));
@@ -86,8 +89,8 @@ export default function InfusionLogsPage() {
         productNumber: session.profile.productNumber,
         advertisedName: session.profile.advertisedName,
         profileId: session.profile.profileId,
-        transport: session.profile.sessionId === INFUSION_PUMP_LOCAL_SESSION_ID ? null : session.profile.transport,
-        address: session.profile.sessionId === INFUSION_PUMP_LOCAL_SESSION_ID ? "" : session.profile.address,
+        transport: session.profile.transport,
+        address: session.profile.address,
         firmware: session.profile.firmware,
         protocolVersion: session.profile.protocolVersion,
       };

@@ -233,6 +233,7 @@ pub async fn run_softap_onboarding(
     })?;
     let softap_ssid = identity.ssid.clone();
     let device_display_name = identity.display_name();
+    let profile_id = profile_id_for_device_name(&device_display_name);
     host_wifi::ensure_wifi_info_access(app)
         .await
         .map_err(|raw_error| {
@@ -283,6 +284,7 @@ pub async fn run_softap_onboarding(
         pairing_pin,
         target_ssid,
         target_password,
+        profile_id,
     )
     .await
     .inspect_err(|error| {
@@ -390,6 +392,7 @@ pub async fn run_softap_onboarding(
             .iter()
             .map(|interface| interface.broadcast_address),
         DEVICE_TCP_PORT,
+        profile_id,
     )
     .await?;
     let remaining = result_deadline.saturating_duration_since(std::time::Instant::now());
@@ -456,6 +459,7 @@ async fn prepare_softap_provision_transaction(
     pairing_pin: &str,
     target_ssid: &str,
     target_password: &str,
+    profile_id: u16,
 ) -> Result<(SoftApTcpSession, u32), WifiOnboardingErrorDto> {
     prepare_softap_provision_transaction_at(
         SoftApControlEndpoint {
@@ -469,6 +473,7 @@ async fn prepare_softap_provision_transaction(
         pairing_pin,
         target_ssid,
         target_password,
+        profile_id,
     )
     .await
 }
@@ -480,6 +485,7 @@ async fn prepare_softap_provision_transaction_at(
     pairing_pin: &str,
     target_ssid: &str,
     target_password: &str,
+    profile_id: u16,
 ) -> Result<(SoftApTcpSession, u32), WifiOnboardingErrorDto> {
     let deadline = std::time::Instant::now() + endpoint.total_wait;
     let started_at = std::time::Instant::now();
@@ -510,13 +516,14 @@ async fn prepare_softap_provision_transaction_at(
         }
 
         let (mut session, session_id) = connect_and_authenticate_softap_at(
-            endpoint.host,
-            endpoint.port,
+            SoftApControlEndpoint {
+                total_wait: remaining,
+                ..endpoint
+            },
             state,
             generation,
             pairing_pin,
-            remaining,
-            endpoint.seed_settle,
+            profile_id,
         )
         .await?;
         if expected_session_id.is_some_and(|expected| expected != session_id) {
@@ -608,15 +615,13 @@ async fn prepare_softap_provision_transaction_at(
 /// TCP 三次握手可能已经完成，但 2939 尚未把派生 seed 发布到 UART。仅对这种
 /// 传输错误/超时重新建连；PIN 错误、锁定、协议错误和取消都立即返回。
 async fn connect_and_authenticate_softap_at(
-    host: std::net::Ipv4Addr,
-    port: u16,
+    endpoint: SoftApControlEndpoint,
     state: &WifiOnboardingState,
     generation: u64,
     pairing_pin: &str,
-    total_wait: Duration,
-    seed_settle: Duration,
+    profile_id: u16,
 ) -> Result<(SoftApTcpSession, u32), WifiOnboardingErrorDto> {
-    let deadline = std::time::Instant::now() + total_wait;
+    let deadline = std::time::Instant::now() + endpoint.total_wait;
     let started_at = std::time::Instant::now();
     let mut attempt = 0u32;
 
@@ -632,7 +637,15 @@ async fn connect_and_authenticate_softap_at(
             ));
         }
         let connect_wait = remaining.min(SOFTAP_TCP_ATTEMPT_WAIT);
-        let session = SoftApTcpSession::connect(host, port, state, generation, connect_wait).await;
+        let session = SoftApTcpSession::connect(
+            endpoint.host,
+            endpoint.port,
+            state,
+            generation,
+            connect_wait,
+            profile_id,
+        )
+        .await;
         let mut session = match session {
             Ok(session) => session,
             Err(error)
@@ -656,7 +669,7 @@ async fn connect_and_authenticate_softap_at(
 
         // TCP listen 建连成功不等于 2939 已经把派生 seed 发布到 UART。
         // 给 Slave 的 SoftAP 专用 SOCKET? 对账一个周期，避免首个鉴权帧早于 seed。
-        tokio::time::sleep(seed_settle).await;
+        tokio::time::sleep(endpoint.seed_settle).await;
         state.ensure_current(generation)?;
 
         match session
@@ -738,6 +751,15 @@ pub fn parse_softap_product_suffix(ssid: &str) -> Option<&str> {
     let identity = SoftApIdentity::from_ssid(ssid).ok()?;
     let suffix_len = identity.product_suffix.len();
     Some(&ssid[ssid.len() - 6 - suffix_len..ssid.len() - 6])
+}
+
+fn profile_id_for_device_name(name: &str) -> u16 {
+    let normalized = name.trim().to_ascii_uppercase();
+    if normalized.starts_with("TS-1003A") || normalized.starts_with("TS-1003B") {
+        crate::cpr_protocol::INFUSION_PROFILE_ID
+    } else {
+        crate::cpr_protocol::CPR_PROFILE_ID
+    }
 }
 
 fn normalize_softaps(
@@ -1121,13 +1143,16 @@ mod tests {
             let state = WifiOnboardingState::default();
             state.prepare(7, WifiOnboardingMethod::Softap).unwrap();
             let (_session, session_id) = connect_and_authenticate_softap_at(
-                std::net::Ipv4Addr::LOCALHOST,
-                port,
+                SoftApControlEndpoint {
+                    host: std::net::Ipv4Addr::LOCALHOST,
+                    port,
+                    total_wait: Duration::from_secs(3),
+                    seed_settle: Duration::from_millis(10),
+                },
                 &state,
                 7,
                 "123456",
-                Duration::from_secs(3),
-                Duration::from_millis(10),
+                crate::cpr_protocol::CPR_PROFILE_ID,
             )
             .await
             .unwrap();
@@ -1194,6 +1219,7 @@ mod tests {
                 "123456",
                 "iPhone",
                 "password",
+                crate::cpr_protocol::CPR_PROFILE_ID,
             )
             .await
             .unwrap();

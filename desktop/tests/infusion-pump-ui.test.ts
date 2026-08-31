@@ -11,6 +11,7 @@ import {
   formatInfusionCountdown,
   infusionVisibleParameterIds,
   parseInfusionDuration,
+  reduceInfusionPumpState,
   resolveInfusionRemainingTime,
 } from "../src/lib/device-modules/infusion-pump";
 describe("infusion mode parameters", () => {
@@ -160,6 +161,107 @@ describe("infusion visualization", () => {
       (stage) => stage.id === state.telemetry.currentStage,
     );
     expect(currentStage?.flowRate).toBe(`${state.telemetry.flowRateMlPerHour} mL/h`);
+  });
+});
+
+describe("infusion profile state ownership", () => {
+  const receivedAt = new Date("2026-08-31T12:34:56Z");
+  const status = {
+    sessionId: "wifi:pump",
+    state: "fault" as const,
+    mode: "unknown" as const,
+    runtimeSeconds: 42,
+    batteryPercent: 27,
+    faultCode: 12,
+    chargeState: "charging" as const,
+  };
+
+  test("uses bootstrap STATUS before any profile sample", () => {
+    const initial = createInfusionPumpModuleState();
+    const result = reduceInfusionPumpState(initial.state, {
+      type: "status",
+      payload: status,
+      receivedAt,
+    });
+    const state = result.state as any;
+    expect(state.telemetry).toMatchObject({
+      runState: "fault",
+      runtimeSeconds: 42,
+      batteryPercent: 27,
+      faultCode: 12,
+      chargeState: "charging",
+    });
+    expect(result.summary).toMatchObject({ runState: "fault", batteryPercent: 27, alarmCount: 1 });
+  });
+
+  test("STATUS and sample arrival order preserve both status and live values", () => {
+    const initial = createInfusionPumpModuleState();
+    const sampled = reduceInfusionPumpState(initial.state, {
+      type: "infusion",
+      payload: { generation: 1, flowRateMlPerHour: 66 },
+      receivedAt,
+    });
+    const statusAfterSample = reduceInfusionPumpState(sampled.state, {
+      type: "status",
+      payload: status,
+      receivedAt,
+    });
+    expect((statusAfterSample.state as any).telemetry).toMatchObject({
+      flowRateMlPerHour: 66,
+      runtimeSeconds: 42,
+      faultCode: 12,
+    });
+
+    const statusFirst = reduceInfusionPumpState(initial.state, {
+      type: "status",
+      payload: status,
+      receivedAt,
+    });
+    const sampleAfterStatus = reduceInfusionPumpState(statusFirst.state, {
+      type: "infusion",
+      payload: { generation: 1, flowRateMlPerHour: 77 },
+      receivedAt,
+    });
+    expect((sampleAfterStatus.state as any).telemetry).toMatchObject({
+      flowRateMlPerHour: 77,
+      runtimeSeconds: 42,
+      batteryPercent: 27,
+      faultCode: 12,
+    });
+  });
+
+  test("generation changes clear configuration only and use declared stage count", () => {
+    const initial = createInfusionPumpModuleState();
+    let result = reduceInfusionPumpState(initial.state, { type: "status", payload: status, receivedAt });
+    result = reduceInfusionPumpState(result.state, {
+      type: "infusion",
+      payload: {
+        generation: 1,
+        flowRateMlPerHour: 88,
+        configuredStages: 8,
+        currentStage: 2,
+        textChunk: { kind: "drug", total: 1, offset: 0, bytes: [65] },
+        programStage: { index: 2, configured: true, durationSeconds: 60, volumeMl: 10, flowRateMlPerHour: 20 },
+      },
+      receivedAt,
+    });
+    expect((result.state as any).telemetry).toMatchObject({ configuredStages: 8, currentStage: 3, drug: "A" });
+    result = reduceInfusionPumpState(result.state, {
+      type: "infusion",
+      payload: { generation: 2, mode: "program" },
+      receivedAt,
+    });
+    expect((result.state as any).telemetry).toMatchObject({
+      flowRateMlPerHour: 88,
+      runtimeSeconds: 42,
+      batteryPercent: 27,
+      faultCode: 12,
+      chargeState: "charging",
+      configuredStages: 0,
+      currentStage: 0,
+      drug: "",
+      programStages: [],
+    });
   });
 });
 
@@ -332,7 +434,7 @@ describe("infusion-pump UI boundaries", () => {
     expect(styles).toContain(".program-stage-delay");
     expect(infusion).toContain('aria-current={stage.state === "current" ? "step" : undefined}');
     expect(styles).toContain(".program-timeline");
-    expect(infusion).toContain("currentStageIndex / (stages.length - 1)");
+    expect(infusion).toContain("telemetry.configuredStages - 1");
     expect(infusion).toContain('className="program-timeline-track"');
     expect(infusion).toContain('className="program-timeline-rail"');
     expect(infusion).toContain('width: `${progressPercentage}%`');

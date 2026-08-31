@@ -21,7 +21,7 @@ BLE 和 Wi-Fi 只负责传输同一种应用帧。通用层提供帧边界、版
 | 4 | 2 | `profile_id`，little-endian |
 | 6 | 1 | `opcode` |
 | 7 | 1 | `seq` |
-| 8 | 2 | `payload_len`，little-endian，范围 `0..28` |
+| 8 | 2 | `payload_len`，little-endian，范围 `0..32` |
 | 10 | N | Profile Payload |
 | 10+N | 2 | CRC16-Modbus，little-endian |
 

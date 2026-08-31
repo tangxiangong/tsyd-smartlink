@@ -27,13 +27,14 @@ test("generic frame round-trips unknown profiles and opcodes", () => {
   assert.deepEqual([...actual.payload], [...expected.payload]);
 });
 
-test("stream decoder reassembles transport chunks", () => {
-  const encoded = encodeDeviceFrame(createDeviceFrame(7, 3, 1, new Uint8Array(28).fill(0x5a)));
+test("stream decoder reassembles the full 32-byte device payload", () => {
+  const encoded = encodeDeviceFrame(createDeviceFrame(7, 3, 1, new Uint8Array(32).fill(0x5a)));
   const decoder = new DeviceFrameStreamDecoder();
   assert.deepEqual(decoder.push(encoded.slice(0, 20)), []);
   const result = decoder.push(encoded.slice(20));
   assert.equal(result.length, 1);
   assert.equal(result[0] instanceof Error, false);
+  assert.equal(result[0] instanceof Error ? 0 : result[0].payload.length, 32);
 });
 
 test("CRC16 Modbus matches desktop golden vector", () => {

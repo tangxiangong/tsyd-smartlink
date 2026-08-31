@@ -1,5 +1,6 @@
 import {
   CPR_PROFILE_ID,
+  INFUSION_PROFILE_ID,
   FrameType,
   createCprFrame,
   createWifiOnboardingCancel,
@@ -26,6 +27,7 @@ import {
 import { matchesSetupIdentity } from "../services/lan-discovery";
 import { bindSocketToWifi, refreshWifiInterface } from "../services/wifi-interface";
 import { takeWifiRequestSequence } from "./wifi-request-sequence";
+import { infusionPumpModelName } from "../services/device-identification";
 
 interface TcpSocket {
   connect(options: { address: string; port: number; timeout?: number }): void;
@@ -64,6 +66,7 @@ interface SetupSession {
   pending: PendingResponse | null;
   sequence: number;
   connected: boolean;
+  profileId: number;
 }
 
 interface ResultSession {
@@ -72,6 +75,7 @@ interface ResultSession {
   peer: { address: string; port: number } | null;
   sequence: number;
   inbox: Array<{ frame: CprFrame; source: { address: string; port: number } }>;
+  profileId: number;
 }
 
 export type SoftApOnboardingPhase =
@@ -154,6 +158,7 @@ let activeRun: {
   result: ResultSession | null;
   sessionId: number | null;
   transport: Required<SoftApTransport>;
+  profileId: number;
 } | null = null;
 let nextGeneration = 1;
 
@@ -170,6 +175,7 @@ export async function provisionWifiOverSoftAp(
     session: null,
     result: null,
     sessionId: null,
+    profileId: infusionPumpModelName(request.deviceDisplayName) ? INFUSION_PROFILE_ID : CPR_PROFILE_ID,
     transport: {
       createTcpSocket:
         request.transport?.createTcpSocket ??
@@ -198,7 +204,7 @@ export async function provisionWifiOverSoftAp(
      * down the AP, its TCP server and the current socket seed, so the response
      * to this frame can never arrive on this link. Desktop: trigger_wifi_provision_commit.
      */
-    writeFrame(session, createCprFrame(FrameType.WifiProvisionCommit, takeSequence(session), []));
+    writeFrame(session, createCprFrame(FrameType.WifiProvisionCommit, takeSequence(session), [], session.profileId));
     closeSetupSession(generation);
 
     onPhase?.("restoringNetwork");
@@ -539,7 +545,7 @@ async function discoverProvisionResult(
     deadline,
   );
   const endpoint = decodeWifiProvisionResult(result.payload);
-  const ack = createWifiProvisionAck(result.seq, sessionId);
+  const ack = createWifiProvisionAck(result.seq, sessionId, session.profileId);
   for (let attempt = 0; attempt < PROVISION_ACK_REPEATS; attempt += 1) {
     sendUdpFrame(session, ack, session.peer);
     if (attempt < PROVISION_ACK_REPEATS - 1) await delay(PROVISION_ACK_SPACING_MS);
@@ -557,6 +563,7 @@ function openResultSession(generation: number): Promise<ResultSession> {
       peer: null,
       sequence: 1,
       inbox: [],
+      profileId: requireRun(generation).profileId,
     };
     socket.bind();
     socket.onMessage(({ message, remoteInfo }) => {
@@ -564,12 +571,13 @@ function openResultSession(generation: number): Promise<ResultSession> {
       // Each datagram carries whole envelopes, so decode it in isolation.
       for (const decoded of new WifiEnvelopeParser().push(message)) {
         if (decoded instanceof Error) continue;
-        if (decoded.profileId !== CPR_PROFILE_ID) continue;
+        if (decoded.profileId !== session.profileId) continue;
         session.inbox.push({
           frame: createCprFrame(
             decoded.opcode as FrameTypeValue,
             decoded.seq,
             decoded.payload,
+            decoded.profileId,
           ),
           source: remoteInfo,
         });
@@ -589,7 +597,7 @@ async function udpRequest(
   deadline: number,
 ): Promise<CprFrame> {
   const seq = takeUdpSequence(session);
-  const frame = createCprFrame(frameType, seq, payload);
+  const frame = createCprFrame(frameType, seq, payload, session.profileId);
   session.inbox = [];
   let nextSend = 0;
   while (Date.now() < deadline) {
@@ -634,7 +642,7 @@ function sendUdpFrame(
 ): void {
   if (!target) throw new SoftApTransportError("尚未发现设备的配网结果服务");
   const raw = encodeDeviceFrame(
-    createDeviceFrame(CPR_PROFILE_ID, frame.frameType, frame.seq, frame.payload),
+    createDeviceFrame(frame.profileId, frame.frameType, frame.seq, frame.payload),
   );
   const encoded = Uint8Array.from(encodeWifiEnvelope(raw));
   session.socket.send({
@@ -653,6 +661,7 @@ function openSetupSocket(generation: number, connectTimeoutMs: number): Promise<
       pending: null,
       sequence: 1,
       connected: false,
+      profileId: requireRun(generation).profileId,
     };
     let settled = false;
     const timeout = Math.max(500, connectTimeoutMs);
@@ -707,8 +716,8 @@ function bindSession(session: SetupSession, generation: number): void {
 }
 
 function dispatch(session: SetupSession, generic: DeviceFrame): void {
-  if (generic.profileId !== CPR_PROFILE_ID || !session.pending) return;
-  const frame = createCprFrame(generic.opcode as FrameTypeValue, generic.seq, generic.payload);
+  if (generic.profileId !== session.profileId || !session.pending) return;
+  const frame = createCprFrame(generic.opcode as FrameTypeValue, generic.seq, generic.payload, generic.profileId);
   if (frame.seq !== session.pending.seq) return;
   if (frame.frameType === FrameType.Error || frame.frameType === FrameType.Nack) {
     settle(session, new Error("设备拒绝了配网请求"));
@@ -741,7 +750,7 @@ async function request(
     };
   });
   try {
-    writeFrame(session, createCprFrame(frameType, seq, payload));
+    writeFrame(session, createCprFrame(frameType, seq, payload, session.profileId));
   } catch (error) {
     settle(session, readableError(error));
   }
@@ -751,7 +760,7 @@ async function request(
 function writeFrame(session: SetupSession, frame: CprFrame): void {
   if (!session.connected) throw new SoftApTransportError("设备临时热点未连接");
   const raw = encodeDeviceFrame(
-    createDeviceFrame(CPR_PROFILE_ID, frame.frameType, frame.seq, frame.payload),
+    createDeviceFrame(frame.profileId, frame.frameType, frame.seq, frame.payload),
   );
   const encoded = Uint8Array.from(encodeWifiEnvelope(raw));
   session.socket.write(encoded.buffer as ArrayBuffer);
@@ -790,7 +799,12 @@ function sendBestEffortCancel(generation: number): void {
   try {
     writeFrame(
       current.session,
-      createWifiOnboardingCancel(takeSequence(current.session), current.sessionId),
+      createWifiOnboardingCancel(
+        takeSequence(current.session),
+        current.sessionId,
+        1,
+        current.profileId,
+      ),
     );
   } catch {
     // The setup link may already be gone after the device joins the target network.

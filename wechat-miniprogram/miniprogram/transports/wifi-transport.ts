@@ -35,6 +35,7 @@ import {
 import { WIFI_DEVICE_FRAME_IDLE_TIMEOUT_MS } from "../services/connection-recovery";
 import { bindSocketToWifi, type LanTcpSocket as TcpSocket } from "../services/wifi-interface";
 import { emitTransportEvent } from "./transport-events";
+import { decodeInfusionFrame, decodeInfusionLogFrame, INFUSION_PROFILE_ID } from "../protocol/infusion-protocol";
 import { takeWifiRequestSequence } from "./wifi-request-sequence";
 import { matchWifiPendingResponse } from "./wifi-response-matcher";
 import {
@@ -62,6 +63,7 @@ interface WifiSession {
   watchdogTimer: ReturnType<typeof setTimeout> | null;
   pendingClose: PendingTransportClose | null;
   historyRequestId: number;
+  profileId: number;
 }
 
 const sessions = new Map<string, WifiSession>();
@@ -81,16 +83,19 @@ export function connectWifiDevice(
   host: string,
   port: number,
   pairingPin: string,
+  profileId = CPR_PROFILE_ID,
 ): Promise<DeviceProfile> {
-  return runLifecycle(() => connectWifiDeviceNow(host, port, pairingPin));
+  return runLifecycle(() => connectWifiDeviceNow(host, port, pairingPin, profileId));
 }
 
 async function connectWifiDeviceNow(
   host: string,
   port: number,
   pairingPin: string,
+  profileId: number,
 ): Promise<DeviceProfile> {
   if (!host || port < 1 || port > 65_535) throw new Error("Wi-Fi 地址无效");
+  if (profileId !== CPR_PROFILE_ID && profileId !== INFUSION_PROFILE_ID) throw new Error("设备协议类型无效");
   if (!/^[0-9]{6}$/.test(pairingPin)) throw new Error("Wi-Fi 配对码格式不正确");
   const endpoint = `${host}:${port}`;
   await disconnectWifiDeviceNow(endpoint).catch(() => undefined);
@@ -109,6 +114,7 @@ async function connectWifiDeviceNow(
     watchdogTimer: null,
     pendingClose: null,
     historyRequestId: 0,
+    profileId,
   };
   sessions.set(endpoint, session);
   bindSocket(session);
@@ -131,7 +137,7 @@ async function connectWifiDeviceNow(
       socket.connect({ address: host, port, timeout: 3_000 });
     });
     const hello = await request(session, FrameType.Hello, [], [FrameType.HelloAck]);
-    const info = decodeHelloAckPayload(hello.payload);
+    const info = decodeHelloAckPayload(hello.payload, hello.profileId);
     // The device gates every telemetry session on the shared device PIN, so
     // authenticate before the caller starts a stream. Desktop: desktop_wifi.rs.
     const auth = await request(
@@ -146,7 +152,7 @@ async function connectWifiDeviceNow(
       transport: "wifi",
       address: endpoint,
       alias: info.productNumber ?? endpoint,
-      advertisedName: endpoint,
+      advertisedName: info.productNumber ?? endpoint,
       protocolVersion: info.protocolVersion,
       profileId: info.profileId,
       firmware: info.firmware,
@@ -310,8 +316,8 @@ function bindSocket(session: WifiSession): void {
 }
 
 function dispatchFrame(session: WifiSession, generic: DeviceFrame): void {
-  if (generic.profileId !== CPR_PROFILE_ID) return;
-  const frame = createCprFrame(generic.opcode as FrameTypeValue, generic.seq, generic.payload);
+  if (generic.profileId !== session.profileId) return;
+  const frame = createCprFrame(generic.opcode as FrameTypeValue, generic.seq, generic.payload, generic.profileId);
   armWifiWatchdog(session);
   for (const pending of [...session.pending]) {
     const responseMatch = matchWifiPendingResponse(
@@ -327,7 +333,19 @@ function dispatchFrame(session: WifiSession, generic: DeviceFrame): void {
   }
 
   try {
-    if (frame.frameType === FrameType.Status) {
+    if (frame.profileId === INFUSION_PROFILE_ID) {
+      const decoded = decodeInfusionFrame(generic);
+      if (decoded) emitTransportEvent({ type: "infusion", sessionId: session.sessionId, payload: decoded });
+      const log = decodeInfusionLogFrame(generic, session.sessionId);
+      if (log) emitTransportEvent({ type: "log", payload: log });
+      if (frame.frameType === FrameType.LogEvent) {
+        writeFrame(session, createCprFrame(FrameType.LogAck, frame.seq, [], session.profileId));
+      } else if (frame.frameType === FrameType.SessionClosing) {
+        const closing = decodeSessionClosing(frame.payload);
+        session.pendingClose = beginTransportClose(closing.message, closing.reason);
+        writeFrame(session, createCprFrame(FrameType.Ack, frame.seq, [], session.profileId));
+      }
+    } else if (frame.frameType === FrameType.Status) {
       emitTransportEvent({ type: "status", payload: decodeStatusPayload(frame.payload, session.sessionId) });
     } else if (frame.frameType === FrameType.StreamSample) {
       emitTransportEvent({ type: "sample", payload: decodeStreamSamplePayload(frame.payload, session.sessionId) });
@@ -335,11 +353,11 @@ function dispatchFrame(session: WifiSession, generic: DeviceFrame): void {
       emitTransportEvent({ type: "targets", payload: decodeTargetsPayload(frame.payload, session.sessionId) });
     } else if (frame.frameType === FrameType.LogEvent) {
       emitTransportEvent({ type: "log", payload: decodeLogEventPayload(frame.payload, session.sessionId) });
-      writeFrame(session, createCprFrame(FrameType.LogAck, frame.seq));
+      writeFrame(session, createCprFrame(FrameType.LogAck, frame.seq, [], session.profileId));
     } else if (frame.frameType === FrameType.SessionClosing) {
       const closing = decodeSessionClosing(frame.payload);
       session.pendingClose = beginTransportClose(closing.message, closing.reason);
-      writeFrame(session, createCprFrame(FrameType.Ack, frame.seq));
+      writeFrame(session, createCprFrame(FrameType.Ack, frame.seq, [], session.profileId));
     }
   } catch (error) {
     emitTransportEvent({
@@ -393,7 +411,7 @@ async function request(
   const seq = nextSeq(session);
   const response = waitForResponse(session, seq, expected, timeoutMs);
   try {
-    writeFrame(session, createCprFrame(type, seq, payload));
+    writeFrame(session, createCprFrame(type, seq, payload, session.profileId));
   } catch (error) {
     const pending = session.pending.find((item) => item.seq === seq);
     if (pending) settlePending(session, pending, toError(error));
@@ -405,7 +423,7 @@ async function request(
 
 function writeFrame(session: WifiSession, frame: CprFrame): void {
   if (!session.connected) throw new Error("Wi-Fi 未连接");
-  const generic = createDeviceFrame(CPR_PROFILE_ID, frame.frameType, frame.seq, frame.payload);
+  const generic = createDeviceFrame(frame.profileId, frame.frameType, frame.seq, frame.payload);
   const envelope = encodeWifiEnvelope(encodeDeviceFrame(generic));
   const buffer = Uint8Array.from(envelope).buffer;
   session.socket.write(buffer);

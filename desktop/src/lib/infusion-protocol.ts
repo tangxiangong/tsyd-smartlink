@@ -1,0 +1,250 @@
+export const INFUSION_PROFILE_ID = 0x0002;
+export const INFUSION_STATUS_OPCODE = 0x04;
+export const INFUSION_STREAM_SAMPLE_OPCODE = 0x20;
+export const INFUSION_LOG_EVENT_OPCODE = 0x30;
+const SCHEMA_VERSION = 1;
+const INVALID_U16 = 0xffff;
+const INVALID_U32 = 0xffffffff;
+
+export type InfusionRunState = "idle" | "running" | "paused" | "fault";
+export type InfusionMode = "dropRate" | "volume" | "weight" | "drugLibrary" | "program" | "timeVolume" | "neonatal" | "micro";
+export type InfusionSpecialState = "kvo" | "bolus" | "prime";
+
+export type InfusionTextChunk = {
+  kind: "infusionSetBrand" | "drug";
+  total: number;
+  offset: number;
+  bytes: number[];
+};
+
+export type InfusionTextAssembly = {
+  total: number;
+  bytes: number[];
+  received: boolean[];
+};
+
+export type InfusionTelemetryPatch = {
+  generation?: number;
+  runState?: InfusionRunState;
+  mode?: InfusionMode;
+  specialState?: InfusionSpecialState | null;
+  runtimeSeconds?: number;
+  batteryPercent?: number | null;
+  faultCode?: number;
+  chargeState?: "notCharging" | "charging" | "complete";
+  flowRateMlPerHour?: number;
+  dropFactorDropsPerMl?: number;
+  presetVolumeMl?: number;
+  accumulatedVolumeMl?: number;
+  remainingTimeSeconds?: number | null;
+  pressureKpa?: number | null;
+  pressureScaleMaxKpa?: number;
+  heaterSetTemperatureC?: number | null;
+  heaterCurrentTemperatureC?: number | null;
+  drugConcentrationMgPerMl?: number | null;
+  doseRateMicrogramsPerKgMinute?: number | null;
+  weightKg?: number | null;
+  currentStage?: number;
+  configuredStages?: number;
+  stageDelaySeconds?: number | null;
+  totalInfusionTimeSeconds?: number | null;
+  infusedTimeSeconds?: number | null;
+  textChunk?: InfusionTextChunk;
+  programStage?: {
+    index: number;
+    configured: boolean;
+    durationSeconds: number;
+    volumeMl: number;
+    flowRateMlPerHour: number;
+  };
+};
+
+export type DeviceFrameEvent = {
+  sessionId: string;
+  profileId: number;
+  opcode: number;
+  seq: number;
+  payload: number[];
+};
+
+export type InfusionLogEvent = {
+  sessionId: string;
+  level: "INFO" | "WARN" | "ERROR" | "DEBUG";
+  module: string;
+  eventName: string;
+  code: number;
+  arg0: number;
+  arg1: number;
+  summary: string;
+};
+
+const modes: InfusionMode[] = ["dropRate", "volume", "weight", "drugLibrary", "program", "timeVolume", "neonatal", "micro"];
+
+export function decodeInfusionFrame(frame: DeviceFrameEvent): InfusionTelemetryPatch | null {
+  if (frame.profileId !== INFUSION_PROFILE_ID) return null;
+  const payload = Uint8Array.from(frame.payload);
+  if (frame.opcode === INFUSION_STATUS_OPCODE) return decodeStatus(payload);
+  if (frame.opcode !== INFUSION_STREAM_SAMPLE_OPCODE) return null;
+  return decodeSamplePage(payload);
+}
+
+export function decodeInfusionLogFrame(frame: DeviceFrameEvent): InfusionLogEvent | null {
+  if (frame.profileId !== INFUSION_PROFILE_ID || frame.opcode !== INFUSION_LOG_EVENT_OPCODE || frame.payload.length !== 8) return null;
+  const payload = Uint8Array.from(frame.payload);
+  const levels = ["INFO", "WARN", "ERROR", "DEBUG"] as const;
+  const level = levels[payload[0]];
+  if ((level !== "WARN" && level !== "ERROR") || payload[1] !== 1) return null;
+  const code = u16(payload, 2);
+  const arg0 = u16(payload, 4);
+  const arg1 = u16(payload, 6);
+  const isAlarm = code >= 0x0201 && code <= 0x0211;
+  if (!isAlarm) return null;
+  const label = infusionAlarmName(code - 0x0200);
+  return {
+    sessionId: frame.sessionId,
+    level,
+    module: "输液泵",
+    eventName: label,
+    code,
+    arg0,
+    arg1,
+    summary: `设备报警：${label}`,
+  };
+}
+
+function infusionAlarmName(alarm: number): string {
+  return ["", "气泡报警", "泵门开启", "下游阻塞", "上游阻塞", "输液完成", "输液速度异常", "电池电量耗尽", "主从通信异常", "气泡传感器故障", "阻塞传感器故障", "温度过高", "系统故障", "泵故障", "电池电量低", "加热器故障", "交流电源断开", "长时间未操作"][alarm] ?? "设备报警";
+}
+
+function decodeStatus(payload: Uint8Array): InfusionTelemetryPatch | null {
+  if (payload.length !== 10) return null;
+  const runState: InfusionRunState[] = ["idle", "running", "paused", "fault"];
+  const state = runState[payload[0]];
+  const mode = modes[payload[1]];
+  if (!state || !mode || payload[6] > 100 && payload[6] !== 0xff || payload[9] > 2) return null;
+  return {
+    runState: state,
+    mode,
+    runtimeSeconds: u32(payload, 2),
+    batteryPercent: payload[6] === 0xff ? null : payload[6],
+    faultCode: u16(payload, 7),
+    chargeState: (["notCharging", "charging", "complete"] as const)[payload[9]],
+  };
+}
+
+function decodeSamplePage(payload: Uint8Array): InfusionTelemetryPatch | null {
+  if (payload.length < 4 || payload[0] !== SCHEMA_VERSION) return null;
+  const generation = payload[2];
+  switch (payload[1]) {
+    case 0:
+      if (payload.length !== 32 || !modes[payload[4]] || payload[5] > 3) return null;
+      return {
+        generation,
+        mode: modes[payload[4]],
+        specialState: ([null, "kvo", "bolus", "prime"] as const)[payload[5]],
+        dropFactorDropsPerMl: u16(payload, 6),
+        flowRateMlPerHour: u32(payload, 8) / 100,
+        presetVolumeMl: u32(payload, 12) / 10,
+        accumulatedVolumeMl: u32(payload, 16) / 10,
+        remainingTimeSeconds: optionalU32(payload, 20),
+        pressureKpa: (payload[3] & 1) !== 0 ? u16(payload, 24) / 10 : null,
+        pressureScaleMaxKpa: u16(payload, 26) / 10,
+        heaterSetTemperatureC: (payload[3] & 2) !== 0 ? u16(payload, 28) / 10 : null,
+        heaterCurrentTemperatureC: (payload[3] & 4) !== 0 ? u16(payload, 30) / 10 : null,
+      };
+    case 1:
+      if (payload.length !== 28) return null;
+      return {
+        generation,
+        drugConcentrationMgPerMl: optionalU32(payload, 4, 100),
+        doseRateMicrogramsPerKgMinute: optionalU32(payload, 8, 100),
+        weightKg: optionalU16(payload, 12, 10),
+        currentStage: payload[14],
+        configuredStages: payload[15],
+        stageDelaySeconds: optionalU32(payload, 16),
+        totalInfusionTimeSeconds: optionalU32(payload, 20),
+        infusedTimeSeconds: optionalU32(payload, 24),
+      };
+    case 2: {
+      if (payload.length < 7 || payload.length > 32 || payload[4] > 1) return null;
+      const total = payload[5];
+      const offset = payload[6];
+      const bytes = payload.slice(7);
+      if (offset + bytes.length > total) return null;
+      return {
+        generation,
+        textChunk: {
+          kind: payload[4] === 0 ? "infusionSetBrand" : "drug",
+          total,
+          offset,
+          bytes: [...bytes],
+        },
+      };
+    }
+    case 3:
+      if (payload.length !== 18 || payload[4] > 7 || payload[5] > 1) return null;
+      return {
+        generation,
+        programStage: {
+          index: payload[4],
+          configured: payload[5] === 1,
+          durationSeconds: u32(payload, 6),
+          volumeMl: u32(payload, 10) / 10,
+          flowRateMlPerHour: u32(payload, 14) / 100,
+        },
+      };
+    default:
+      return null;
+  }
+}
+
+export function appendInfusionTextChunk(
+  current: InfusionTextAssembly | undefined,
+  chunk: InfusionTextChunk,
+): { assembly: InfusionTextAssembly; complete: boolean; text: string } {
+  const assembly = !current || current.total !== chunk.total || chunk.offset === 0
+    ? {
+        total: chunk.total,
+        bytes: new Array<number>(chunk.total).fill(0),
+        received: new Array<boolean>(chunk.total).fill(false),
+      }
+    : {
+        total: current.total,
+        bytes: [...current.bytes],
+        received: [...current.received],
+      };
+  for (let index = 0; index < chunk.bytes.length; index += 1) {
+    const target = chunk.offset + index;
+    assembly.bytes[target] = chunk.bytes[index] & 0xff;
+    assembly.received[target] = true;
+  }
+  const complete = assembly.received.every(Boolean);
+  if (!complete) return { assembly, complete: false, text: "" };
+  try {
+    return {
+      assembly,
+      complete: true,
+      text: new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(assembly.bytes)),
+    };
+  } catch {
+    return { assembly, complete: true, text: "" };
+  }
+}
+
+function u16(bytes: Uint8Array, offset: number): number {
+  return bytes[offset] | bytes[offset + 1] << 8;
+}
+
+function u32(bytes: Uint8Array, offset: number): number {
+  return (bytes[offset] | bytes[offset + 1] << 8 | bytes[offset + 2] << 16 | bytes[offset + 3] << 24) >>> 0;
+}
+
+function optionalU16(bytes: Uint8Array, offset: number, divisor = 1): number | null {
+  const value = u16(bytes, offset);
+  return value === INVALID_U16 ? null : value / divisor;
+}
+
+function optionalU32(bytes: Uint8Array, offset: number, divisor = 1): number | null {
+  const value = u32(bytes, offset);
+  return value === INVALID_U32 ? null : value / divisor;
+}

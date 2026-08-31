@@ -16,6 +16,11 @@ import {
 } from "$lib/device-identification";
 import type { I18nKey, Locale } from "$lib/i18n";
 import { useI18n } from "$lib/i18n-react";
+import {
+  appendInfusionTextChunk,
+  type InfusionTextAssembly,
+  type InfusionTextChunk,
+} from "$lib/infusion-protocol";
 import type { MachineLog } from "$lib/types";
 import { statusBadge } from "$lib/ui";
 
@@ -58,6 +63,10 @@ export type InfusionParameterId =
 type InfusionPumpState = {
   telemetry: InfusionPumpTelemetry;
   logs: MachineLog[];
+  live: boolean;
+  generation: number | null;
+  lastSync: string;
+  textAssemblies: Partial<Record<InfusionTextChunk["kind"], InfusionTextAssembly>>;
 };
 
 type ParameterDefinition = {
@@ -91,6 +100,10 @@ export type InfusionPumpTelemetry = {
   runState: InfusionRunState;
   mode: InfusionMode;
   specialState: InfusionSpecialState | null;
+  runtimeSeconds: number;
+  batteryPercent: number | null;
+  faultCode: number;
+  chargeState: "notCharging" | "charging" | "complete";
   flowRateMlPerHour: number;
   dropFactorDropsPerMl: number;
   presetVolumeMl: number;
@@ -107,6 +120,7 @@ export type InfusionPumpTelemetry = {
   drug: string;
   stageDelay: string;
   currentStage: number;
+  configuredStages: number;
   totalInfusionTime: string;
   infusedTime: string;
   programStages: InfusionProgramStage[];
@@ -136,6 +150,10 @@ const MOCK_INFUSION_TELEMETRY: InfusionPumpTelemetry = {
   runState: "running",
   mode: "volume",
   specialState: null,
+  runtimeSeconds: 2_208,
+  batteryPercent: 86,
+  faultCode: 0,
+  chargeState: "notCharging",
   flowRateMlPerHour: 60,
   dropFactorDropsPerMl: 20,
   presetVolumeMl: 500,
@@ -152,6 +170,7 @@ const MOCK_INFUSION_TELEMETRY: InfusionPumpTelemetry = {
   drug: "多巴胺",
   stageDelay: "00:05:00",
   currentStage: 2,
+  configuredStages: 8,
   totalInfusionTime: "08:00:00",
   infusedTime: "00:36:48",
   programStages: [
@@ -398,9 +417,9 @@ function parameterDefinitions(
     doseRate: { id: "doseRate", labelKey: "infusion.parameter.doseRate", value: telemetry.doseRateMicrogramsPerKgMinute.toFixed(1), unit: "μg/kg/min" },
     weight: { id: "weight", labelKey: "infusion.parameter.weight", value: telemetry.weightKg.toFixed(0), unit: "kg" },
     drug: { id: "drug", labelKey: "infusion.parameter.drug", value: telemetry.drug },
-    configuredStages: { id: "configuredStages", labelKey: "infusion.parameter.configuredStages", value: String(telemetry.programStages.length), unit: "阶段" },
+    configuredStages: { id: "configuredStages", labelKey: "infusion.parameter.configuredStages", value: String(telemetry.configuredStages), unit: "阶段" },
     stageDelay: { id: "stageDelay", labelKey: "infusion.parameter.stageDelay", value: telemetry.stageDelay },
-    currentStage: { id: "currentStage", labelKey: "infusion.parameter.currentStage", value: `${telemetry.currentStage} / ${telemetry.programStages.length}` },
+    currentStage: { id: "currentStage", labelKey: "infusion.parameter.currentStage", value: `${telemetry.currentStage} / ${telemetry.configuredStages}` },
     totalInfusionTime: { id: "totalInfusionTime", labelKey: "infusion.parameter.totalInfusionTime", value: telemetry.totalInfusionTime },
     infusedTime: { id: "infusedTime", labelKey: "infusion.parameter.infusedTime", value: telemetry.infusedTime },
   };
@@ -449,7 +468,47 @@ function initialLogs(locale: Locale): MachineLog[] {
 }
 
 function initialState(): InfusionPumpState {
-  return { telemetry: MOCK_INFUSION_TELEMETRY, logs: initialLogs("zh-CN") };
+  return {
+    telemetry: MOCK_INFUSION_TELEMETRY,
+    logs: initialLogs("zh-CN"),
+    live: false,
+    generation: null,
+    lastSync: "--",
+    textAssemblies: {},
+  };
+}
+
+function emptyLiveTelemetry(): InfusionPumpTelemetry {
+  return {
+    ...MOCK_INFUSION_TELEMETRY,
+    runState: "idle",
+    mode: "volume",
+    specialState: null,
+    runtimeSeconds: 0,
+    batteryPercent: null,
+    faultCode: 0,
+    chargeState: "notCharging",
+    flowRateMlPerHour: 0,
+    dropFactorDropsPerMl: 0,
+    presetVolumeMl: 0,
+    accumulatedVolumeMl: 0,
+    remainingTime: "",
+    pressureKpa: 0,
+    pressureScaleMaxKpa: 0,
+    infusionSetBrand: "",
+    heaterSetTemperatureC: 0,
+    heaterCurrentTemperatureC: 0,
+    drugConcentrationMgPerMl: 0,
+    doseRateMicrogramsPerKgMinute: 0,
+    weightKg: 0,
+    drug: "",
+    stageDelay: "",
+    currentStage: 0,
+    configuredStages: 0,
+    totalInfusionTime: "",
+    infusedTime: "",
+    programStages: [],
+  };
 }
 
 function isInfusionPumpState(value: unknown): value is InfusionPumpState {
@@ -464,18 +523,144 @@ function isInfusionPumpState(value: unknown): value is InfusionPumpState {
 function summary(state: InfusionPumpState): DeviceSummary {
   return {
     runState: state.telemetry.runState,
-    batteryPercent: null,
-    alarmCount: state.logs.filter((log) => log.level === "WARN" || log.level === "ERROR").length,
-    lastSync: "10:33:00",
+    batteryPercent: state.telemetry.batteryPercent,
+    alarmCount: state.logs.filter((log) => log.level === "WARN" || log.level === "ERROR").length
+      + (state.telemetry.faultCode !== 0 || state.telemetry.runState === "fault" ? 1 : 0),
+    lastSync: state.lastSync,
   };
 }
 
 export function reduceInfusionPumpState(
   value: unknown,
-  _event: DeviceEvent,
+  event: DeviceEvent,
 ): DeviceModuleUpdate {
-  const state = isInfusionPumpState(value) ? value : initialState();
+  const current = isInfusionPumpState(value) ? value : initialState();
+  if (event.type === "status") {
+    const telemetry = current.live
+      ? { ...current.telemetry, programStages: [...current.telemetry.programStages] }
+      : emptyLiveTelemetry();
+    telemetry.runState = event.payload.state;
+    telemetry.runtimeSeconds = event.payload.runtimeSeconds;
+    telemetry.batteryPercent = event.payload.batteryPercent;
+    telemetry.faultCode = event.payload.faultCode;
+    telemetry.chargeState = event.payload.chargeState;
+    const next: InfusionPumpState = {
+      ...current,
+      telemetry,
+      logs: current.live ? current.logs : current.logs.filter((log) => !log.id.startsWith("infusion-local-")),
+      live: true,
+      lastSync: event.receivedAt.toLocaleTimeString("zh-CN", { hour12: false }),
+    };
+    return { state: next, summary: summary(next) };
+  }
+  if (event.type === "log") {
+    const log = event.payload;
+    const next: InfusionPumpState = {
+      ...current,
+      logs: [{
+        id: `infusion-log-${event.receivedAt.getTime()}-${log.code}-${log.arg0}-${log.arg1}`,
+        date: event.receivedAt.toLocaleDateString("zh-CN"),
+        time: event.receivedAt.toLocaleTimeString("zh-CN", { hour12: false }),
+        level: log.level,
+        module: log.module,
+        event: log.eventName,
+        summary: log.summary,
+        integrity: "需复核" as const,
+        source: "realtime" as const,
+        deviceEvent: { code: log.code, arg0: log.arg0, arg1: log.arg1 },
+      }, ...current.logs].slice(0, 200),
+      lastSync: event.receivedAt.toLocaleTimeString("zh-CN", { hour12: false }),
+    };
+    return { state: next, summary: summary(next) };
+  }
+  if (event.type !== "infusion") return { state: current, summary: summary(current) };
+
+  const patch = event.payload;
+  const generationChanged = patch.generation !== undefined
+    && current.generation !== null
+    && patch.generation !== current.generation;
+  const telemetry = current.live
+    ? generationChanged
+      ? resetGenerationTelemetry(current.telemetry)
+      : { ...current.telemetry, programStages: [...current.telemetry.programStages] }
+    : emptyLiveTelemetry();
+  const textAssemblies: InfusionPumpState["textAssemblies"] = current.live && !generationChanged
+    ? Object.fromEntries(Object.entries(current.textAssemblies).map(([key, value]) => [
+        key,
+        value ? { total: value.total, bytes: [...value.bytes], received: [...value.received] } : value,
+      ]))
+    : {};
+
+  if (patch.runState !== undefined) telemetry.runState = patch.runState;
+  if (patch.mode !== undefined) telemetry.mode = patch.mode;
+  if (patch.specialState !== undefined) telemetry.specialState = patch.specialState;
+  if (patch.runtimeSeconds !== undefined) telemetry.runtimeSeconds = patch.runtimeSeconds;
+  if (patch.batteryPercent !== undefined) telemetry.batteryPercent = patch.batteryPercent;
+  if (patch.faultCode !== undefined) telemetry.faultCode = patch.faultCode;
+  if (patch.chargeState !== undefined) telemetry.chargeState = patch.chargeState;
+  if (patch.flowRateMlPerHour !== undefined) telemetry.flowRateMlPerHour = patch.flowRateMlPerHour;
+  if (patch.dropFactorDropsPerMl !== undefined) telemetry.dropFactorDropsPerMl = patch.dropFactorDropsPerMl;
+  if (patch.presetVolumeMl !== undefined) telemetry.presetVolumeMl = patch.presetVolumeMl;
+  if (patch.accumulatedVolumeMl !== undefined) telemetry.accumulatedVolumeMl = patch.accumulatedVolumeMl;
+  if (patch.remainingTimeSeconds !== undefined) telemetry.remainingTime = patch.remainingTimeSeconds === null ? "" : formatInfusionCountdown(patch.remainingTimeSeconds);
+  if (patch.pressureKpa !== undefined) telemetry.pressureKpa = patch.pressureKpa ?? 0;
+  if (patch.pressureScaleMaxKpa !== undefined) telemetry.pressureScaleMaxKpa = patch.pressureScaleMaxKpa;
+  if (patch.heaterSetTemperatureC !== undefined) telemetry.heaterSetTemperatureC = patch.heaterSetTemperatureC ?? 0;
+  if (patch.heaterCurrentTemperatureC !== undefined) telemetry.heaterCurrentTemperatureC = patch.heaterCurrentTemperatureC ?? 0;
+  if (patch.drugConcentrationMgPerMl !== undefined) telemetry.drugConcentrationMgPerMl = patch.drugConcentrationMgPerMl ?? 0;
+  if (patch.doseRateMicrogramsPerKgMinute !== undefined) telemetry.doseRateMicrogramsPerKgMinute = patch.doseRateMicrogramsPerKgMinute ?? 0;
+  if (patch.weightKg !== undefined) telemetry.weightKg = patch.weightKg ?? 0;
+  if (patch.stageDelaySeconds !== undefined) telemetry.stageDelay = patch.stageDelaySeconds === null ? "" : formatInfusionCountdown(patch.stageDelaySeconds);
+  if (patch.currentStage !== undefined) telemetry.currentStage = patch.currentStage + 1;
+  if (patch.configuredStages !== undefined) telemetry.configuredStages = patch.configuredStages;
+  if (patch.totalInfusionTimeSeconds !== undefined) telemetry.totalInfusionTime = patch.totalInfusionTimeSeconds === null ? "" : formatInfusionCountdown(patch.totalInfusionTimeSeconds);
+  if (patch.infusedTimeSeconds !== undefined) telemetry.infusedTime = patch.infusedTimeSeconds === null ? "" : formatInfusionCountdown(patch.infusedTimeSeconds);
+  if (patch.textChunk) {
+    const key = patch.textChunk.kind;
+    const appended = appendInfusionTextChunk(textAssemblies[key], patch.textChunk);
+    textAssemblies[key] = appended.assembly;
+    if (appended.complete) telemetry[key] = appended.text;
+  }
+  if (patch.programStage) {
+    const stage = patch.programStage;
+    const next = telemetry.programStages.filter((item) => item.id !== stage.index + 1);
+    if (stage.configured) {
+      next.push({
+        id: stage.index + 1,
+        volume: `${stage.volumeMl} mL`,
+        time: formatInfusionCountdown(stage.durationSeconds),
+        flowRate: `${stage.flowRateMlPerHour} mL/h`,
+      });
+    }
+    telemetry.programStages = next.sort((left, right) => left.id - right.id);
+  }
+  const state: InfusionPumpState = {
+    ...current,
+    telemetry,
+    logs: current.live ? current.logs : current.logs.filter((log) => !log.id.startsWith("infusion-local-")),
+    live: true,
+    generation: patch.generation ?? current.generation,
+    lastSync: event.receivedAt.toLocaleTimeString("zh-CN", { hour12: false }),
+    textAssemblies,
+  };
   return { state, summary: summary(state) };
+}
+
+function resetGenerationTelemetry(current: InfusionPumpTelemetry): InfusionPumpTelemetry {
+  return {
+    ...current,
+    infusionSetBrand: "",
+    drugConcentrationMgPerMl: 0,
+    doseRateMicrogramsPerKgMinute: 0,
+    weightKg: 0,
+    drug: "",
+    stageDelay: "",
+    currentStage: 0,
+    configuredStages: 0,
+    totalInfusionTime: "",
+    infusedTime: "",
+    programStages: [],
+  };
 }
 
 function InlineParameter({ definition }: { definition: ParameterDefinition }) {
@@ -768,8 +953,8 @@ function ProgramStageTimeline({ telemetry }: { telemetry: InfusionPumpTelemetry 
     0,
     stages.findIndex((stage) => stage.id === telemetry.currentStage),
   );
-  const progressPercentage = stages.length > 1
-    ? (currentStageIndex / (stages.length - 1)) * 100
+  const progressPercentage = telemetry.configuredStages > 1
+    ? ((Math.max(1, telemetry.currentStage) - 1) / (telemetry.configuredStages - 1)) * 100
     : 0;
   const currentStage = stages[currentStageIndex];
   return (
@@ -777,7 +962,7 @@ function ProgramStageTimeline({ telemetry }: { telemetry: InfusionPumpTelemetry 
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="m-0 text-sm font-extrabold">{t("infusion.program.stageParameters")}</h3>
         <span className="badge badge-primary badge-soft font-bold">
-          {t("infusion.program.currentSummary", { current: telemetry.currentStage, total: stages.length })}
+          {t("infusion.program.currentSummary", { current: telemetry.currentStage, total: telemetry.configuredStages })}
         </span>
       </header>
       <div className="program-stage-delay">
@@ -1163,7 +1348,7 @@ export function createInfusionPumpModuleState(): DeviceModuleUpdate {
 
 export const infusionPumpDeviceModule: DeviceModule = {
   id: "tsyd-infusion-pump",
-  matches: (profile) => infusionPumpModelName(profile.advertisedName) !== null,
+  matches: (profile) => profile.profileId === 2 || infusionPumpModelName(profile.advertisedName) !== null,
   displayName: (_profile, locale) => locale === "zh-CN" ? "输液泵" : "Infusion Pump",
   createInitialState: createInfusionPumpModuleState,
   reduce: reduceInfusionPumpState,

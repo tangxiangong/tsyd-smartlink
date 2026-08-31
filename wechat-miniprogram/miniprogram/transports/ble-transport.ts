@@ -1,4 +1,5 @@
 import {
+  CPR_PROFILE_ID,
   CprFrameStreamDecoder,
   FrameType,
   createCprFrame,
@@ -44,6 +45,7 @@ import {
   type TrustedDeviceCredential,
 } from "../services/trusted-device-store";
 import { emitTransportEvent } from "./transport-events";
+import { decodeInfusionFrame, decodeInfusionLogFrame, INFUSION_PROFILE_ID } from "../protocol/infusion-protocol";
 import {
   activeTransportClose,
   beginTransportClose,
@@ -101,6 +103,7 @@ interface BleSession {
   watchdogTimer: ReturnType<typeof setTimeout> | null;
   pendingClose: PendingTransportClose | null;
   historyRequestId: number;
+  profileId: number;
 }
 
 const sessions = new Map<string, BleSession>();
@@ -229,7 +232,8 @@ async function establishBleLink(
       advertisedName: device.advertisedName,
       ...characteristics,
       seq: 1,
-      decoder: new CprFrameStreamDecoder(),
+      profileId: infusionProfileForName(device.advertisedName),
+      decoder: new CprFrameStreamDecoder(infusionProfileForName(device.advertisedName)),
       pending: [],
       frameListeners: new Set(),
       writeQueue: Promise.resolve(),
@@ -270,7 +274,7 @@ async function establishBleLink(
       throw error;
     }
     const hello = await request(session, FrameType.Hello, [], [FrameType.HelloAck]);
-    const info = decodeHelloAckPayload(hello.payload);
+    const info = decodeHelloAckPayload(hello.payload, hello.profileId);
     armBleWatchdog(session);
 
     if (useTrustedStore) {
@@ -502,7 +506,7 @@ export async function scanWifiOverBle(peripheralId: string): Promise<WifiNetwork
   });
 
   try {
-    await enqueueWrite(session, encodeCprFrame(createCprFrame(FrameType.WifiScanRequest, seq)));
+    await enqueueWrite(session, encodeCprFrame(createCprFrame(FrameType.WifiScanRequest, seq, [], session.profileId)));
     return await result;
   } catch (error) {
     cancel(toError(error));
@@ -593,7 +597,24 @@ function dispatchFrame(session: BleSession, frame: CprFrame): void {
   }
 
   try {
-    if (frame.frameType === FrameType.Status) {
+    if (frame.profileId === INFUSION_PROFILE_ID) {
+      const decoded = decodeInfusionFrame({
+        profileId: frame.profileId,
+        opcode: frame.frameType,
+        seq: frame.seq,
+        payload: frame.payload,
+      });
+      if (decoded) emitTransportEvent({ type: "infusion", sessionId: session.sessionId, payload: decoded });
+      const log = decodeInfusionLogFrame({ profileId: frame.profileId, opcode: frame.frameType, seq: frame.seq, payload: frame.payload }, session.sessionId);
+      if (log) emitTransportEvent({ type: "log", payload: log });
+      if (frame.frameType === FrameType.LogEvent) {
+        void enqueueWrite(session, encodeCprFrame(createCprFrame(FrameType.LogAck, frame.seq, [], session.profileId))).catch(() => undefined);
+      } else if (frame.frameType === FrameType.SessionClosing) {
+        const closing = decodeSessionClosing(frame.payload);
+        session.pendingClose = beginTransportClose(closing.message, closing.reason);
+        void enqueueWrite(session, encodeCprFrame(createCprFrame(FrameType.Ack, frame.seq, [], session.profileId))).catch(() => undefined);
+      }
+    } else if (frame.frameType === FrameType.Status) {
       emitTransportEvent({ type: "status", payload: decodeStatusPayload(frame.payload, session.sessionId) });
     } else if (frame.frameType === FrameType.StreamSample) {
       emitTransportEvent({ type: "sample", payload: decodeStreamSamplePayload(frame.payload, session.sessionId) });
@@ -601,7 +622,7 @@ function dispatchFrame(session: BleSession, frame: CprFrame): void {
       emitTransportEvent({ type: "targets", payload: decodeTargetsPayload(frame.payload, session.sessionId) });
     } else if (frame.frameType === FrameType.LogEvent) {
       emitTransportEvent({ type: "log", payload: decodeLogEventPayload(frame.payload, session.sessionId) });
-      void enqueueWrite(session, encodeCprFrame(createCprFrame(FrameType.LogAck, frame.seq)))
+      void enqueueWrite(session, encodeCprFrame(createCprFrame(FrameType.LogAck, frame.seq, [], session.profileId)))
         .catch((error) => {
           emitTransportEvent({
             type: "error",
@@ -614,7 +635,7 @@ function dispatchFrame(session: BleSession, frame: CprFrame): void {
       session.pendingClose = beginTransportClose(closing.message, closing.reason);
       void enqueueWrite(
         session,
-        encodeCprFrame(createCprFrame(FrameType.Ack, frame.seq)),
+        encodeCprFrame(createCprFrame(FrameType.Ack, frame.seq, [], session.profileId)),
       ).catch(() => undefined);
     }
   } catch (error) {
@@ -670,7 +691,7 @@ async function request(
   timeoutMs = RESPONSE_TIMEOUT_MS,
 ): Promise<CprFrame> {
   const seq = nextSeq(session);
-  const encoded = encodeCprFrame(createCprFrame(frameType, seq, payload));
+  const encoded = encodeCprFrame(createCprFrame(frameType, seq, payload, session.profileId));
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     const response = waitForResponse(session, seq, expected, timeoutMs);
     const write = enqueueWrite(session, encoded);
@@ -685,6 +706,13 @@ async function request(
     }
   }
   throw new Error("等待蓝牙响应失败");
+}
+
+function infusionProfileForName(advertisedName: string): number {
+  const normalized = advertisedName.trim().toUpperCase();
+  return normalized.startsWith("TS-1003A") || normalized.startsWith("TS-1003B")
+    ? INFUSION_PROFILE_ID
+    : CPR_PROFILE_ID;
 }
 
 function waitForResponse(

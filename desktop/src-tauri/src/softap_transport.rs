@@ -43,6 +43,7 @@ pub(crate) struct SoftApTcpSession {
     parser: WifiEnvelopeParser,
     pending: VecDeque<CprFrame>,
     next_seq: u8,
+    profile_id: u16,
 }
 
 /// 设备加入目标局域网后，用广播发现并单播续取 SoftAP 配网终态。
@@ -55,6 +56,7 @@ pub(crate) struct SoftApUdpSession {
     broadcasts: Vec<SocketAddrV4>,
     peer: Option<SocketAddrV4>,
     next_seq: u8,
+    profile_id: u16,
 }
 
 /// 区分“还没收到结果”的链路故障与“已经收到设备终态”。
@@ -153,6 +155,7 @@ impl SoftApTcpSession {
         state: &WifiOnboardingState,
         generation: u64,
         wait_duration: Duration,
+        profile_id: u16,
     ) -> Result<Self, WifiOnboardingErrorDto> {
         if port == 0 {
             return Err(WifiOnboardingErrorDto::internal());
@@ -189,6 +192,7 @@ impl SoftApTcpSession {
                         parser: WifiEnvelopeParser::new(),
                         pending: VecDeque::new(),
                         next_seq: REQUEST_SEQ_MIN,
+                        profile_id,
                     });
                 }
                 Ok(Err(raw_error)) if Instant::now() < deadline => {
@@ -315,8 +319,9 @@ impl SoftApTcpSession {
         generation: u64,
     ) -> Result<(), WifiOnboardingErrorDto> {
         let seq = self.take_seq();
-        let frame = CprFrame::new(FrameType::WifiProvisionCommit, seq, &[])
-            .map_err(|_| WifiOnboardingErrorDto::internal())?;
+        let frame =
+            CprFrame::new_for_profile(self.profile_id, FrameType::WifiProvisionCommit, seq, &[])
+                .map_err(|_| WifiOnboardingErrorDto::internal())?;
         self.write_frame(state, generation, &frame).await
     }
 
@@ -331,8 +336,15 @@ impl SoftApTcpSession {
             "softap.protocol.cancel",
             &format!("device_session_id={session_id} reason={reason} seq={seq}"),
         );
-        let frame = crate::cpr_protocol::wifi_onboarding_cancel_frame(seq, session_id, reason)
+        let base = crate::cpr_protocol::wifi_onboarding_cancel_frame(seq, session_id, reason)
             .map_err(|_| WifiOnboardingErrorDto::internal())?;
+        let frame = CprFrame::new_for_profile(
+            self.profile_id,
+            base.frame_type(),
+            base.seq(),
+            base.payload(),
+        )
+        .map_err(|_| WifiOnboardingErrorDto::internal())?;
         let raw = Zeroizing::new(frame.encode());
         let encoded = Zeroizing::new(encode_wifi_envelope(raw.as_slice()));
         self.stream
@@ -359,7 +371,7 @@ impl SoftApTcpSession {
                 wait_duration.as_millis()
             ),
         );
-        let mut frame = CprFrame::new(frame_type, seq, payload)
+        let mut frame = CprFrame::new_for_profile(self.profile_id, frame_type, seq, payload)
             .map_err(|_| WifiOnboardingErrorDto::internal())?;
         let write_result = self.write_frame(state, generation, &frame).await;
         frame.zeroize_payload();
@@ -455,7 +467,9 @@ impl SoftApTcpSession {
                                 CprFrame::try_from(&frame)
                                     .map_err(|_| WifiOnboardingErrorDto::internal())
                             })?;
-                        self.pending.push_back(frame);
+                        if frame.profile_id() == self.profile_id {
+                            self.pending.push_back(frame);
+                        }
                     }
                 }
                 Ok(Err(raw_error)) => {
@@ -488,6 +502,7 @@ impl SoftApUdpSession {
     pub(crate) async fn bind(
         broadcast_addresses: impl IntoIterator<Item = Ipv4Addr>,
         port: u16,
+        profile_id: u16,
     ) -> Result<Self, WifiOnboardingErrorDto> {
         if port == 0 {
             return Err(WifiOnboardingErrorDto::internal());
@@ -513,6 +528,7 @@ impl SoftApUdpSession {
             broadcasts,
             peer: None,
             next_seq: REQUEST_SEQ_MIN,
+            profile_id,
         })
     }
 
@@ -618,9 +634,16 @@ impl SoftApUdpSession {
         );
         let parsed = parse_provision_result(result.payload())
             .map_err(SoftApProvisionResultError::Definitive)?;
-        let ack = wifi_provision_ack_frame(result.seq(), session_id).map_err(|_| {
+        let base_ack = wifi_provision_ack_frame(result.seq(), session_id).map_err(|_| {
             SoftApProvisionResultError::Definitive(WifiOnboardingErrorDto::internal())
         })?;
+        let ack = CprFrame::new_for_profile(
+            self.profile_id,
+            base_ack.frame_type(),
+            base_ack.seq(),
+            base_ack.payload(),
+        )
+        .map_err(|_| SoftApProvisionResultError::Definitive(WifiOnboardingErrorDto::internal()))?;
         for attempt in 0..3 {
             self.send_frame(state, generation, &ack)
                 .await
@@ -642,7 +665,7 @@ impl SoftApUdpSession {
         deadline: Instant,
     ) -> Result<CprFrame, WifiOnboardingErrorDto> {
         let seq = self.take_seq();
-        let frame = CprFrame::new(frame_type, seq, payload)
+        let frame = CprFrame::new_for_profile(self.profile_id, frame_type, seq, payload)
             .map_err(|_| WifiOnboardingErrorDto::internal())?;
         let raw = Zeroizing::new(frame.encode());
         let encoded = Zeroizing::new(encode_wifi_envelope(raw.as_slice()));
@@ -703,6 +726,9 @@ impl SoftApUdpSession {
                     decoded.map_err(|_| WifiOnboardingErrorDto::internal())?;
                 let response =
                     CprFrame::try_from(&decoded).map_err(|_| WifiOnboardingErrorDto::internal())?;
+                if response.profile_id() != self.profile_id {
+                    continue;
+                }
                 if response.seq() == seq && expected.contains(&response.frame_type()) {
                     self.peer = Some(source);
                     return Ok(response);
@@ -899,9 +925,13 @@ mod tests {
             state
                 .prepare(10, crate::wifi_onboarding::WifiOnboardingMethod::Softap)
                 .unwrap();
-            let mut session = SoftApUdpSession::bind([Ipv4Addr::LOCALHOST], port)
-                .await
-                .unwrap();
+            let mut session = SoftApUdpSession::bind(
+                [Ipv4Addr::LOCALHOST],
+                port,
+                crate::cpr_protocol::CPR_PROFILE_ID,
+            )
+            .await
+            .unwrap();
             let session_id = session
                 .begin_authenticated_session(&state, 10, "123456", Duration::from_secs(2))
                 .await

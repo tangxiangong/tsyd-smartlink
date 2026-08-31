@@ -21,6 +21,7 @@ export type WifiConnectInput = {
   host: string;
   port: number;
   pairingPin?: string;
+  profileId?: number;
 };
 
 const pairingPinRequiredPrefix = "PAIRING_PIN_REQUIRED:";

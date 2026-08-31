@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Button, Image, Picker, Text, View } from "@tarojs/components";
+import { useEffect, useMemo, useState } from "react";
+import { Button, Image, Text, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
 import { AppIcon } from "../../components/app-icon/app-icon";
 import {
@@ -8,123 +8,46 @@ import {
 } from "../../components/device-workspace-header/device-workspace-header";
 import { RealtimeAlarmCenter } from "../../components/realtime-alarm-center/realtime-alarm-center";
 import {
-  INFUSION_MODES,
   INFUSION_MODE_LABELS,
-  INFUSION_PUMP_DEFAULT_MODEL,
-  INFUSION_PUMP_LOCAL_SESSION_ID,
   INFUSION_RUN_STATE_LABELS,
   INFUSION_SPECIAL_LABELS,
-  INFUSION_SPECIAL_STATE_MOCKS,
-  MOCK_INFUSION_TELEMETRY,
   calculateInfusionVisualization,
-  calculateMockAccumulatedVolume,
   calculateProgramPresetVolume,
   formatInfusionDuration,
   infusionModeSupportsDropRate,
   resolveInfusionRemainingSeconds,
 } from "../../services/infusion-pump";
-import { infusionPumpModelName } from "../../services/device-identification";
+import { infusionPumpDisplayModel } from "../../services/device-identification";
 import type {
   DeviceSession,
-  InfusionMode,
   InfusionProgramStage,
   InfusionPumpTelemetry,
-  InfusionSpecialState,
   RunState,
 } from "../../services/types";
 import { disconnectSession } from "../../services/device-controller";
-import { removeSession } from "../../state/app-store";
 import { userFacingErrorText } from "../../services/user-facing-error";
 import "./infusion-pump-workspace.css";
 
-const runStateOptions: RunState[] = ["running", "paused", "idle"];
-const specialStateOptions: Array<InfusionSpecialState | null> = [null, "kvo", "bolus", "prime"];
-
 export function InfusionPumpWorkspace({ session }: { session: DeviceSession }) {
-  const isLocalSession = session.profile.sessionId === INFUSION_PUMP_LOCAL_SESSION_ID;
   const routeTab = Taro.getCurrentInstance().router?.params.tab;
   const [activeTab, setActiveTab] = useState<"monitor" | "device">(
     routeTab === "device" ? "device" : "monitor",
   );
-  const [telemetry, setTelemetry] = useState<InfusionPumpTelemetry>(() => cloneTelemetry(
-    session.infusionTelemetry ?? MOCK_INFUSION_TELEMETRY,
-  ));
-  const [controlsOpen, setControlsOpen] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectError, setDisconnectError] = useState("");
-  const previousTick = useRef(Date.now());
-  const modelName = infusionPumpModelName(session.profile.advertisedName) ?? INFUSION_PUMP_DEFAULT_MODEL;
-
-  useEffect(() => {
-    if (isLocalSession || !session.infusionTelemetry) return;
-    setTelemetry(cloneTelemetry(session.infusionTelemetry));
-  }, [isLocalSession, session.infusionTelemetry]);
-
-  useEffect(() => {
-    previousTick.current = Date.now();
-    if (!isLocalSession || telemetry.runState !== "running") return;
-    const timer = setInterval(() => {
-      const now = Date.now();
-      const elapsedSeconds = (now - previousTick.current) / 1_000;
-      previousTick.current = now;
-      setTelemetry((current) => ({
-        ...current,
-        accumulatedVolumeMl: calculateMockAccumulatedVolume(current, elapsedSeconds),
-        remainingTimeSeconds: current.remainingTimeSeconds === null
-          ? null
-          : Math.max(0, current.remainingTimeSeconds - elapsedSeconds),
-      }));
-    }, 250);
-    return () => clearInterval(timer);
-  }, [isLocalSession, telemetry.runState]);
-
-  function changeMode(mode: InfusionMode): void {
-    setTelemetry((current) => {
-      const currentStage = current.programStages.find((stage) => stage.id === current.currentStage);
-      const regular = {
-        ...current,
-        mode,
-        flowRateMlPerHour: mode === "program"
-          ? currentStage?.flowRateMlPerHour ?? current.flowRateMlPerHour
-          : MOCK_INFUSION_TELEMETRY.flowRateMlPerHour,
-        presetVolumeMl: mode === "program"
-          ? calculateProgramPresetVolume(current.programStages)
-          : MOCK_INFUSION_TELEMETRY.presetVolumeMl,
-      };
-      return current.specialState ? applySpecialState(regular, current.specialState) : regular;
-    });
-  }
-
-  function changeSpecialState(specialState: InfusionSpecialState | null): void {
-    setTelemetry((current) => {
-      const regular = {
-        ...current,
-        specialState,
-        flowRateMlPerHour: current.mode === "program"
-          ? current.programStages.find((stage) => stage.id === current.currentStage)?.flowRateMlPerHour
-            ?? MOCK_INFUSION_TELEMETRY.flowRateMlPerHour
-          : MOCK_INFUSION_TELEMETRY.flowRateMlPerHour,
-        presetVolumeMl: current.mode === "program"
-          ? calculateProgramPresetVolume(current.programStages)
-          : MOCK_INFUSION_TELEMETRY.presetVolumeMl,
-        accumulatedVolumeMl: MOCK_INFUSION_TELEMETRY.accumulatedVolumeMl,
-        remainingTimeSeconds: MOCK_INFUSION_TELEMETRY.remainingTimeSeconds,
-      };
-      return specialState ? applySpecialState(regular, specialState) : regular;
-    });
-  }
-
-  function changeRunState(runState: RunState): void {
-    setTelemetry((current) => ({ ...current, runState }));
-  }
+  const telemetry = session.infusionTelemetry;
+  const modelName = infusionPumpDisplayModel(
+    session.profile.productNumber,
+    session.profile.advertisedName,
+    "输液泵",
+  );
 
   async function handleDisconnect(): Promise<void> {
     if (disconnecting) return;
     setDisconnecting(true);
     setDisconnectError("");
     try {
-      if (isLocalSession) removeSession(session.profile.sessionId);
-      else await disconnectSession(session.profile);
+      await disconnectSession(session.profile);
       await Taro.redirectTo({ url: "/pages/overview/overview" });
     } catch (error) {
       setDisconnectError(userFacingErrorText(error, "deviceDisconnect"));
@@ -155,51 +78,13 @@ export function InfusionPumpWorkspace({ session }: { session: DeviceSession }) {
       {disconnectError && <View className="disconnect-error" role="alert">{disconnectError}</View>}
 
       {activeTab === "monitor" ? (
-        <InfusionMonitor telemetry={telemetry} />
+        telemetry
+          ? <InfusionMonitor telemetry={telemetry} />
+          : <View className="empty-workspace surface"><Text className="empty-workspace-title">尚未收到设备状态</Text></View>
       ) : (
-        <InfusionDevicePanel session={session} modelName={modelName} local={isLocalSession} />
+        <InfusionDevicePanel session={session} modelName={modelName} />
       )}
       <RealtimeAlarmCenter logs={session.liveLogs} />
-
-      {isLocalSession && (
-        <>
-          <Button className="infusion-debug-trigger" onClick={() => setControlsOpen(true)}>模式</Button>
-          {controlsOpen && (
-            <View className="infusion-debug-backdrop" onClick={() => setControlsOpen(false)}>
-              <View className="infusion-debug-sheet surface" onClick={(event) => event.stopPropagation()}>
-                <View className="infusion-debug-heading">
-                  <Text className="infusion-debug-title">输液泵</Text>
-                  <Button className="infusion-debug-close" aria-label="关闭" onClick={() => setControlsOpen(false)}>×</Button>
-                </View>
-                <Picker
-                  mode="selector"
-                  range={runStateOptions.map((item) => INFUSION_RUN_STATE_LABELS[item])}
-                  value={Math.max(0, runStateOptions.indexOf(telemetry.runState))}
-                  onChange={(event) => changeRunState(runStateOptions[Number(event.detail.value)] ?? "running")}
-                >
-                  <View className="infusion-debug-field"><Text>状态</Text><Text>{INFUSION_RUN_STATE_LABELS[telemetry.runState]}</Text></View>
-                </Picker>
-                <Picker
-                  mode="selector"
-                  range={specialStateOptions.map((item) => item ? INFUSION_SPECIAL_LABELS[item] : "无")}
-                  value={Math.max(0, specialStateOptions.indexOf(telemetry.specialState))}
-                  onChange={(event) => changeSpecialState(specialStateOptions[Number(event.detail.value)] ?? null)}
-                >
-                  <View className="infusion-debug-field"><Text>特殊情况</Text><Text>{telemetry.specialState ? INFUSION_SPECIAL_LABELS[telemetry.specialState] : "无"}</Text></View>
-                </Picker>
-                <Picker
-                  mode="selector"
-                  range={INFUSION_MODES.map((item) => INFUSION_MODE_LABELS[item])}
-                  value={Math.max(0, INFUSION_MODES.indexOf(telemetry.mode))}
-                  onChange={(event) => changeMode(INFUSION_MODES[Number(event.detail.value)] ?? "volume")}
-                >
-                  <View className="infusion-debug-field"><Text>模式</Text><Text>{INFUSION_MODE_LABELS[telemetry.mode]}</Text></View>
-                </Picker>
-              </View>
-            </View>
-          )}
-        </>
-      )}
     </View>
   );
 }
@@ -435,12 +320,14 @@ function ProgramStageTimeline({ telemetry }: { telemetry: InfusionPumpTelemetry 
   const currentIndex = Math.max(0, telemetry.programStages.findIndex((stage) => stage.id === telemetry.currentStage));
   const current = telemetry.programStages[currentIndex];
   const inspected = telemetry.programStages.find((stage) => stage.id === inspectedStage);
-  const progress = telemetry.programStages.length > 1 ? currentIndex / (telemetry.programStages.length - 1) * 100 : 0;
+  const progress = telemetry.configuredStages > 1
+    ? (Math.max(1, telemetry.currentStage) - 1) / (telemetry.configuredStages - 1) * 100
+    : 0;
   return (
     <View className="program-timeline-section">
       <View className="program-heading">
         <Text>阶段进度</Text>
-        <Text className="badge badge-info">阶段 {telemetry.currentStage}/{telemetry.programStages.length}</Text>
+        <Text className="badge badge-info">阶段 {telemetry.currentStage}/{telemetry.configuredStages}</Text>
       </View>
       <View className="program-delay"><Text>阶段延时</Text><Text>{formatInfusionDuration(telemetry.stageDelaySeconds)}</Text></View>
       <View className="program-track">
@@ -482,12 +369,12 @@ function StageParameters({ stage, tooltip = false }: { stage: InfusionProgramSta
   );
 }
 
-function InfusionDevicePanel({ session, modelName, local }: { session: DeviceSession; modelName: string; local: boolean }) {
+function InfusionDevicePanel({ session, modelName }: { session: DeviceSession; modelName: string }) {
   const fields = [
     ["型号", modelName],
     ["设备固件版本", formatVersion(session.profile.firmware)],
     ["通信协议", formatVersion(session.profile.protocolVersion)],
-    ["连接方式", local ? "UI 预览" : session.profile.transport === "wifi" ? "Wi-Fi" : "蓝牙"],
+    ["连接方式", session.profile.transport === "wifi" ? "Wi-Fi" : "蓝牙"],
     ["设备编号", session.profile.productNumber ?? "未编号"],
   ];
   return (
@@ -506,14 +393,6 @@ function InfusionDevicePanel({ session, modelName, local }: { session: DeviceSes
       </View>
     </View>
   );
-}
-
-function applySpecialState(telemetry: InfusionPumpTelemetry, specialState: InfusionSpecialState): InfusionPumpTelemetry {
-  return { ...telemetry, ...INFUSION_SPECIAL_STATE_MOCKS[specialState], specialState };
-}
-
-function cloneTelemetry(telemetry: InfusionPumpTelemetry): InfusionPumpTelemetry {
-  return { ...telemetry, programStages: telemetry.programStages.map((stage) => ({ ...stage })) };
 }
 
 function runStateTone(runState: RunState): string {

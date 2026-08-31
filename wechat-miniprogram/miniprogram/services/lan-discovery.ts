@@ -1,5 +1,6 @@
 import {
   CPR_PROFILE_ID,
+  INFUSION_PROFILE_ID,
   FrameType,
   createCprFrame,
   decodeHelloAckPayload,
@@ -233,10 +234,10 @@ export async function probeLanDevice(
     socket.onMessage((message) => {
       for (const decoded of parser.push(message)) {
         if (decoded instanceof Error) return finish(null);
-        if (decoded.profileId !== CPR_PROFILE_ID) continue;
+        if (decoded.profileId !== CPR_PROFILE_ID && decoded.profileId !== INFUSION_PROFILE_ID) continue;
         if (decoded.opcode !== FrameType.HelloAck) continue;
         try {
-          const info = decodeHelloAckPayload(decoded.payload);
+          const info = decodeHelloAckPayload(decoded.payload, decoded.profileId);
           return finish({
             host,
             port,
@@ -303,11 +304,21 @@ function normalizeIdentity(value: string): string {
 }
 
 function helloDatagram(): ArrayBuffer {
-  const frame = createCprFrame(FrameType.Hello as FrameTypeValue, 1, []);
-  const raw = encodeDeviceFrame(
-    createDeviceFrame(CPR_PROFILE_ID, frame.frameType, frame.seq, frame.payload),
-  );
-  return Uint8Array.from(encodeWifiEnvelope(raw)).buffer as ArrayBuffer;
+  const envelopes = [CPR_PROFILE_ID, INFUSION_PROFILE_ID].map((profileId) => {
+    const frame = createCprFrame(FrameType.Hello as FrameTypeValue, 1, [], profileId);
+    const raw = encodeDeviceFrame(
+      createDeviceFrame(profileId, frame.frameType, frame.seq, frame.payload),
+    );
+    return encodeWifiEnvelope(raw);
+  });
+  const total = envelopes.reduce((sum, envelope) => sum + envelope.length, 0);
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const envelope of envelopes) {
+    bytes.set(envelope, offset);
+    offset += envelope.length;
+  }
+  return bytes.buffer as ArrayBuffer;
 }
 
 function defaultSocketFactory(): LanTcpSocket {

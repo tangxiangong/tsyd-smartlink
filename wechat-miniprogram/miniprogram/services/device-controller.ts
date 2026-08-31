@@ -30,6 +30,7 @@ import { trustedDeviceId } from "./lan-discovery";
 import {
   canonicalDeviceName,
   defaultDeviceAlias,
+  infusionPumpModelName,
 } from "./device-identification";
 import { createLanProbeDiagnostics, withLanGuidance } from "./lan-permission";
 import { locateTrustedDevice, type DiscoveredLanDevice } from "./lan-reconnect";
@@ -111,6 +112,7 @@ export async function provisionAndEstablishWifiSession(
       endpoint,
       deviceDisplayName: alias,
       advertisedName: device.advertisedName,
+      profileId: infusionPumpModelName(device.advertisedName) ? 2 : 1,
       // The PIN is one shared device credential; the telemetry link re-presents it.
       pairingPin,
       rememberTrust,
@@ -140,6 +142,7 @@ export async function establishWifiEndpointSession(
           handoff.endpoint.host,
           handoff.endpoint.port,
           handoff.pairingPin,
+          handoff.profileId ?? 1,
         );
       } catch (error) {
         if (Date.now() >= deadline) throw error;
@@ -153,7 +156,7 @@ export async function establishWifiEndpointSession(
     profile = {
       ...connected,
       alias: handoff.deviceDisplayName,
-      advertisedName: handoff.advertisedName,
+      advertisedName: connected.productNumber ?? handoff.advertisedName,
     };
     await startWifiStream(profile.address);
     const status = await getWifiStatus(profile.address);

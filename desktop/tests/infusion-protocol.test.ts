@@ -1,0 +1,86 @@
+import { describe, expect, test } from "bun:test";
+import {
+  appendInfusionTextChunk,
+  decodeInfusionFrame,
+  decodeInfusionLogFrame,
+  INFUSION_PROFILE_ID,
+} from "../src/lib/infusion-protocol";
+
+function frame(opcode: number, payload: number[]) {
+  return { sessionId: "ble:pump", profileId: INFUSION_PROFILE_ID, opcode, seq: 1, payload };
+}
+
+describe("infusion profile 0x0002", () => {
+  test("decodes the common status payload without CPR mode mapping", () => {
+    const patch = decodeInfusionFrame(frame(0x04, [1, 4, 42, 0, 0, 0, 88, 0, 0, 1]));
+    expect(patch).toEqual({
+      runState: "running",
+      mode: "program",
+      runtimeSeconds: 42,
+      batteryPercent: 88,
+      faultCode: 0,
+      chargeState: "charging",
+    });
+  });
+
+  test("decodes the 32 byte live sample page", () => {
+    const payload = new Uint8Array(32);
+    payload.set([1, 0, 7, 7, 1, 2, 20, 0]);
+    new DataView(payload.buffer).setUint32(8, 6025, true);
+    new DataView(payload.buffer).setUint32(12, 5000, true);
+    new DataView(payload.buffer).setUint32(16, 368, true);
+    new DataView(payload.buffer).setUint32(20, 27_738, true);
+    new DataView(payload.buffer).setUint16(24, 120, true);
+    new DataView(payload.buffer).setUint16(26, 500, true);
+    new DataView(payload.buffer).setUint16(28, 370, true);
+    new DataView(payload.buffer).setUint16(30, 368, true);
+
+    expect(decodeInfusionFrame(frame(0x20, [...payload]))).toMatchObject({
+      generation: 7,
+      mode: "volume",
+      specialState: "bolus",
+      flowRateMlPerHour: 60.25,
+      presetVolumeMl: 500,
+      accumulatedVolumeMl: 36.8,
+      pressureKpa: 12,
+      pressureScaleMaxKpa: 50,
+    });
+  });
+
+  test("rejects malformed and foreign profile pages", () => {
+    expect(decodeInfusionFrame({ ...frame(0x20, [1, 0]), profileId: 1 })).toBeNull();
+    expect(decodeInfusionFrame(frame(0x20, [2, 0, 0, 0]))).toBeNull();
+  });
+
+  test("accepts only WARN/ERROR alarm events with readable names", () => {
+    expect(decodeInfusionLogFrame(frame(0x30, [0, 1, 4, 1, 0, 0, 0, 0]))).toBeNull();
+    expect(decodeInfusionLogFrame(frame(0x30, [3, 1, 1, 2, 0, 0, 0, 0]))).toBeNull();
+    expect(decodeInfusionLogFrame(frame(0x30, [1, 1, 16, 2, 0, 0, 0, 0]))).toMatchObject({
+      level: "WARN",
+      eventName: "交流电源断开",
+      summary: "设备报警：交流电源断开",
+    });
+    expect(decodeInfusionLogFrame(frame(0x30, [2, 1, 1, 2, 0, 0, 0, 0]))).toMatchObject({
+      level: "ERROR",
+      eventName: "气泡报警",
+    });
+  });
+
+  test("assembles UTF-8 text by byte offset before decoding", () => {
+    const bytes = [0xe8, 0x8d, 0xaf, 0xe7, 0x89, 0xa9, 0x41]; // 药物A
+    const first = appendInfusionTextChunk(undefined, {
+      kind: "drug",
+      total: bytes.length,
+      offset: 0,
+      bytes: bytes.slice(0, 4),
+    });
+    expect(first.complete).toBe(false);
+    const second = appendInfusionTextChunk(first.assembly, {
+      kind: "drug",
+      total: bytes.length,
+      offset: 4,
+      bytes: bytes.slice(4),
+    });
+    expect(second).toMatchObject({ complete: true, text: "药物A" });
+  });
+});

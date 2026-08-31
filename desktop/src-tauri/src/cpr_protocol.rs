@@ -7,6 +7,7 @@ pub use crate::device_protocol::{
 };
 
 pub const CPR_PROFILE_ID: u16 = 1;
+pub const INFUSION_PROFILE_ID: u16 = 2;
 
 const STATUS_PAYLOAD_LEN: usize = 10;
 const STATUS_STATE_OFFSET: usize = 0;
@@ -261,11 +262,6 @@ impl From<device_protocol::ProtocolError> for ProtocolError {
     }
 }
 
-fn profile_for_frame_type(frame_type: FrameType) -> u16 {
-    let _ = frame_type;
-    CPR_PROFILE_ID
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CprFrame {
     profile_id: u16,
@@ -276,12 +272,24 @@ pub struct CprFrame {
 
 impl CprFrame {
     pub fn new(frame_type: FrameType, seq: u8, payload: &[u8]) -> Result<Self, ProtocolError> {
+        Self::new_for_profile(CPR_PROFILE_ID, frame_type, seq, payload)
+    }
+
+    pub fn new_for_profile(
+        profile_id: u16,
+        frame_type: FrameType,
+        seq: u8,
+        payload: &[u8],
+    ) -> Result<Self, ProtocolError> {
+        if !matches!(profile_id, CPR_PROFILE_ID | INFUSION_PROFILE_ID) {
+            return Err(ProtocolError::BadProfile);
+        }
         if payload.len() > MAX_PAYLOAD_LEN {
             return Err(ProtocolError::PayloadTooLong);
         }
 
         Ok(Self {
-            profile_id: profile_for_frame_type(frame_type),
+            profile_id,
             frame_type,
             seq,
             payload: payload.to_vec(),
@@ -330,7 +338,7 @@ impl TryFrom<&DeviceFrame> for CprFrame {
     type Error = ProtocolError;
 
     fn try_from(frame: &DeviceFrame) -> Result<Self, Self::Error> {
-        if frame.profile_id() != CPR_PROFILE_ID {
+        if !matches!(frame.profile_id(), CPR_PROFILE_ID | INFUSION_PROFILE_ID) {
             return Err(ProtocolError::BadProfile);
         }
         Ok(Self {

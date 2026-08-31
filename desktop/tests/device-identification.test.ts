@@ -30,12 +30,14 @@ describe("identifyDevice", () => {
     });
   });
 
-  test("identifies both supported infusion-pump models without a protocol profile", () => {
-    expect(identifyDevice("TS-1003AH-PREVIEW", "zh-CN")).toEqual({
-      type: "infusionPump",
-      displayName: "输液泵",
-    });
-    expect(identifyDevice("ts-1003bh-20260001", "en")).toEqual({
+  test("identifies all supported infusion-pump models and profile 2", () => {
+    for (const model of ["TS-1003A", "TS-1003B", "TS-1003AH", "TS-1003BH"]) {
+      expect(identifyDevice(`${model}-PREVIEW`, "zh-CN")).toEqual({
+        type: "infusionPump",
+        displayName: "输液泵",
+      });
+    }
+    expect(identifyDevice("192.168.1.25:18080", "en", 2)).toEqual({
       type: "infusionPump",
       displayName: "Infusion Pump",
     });

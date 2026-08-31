@@ -12,11 +12,21 @@ export interface DevicePresentation {
 
 export const CPR_MODEL_NAME = "TS-3003E";
 export const CPR_PROFILE_ID = 1;
-export const INFUSION_PUMP_MODELS = ["TS-1003AH", "TS-1003BH"] as const;
+export const INFUSION_PUMP_PROFILE_ID = 2;
+export const INFUSION_PUMP_MODELS = ["TS-1003AH", "TS-1003BH", "TS-1003A", "TS-1003B"] as const;
 
 export function infusionPumpModelName(advertisedName: string): string | null {
   const normalized = advertisedName.trim().toUpperCase();
   return INFUSION_PUMP_MODELS.find((model) => normalized.startsWith(model)) ?? null;
+}
+
+export function infusionPumpDisplayModel(
+  productNumber: string | null | undefined,
+  advertisedName: string,
+  fallback = "输液泵",
+): string {
+  const identity = productNumber?.trim() || advertisedName;
+  return infusionPumpModelName(identity) ?? fallback;
 }
 
 export function identifyDevice(
@@ -29,7 +39,10 @@ export function identifyDevice(
   ) {
     return { type: "cpr", displayName: "心肺复苏机" };
   }
-  if (infusionPumpModelName(advertisedName)) {
+  if (
+    profileId === INFUSION_PUMP_PROFILE_ID ||
+    infusionPumpModelName(advertisedName)
+  ) {
     return { type: "infusionPump", displayName: "输液泵" };
   }
   return { type: "unknown", displayName: "未知型号" };

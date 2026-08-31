@@ -39,8 +39,6 @@ import {
 import { userFacingErrorText } from "../../services/user-facing-error";
 import {
   getAlarmCount,
-  openInfusionPumpPreviewSession,
-  removeSession,
   setActiveSession,
   setConnectionKind,
   setConnectionState,
@@ -632,18 +630,12 @@ export default function OverviewPage() {
     setDisconnectingSessionId(profile.sessionId);
     setSessionActionError("");
     try {
-      if (profile.sessionId === "local:infusion-pump") removeSession(profile.sessionId);
-      else await disconnectSession(profile);
+      await disconnectSession(profile);
     } catch (error) {
       setSessionActionError(userFacingErrorText(error, "deviceDisconnect"));
     } finally {
       setDisconnectingSessionId(null);
     }
-  }
-
-  function openInfusionPumpPreview(): void {
-    openInfusionPumpPreviewSession();
-    void Taro.redirectTo({ url: "/pages/device/device" });
   }
 
   function requestForget(candidate: ForgetCandidate): void {
@@ -713,9 +705,6 @@ export default function OverviewPage() {
             <Text className="overview-title">设备</Text>
           </View>
           <View className="overview-actions">
-            <Button className="infusion-preview-button" size="mini" aria-label="输液泵 UI（临时）" onClick={openInfusionPumpPreview}>
-              <AppIcon name="infusion-pump" tone="primary" />
-            </Button>
             <Button className="add-button" size="mini" onClick={openConnection}>
               <IconLabel icon="plus" label="添加" tone="on-primary" />
             </Button>
@@ -999,9 +988,7 @@ export default function OverviewPage() {
                       </View>
                       <View className="session-footer">
                         <Text className="session-transport">
-                          {session.profile.sessionId === "local:infusion-pump"
-                            ? "UI 预览"
-                            : session.profile.transport === "wifi" ? "Wi-Fi" : "蓝牙"}
+                          {session.profile.transport === "wifi" ? "Wi-Fi" : "蓝牙"}
                         </Text>
                         <View className="session-actions">
                           <Button

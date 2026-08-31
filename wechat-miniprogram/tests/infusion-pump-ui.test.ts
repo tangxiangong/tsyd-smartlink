@@ -3,36 +3,145 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   INFUSION_MODES,
-  INFUSION_PUMP_LOCAL_SESSION_ID,
-  INFUSION_SPECIAL_STATE_MOCKS,
-  MOCK_INFUSION_TELEMETRY,
   calculateInfusionRemainingSeconds,
   calculateInfusionVisualization,
-  calculateMockAccumulatedVolume,
   calculateProgramPresetVolume,
   formatInfusionDuration,
   infusionModeSupportsDropRate,
   resolveInfusionRemainingSeconds,
 } from "../miniprogram/services/infusion-pump";
 import {
+  addSession,
   getAppSnapshot,
-  openInfusionPumpPreviewSession,
+  hydrateAppStore,
   removeSession,
 } from "../miniprogram/state/app-store";
+import { infusionPumpDisplayModel } from "../miniprogram/services/device-identification";
+import { emitTransportEvent } from "../miniprogram/transports/transport-events";
+import type { DeviceProfile, InfusionProgramStage, StatusEvent } from "../miniprogram/services/types";
 
-test("infusion preview opens one reusable formal device session", () => {
-  removeSession(INFUSION_PUMP_LOCAL_SESSION_ID);
-  openInfusionPumpPreviewSession();
-  openInfusionPumpPreviewSession();
-  const sessions = getAppSnapshot().sessions.filter(
-    (session) => session.profile.sessionId === INFUSION_PUMP_LOCAL_SESSION_ID,
-  );
-  assert.equal(sessions.length, 1);
-  assert.equal(sessions[0]?.profile.advertisedName, "TS-1003AH");
-  assert.equal(sessions[0]?.profile.alias, "输液泵");
-  assert.equal(sessions[0]?.status, null);
-  assert.equal(sessions[0]?.infusionTelemetry?.programStages.length, 8);
-  removeSession(INFUSION_PUMP_LOCAL_SESSION_ID);
+test("production mini-program contains no infusion mock session or preview entry", () => {
+  const overview = readFileSync("miniprogram/pages/overview/overview.tsx", "utf8");
+  const device = readFileSync("miniprogram/pages/device/device.tsx", "utf8");
+  const workspace = readFileSync("miniprogram/pages/device/infusion-pump-workspace.tsx", "utf8");
+  const store = readFileSync("miniprogram/state/app-store.ts", "utf8");
+  const service = readFileSync("miniprogram/services/infusion-pump.ts", "utf8");
+  for (const source of [overview, device, workspace, store, service]) {
+    assert.doesNotMatch(source, /local:infusion-pump|openInfusionPumpPreviewSession|MOCK_INFUSION|createInfusionPumpMockLogs/);
+  }
+  assert.doesNotMatch(overview, /infusion-preview-button|输液泵 UI（临时）/);
+  assert.doesNotMatch(device, /previewInfusion|params\.preview/);
+  assert.doesNotMatch(workspace, /infusion-debug-|UI 预览/);
+});
+
+test("real profile 2 session bootstraps STATUS and never falls back to mock telemetry", () => {
+  hydrateAppStore();
+  const profile: DeviceProfile = {
+    sessionId: "wifi:pump-state",
+    transport: "wifi",
+    address: "192.0.2.1:18080",
+    alias: "输液泵",
+    advertisedName: "TS-1003BH0001",
+    protocolVersion: "1.0",
+    profileId: 2,
+    firmware: "1.0",
+    productNumber: "TS-1003BH0001",
+  };
+  const status: StatusEvent = {
+    sessionId: profile.sessionId,
+    state: "fault",
+    mode: "unknown",
+    runtimeSeconds: 42,
+    batteryPercent: 27,
+    faultCode: 12,
+    chargeState: "charging",
+  };
+
+  emitTransportEvent({
+    type: "infusion",
+    sessionId: profile.sessionId,
+    payload: { generation: 9, flowRateMlPerHour: 999 },
+  });
+  addSession(profile, status);
+  let session = getAppSnapshot().sessions.find((item) => item.profile.sessionId === profile.sessionId);
+  assert.deepEqual(session?.infusionTelemetry && {
+    runState: session.infusionTelemetry.runState,
+    runtimeSeconds: session.infusionTelemetry.runtimeSeconds,
+    batteryPercent: session.infusionTelemetry.batteryPercent,
+    faultCode: session.infusionTelemetry.faultCode,
+    chargeState: session.infusionTelemetry.chargeState,
+    flowRateMlPerHour: session.infusionTelemetry.flowRateMlPerHour,
+  }, {
+    runState: "fault",
+    runtimeSeconds: 42,
+    batteryPercent: 27,
+    faultCode: 12,
+    chargeState: "charging",
+    flowRateMlPerHour: 0,
+  });
+
+  emitTransportEvent({
+    type: "infusion",
+    sessionId: profile.sessionId,
+    payload: {
+      generation: 1,
+      flowRateMlPerHour: 88,
+      configuredStages: 8,
+      currentStage: 2,
+      textChunk: { kind: "drug", total: 1, offset: 0, bytes: [65] },
+      programStage: { index: 2, configured: true, durationSeconds: 60, volumeMl: 10, flowRateMlPerHour: 20 },
+    },
+  });
+  emitTransportEvent({
+    type: "infusion",
+    sessionId: profile.sessionId,
+    payload: { generation: 2, mode: "program" },
+  });
+  emitTransportEvent({
+    type: "infusion",
+    sessionId: profile.sessionId,
+    payload: {
+      runState: "running",
+      runtimeSeconds: 84,
+      batteryPercent: 61,
+      faultCode: 0,
+      chargeState: "complete",
+    },
+  });
+  session = getAppSnapshot().sessions.find((item) => item.profile.sessionId === profile.sessionId);
+  assert.deepEqual(session?.infusionTelemetry && {
+    flowRateMlPerHour: session.infusionTelemetry.flowRateMlPerHour,
+    runtimeSeconds: session.infusionTelemetry.runtimeSeconds,
+    batteryPercent: session.infusionTelemetry.batteryPercent,
+    faultCode: session.infusionTelemetry.faultCode,
+    chargeState: session.infusionTelemetry.chargeState,
+    configuredStages: session.infusionTelemetry.configuredStages,
+    currentStage: session.infusionTelemetry.currentStage,
+    drug: session.infusionTelemetry.drug,
+    programStages: session.infusionTelemetry.programStages,
+  }, {
+    flowRateMlPerHour: 88,
+    runtimeSeconds: 84,
+    batteryPercent: 61,
+    faultCode: 0,
+    chargeState: "complete",
+    configuredStages: 0,
+    currentStage: 0,
+    drug: "",
+    programStages: [],
+  });
+  removeSession(profile.sessionId);
+});
+
+test("Wi-Fi infusion model prefers HELLO product number and never fabricates AH", () => {
+  assert.equal(infusionPumpDisplayModel("TS-1003B0001", "192.0.2.1:18080"), "TS-1003B");
+  assert.equal(infusionPumpDisplayModel("TS-1003BH0001", "192.0.2.1:18080"), "TS-1003BH");
+  assert.equal(infusionPumpDisplayModel(null, "TS-1003A0001"), "TS-1003A");
+  assert.equal(infusionPumpDisplayModel("UNKNOWN-1", "192.0.2.1:18080"), "输液泵");
+  const wifi = readFileSync("miniprogram/transports/wifi-transport.ts", "utf8");
+  assert.match(wifi, /advertisedName: info\.productNumber \?\? endpoint/);
+  const controller = readFileSync("miniprogram/services/device-controller.ts", "utf8");
+  assert.match(controller, /advertisedName: connected\.productNumber \?\? handoff\.advertisedName/);
 });
 
 test("all eight desktop infusion modes are available with the same drop-rate rules", () => {
@@ -52,13 +161,17 @@ test("all eight desktop infusion modes are available with the same drop-rate rul
   assert.equal(infusionModeSupportsDropRate("volume"), true);
 });
 
-test("animation timing, progress, countdown and mock accumulation use the displayed values", () => {
-  const metrics = calculateInfusionVisualization(MOCK_INFUSION_TELEMETRY);
+test("animation timing, progress and countdown use device telemetry values", () => {
+  const metrics = calculateInfusionVisualization({
+    flowRateMlPerHour: 60,
+    dropFactorDropsPerMl: 20,
+    presetVolumeMl: 500,
+    accumulatedVolumeMl: 36.8,
+  });
   assert.equal(metrics.dropsPerMinute, 20);
   assert.equal(metrics.dropIntervalSeconds, 3);
   assert.equal(metrics.remainingVolumeMl, 463.2);
   assert.ok(Math.abs(metrics.completionPercentage - 7.36) < 0.000_001);
-  assert.equal(calculateMockAccumulatedVolume(MOCK_INFUSION_TELEMETRY, 60), 37.8);
   assert.equal(formatInfusionDuration(27_738), "07:42:18");
   assert.equal(formatInfusionDuration(null), "--:--:--");
   assert.equal(calculateInfusionRemainingSeconds({
@@ -74,24 +187,12 @@ test("animation timing, progress, countdown and mock accumulation use the displa
   }), 27_000);
 });
 
-test("special situations keep independent values and physically different drop speeds", () => {
-  assert.deepEqual(Object.keys(INFUSION_SPECIAL_STATE_MOCKS), ["kvo", "bolus", "prime"]);
-  const dropPeriods = Object.values(INFUSION_SPECIAL_STATE_MOCKS).map((mock) => (
-    calculateInfusionVisualization({ ...mock, dropFactorDropsPerMl: 20 }).dropIntervalSeconds
-  ));
-  assert.equal(new Set(dropPeriods).size, 3);
-  for (const mock of Object.values(INFUSION_SPECIAL_STATE_MOCKS)) {
-    assert.notEqual(resolveInfusionRemainingSeconds(mock), null);
-  }
-});
-
-test("program mode totals eight stages and the headline flow matches the current stage", () => {
-  assert.equal(MOCK_INFUSION_TELEMETRY.programStages.length, 8);
-  assert.equal(calculateProgramPresetVolume(MOCK_INFUSION_TELEMETRY.programStages), 500);
-  const current = MOCK_INFUSION_TELEMETRY.programStages.find(
-    (stage) => stage.id === MOCK_INFUSION_TELEMETRY.currentStage,
-  );
-  assert.equal(current?.flowRateMlPerHour, MOCK_INFUSION_TELEMETRY.flowRateMlPerHour);
+test("program mode totals stages supplied by the device", () => {
+  const stages: InfusionProgramStage[] = [
+    { id: 1, volumeMl: 50, durationSeconds: 1_800, flowRateMlPerHour: 100 },
+    { id: 2, volumeMl: 60, durationSeconds: 3_600, flowRateMlPerHour: 60 },
+  ];
+  assert.equal(calculateProgramPresetVolume(stages), 110);
 });
 
 test("infusion workspace keeps desktop boundaries while using Skyline-safe mobile layout", () => {
@@ -102,7 +203,7 @@ test("infusion workspace keeps desktop boundaries while using Skyline-safe mobil
   const alarms = readFileSync("miniprogram/components/realtime-alarm-center/realtime-alarm-center.tsx", "utf8");
 
   assert.match(device, /deviceType === "infusionPump"/);
-  assert.match(device, /params\.preview === "infusion"/);
+  assert.doesNotMatch(device, /params\.preview|openInfusionPumpPreviewSession/);
   assert.match(workspace, /showBattery=\{false\}/);
   assert.doesNotMatch(workspace, /getBatteryDetails|MetricChart/);
   assert.match(workspace, /<RealtimeAlarmCenter logs=\{session\.liveLogs\}/);
@@ -114,8 +215,7 @@ test("infusion workspace keeps desktop boundaries while using Skyline-safe mobil
   assert.match(workspace, /setInterval\(\(\) => setMotionTimeMs\(Date\.now\(\)\), 50\)/);
   assert.match(workspace, /dropIntervalSeconds \* 1_000/);
   assert.doesNotMatch(workspace, /infusionTubePoint|infusion-flow-particle/);
-  assert.match(workspace, /calculateMockAccumulatedVolume/);
-  assert.match(workspace, /特殊情况/);
+  assert.doesNotMatch(workspace, /Mock|mock|infusion-debug-/);
   assert.match(workspace, /阶段进度/);
   assert.match(workspace, /role=\{tooltip \? "tooltip" : undefined\}/);
   assert.match(styles, /\.pressure-band \.is-high[^}]*background: #ef625c/);

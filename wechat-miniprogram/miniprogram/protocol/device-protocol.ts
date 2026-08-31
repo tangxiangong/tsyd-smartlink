@@ -2,8 +2,8 @@ export const DEVICE_MAGIC = Uint8Array.of(0xaa, 0x56);
 export const DEVICE_VERSION_MAJOR = 1;
 export const DEVICE_VERSION_MINOR = 0;
 export const CORE_PROFILE_ID = 0;
-export const MAX_DEVICE_PAYLOAD_LEN = 28;
-export const MAX_DEVICE_FRAME_LEN = 40;
+export const MAX_DEVICE_PAYLOAD_LEN = 32;
+export const MAX_DEVICE_FRAME_LEN = 44;
 export const MIN_DEVICE_FRAME_LEN = 12;
 
 const PROFILE_INDEX = 4;

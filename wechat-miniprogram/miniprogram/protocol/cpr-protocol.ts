@@ -1,6 +1,7 @@
 import {
   DeviceFrameStreamDecoder,
   DeviceProtocolError,
+  MAX_DEVICE_PAYLOAD_LEN,
   createDeviceFrame,
   decodeDeviceFrame,
   encodeDeviceFrame,
@@ -22,6 +23,7 @@ import type {
 } from "../services/types";
 
 export const CPR_PROFILE_ID = 1;
+export const INFUSION_PROFILE_ID = 2;
 
 /**
  * HELLO_ACK 中出厂编号的协议上限 = 最大 Payload 32 − 固定头 4。
@@ -95,6 +97,7 @@ export function decodeSessionClosing(payload: ArrayLike<number>): {
 }
 
 export interface CprFrame {
+  profileId: number;
   frameType: FrameType;
   seq: number;
   payload: Uint8Array;
@@ -174,9 +177,14 @@ export function createCprFrame(
   frameType: FrameType,
   seq: number,
   payload: ArrayLike<number> = [],
+  profileId = CPR_PROFILE_ID,
 ): CprFrame {
-  if (payload.length > 28) throw new CprProtocolError("payload-too-long");
+  if (payload.length > MAX_DEVICE_PAYLOAD_LEN) throw new CprProtocolError("payload-too-long");
+  if (profileId !== CPR_PROFILE_ID && profileId !== INFUSION_PROFILE_ID) {
+    throw new CprProtocolError("bad-profile");
+  }
   return {
+    profileId,
     frameType,
     seq: seq & 0xff,
     payload: Uint8Array.from(Array.from(payload)),
@@ -185,16 +193,16 @@ export function createCprFrame(
 
 export function encodeCprFrame(frame: CprFrame): Uint8Array {
   return encodeDeviceFrame(
-    createDeviceFrame(CPR_PROFILE_ID, frame.frameType, frame.seq, frame.payload),
+    createDeviceFrame(frame.profileId, frame.frameType, frame.seq, frame.payload),
   );
 }
 
 export function decodeCprFrame(input: ArrayLike<number>): CprFrame {
   try {
     const frame = decodeDeviceFrame(input);
-    if (frame.profileId !== CPR_PROFILE_ID) throw new CprProtocolError("bad-profile");
+    if (frame.profileId !== CPR_PROFILE_ID && frame.profileId !== INFUSION_PROFILE_ID) throw new CprProtocolError("bad-profile");
     if (!frameTypes.has(frame.opcode)) throw new CprProtocolError("unknown-frame-type");
-    return createCprFrame(frame.opcode as FrameType, frame.seq, frame.payload);
+    return createCprFrame(frame.opcode as FrameType, frame.seq, frame.payload, frame.profileId);
   } catch (error) {
     if (error instanceof CprProtocolError) throw error;
     if (error instanceof DeviceProtocolError) throw new CprProtocolError("device-frame");
@@ -205,17 +213,22 @@ export function decodeCprFrame(input: ArrayLike<number>): CprFrame {
 export class CprFrameStreamDecoder {
   private readonly generic = new DeviceFrameStreamDecoder();
 
+  constructor(private readonly expectedProfileId?: number) {}
+
   push(chunk: ArrayBuffer | ArrayLike<number>): Array<CprFrame | Error> {
     return this.generic.push(chunk).map((result) => {
       if (result instanceof Error) return result;
-      if (result.profileId !== CPR_PROFILE_ID) return new CprProtocolError("bad-profile");
+      if ((this.expectedProfileId !== undefined && result.profileId !== this.expectedProfileId)
+        || (result.profileId !== CPR_PROFILE_ID && result.profileId !== INFUSION_PROFILE_ID)) {
+        return new CprProtocolError("bad-profile");
+      }
       if (!frameTypes.has(result.opcode)) return new CprProtocolError("unknown-frame-type");
-      return createCprFrame(result.opcode as FrameType, result.seq, result.payload);
+      return createCprFrame(result.opcode as FrameType, result.seq, result.payload, result.profileId);
     });
   }
 }
 
-export function decodeHelloAckPayload(payload: ArrayLike<number>): HelloAckPayload {
+export function decodeHelloAckPayload(payload: ArrayLike<number>, profileId = CPR_PROFILE_ID): HelloAckPayload {
   const bytes = toBytes(payload);
   if (bytes.length < 4) invalid();
   const productNumberLength = bytes[3];
@@ -239,7 +252,7 @@ export function decodeHelloAckPayload(payload: ArrayLike<number>): HelloAckPaylo
   }
 
   return {
-    profileId: CPR_PROFILE_ID,
+    profileId,
     protocolVersion: protocolVersionString(),
     firmware: `${bytes[0]}.${bytes[1]}.${bytes[2]}`,
     productNumber,
@@ -262,19 +275,21 @@ export function decodeSetupAuthChallenge(
 export function createWifiProvisionAck(
   seq: number,
   sessionId: number,
+  profileId = CPR_PROFILE_ID,
 ): CprFrame {
-  return createCprFrame(FrameType.WifiProvisionAck, seq, u32Le(sessionId));
+  return createCprFrame(FrameType.WifiProvisionAck, seq, u32Le(sessionId), profileId);
 }
 
 export function createWifiOnboardingCancel(
   seq: number,
   sessionId: number,
   reason = 1,
+  profileId = CPR_PROFILE_ID,
 ): CprFrame {
   const payload = new Uint8Array(5);
   payload.set(u32Le(sessionId), 0);
   payload[4] = reason & 0xff;
-  return createCprFrame(FrameType.WifiOnboardingCancel, seq, payload);
+  return createCprFrame(FrameType.WifiOnboardingCancel, seq, payload, profileId);
 }
 
 export function decodeWifiProvisionResult(

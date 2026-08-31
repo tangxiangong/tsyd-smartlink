@@ -1,10 +1,12 @@
 import type { LogEvent, StatusEvent, StreamSampleEvent, TargetsEvent } from "../services/types";
+import type { InfusionTelemetryPatch } from "../protocol/infusion-protocol";
 
 export type TransportEvent =
   | { type: "status"; payload: StatusEvent }
   | { type: "sample"; payload: StreamSampleEvent }
   | { type: "targets"; payload: TargetsEvent }
   | { type: "log"; payload: LogEvent }
+  | { type: "infusion"; sessionId: string; payload: InfusionTelemetryPatch }
   | { type: "disconnected"; sessionId: string; message: string; reason?: string }
   | { type: "error"; sessionId: string | null; message: string; fatal?: boolean };
 

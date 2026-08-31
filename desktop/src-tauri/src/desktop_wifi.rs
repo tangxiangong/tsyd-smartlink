@@ -80,6 +80,8 @@ pub struct WifiConnectRequest {
     host: String,
     port: u16,
     pairing_pin: Option<String>,
+    #[serde(default)]
+    profile_id: Option<u16>,
 }
 
 impl Drop for WifiConnectRequest {
@@ -485,7 +487,13 @@ impl DesktopWifiState {
 
         let session = Arc::new(DesktopWifiSession::default());
         if let Err(error) = session
-            .adopt_connected_stream(app.clone(), endpoint.clone(), stream, REQUEST_SEQ_MIN + 2)
+            .adopt_connected_stream(
+                app.clone(),
+                endpoint.clone(),
+                stream,
+                REQUEST_SEQ_MIN + 2,
+                connected.profile_id,
+            )
             .await
         {
             let _ = session.disconnect_inner().await;
@@ -527,7 +535,13 @@ impl DesktopWifiState {
             .ok_or_else(|| "WiFi 设备会话不存在".to_string())?;
         let mut responses = session.responses.subscribe();
         let frame = session.write_command(frame_type).await?;
-        let _ = wait_for_response(&mut responses, frame.seq(), &[FrameType::Ack]).await?;
+        let _ = wait_for_response(
+            &mut responses,
+            frame.profile_id(),
+            frame.seq(),
+            &[FrameType::Ack],
+        )
+        .await?;
         Ok(())
     }
 
@@ -607,6 +621,7 @@ struct DesktopWifiInner {
     reader_task: Option<JoinHandle<()>>,
     endpoint: Option<String>,
     seq: u8,
+    profile_id: u16,
 }
 
 impl Default for DesktopWifiSession {
@@ -618,6 +633,7 @@ impl Default for DesktopWifiSession {
                 reader_task: None,
                 endpoint: None,
                 seq: REQUEST_SEQ_MIN,
+                profile_id: CPR_PROFILE_ID,
             })),
             responses,
             operation: Mutex::new(()),
@@ -642,6 +658,13 @@ impl DesktopWifiSession {
         request: WifiConnectRequest,
     ) -> Result<WifiConnectedDto, String> {
         let endpoint = endpoint(&request)?;
+        let profile_id = request.profile_id.unwrap_or(CPR_PROFILE_ID);
+        if !matches!(
+            profile_id,
+            CPR_PROFILE_ID | crate::cpr_protocol::INFUSION_PROFILE_ID
+        ) {
+            return Err("设备协议类型无效".to_string());
+        }
         let pairing_pin = request
             .pairing_pin
             .as_deref()
@@ -722,6 +745,7 @@ impl DesktopWifiSession {
             inner.reader_task = Some(reader_task);
             inner.endpoint = Some(endpoint.clone());
             inner.seq = REQUEST_SEQ_MIN;
+            inner.profile_id = profile_id;
         }
 
         let mut responses = self.responses.subscribe();
@@ -741,19 +765,24 @@ impl DesktopWifiSession {
             "telemetry.hello.sent",
             &format!("endpoint={endpoint} seq={}", hello.seq()),
         );
-        let frame = wait_for_response(&mut responses, hello.seq(), &[FrameType::HelloAck])
-            .await
-            .map_err(|raw_error| {
-                crate::diagnostic_log::event(
-                    "ERROR",
-                    "telemetry.hello.response_failed",
-                    &format!(
-                        "endpoint={endpoint} seq={} raw_error={raw_error:?}",
-                        hello.seq()
-                    ),
-                );
-                raw_error
-            })?;
+        let frame = wait_for_response(
+            &mut responses,
+            hello.profile_id(),
+            hello.seq(),
+            &[FrameType::HelloAck],
+        )
+        .await
+        .map_err(|raw_error| {
+            crate::diagnostic_log::event(
+                "ERROR",
+                "telemetry.hello.response_failed",
+                &format!(
+                    "endpoint={endpoint} seq={} raw_error={raw_error:?}",
+                    hello.seq()
+                ),
+            );
+            raw_error
+        })?;
         let connected = connected_dto_from_hello_ack(&endpoint, &frame).map_err(|raw_error| {
             crate::diagnostic_log::event(
                 "ERROR",
@@ -803,6 +832,7 @@ impl DesktopWifiSession {
         endpoint: String,
         stream: TcpStream,
         next_seq: u8,
+        profile_id: u16,
     ) -> Result<(), String> {
         stream
             .set_nodelay(true)
@@ -823,6 +853,7 @@ impl DesktopWifiSession {
             inner.reader_task = Some(reader_task);
             inner.endpoint = Some(endpoint.clone());
             inner.seq = next_seq;
+            inner.profile_id = profile_id;
         }
         emit_connection_state(&app, "connected", Some(&endpoint), None)
     }
@@ -901,7 +932,7 @@ impl DesktopWifiSession {
     }
 
     async fn write_frame(&self, frame_type: FrameType, payload: &[u8]) -> Result<CprFrame, String> {
-        let (writer, seq) = {
+        let (writer, seq, profile_id) = {
             let mut inner = self.inner.lock().await;
             let writer = inner
                 .writer
@@ -909,10 +940,10 @@ impl DesktopWifiSession {
                 .cloned()
                 .ok_or_else(|| "WiFi 未连接".to_string())?;
             let seq = take_request_seq(&mut inner.seq);
-            (writer, seq)
+            (writer, seq, inner.profile_id)
         };
 
-        let mut frame = CprFrame::new(frame_type, seq, payload)
+        let mut frame = CprFrame::new_for_profile(profile_id, frame_type, seq, payload)
             .map_err(|_| "无法创建 WiFi 请求".to_string())?;
         if let Err(error) = write_encoded_frame(&writer, frame.to_device_frame()).await {
             frame.zeroize_payload();
@@ -941,8 +972,9 @@ impl DesktopWifiSession {
         let mut responses = self.responses.subscribe();
         let mut frame = self.write_frame(frame_type, payload).await?;
         let seq = frame.seq();
+        let profile_id = frame.profile_id();
         frame.zeroize_payload();
-        wait_for_response_with_timeout(&mut responses, seq, expected, timeout_ms).await
+        wait_for_response_with_timeout(&mut responses, profile_id, seq, expected, timeout_ms).await
     }
 
     async fn get_status(&self, endpoint: &str) -> Result<TelemetryStatusEvent, String> {
@@ -1519,7 +1551,23 @@ async fn probe_lan_device(
     stream
         .set_nodelay(true)
         .map_err(|_| "无法配置局域网设备探测连接".to_string())?;
-    write_probe_frame(&mut stream, FrameType::Hello, REQUEST_SEQ_MIN, &[]).await?;
+
+    /*
+     * 同一台 2939 TCP server 只有一条当前 seed。若 profile 1 探测无响应后先
+     * 断开再为 profile 2 重连，第二次 connect 会与设备侧 seed 回收/对账竞争。
+     * 和小程序保持一致：在同一 TCP 会话内连续发送两个 HELLO，设备只应答自己
+     * 的 profile。
+     */
+    for profile_id in [CPR_PROFILE_ID, crate::cpr_protocol::INFUSION_PROFILE_ID] {
+        write_probe_frame(
+            &mut stream,
+            profile_id,
+            FrameType::Hello,
+            REQUEST_SEQ_MIN,
+            &[],
+        )
+        .await?;
+    }
     timeout(
         Duration::from_millis(TRUSTED_PROBE_RESPONSE_TIMEOUT_MS),
         read_probe_hello_ack(&mut stream, &addr.to_string()),
@@ -1614,7 +1662,8 @@ async fn probe_trusted_device(
     stream
         .set_nodelay(true)
         .map_err(|_| "无法配置已配网设备探测连接".to_string())?;
-    let mut hello = CprFrame::new(FrameType::Hello, REQUEST_SEQ_MIN, &[])
+    let profile_id = record.profile_id.unwrap_or(CPR_PROFILE_ID);
+    let mut hello = CprFrame::new_for_profile(profile_id, FrameType::Hello, REQUEST_SEQ_MIN, &[])
         .map_err(|_| "无法创建已配网设备探测请求".to_string())?;
     let raw = Zeroizing::new(hello.encode());
     let encoded = Zeroizing::new(encode_wifi_envelope(raw.as_slice()));
@@ -1636,6 +1685,7 @@ async fn probe_trusted_device(
     }
     write_probe_frame(
         &mut stream,
+        profile_id,
         FrameType::AuthRequest,
         REQUEST_SEQ_MIN + 1,
         pairing_pin.as_bytes(),
@@ -1658,11 +1708,12 @@ async fn probe_trusted_device(
 
 async fn write_probe_frame(
     stream: &mut TcpStream,
+    profile_id: u16,
     frame_type: FrameType,
     seq: u8,
     payload: &[u8],
 ) -> Result<(), String> {
-    let mut frame = CprFrame::new(frame_type, seq, payload)
+    let mut frame = CprFrame::new_for_profile(profile_id, frame_type, seq, payload)
         .map_err(|_| "无法创建局域网设备请求".to_string())?;
     let raw = Zeroizing::new(frame.encode());
     let encoded = Zeroizing::new(encode_wifi_envelope(raw.as_slice()));
@@ -1953,14 +2004,16 @@ async fn write_encoded_frame(
 
 async fn wait_for_response(
     responses: &mut broadcast::Receiver<DeviceFrame>,
+    profile_id: u16,
     seq: u8,
     expected: &[FrameType],
 ) -> Result<CprFrame, String> {
-    wait_for_response_with_timeout(responses, seq, expected, RESPONSE_TIMEOUT_MS).await
+    wait_for_response_with_timeout(responses, profile_id, seq, expected, RESPONSE_TIMEOUT_MS).await
 }
 
 async fn wait_for_response_with_timeout(
     responses: &mut broadcast::Receiver<DeviceFrame>,
+    profile_id: u16,
     seq: u8,
     expected: &[FrameType],
     timeout_ms: u64,
@@ -1968,7 +2021,7 @@ async fn wait_for_response_with_timeout(
     timeout(Duration::from_millis(timeout_ms), async {
         loop {
             match responses.recv().await {
-                Ok(frame) if frame.profile_id() == CPR_PROFILE_ID && frame.seq() == seq => {
+                Ok(frame) if frame.profile_id() == profile_id && frame.seq() == seq => {
                     let frame = CprFrame::try_from(&frame)
                         .map_err(|_| "设备返回了无法识别的 WiFi 响应".to_string())?;
                     if expected.contains(&frame.frame_type()) {
@@ -1997,6 +2050,52 @@ async fn emit_decoded_frame(
     frame: &CprFrame,
     pulse_ox_trace: &mut PulseOxSampleTrace,
 ) {
+    if frame.profile_id() == crate::cpr_protocol::INFUSION_PROFILE_ID {
+        match frame.frame_type() {
+            FrameType::LogEvent => {
+                if let Ok(ack) = CprFrame::new_for_profile(
+                    frame.profile_id(),
+                    FrameType::LogAck,
+                    frame.seq(),
+                    &[],
+                ) {
+                    let _ = write_encoded_frame(writer, ack.to_device_frame()).await;
+                }
+            }
+            FrameType::SessionClosing => match SessionCloseReason::decode(frame.payload()) {
+                Ok(reason) => {
+                    if let Ok(ack) = CprFrame::new_for_profile(
+                        frame.profile_id(),
+                        FrameType::Ack,
+                        frame.seq(),
+                        &[],
+                    ) {
+                        let _ = timeout(
+                            Duration::from_millis(250),
+                            write_encoded_frame(writer, ack.to_device_frame()),
+                        )
+                        .await;
+                    }
+                    let _ = emit_remote_closing(
+                        app,
+                        Some(endpoint),
+                        reason.event_reason(),
+                        reason.message(),
+                    );
+                }
+                Err(_) => {
+                    let _ = emit_connection_state(
+                        app,
+                        "warning",
+                        Some(endpoint),
+                        Some("设备关闭原因格式不正确"),
+                    );
+                }
+            },
+            _ => {}
+        }
+        return;
+    }
     match frame.frame_type() {
         FrameType::Status => match StatusPayload::decode(frame.payload()) {
             Ok(status) => {
@@ -2360,14 +2459,18 @@ fn emit_remote_closing(
 
 #[cfg(test)]
 mod tests {
-    use tokio::{io::AsyncReadExt, io::duplex, time::timeout};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt, duplex},
+        net::TcpListener,
+        time::timeout,
+    };
 
     use super::{
         CprFrame, DEVICE_READ_HEALTH_CHECK_INTERVAL, DesktopWifiSession, Duration, ErrorKind,
         FrameType, Ipv4Addr, Ipv4Interface, LOG_QUERY_TIMEOUT_MS, PulseOxSampleTrace,
         REQUEST_SEQ_MAX, REQUEST_SEQ_MIN, RESPONSE_TIMEOUT_MS, SocketAddr,
         TelemetryStreamSampleEvent, TrustedWifiDeviceRecord, WifiConnectedDto, broadcast, io,
-        lan_device_from_probe, lan_discovery_candidates, probe_wifi_auth_result,
+        lan_device_from_probe, lan_discovery_candidates, probe_lan_device, probe_wifi_auth_result,
         shutdown_write_half, take_request_seq, trusted_identity_matches,
         trusted_presence_saved_endpoint, wait_for_response, wifi_auth_result, wifi_connect_error,
     };
@@ -2398,6 +2501,54 @@ mod tests {
                 .unwrap();
 
             assert_eq!(peer_read, 0);
+        });
+    }
+
+    #[test]
+    fn lan_probe_tries_both_profiles_on_one_tcp_connection() {
+        tauri::async_runtime::block_on(async {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut probes = [0u8; 60];
+                socket.read_exact(&mut probes).await.unwrap();
+
+                let mut parser = crate::wifi_envelope::WifiEnvelopeParser::new();
+                let profiles = parser
+                    .push_bytes(&probes)
+                    .into_iter()
+                    .map(|decoded| {
+                        let frame = CprFrame::try_from(&decoded.unwrap()).unwrap();
+                        assert_eq!(frame.frame_type(), FrameType::Hello);
+                        frame.profile_id()
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(profiles, vec![1, 2]);
+
+                let mut payload = vec![0, 1, 0, 8];
+                payload.extend_from_slice(b"TS-1003A");
+                let response = CprFrame::new_for_profile(
+                    crate::cpr_protocol::INFUSION_PROFILE_ID,
+                    FrameType::HelloAck,
+                    REQUEST_SEQ_MIN,
+                    &payload,
+                )
+                .unwrap();
+                socket
+                    .write_all(&crate::wifi_envelope::encode_wifi_envelope(
+                        &response.encode(),
+                    ))
+                    .await
+                    .unwrap();
+            });
+
+            let connected = probe_lan_device(addr, Duration::from_secs(1))
+                .await
+                .unwrap();
+            assert_eq!(connected.profile_id, 2);
+            assert_eq!(connected.product_number.as_deref(), Some("TS-1003A"));
+            server.await.unwrap();
         });
     }
 
@@ -2480,9 +2631,14 @@ mod tests {
             responses.send(async_status).unwrap();
             responses.send(direct_status).unwrap();
 
-            let response = wait_for_response(&mut receiver, REQUEST_SEQ_MIN, &[FrameType::Status])
-                .await
-                .unwrap();
+            let response = wait_for_response(
+                &mut receiver,
+                crate::cpr_protocol::CPR_PROFILE_ID,
+                REQUEST_SEQ_MIN,
+                &[FrameType::Status],
+            )
+            .await
+            .unwrap();
 
             assert_eq!(response.seq(), REQUEST_SEQ_MIN);
         });

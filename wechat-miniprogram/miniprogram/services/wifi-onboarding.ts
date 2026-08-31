@@ -1,4 +1,5 @@
 import { parseSoftApIdentity } from "./softap-identity";
+import { infusionPumpModelName } from "./device-identification";
 import {
   cancelSoftApOnboarding,
   provisionWifiOverSoftAp,
@@ -52,6 +53,7 @@ export async function startSoftApOnboarding(
     endpoint,
     deviceDisplayName: identity.displayName,
     advertisedName: identity.displayName,
+    profileId: infusionPumpModelName(identity.displayName) ? 2 : 1,
     targetSsid,
     pairingPin,
     rememberTrust,

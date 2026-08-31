@@ -14,14 +14,13 @@ import type {
   StreamSampleEvent,
   TargetsEvent,
   TrendPoint,
+  InfusionPumpTelemetry,
 } from "../services/types";
-import { userFacingErrorText } from "../services/user-facing-error";
 import {
-  INFUSION_PUMP_DEFAULT_MODEL,
-  INFUSION_PUMP_LOCAL_SESSION_ID,
-  MOCK_INFUSION_TELEMETRY,
-  createInfusionPumpMockLogs,
-} from "../services/infusion-pump";
+  appendInfusionTextChunk,
+  type InfusionTelemetryPatch,
+} from "../protocol/infusion-protocol";
+import { userFacingErrorText } from "../services/user-facing-error";
 import { subscribeTransportEvents, type TransportEvent } from "../transports/transport-events";
 
 type Listener = (snapshot: AppSnapshot) => void;
@@ -105,7 +104,9 @@ export function addSession(profile: DeviceProfile, status: StatusEvent | null = 
     lastSync: status ? nowTime() : "--",
     lastSampleAtMs: null,
     lastPulseOxSampleAtMs: null,
-    infusionTelemetry: null,
+    infusionTelemetry: profile.profileId === 2 ? emptyInfusionTelemetry(status) : null,
+    infusionGeneration: null,
+    infusionTextAssemblies: {},
   };
   snapshot.sessions = [
     ...snapshot.sessions.filter((item) => item.profile.sessionId !== profile.sessionId),
@@ -115,52 +116,6 @@ export function addSession(profile: DeviceProfile, status: StatusEvent | null = 
   snapshot.connectionState = "connected";
   snapshot.connectionError = "";
   snapshot.sessionNotice = "";
-  notify();
-}
-
-export function openInfusionPumpPreviewSession(): void {
-  const existing = snapshot.sessions.find(
-    (session) => session.profile.sessionId === INFUSION_PUMP_LOCAL_SESSION_ID,
-  );
-  if (existing) {
-    snapshot.activeSessionId = existing.profile.sessionId;
-    notify();
-    return;
-  }
-
-  const profile: DeviceProfile = {
-    sessionId: INFUSION_PUMP_LOCAL_SESSION_ID,
-    transport: "bluetooth",
-    address: INFUSION_PUMP_LOCAL_SESSION_ID,
-    alias: "输液泵",
-    advertisedName: INFUSION_PUMP_DEFAULT_MODEL,
-    protocolVersion: "",
-    profileId: 0,
-    firmware: "",
-    productNumber: null,
-  };
-  const logs = createInfusionPumpMockLogs();
-  const session: DeviceSession = {
-    profile,
-    connectionState: "connected",
-    status: null,
-    sample: null,
-    targets: null,
-    points: [],
-    liveLogs: logs.filter((log) => log.source === "realtime"),
-    storedLogs: logs.filter((log) => log.source !== "realtime"),
-    logStorage: null,
-    logStorageStatus: "ready",
-    lastSync: "10:33:00",
-    lastSampleAtMs: null,
-    lastPulseOxSampleAtMs: null,
-    infusionTelemetry: {
-      ...MOCK_INFUSION_TELEMETRY,
-      programStages: MOCK_INFUSION_TELEMETRY.programStages.map((stage) => ({ ...stage })),
-    },
-  };
-  snapshot.sessions = [...snapshot.sessions, session];
-  snapshot.activeSessionId = profile.sessionId;
   notify();
 }
 
@@ -213,7 +168,8 @@ export function getSessionLogs(session: DeviceSession): MachineLog[] {
 export function getAlarmCount(session: DeviceSession): number {
   const logCount = session.liveLogs.filter((log) => log.level === "WARN" || log.level === "ERROR").length;
   const runState = session.infusionTelemetry?.runState ?? session.status?.state;
-  return logCount + (runState === "fault" ? 1 : 0);
+  const faultCode = session.infusionTelemetry?.faultCode ?? session.status?.faultCode ?? 0;
+  return logCount + (runState === "fault" || faultCode !== 0 ? 1 : 0);
 }
 
 function handleTransportEvent(event: TransportEvent): void {
@@ -232,6 +188,7 @@ function handleTransportEvent(event: TransportEvent): void {
   else if (event.type === "sample") reduceSample(event.payload);
   else if (event.type === "targets") reduceTargets(event.payload);
   else if (event.type === "log") reduceLog(event.payload);
+  else if (event.type === "infusion") reduceInfusion(event.sessionId, event.payload);
 }
 
 export function sessionDisconnectNotice(reason?: string): string {
@@ -418,6 +375,141 @@ function reduceLog(log: LogEvent): void {
     liveLogs: [machineLog, ...session.liveLogs].slice(0, 200),
     lastSync: nowTime(),
   }));
+}
+
+function reduceInfusion(sessionId: string, patch: InfusionTelemetryPatch): void {
+  updateSession(sessionId, (session) => {
+    const generationChanged = patch.generation !== undefined
+      && session.infusionGeneration !== null
+      && session.infusionGeneration !== undefined
+      && patch.generation !== session.infusionGeneration;
+    const telemetry = session.infusionTelemetry
+      ? generationChanged
+        ? resetInfusionGeneration(session.infusionTelemetry)
+        : { ...session.infusionTelemetry, programStages: session.infusionTelemetry.programStages.map((stage) => ({ ...stage })) }
+      : emptyInfusionTelemetry(session.status);
+    const textAssemblies: NonNullable<DeviceSession["infusionTextAssemblies"]> =
+      session.infusionTelemetry && !generationChanged
+        ? Object.fromEntries(Object.entries(session.infusionTextAssemblies ?? {}).map(([key, value]) => [
+            key,
+            value ? { total: value.total, bytes: [...value.bytes], received: [...value.received] } : value,
+          ]))
+        : {};
+
+    if (patch.runState !== undefined) telemetry.runState = patch.runState;
+    if (patch.mode !== undefined) telemetry.mode = patch.mode;
+    if (patch.specialState !== undefined) telemetry.specialState = patch.specialState;
+    if (patch.runtimeSeconds !== undefined) telemetry.runtimeSeconds = patch.runtimeSeconds;
+    if (patch.batteryPercent !== undefined) telemetry.batteryPercent = patch.batteryPercent;
+    if (patch.faultCode !== undefined) telemetry.faultCode = patch.faultCode;
+    if (patch.chargeState !== undefined) telemetry.chargeState = patch.chargeState;
+    if (patch.flowRateMlPerHour !== undefined) telemetry.flowRateMlPerHour = patch.flowRateMlPerHour;
+    if (patch.dropFactorDropsPerMl !== undefined) telemetry.dropFactorDropsPerMl = patch.dropFactorDropsPerMl;
+    if (patch.presetVolumeMl !== undefined) telemetry.presetVolumeMl = patch.presetVolumeMl;
+    if (patch.accumulatedVolumeMl !== undefined) telemetry.accumulatedVolumeMl = patch.accumulatedVolumeMl;
+    if (patch.remainingTimeSeconds !== undefined) telemetry.remainingTimeSeconds = patch.remainingTimeSeconds;
+    if (patch.pressureKpa !== undefined) telemetry.pressureKpa = patch.pressureKpa ?? 0;
+    if (patch.pressureScaleMaxKpa !== undefined) telemetry.pressureScaleMaxKpa = patch.pressureScaleMaxKpa;
+    if (patch.heaterSetTemperatureC !== undefined) telemetry.heaterSetTemperatureC = patch.heaterSetTemperatureC ?? 0;
+    if (patch.heaterCurrentTemperatureC !== undefined) telemetry.heaterCurrentTemperatureC = patch.heaterCurrentTemperatureC ?? 0;
+    if (patch.drugConcentrationMgPerMl !== undefined) telemetry.drugConcentrationMgPerMl = patch.drugConcentrationMgPerMl ?? 0;
+    if (patch.doseRateMicrogramsPerKgMinute !== undefined) telemetry.doseRateMicrogramsPerKgMinute = patch.doseRateMicrogramsPerKgMinute ?? 0;
+    if (patch.weightKg !== undefined) telemetry.weightKg = patch.weightKg ?? 0;
+    if (patch.stageDelaySeconds !== undefined) telemetry.stageDelaySeconds = patch.stageDelaySeconds ?? 0;
+    if (patch.currentStage !== undefined) telemetry.currentStage = patch.currentStage + 1;
+    if (patch.configuredStages !== undefined) telemetry.configuredStages = patch.configuredStages;
+    if (patch.totalInfusionTimeSeconds !== undefined) telemetry.totalInfusionTimeSeconds = patch.totalInfusionTimeSeconds ?? 0;
+    if (patch.infusedTimeSeconds !== undefined) telemetry.infusedTimeSeconds = patch.infusedTimeSeconds ?? 0;
+    if (patch.textChunk) {
+      const key = patch.textChunk.kind;
+      const appended = appendInfusionTextChunk(textAssemblies[key], patch.textChunk);
+      textAssemblies[key] = appended.assembly;
+      if (appended.complete) telemetry[key] = appended.text;
+    }
+    if (patch.programStage) {
+      const stage = patch.programStage;
+      telemetry.programStages = telemetry.programStages.filter((item) => item.id !== stage.index + 1);
+      if (stage.configured) telemetry.programStages.push({
+        id: stage.index + 1,
+        volumeMl: stage.volumeMl,
+        durationSeconds: stage.durationSeconds,
+        flowRateMlPerHour: stage.flowRateMlPerHour,
+      });
+      telemetry.programStages.sort((left, right) => left.id - right.id);
+    }
+    const status: StatusEvent | null = patch.runState !== undefined
+      || patch.runtimeSeconds !== undefined
+      || patch.batteryPercent !== undefined
+      || patch.faultCode !== undefined
+      || patch.chargeState !== undefined
+      ? {
+          sessionId,
+          state: patch.runState ?? session.status?.state ?? telemetry.runState,
+          mode: session.status?.mode ?? "unknown",
+          runtimeSeconds: patch.runtimeSeconds ?? session.status?.runtimeSeconds ?? telemetry.runtimeSeconds,
+          batteryPercent: patch.batteryPercent !== undefined ? patch.batteryPercent : session.status?.batteryPercent ?? telemetry.batteryPercent,
+          faultCode: patch.faultCode ?? session.status?.faultCode ?? telemetry.faultCode,
+          chargeState: patch.chargeState ?? session.status?.chargeState ?? telemetry.chargeState,
+        }
+      : session.status;
+    return {
+      ...session,
+      status,
+      infusionTelemetry: telemetry,
+      infusionGeneration: patch.generation ?? session.infusionGeneration ?? null,
+      infusionTextAssemblies: textAssemblies,
+      lastSync: nowTime(),
+    };
+  });
+}
+
+function emptyInfusionTelemetry(status: StatusEvent | null = null): InfusionPumpTelemetry {
+  return {
+    runState: status?.state ?? "idle",
+    mode: "volume",
+    specialState: null,
+    runtimeSeconds: status?.runtimeSeconds ?? 0,
+    batteryPercent: status?.batteryPercent ?? null,
+    faultCode: status?.faultCode ?? 0,
+    chargeState: status?.chargeState ?? "notCharging",
+    flowRateMlPerHour: 0,
+    dropFactorDropsPerMl: 0,
+    presetVolumeMl: 0,
+    accumulatedVolumeMl: 0,
+    remainingTimeSeconds: null,
+    pressureKpa: 0,
+    pressureScaleMaxKpa: 0,
+    infusionSetBrand: "",
+    heaterSetTemperatureC: 0,
+    heaterCurrentTemperatureC: 0,
+    drugConcentrationMgPerMl: 0,
+    doseRateMicrogramsPerKgMinute: 0,
+    weightKg: 0,
+    drug: "",
+    stageDelaySeconds: 0,
+    currentStage: 0,
+    configuredStages: 0,
+    totalInfusionTimeSeconds: 0,
+    infusedTimeSeconds: 0,
+    programStages: [],
+  };
+}
+
+function resetInfusionGeneration(current: InfusionPumpTelemetry): InfusionPumpTelemetry {
+  return {
+    ...current,
+    infusionSetBrand: "",
+    drugConcentrationMgPerMl: 0,
+    doseRateMicrogramsPerKgMinute: 0,
+    weightKg: 0,
+    drug: "",
+    stageDelaySeconds: 0,
+    currentStage: 0,
+    configuredStages: 0,
+    totalInfusionTimeSeconds: 0,
+    infusedTimeSeconds: 0,
+    programStages: [],
+  };
 }
 
 function updateSession(

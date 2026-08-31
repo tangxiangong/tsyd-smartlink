@@ -158,7 +158,7 @@ export interface BleTargetsEvent {
 
 export interface BleLogEvent {
   sessionId: string;
-  level: 'WARN' | 'ERROR';
+  level: LogLevel;
   module: string;
   eventName: string;
   code: number;

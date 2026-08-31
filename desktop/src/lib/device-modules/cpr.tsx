@@ -168,6 +168,8 @@ function combinedLogs(state: CprModuleState): MachineLog[] {
 export function reduceCprState(value: unknown, event: DeviceEvent): DeviceModuleUpdate {
   const state = isCprState(value) ? value : initialState();
 
+  if (event.type === "infusion") return { state, summary: summary(state) };
+
   if (event.type === "status") {
     let currentSample = isWifiSampleStale(state, event.payload.sessionId, event.receivedAt)
       ? null
