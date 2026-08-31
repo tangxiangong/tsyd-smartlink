@@ -54,6 +54,7 @@ import { decodeInfusionFrame, decodeInfusionLogFrame, type DeviceFrameEvent } fr
 import { forgetTrustedDeviceConnections } from "$lib/forget-device";
 import { resolveLocalizedText, translate, type LocalizedText } from "$lib/i18n";
 import { useI18n } from "$lib/i18n-react";
+import { listenSystemTheme } from "$lib/system-theme";
 import {
   LOG_EXPORT_CHECKPOINT_CHANGED_EVENT,
   loadLogExportCheckpoint,
@@ -149,11 +150,7 @@ export default function App() {
   );
 
   useEffect(() => {
-    const query = window.matchMedia("(prefers-color-scheme: dark)");
-    const update = () => setSystemPrefersDark(query.matches);
-    update();
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
+    return listenSystemTheme(setSystemPrefersDark);
   }, []);
 
   useEffect(() => {
