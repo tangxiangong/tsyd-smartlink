@@ -129,7 +129,7 @@ export default function OverviewPage(props: Props) {
     );
   }, [online, props.devices, props.trustedDevices]);
   const running = online.filter((session) => session.summary.runState === "running").length;
-  const alarms = online.reduce((count, session) => count + session.summary.alarmCount, 0);
+  const alarms = online.filter((session) => session.summary.alarmCount > 0).length;
 
   function openConnectionPage() {
     props.onConnectionFlowReset();

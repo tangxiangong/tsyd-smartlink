@@ -4,9 +4,23 @@ import { useI18n } from "$lib/i18n-react";
 import { plainBadge, surface } from "$lib/ui";
 import type { MachineLog } from "$lib/types";
 
-type Props = {
-  logs: MachineLog[];
+export type RealtimeAlarmSource = {
+  id: string;
+  deviceName: string;
+  logs: readonly MachineLog[];
   currentAlarm?: MachineLog | null;
+};
+
+type AlarmEntry = {
+  key: string;
+  alarm: MachineLog;
+  deviceName: string;
+  persistent: boolean;
+};
+
+type Props = {
+  sources: readonly RealtimeAlarmSource[];
+  showDeviceName?: boolean;
 };
 
 function alarmSeverityLabel(
@@ -21,84 +35,107 @@ function alarmSeverityLabel(
  * Existing alarms populate history without replaying old toasts; only alarm
  * records appended after mount produce the three-second stacked notification.
  */
-export default function RealtimeAlarmCenter({ logs, currentAlarm = null }: Props) {
+export default function RealtimeAlarmCenter({ sources, showDeviceName = false }: Props) {
   const { t } = useI18n();
-  const [activeAlarmIds, setActiveAlarmIds] = useState<string[]>([]);
-  const [seenAlarmIds, setSeenAlarmIds] = useState<string[]>(() =>
-    logs
+  const [activeAlarmKeys, setActiveAlarmKeys] = useState<string[]>([]);
+  const [seenAlarmKeys, setSeenAlarmKeys] = useState<string[]>(() =>
+    sources.flatMap((source) => source.logs
       .filter((log) => log.level === "ERROR" || log.level === "WARN")
-      .map((log) => log.id),
+      .map((log) => `${source.id}:${log.id}`)),
   );
-  const [clearedAlarmIds, setClearedAlarmIds] = useState<string[]>([]);
+  const [clearedAlarmKeys, setClearedAlarmKeys] = useState<string[]>([]);
   const [alarmHistoryOpen, setAlarmHistoryOpen] = useState(false);
   const alarmTimersRef = useRef(new Map<string, number>());
 
   const alarmHistory = useMemo(() => {
-    const alarms = logs.filter(
-      (log) => (log.level === "ERROR" || log.level === "WARN")
-        && !clearedAlarmIds.includes(log.id),
-    );
-    const currentCode = currentAlarm?.deviceEvent?.code;
-    const hasCurrentEvent = currentCode !== undefined
-      && alarms.some((alarm) => alarm.deviceEvent?.code === currentCode);
-    return currentAlarm && !hasCurrentEvent
-      ? [currentAlarm, ...alarms]
-      : alarms;
-  }, [clearedAlarmIds, currentAlarm, logs]);
-  const warningAlarmCount = alarmHistory.filter((alarm) => alarm.level === "WARN").length;
-  const errorAlarmCount = alarmHistory.filter((alarm) => alarm.level === "ERROR").length;
-  const timedActiveAlarms = activeAlarmIds
-    .map((id) => alarmHistory.find((alarm) => alarm.id === id))
-    .filter((alarm): alarm is MachineLog => Boolean(alarm));
-  const activeAlarms = currentAlarm
-    ? [
-        currentAlarm,
-        /* 当前报警常驻；同码 LOG_EVENT 仍作为每周期一次的临时提醒叠放。 */
-        ...timedActiveAlarms.filter((alarm) => alarm.id !== currentAlarm.id),
-      ].slice(0, 3)
-    : timedActiveAlarms;
+    return sources.flatMap((source) => {
+      const alarms = source.logs
+        .filter((alarm) => alarm.level === "ERROR" || alarm.level === "WARN")
+        .map((alarm): AlarmEntry => ({
+          key: `${source.id}:${alarm.id}`,
+          alarm,
+          deviceName: source.deviceName,
+          persistent: false,
+        }))
+        .filter((entry) => !clearedAlarmKeys.includes(entry.key));
+      const currentAlarm = source.currentAlarm ?? null;
+      const currentCode = currentAlarm?.deviceEvent?.code;
+      const hasCurrentEvent = currentCode !== undefined
+        && alarms.some((entry) => entry.alarm.deviceEvent?.code === currentCode);
+      return currentAlarm && !hasCurrentEvent
+        ? [{
+            key: `${source.id}:${currentAlarm.id}`,
+            alarm: currentAlarm,
+            deviceName: source.deviceName,
+            persistent: true,
+          }, ...alarms]
+        : alarms;
+    });
+  }, [clearedAlarmKeys, sources]);
+  const currentAlarms = useMemo(
+    () => sources.flatMap((source) => source.currentAlarm
+      ? [{
+          key: `${source.id}:${source.currentAlarm.id}`,
+          alarm: source.currentAlarm,
+          deviceName: source.deviceName,
+          persistent: true,
+        }]
+      : []),
+    [sources],
+  );
+  const currentAlarmKeys = new Set(currentAlarms.map((entry) => entry.key));
+  const warningAlarmCount = alarmHistory.filter((entry) => entry.alarm.level === "WARN").length;
+  const errorAlarmCount = alarmHistory.filter((entry) => entry.alarm.level === "ERROR").length;
+  const timedActiveAlarms = activeAlarmKeys
+    .map((key) => alarmHistory.find((entry) => entry.key === key))
+    .filter((entry): entry is AlarmEntry => Boolean(entry));
+  const activeAlarms = [
+    ...currentAlarms,
+    /* 当前报警常驻；同码 LOG_EVENT 仍作为每周期一次的临时提醒叠放。 */
+    ...timedActiveAlarms.filter((entry) => !currentAlarmKeys.has(entry.key)),
+  ].slice(0, 3);
 
-  function dismissAlarm(id: string) {
-    const timer = alarmTimersRef.current.get(id);
+  function dismissAlarm(key: string) {
+    const timer = alarmTimersRef.current.get(key);
     if (timer !== undefined) window.clearTimeout(timer);
-    alarmTimersRef.current.delete(id);
-    setActiveAlarmIds((current) => current.filter((alarmId) => alarmId !== id));
+    alarmTimersRef.current.delete(key);
+    setActiveAlarmKeys((current) => current.filter((alarmKey) => alarmKey !== key));
   }
 
-  function clearAlarm(id: string) {
-    setClearedAlarmIds((current) => Array.from(new Set([...current, id])));
-    dismissAlarm(id);
+  function clearAlarm(key: string) {
+    setClearedAlarmKeys((current) => Array.from(new Set([...current, key])));
+    dismissAlarm(key);
   }
 
   function clearAllAlarms() {
-    setClearedAlarmIds((current) =>
-      Array.from(new Set([...current, ...alarmHistory.map((alarm) => alarm.id)])),
+    setClearedAlarmKeys((current) =>
+      Array.from(new Set([...current, ...alarmHistory.map((entry) => entry.key)])),
     );
-    setActiveAlarmIds([]);
+    setActiveAlarmKeys([]);
     setAlarmHistoryOpen(false);
   }
 
   useEffect(() => {
-    const unseenAlarms = alarmHistory.filter((alarm) => !seenAlarmIds.includes(alarm.id));
-    const unseenAlarmIds = unseenAlarms.map((alarm) => alarm.id);
+    const unseenAlarms = alarmHistory.filter((entry) => !seenAlarmKeys.includes(entry.key));
+    const unseenAlarmKeys = unseenAlarms.map((entry) => entry.key);
 
-    if (unseenAlarmIds.length === 0) return;
+    if (unseenAlarmKeys.length === 0) return;
 
-    const newAlarmIds = unseenAlarms
-      .filter((alarm) => alarm.id !== currentAlarm?.id)
+    const newAlarmKeys = unseenAlarms
+      .filter((entry) => !entry.persistent)
       .slice(0, 3)
-      .map((alarm) => alarm.id);
-    setSeenAlarmIds((current) => Array.from(new Set([...current, ...unseenAlarmIds])));
-    if (newAlarmIds.length > 0) {
-      setActiveAlarmIds((current) =>
-        Array.from(new Set([...newAlarmIds, ...current])).slice(0, 3),
+      .map((entry) => entry.key);
+    setSeenAlarmKeys((current) => Array.from(new Set([...current, ...unseenAlarmKeys])));
+    if (newAlarmKeys.length > 0) {
+      setActiveAlarmKeys((current) =>
+        Array.from(new Set([...newAlarmKeys, ...current])).slice(0, 3),
       );
     }
 
-    newAlarmIds.forEach((id) => {
-      if (alarmTimersRef.current.has(id)) return;
-      const timer = window.setTimeout(() => dismissAlarm(id), 3_000);
-      alarmTimersRef.current.set(id, timer);
+    newAlarmKeys.forEach((key) => {
+      if (alarmTimersRef.current.has(key)) return;
+      const timer = window.setTimeout(() => dismissAlarm(key), 3_000);
+      alarmTimersRef.current.set(key, timer);
     });
     // dismissAlarm deliberately remains local so the timeout always updates
     // this alarm center instance.
@@ -120,12 +157,12 @@ export default function RealtimeAlarmCenter({ logs, currentAlarm = null }: Props
           className="pointer-events-none fixed inset-x-3 top-[3.8rem] z-[60] sm:inset-x-auto sm:right-5 sm:w-[min(22rem,36vw)]"
           aria-live="assertive"
         >
-          {activeAlarms.map((alarm, index) => (
+          {activeAlarms.map((entry, index) => (
             <div
-              key={alarm.id}
+              key={entry.key}
               role="alert"
               className={`alert absolute inset-x-0 top-0 gap-2 py-2.5 shadow-lg backdrop-blur ${
-                alarm.level === "ERROR"
+                entry.alarm.level === "ERROR"
                   ? "alert-error [animation:alarm-pulse_1.4s_ease-in-out_infinite]"
                   : "alert-warning"
               }`}
@@ -136,19 +173,30 @@ export default function RealtimeAlarmCenter({ logs, currentAlarm = null }: Props
                   opacity: 1 - index * 0.08,
                 } as CSSProperties
               }
-              aria-label={alarm.summary}
+              aria-label={entry.alarm.summary}
             >
               <span className="badge badge-sm border-0 bg-black/10 font-bold">
-                {alarmSeverityLabel(alarm.level, t)}
+                {alarmSeverityLabel(entry.alarm.level, t)}
               </span>
-              <span className="min-w-0 truncate text-sm font-semibold">{alarm.summary}</span>
-              {alarm.id !== currentAlarm?.id && (
+              {showDeviceName ? (
+                <span className="grid min-w-0 flex-1 gap-0.5 leading-tight">
+                  <strong className="truncate text-xs">{entry.deviceName}</strong>
+                  <span className="break-words text-sm font-semibold leading-snug whitespace-normal">
+                    {entry.alarm.summary}
+                  </span>
+                </span>
+              ) : (
+                <span className="min-w-0 flex-1 truncate text-sm font-semibold">
+                  {entry.alarm.summary}
+                </span>
+              )}
+              {!entry.persistent && (
                 <button
                   className="btn btn-ghost btn-xs btn-circle pointer-events-auto ml-auto shrink-0 text-current hover:bg-black/10"
                   type="button"
-                  aria-label={t("realtime.dismissAlert", { summary: alarm.summary })}
-                  title={t("realtime.dismissAlert", { summary: alarm.summary })}
-                  onClick={() => dismissAlarm(alarm.id)}
+                  aria-label={t("realtime.dismissAlert", { summary: entry.alarm.summary })}
+                  title={t("realtime.dismissAlert", { summary: entry.alarm.summary })}
+                  onClick={() => dismissAlarm(entry.key)}
                 >
                   ×
                 </button>
@@ -178,35 +226,40 @@ export default function RealtimeAlarmCenter({ logs, currentAlarm = null }: Props
                 </button>
               </div>
               <div className="grid gap-1.5 overflow-auto">
-                {alarmHistory.map((alarm) => (
+                {alarmHistory.map((entry) => (
                   <article
-                    key={alarm.id}
+                    key={entry.key}
                     className={`grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-2 rounded-field border bg-base-200 px-2.5 py-2 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center ${
-                      alarm.level === "ERROR" ? "border-error/35" : "border-warning/30"
+                      entry.alarm.level === "ERROR" ? "border-error/35" : "border-warning/30"
                     }`}
                   >
                     <span
                       className={`${plainBadge(
-                        alarm.level === "ERROR" ? "danger" : "warn",
+                        entry.alarm.level === "ERROR" ? "danger" : "warn",
                       )} badge-sm min-w-[3.6rem] justify-center`}
                     >
-                      {alarmSeverityLabel(alarm.level, t)}
+                      {alarmSeverityLabel(entry.alarm.level, t)}
                     </span>
                     <div className="grid min-w-0 gap-px">
-                      <strong className="truncate text-sm font-bold">{alarm.event}</strong>
+                      {showDeviceName && (
+                        <span className="truncate text-[0.68rem] font-extrabold text-primary">
+                          {entry.deviceName}
+                        </span>
+                      )}
+                      <strong className="truncate text-sm font-bold">{entry.alarm.event}</strong>
                       <span className="text-xs font-medium leading-relaxed text-base-content/60">
-                        {alarm.summary}
+                        {entry.alarm.summary}
                       </span>
                     </div>
                     <div className="col-start-2 flex items-center justify-between gap-2 sm:col-start-auto">
                       <time className="truncate text-xs font-medium tabular-nums text-base-content/55">
-                        {alarm.time}
+                        {entry.alarm.time}
                       </time>
                       <button
                         className="btn btn-ghost btn-xs text-base-content/60 hover:btn-error"
                         type="button"
-                        aria-label={t("realtime.clearAlarm", { summary: alarm.summary })}
-                        onClick={() => clearAlarm(alarm.id)}
+                        aria-label={t("realtime.clearAlarm", { summary: entry.alarm.summary })}
+                        onClick={() => clearAlarm(entry.key)}
                       >
                         {t("realtime.clear")}
                       </button>

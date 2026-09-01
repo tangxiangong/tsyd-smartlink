@@ -9,9 +9,11 @@ import {
   type DeviceWorkspaceTab,
 } from "../../components/device-workspace-header/device-workspace-header";
 import { LogStorageBar } from "../../components/log-storage-bar/log-storage-bar";
+import { RealtimeAlarmCenter } from "../../components/realtime-alarm-center/realtime-alarm-center";
 import {
   disconnectSession,
 } from "../../services/device-controller";
+import { createInfusionCurrentAlarm } from "../../services/infusion-pump";
 import {
   countMatchingHistoryRecords,
   formatLogTimestamp,
@@ -127,6 +129,15 @@ export default function LogsPage() {
       ? getSessionLogs(storageSession)
         .sort((left, right) => `${right.date} ${right.time}`.localeCompare(`${left.date} ${left.time}`))
       : [],
+    [storageSession],
+  );
+  const currentAlarm = useMemo(
+    () => storageSession?.profile.profileId === 2
+      ? createInfusionCurrentAlarm(
+          storageSession.infusionTelemetry?.faultCode ?? 0,
+          storageSession.lastSync,
+        )
+      : null,
     [storageSession],
   );
   const [storageError, setStorageError] = useState<string | null>(null);
@@ -625,6 +636,12 @@ export default function LogsPage() {
           </View>
         )}
         </>
+        )}
+        {storageSession && (
+          <RealtimeAlarmCenter
+            logs={storageSession.liveLogs}
+            currentAlarm={currentAlarm}
+          />
         )}
         </View>
       </ScrollView>

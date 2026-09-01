@@ -2,16 +2,14 @@ import { useMemo } from "react";
 import { formatRuntime } from "$lib/format";
 import { useI18n } from "$lib/i18n-react";
 import { statusBadge, surface } from "$lib/ui";
-import type { ConnectionKind, MachineLog, RealtimeMetric, RealtimeState, TrendPoint } from "$lib/types";
+import type { ConnectionKind, RealtimeMetric, RealtimeState, TrendPoint } from "$lib/types";
 import AuxiliarySensorPanel from "./AuxiliarySensorPanel";
 import MetricCard from "./MetricCard";
-import RealtimeAlarmCenter from "./RealtimeAlarmCenter";
 import TrendPanel from "./TrendPanel";
 
 type Props = {
   realtime: RealtimeState;
   points: TrendPoint[];
-  recentLogs: MachineLog[];
   transport: ConnectionKind;
   etco2Mmhg: number | null;
   respirationRateBpm: number | null;
@@ -30,7 +28,6 @@ const headlinePanelTones = {
 export default function RealtimePage({
   realtime,
   points,
-  recentLogs,
   transport,
   etco2Mmhg,
   respirationRateBpm,
@@ -63,8 +60,6 @@ export default function RealtimePage({
 
   return (
     <section className="liquid-monitor-page relative grid gap-4 sm:gap-5">
-      <RealtimeAlarmCenter logs={recentLogs} />
-
       <section
         className={`grid overflow-hidden border-l-4 ${showRunDetails ? "sm:grid-cols-[minmax(0,1fr)_auto]" : ""} ${headlinePanelTones[realtime.headlineStatus]} ${surface}`}
         aria-label={t("realtime.currentStatus")}

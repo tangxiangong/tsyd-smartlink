@@ -8,15 +8,12 @@ import {
 } from "../../components/device-workspace-header/device-workspace-header";
 import { RealtimeAlarmCenter } from "../../components/realtime-alarm-center/realtime-alarm-center";
 import {
-  infusionAlarmLevel,
-  infusionAlarmName,
-} from "../../protocol/infusion-protocol";
-import {
   INFUSION_MODE_LABELS,
   INFUSION_RUN_STATE_LABELS,
   INFUSION_SPECIAL_LABELS,
   calculateInfusionVisualization,
   calculateProgramPresetVolume,
+  createInfusionCurrentAlarm,
   formatInfusionDuration,
   infusionModeSupportsDropRate,
   resolveInfusionRemainingSeconds,
@@ -26,7 +23,6 @@ import type {
   DeviceSession,
   InfusionProgramStage,
   InfusionPumpTelemetry,
-  MachineLog,
   RunState,
 } from "../../services/types";
 import { disconnectSession } from "../../services/device-controller";
@@ -426,25 +422,4 @@ function formatOptionalNumber(value: number | null, digits: number): string {
 
 function formatOptionalMeasurement(value: number | null, digits: number, unit: string): string {
   return value === null ? "--" : `${value.toFixed(digits)} ${unit}`;
-}
-
-export function createInfusionCurrentAlarm(
-  faultCode: number,
-  lastSync: string,
-  receivedAt = new Date(),
-): MachineLog | null {
-  if (!Number.isInteger(faultCode) || faultCode <= 0 || faultCode > 19) return null;
-  const event = infusionAlarmName(faultCode);
-  return {
-    id: `infusion-current-alarm-${faultCode}`,
-    date: receivedAt.toLocaleDateString("zh-CN"),
-    time: lastSync,
-    level: infusionAlarmLevel(faultCode),
-    module: "输液泵",
-    event,
-    summary: `当前设备报警：${event}`,
-    integrity: "需复核",
-    source: "realtime",
-    deviceEvent: { code: 0x0200 + faultCode, arg0: 0, arg1: 0 },
-  };
 }

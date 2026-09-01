@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import DeviceWorkspace from "$lib/components/DeviceWorkspace";
 import DeviceTabRail from "$lib/components/DeviceTabRail";
 import OverviewPage from "$lib/components/OverviewPage";
+import RealtimeAlarmCenter from "$lib/components/RealtimeAlarmCenter";
 import StatusBar from "$lib/components/StatusBar";
 import {
   BlePairingPinRequiredError,
@@ -127,6 +128,23 @@ export default function App() {
     [sessions],
   );
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const alarmSources = useMemo(() => {
+    const sourceSessions = activePage === "overview"
+      ? visibleSessions
+      : visibleSessions.filter((session) => session.profile.sessionId === activeSessionId);
+    return sourceSessions.map((session) => {
+      const module = deviceRegistry.byId(session.moduleId);
+      const snapshot = module?.alarms?.(session.moduleState, locale) ?? {
+        logs: module?.logs(session.moduleState) ?? [],
+        currentAlarm: null,
+      };
+      return {
+        id: session.profile.sessionId,
+        deviceName: session.profile.alias,
+        ...snapshot,
+      };
+    });
+  }, [activePage, activeSessionId, locale, visibleSessions]);
   const [selectedKind, setSelectedKind] = useState<ConnectionKind>("bluetooth");
   const [bluetoothDevices, setBluetoothDevices] = useState<BleDevice[]>([]);
   const [trustedDevices, setTrustedDevices] = useState<TrustedBleDevice[]>([]);
@@ -1239,6 +1257,11 @@ export default function App() {
           ))}
         </main>
       </div>
+      <RealtimeAlarmCenter
+        key={activePage === "overview" ? "overview" : activeSessionId ?? "device"}
+        sources={alarmSources}
+        showDeviceName={activePage === "overview"}
+      />
       <div
         id="global-export-overlays"
         className="pointer-events-none fixed bottom-5 right-5 z-[60] flex max-h-[calc(100dvh-2.5rem)] flex-col-reverse items-end gap-2 overflow-y-auto"

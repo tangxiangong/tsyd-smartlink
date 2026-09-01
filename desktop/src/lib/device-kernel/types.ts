@@ -61,6 +61,11 @@ export type DeviceModuleUpdate = {
   summary: DeviceSummary;
 };
 
+export type DeviceAlarmSnapshot = {
+  logs: MachineLog[];
+  currentAlarm: MachineLog | null;
+};
+
 /**
  * Runtime extension point for a device model. This is the TypeScript equivalent
  * of a trait: transport/session code only depends on this contract.
@@ -73,6 +78,7 @@ export interface DeviceModule {
   reduce(state: unknown, event: DeviceEvent): DeviceModuleUpdate;
   refresh?(state: unknown, receivedAt: Date): DeviceModuleUpdate;
   logs(state: unknown): MachineLog[];
+  alarms?(state: unknown, locale: Locale): DeviceAlarmSnapshot;
   readonly View: ComponentType<DeviceModuleViewProps>;
 }
 

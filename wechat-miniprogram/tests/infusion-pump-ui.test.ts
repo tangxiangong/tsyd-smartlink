@@ -42,7 +42,8 @@ test("repeated current-alarm events remain visible as one toast per alarm cycle"
     "utf8",
   );
 
-  assert.match(alarms, /alarm\.id !== currentAlarm\?\.id/);
+  assert.match(alarms, /\.filter\(\(entry\) => !entry\.persistent\)/);
+  assert.match(alarms, /!currentAlarmKeys\.has\(entry\.key\)/);
   assert.doesNotMatch(alarms, /alarm\.deviceEvent\?\.code !== currentCode/);
   assert.match(alarms, /同码 LOG_EVENT 仍作为每周期一次的临时提醒叠放/);
 });
@@ -267,7 +268,16 @@ test("infusion workspace keeps desktop boundaries while using Skyline-safe mobil
   assert.match(device, /<RealtimeAlarmCenter logs=\{session\.liveLogs\}/);
   assert.match(alarms, /3_000/);
   assert.match(alarms, /clearAllAlarms/);
-  assert.match(alarms, /alarm\.id !== currentAlarm\?\.id/);
+  assert.match(alarms, /!entry\.persistent/);
+  const overview = readFileSync("miniprogram/pages/overview/overview.tsx", "utf8");
+  const logsPage = readFileSync("miniprogram/pages/logs/logs.tsx", "utf8");
+  assert.match(overview, /sources=\{alarmSources\}/);
+  assert.match(overview, /showDeviceName/);
+  assert.match(overview, /deviceName: session\.profile\.alias/);
+  assert.match(overview, /online\.filter\(\(session\) => getAlarmCount\(session\) > 0\)\.length/);
+  assert.match(alarms, /className="alarm-toast-copy"/);
+  assert.match(logsPage, /<RealtimeAlarmCenter/);
+  assert.match(logsPage, /logs=\{storageSession\.liveLogs\}/);
   assert.match(workspace, /infusionModeSupportsDropRate/);
   assert.match(workspace, /src="\/assets\/infusion-pump-apparatus\.svg"/);
   assert.match(workspace, /setInterval\(\(\) => setMotionTimeMs\(Date\.now\(\)\), 50\)/);

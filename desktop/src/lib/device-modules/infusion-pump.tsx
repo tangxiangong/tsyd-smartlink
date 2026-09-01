@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import AppIcon from "$lib/components/AppIcon";
 import DeviceVersionInfo from "$lib/components/DeviceVersionInfo";
 import LogsPage from "$lib/components/LogsPage";
-import RealtimeAlarmCenter from "$lib/components/RealtimeAlarmCenter";
 import type {
   DeviceEvent,
   DeviceModule,
@@ -1051,8 +1050,6 @@ function InfusionMonitor({
   mode,
   onModeChange,
   telemetry,
-  logs,
-  currentAlarm,
   showDebugModeSwitch,
   onSpecialStateChange,
   onRunStateChange,
@@ -1060,8 +1057,6 @@ function InfusionMonitor({
   mode: InfusionMode;
   onModeChange: (mode: InfusionMode) => void;
   telemetry: InfusionPumpTelemetry;
-  logs: MachineLog[];
-  currentAlarm: MachineLog | null;
   showDebugModeSwitch: boolean;
   onSpecialStateChange: (state: InfusionSpecialState | null) => void;
   onRunStateChange: (state: InfusionRunState) => void;
@@ -1104,8 +1099,6 @@ function InfusionMonitor({
 
   return (
     <section className="liquid-monitor-page relative grid gap-4 sm:gap-5">
-      <RealtimeAlarmCenter logs={logs} currentAlarm={currentAlarm} />
-
       {showDebugModeSwitch && (
         <details className="infusion-mode-debug-control">
           <summary className="btn btn-neutral btn-sm min-h-10 font-bold shadow-lg">
@@ -1277,12 +1270,6 @@ function InfusionPumpView({
     () => isLocalSession ? initialLogs(locale) : state.logs,
     [isLocalSession, locale, state.logs],
   );
-  const currentAlarm = useMemo(
-    () => isLocalSession
-      ? null
-      : createInfusionCurrentAlarm(telemetry.faultCode, state.lastSync),
-    [isLocalSession, state.lastSync, telemetry.faultCode],
-  );
   const modelName = infusionPumpModelName(profile.advertisedName) ?? INFUSION_PUMP_DEFAULT_MODEL;
 
   return (
@@ -1337,8 +1324,6 @@ function InfusionPumpView({
           mode={mode}
           onModeChange={setManualMode}
           telemetry={telemetry}
-          logs={logs}
-          currentAlarm={currentAlarm}
           showDebugModeSwitch={isLocalSession}
           onSpecialStateChange={changeManualSpecialState}
           onRunStateChange={changeManualRunState}
@@ -1389,5 +1374,11 @@ export const infusionPumpDeviceModule: DeviceModule = {
   createInitialState: createInfusionPumpModuleState,
   reduce: reduceInfusionPumpState,
   logs: (state) => isInfusionPumpState(state) ? state.logs : [],
+  alarms: (state) => ({
+    logs: isInfusionPumpState(state) ? state.logs : [],
+    currentAlarm: isInfusionPumpState(state)
+      ? createInfusionCurrentAlarm(state.telemetry.faultCode, state.lastSync)
+      : null,
+  }),
   View: InfusionPumpView,
 };

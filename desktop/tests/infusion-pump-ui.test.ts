@@ -368,15 +368,23 @@ describe("infusion-pump UI boundaries", () => {
   });
 
   test("shares the exact realtime alarm center with the CPR workspace", () => {
-    expect(infusion).toContain("<RealtimeAlarmCenter logs={logs} currentAlarm={currentAlarm} />");
-    expect(realtime).toContain("<RealtimeAlarmCenter logs={recentLogs} />");
-    expect(alarms).toContain("currentAlarm = null");
-    expect(alarms).toContain("alarm.id !== currentAlarm?.id");
+    expect(infusion).not.toContain("RealtimeAlarmCenter");
+    expect(realtime).not.toContain("RealtimeAlarmCenter");
+    expect(app).toContain("<RealtimeAlarmCenter");
+    expect(app).toContain("sources={alarmSources}");
+    expect(app).toContain("deviceName: session.profile.alias");
+    expect(app).toContain('showDeviceName={activePage === "overview"}');
+    const overview = readFileSync("src/lib/components/OverviewPage.tsx", "utf8");
+    expect(overview).toContain("online.filter((session) => session.summary.alarmCount > 0).length");
+    expect(alarms).toContain("sources, showDeviceName = false");
+    expect(alarms).toContain("const currentAlarm = source.currentAlarm ?? null");
+    expect(alarms).toContain("!currentAlarmKeys.has(entry.key)");
     expect(alarms).not.toContain("alarm.deviceEvent?.code !== currentCode");
     expect(alarms).toContain("同码 LOG_EVENT 仍作为每周期一次的临时提醒叠放");
     expect(alarms).toContain("3_000");
     expect(alarms).toContain("clearAllAlarms");
     expect(alarms).toContain("clearAlarm");
+    expect(alarms).toContain("break-words text-sm font-semibold");
     expect(i18n).toContain('"overview.alarms": "报警设备"');
     expect(i18n).toContain('"overview.alarms": "Devices with alarms"');
   });

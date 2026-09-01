@@ -3,7 +3,9 @@ import type {
   InfusionProgramStage,
   InfusionPumpTelemetry,
   InfusionSpecialState,
+  MachineLog,
 } from "./types";
+import { infusionAlarmLevel, infusionAlarmName } from "../protocol/infusion-protocol";
 
 export const INFUSION_MODES: InfusionMode[] = [
   "dropRate",
@@ -32,6 +34,27 @@ export const INFUSION_SPECIAL_LABELS: Record<InfusionSpecialState, string> = {
   bolus: "BOLUS",
   prime: "预充/快排",
 };
+
+export function createInfusionCurrentAlarm(
+  faultCode: number,
+  lastSync: string,
+  receivedAt = new Date(),
+): MachineLog | null {
+  if (!Number.isInteger(faultCode) || faultCode <= 0 || faultCode > 19) return null;
+  const event = infusionAlarmName(faultCode);
+  return {
+    id: `infusion-current-alarm-${faultCode}`,
+    date: receivedAt.toLocaleDateString("zh-CN"),
+    time: lastSync,
+    level: infusionAlarmLevel(faultCode),
+    module: "输液泵",
+    event,
+    summary: `当前设备报警：${event}`,
+    integrity: "需复核",
+    source: "realtime",
+    deviceEvent: { code: 0x0200 + faultCode, arg0: 0, arg1: 0 },
+  };
+}
 
 export const INFUSION_RUN_STATE_LABELS = {
   idle: "待机",

@@ -1,9 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Image, Input, ScrollView, Text, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
 import { AppChrome } from "../../components/app-chrome/app-chrome";
 import { AppIcon, type AppIconName } from "../../components/app-icon/app-icon";
 import { IconLabel } from "../../components/icon-label/icon-label";
+import {
+  RealtimeAlarmCenter,
+  type RealtimeAlarmSource,
+} from "../../components/realtime-alarm-center/realtime-alarm-center";
 import {
   SignalIndicator,
   type SignalLevel,
@@ -37,6 +41,7 @@ import {
   identifyDevice,
 } from "../../services/device-identification";
 import { userFacingErrorText } from "../../services/user-facing-error";
+import { createInfusionCurrentAlarm } from "../../services/infusion-pump";
 import {
   getAlarmCount,
   setActiveSession,
@@ -125,10 +130,21 @@ export default function OverviewPage() {
   const wifiScanAttempt = useRef(0);
   const lanScanAttempt = useRef(0);
   const online = snapshot.sessions.filter((session) => session.connectionState === "connected");
+  const alarmSources = useMemo<RealtimeAlarmSource[]>(
+    () => snapshot.sessions.map((session) => ({
+      id: session.profile.sessionId,
+      deviceName: session.profile.alias,
+      logs: session.liveLogs,
+      currentAlarm: session.profile.profileId === 2
+        ? createInfusionCurrentAlarm(session.infusionTelemetry?.faultCode ?? 0, session.lastSync)
+        : null,
+    })),
+    [snapshot.sessions],
+  );
   const running = online.filter((session) => (
     session.infusionTelemetry?.runState ?? session.status?.state
   ) === "running").length;
-  const alarms = online.reduce((count, session) => count + getAlarmCount(session), 0);
+  const alarms = online.filter((session) => getAlarmCount(session) > 0).length;
   const bleScanning = snapshot.connectionState === "discovering";
   const ConnectionBody = (
     snapshot.connectionKind === "wifi" ? ScrollView : View
@@ -1040,6 +1056,10 @@ export default function OverviewPage() {
               </View>
             </>
           )}
+          <RealtimeAlarmCenter
+            sources={alarmSources}
+            showDeviceName
+          />
         </View>
         </View>
       </ScrollView>

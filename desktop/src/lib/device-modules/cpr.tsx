@@ -562,10 +562,6 @@ function CprView({
       batteryRequestGeneration.current += 1;
     };
   }, [activeTab, loadBattery]);
-  const localizedLiveLogs = useMemo(
-    () => state.liveLogs.map((log) => localizeCprLog(log, locale)),
-    [locale, state.liveLogs],
-  );
   const realtime = useMemo<RealtimeState>(() => {
     const status = state.status;
     const target = (value: number | null | undefined, unit: string, digits = 1) =>
@@ -693,7 +689,6 @@ function CprView({
         <RealtimePage
           realtime={realtime}
           points={state.points}
-          recentLogs={localizedLiveLogs}
           transport={profile.transport}
           etco2Mmhg={state.sample?.etco2Mmhg ?? null}
           respirationRateBpm={state.sample?.respirationRateBpm ?? null}
@@ -758,5 +753,9 @@ export const cprDeviceModule: DeviceModule = {
   reduce: reduceCprState,
   refresh: refreshCprState,
   logs: (state) => isCprState(state) ? combinedLogs(state) : [],
+  alarms: (state, locale) => ({
+    logs: isCprState(state) ? state.liveLogs.map((log) => localizeCprLog(log, locale)) : [],
+    currentAlarm: null,
+  }),
   View: CprView,
 };
