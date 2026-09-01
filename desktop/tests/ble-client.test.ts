@@ -79,6 +79,19 @@ describe("establishBleTelemetrySession", () => {
       expect((error as BleStreamStartError).cause).toBe(streamError);
     }
   });
+
+  test("accepts a profile 2 bootstrap whose status is routed through device-frame", async () => {
+    const infusionDevice = { ...connectedDevice, profileId: 2 };
+
+    const result = await establishBleTelemetrySession(request, {
+      connectBleDevice: async () => infusionDevice,
+      startBleStream: async () => {},
+      getBleStatus: async () => null,
+      disconnectBleDevice: async () => {},
+    });
+
+    expect(result).toEqual({ connected: infusionDevice, status: null });
+  });
 });
 
 describe("normalizeBleConnectError", () => {

@@ -24,9 +24,9 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::{
     cpr_protocol::{
         BatteryPayload, CPR_PROFILE_ID, CprFrame, CprMode, DeviceRunState, FrameType,
-        HelloAckPayload, LogDayPayload, LogEventPayload, LogLevel, LogModuleUsagePayload,
-        LogStoragePayload, SUPPORTED_LOG_EVENT_CODES, SessionCloseReason, StatusPayload,
-        StoredLogPayload, StreamSamplePayload, TargetsPayload,
+        HelloAckPayload, INFUSION_PROFILE_ID, LogDayPayload, LogEventPayload, LogLevel,
+        LogModuleUsagePayload, LogStoragePayload, SUPPORTED_LOG_EVENT_CODES, SessionCloseReason,
+        StatusPayload, StoredLogPayload, StreamSamplePayload, TargetsPayload,
     },
     device_protocol::{DeviceFrame, DeviceFrameEvent},
     network_interfaces::Ipv4Interface,
@@ -545,7 +545,7 @@ impl DesktopWifiState {
         Ok(())
     }
 
-    async fn get_status(&self, endpoint: &str) -> Result<TelemetryStatusEvent, String> {
+    async fn get_status(&self, endpoint: &str) -> Result<Option<TelemetryStatusEvent>, String> {
         let session = self
             .sessions
             .lock()
@@ -977,14 +977,12 @@ impl DesktopWifiSession {
         wait_for_response_with_timeout(&mut responses, profile_id, seq, expected, timeout_ms).await
     }
 
-    async fn get_status(&self, endpoint: &str) -> Result<TelemetryStatusEvent, String> {
+    async fn get_status(&self, endpoint: &str) -> Result<Option<TelemetryStatusEvent>, String> {
         let _operation = self.operation.lock().await;
         let response = self
             .request(FrameType::GetStatus, &[], &[FrameType::Status])
             .await?;
-        let status = StatusPayload::decode(response.payload())
-            .map_err(|_| "设备状态响应格式不正确".to_string())?;
-        Ok(status_event(endpoint, status))
+        decode_status_snapshot(endpoint, &response)
     }
 
     async fn get_battery(&self) -> Result<TelemetryBatteryDetails, String> {
@@ -1460,7 +1458,7 @@ pub async fn wifi_start_stream(
 pub async fn wifi_get_status(
     state: State<'_, DesktopWifiState>,
     request: WifiSessionRequest,
-) -> Result<TelemetryStatusEvent, String> {
+) -> Result<Option<TelemetryStatusEvent>, String> {
     state.get_status(&request.endpoint).await
 }
 
@@ -2275,6 +2273,20 @@ fn status_event(endpoint: &str, status: StatusPayload) -> TelemetryStatusEvent {
     }
 }
 
+fn decode_status_snapshot(
+    endpoint: &str,
+    response: &CprFrame,
+) -> Result<Option<TelemetryStatusEvent>, String> {
+    // Profile 2 STATUS is forwarded as `device-frame` and decoded by the
+    // infusion module. It is not the CPR status schema used by this DTO.
+    if response.profile_id() == INFUSION_PROFILE_ID {
+        return Ok(None);
+    }
+    let status = StatusPayload::decode(response.payload())
+        .map_err(|_| "设备状态响应格式不正确".to_string())?;
+    Ok(Some(status_event(endpoint, status)))
+}
+
 fn battery_details(battery: BatteryPayload) -> TelemetryBatteryDetails {
     TelemetryBatteryDetails {
         state_of_health_percent: battery.state_of_health_percent,
@@ -2467,13 +2479,31 @@ mod tests {
 
     use super::{
         CprFrame, DEVICE_READ_HEALTH_CHECK_INTERVAL, DesktopWifiSession, Duration, ErrorKind,
-        FrameType, Ipv4Addr, Ipv4Interface, LOG_QUERY_TIMEOUT_MS, PulseOxSampleTrace,
-        REQUEST_SEQ_MAX, REQUEST_SEQ_MIN, RESPONSE_TIMEOUT_MS, SocketAddr,
-        TelemetryStreamSampleEvent, TrustedWifiDeviceRecord, WifiConnectedDto, broadcast, io,
-        lan_device_from_probe, lan_discovery_candidates, probe_lan_device, probe_wifi_auth_result,
-        shutdown_write_half, take_request_seq, trusted_identity_matches,
-        trusted_presence_saved_endpoint, wait_for_response, wifi_auth_result, wifi_connect_error,
+        FrameType, INFUSION_PROFILE_ID, Ipv4Addr, Ipv4Interface, LOG_QUERY_TIMEOUT_MS,
+        PulseOxSampleTrace, REQUEST_SEQ_MAX, REQUEST_SEQ_MIN, RESPONSE_TIMEOUT_MS, SocketAddr,
+        TelemetryStreamSampleEvent, TrustedWifiDeviceRecord, WifiConnectedDto, broadcast,
+        decode_status_snapshot, io, lan_device_from_probe, lan_discovery_candidates,
+        probe_lan_device, probe_wifi_auth_result, shutdown_write_half, take_request_seq,
+        trusted_identity_matches, trusted_presence_saved_endpoint, wait_for_response,
+        wifi_auth_result, wifi_connect_error,
     };
+
+    #[test]
+    fn profile_two_status_is_routed_through_device_frame() {
+        let frame = CprFrame::new_for_profile(
+            INFUSION_PROFILE_ID,
+            FrameType::Status,
+            4,
+            &[0, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        )
+        .unwrap();
+
+        assert!(
+            decode_status_snapshot("192.168.1.10:18080", &frame)
+                .unwrap()
+                .is_none()
+        );
+    }
 
     #[test]
     fn newer_history_request_cancels_older_generations() {

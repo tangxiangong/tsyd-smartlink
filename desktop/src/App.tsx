@@ -84,6 +84,7 @@ import { WifiStreamHealth } from "$lib/wifi-stream-health";
 import {
   isBleConnectionTerminalState,
   type BleDevice,
+  type BleStatusEvent,
   type ConnectionKind,
   type CurrentWifiNetwork,
   type LanWifiDevice,
@@ -99,6 +100,20 @@ function upsertSession(sessions: DeviceSession[], session: DeviceSession) {
   const index = sessions.findIndex((item) => item.profile.sessionId === session.profile.sessionId);
   if (index < 0) return [...sessions, session];
   return sessions.map((item, itemIndex) => itemIndex === index ? session : item);
+}
+
+function createBootstrappedSession(
+  profile: DeviceProfile,
+  status: BleStatusEvent | null,
+) {
+  const session = createDeviceSession(profile, deviceRegistry);
+  return status === null
+    ? session
+    : reduceDeviceSession(
+        session,
+        { type: "status", payload: status, receivedAt: new Date() },
+        deviceRegistry,
+      );
 }
 
 export default function App() {
@@ -750,11 +765,7 @@ export default function App() {
         firmware: connected.firmware,
         productNumber: connected.productNumber,
       };
-      const session = reduceDeviceSession(
-        createDeviceSession(profile, deviceRegistry),
-        { type: "status", payload: status, receivedAt: new Date() },
-        deviceRegistry,
-      );
+      const session = createBootstrappedSession(profile, status);
       if (profile.sessionId !== connectionAttempt.sessionId) {
         connectionAttemptEventsRef.current.cancel(
           connectionAttempt.sessionId,
@@ -966,11 +977,7 @@ export default function App() {
         productNumber: connected.productNumber,
       };
       const generation = connectionAttemptEventsRef.current.begin(profile.sessionId);
-      const session = reduceDeviceSession(
-        createDeviceSession(profile, deviceRegistry),
-        { type: "status", payload: status, receivedAt: new Date() },
-        deviceRegistry,
-      );
+      const session = createBootstrappedSession(profile, status);
       registerSession(session, generation);
       setTrustedWifiDevices((current) =>
         upsertTrustedWifiDevice(current, refreshedTrust),
@@ -1042,11 +1049,7 @@ export default function App() {
         firmware: connected.firmware,
         productNumber: connected.productNumber,
       };
-      const session = reduceDeviceSession(
-        createDeviceSession(profile, deviceRegistry),
-        { type: "status", payload: status, receivedAt: new Date() },
-        deviceRegistry,
-      );
+      const session = createBootstrappedSession(profile, status);
       if (profile.sessionId !== pendingSessionId) {
         throw new Error("蓝牙会话地址与连接结果不一致");
       }

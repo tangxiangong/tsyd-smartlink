@@ -106,7 +106,7 @@ export type WifiTelemetrySessionDeps = {
   connectWifiDevice: (input: WifiConnectInput) => Promise<WifiConnectedDevice>;
   disconnectWifiDevice: (endpoint: string) => Promise<void>;
   startWifiStream: (endpoint: string) => Promise<void>;
-  getWifiStatus: (endpoint: string) => Promise<BleStatusEvent>;
+  getWifiStatus: (endpoint: string) => Promise<BleStatusEvent | null>;
 };
 
 export type TrustedWifiTelemetrySessionDeps = Omit<
@@ -118,7 +118,7 @@ export type TrustedWifiTelemetrySessionDeps = Omit<
 
 export type WifiTelemetrySession = {
   connected: WifiConnectedDevice;
-  status: BleStatusEvent;
+  status: BleStatusEvent | null;
 };
 
 export class WifiStreamStartError extends Error {
@@ -180,8 +180,8 @@ async function establishConnectedWifiSession(
   }
 }
 
-export function getWifiStatus(endpoint: string): Promise<BleStatusEvent> {
-  return invoke<BleStatusEvent>("wifi_get_status", { request: { endpoint } });
+export function getWifiStatus(endpoint: string): Promise<BleStatusEvent | null> {
+  return invoke<BleStatusEvent | null>("wifi_get_status", { request: { endpoint } });
 }
 
 export function getWifiBattery(endpoint: string): Promise<BatteryDetails> {

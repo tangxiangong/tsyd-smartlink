@@ -155,6 +155,9 @@ export default function OverviewPage(props: Props) {
   async function quickConnect(device: BleDevice, alias: string) {
     setQuickConnectingId(device.peripheralId);
     try {
+      await new Promise<void>((resolve) =>
+        window.requestAnimationFrame(() => resolve()),
+      );
       const result = await props.onConnectBluetooth(device, alias, undefined, true);
       if (result === "pairing-required") {
         props.onKindChange("bluetooth");
@@ -169,6 +172,9 @@ export default function OverviewPage(props: Props) {
   async function quickConnectWifi(device: TrustedWifiDevice) {
     setQuickConnectingId(`wifi:${device.deviceId}`);
     try {
+      await new Promise<void>((resolve) =>
+        window.requestAnimationFrame(() => resolve()),
+      );
       await props.onConnectTrustedWifi(device);
     } finally {
       setQuickConnectingId(null);
@@ -259,7 +265,9 @@ export default function OverviewPage(props: Props) {
               const displayPresence: TrustedDevicePresence =
                 blockReason === "adapterUnavailable" ? "offline" : presence;
               const presenceTone =
-                displayPresence === "connected"
+                isQuickConnecting
+                  ? "badge-primary"
+                  : displayPresence === "connected"
                   ? "badge-success"
                   : displayPresence === "online"
                     ? "badge-info"
@@ -298,7 +306,9 @@ export default function OverviewPage(props: Props) {
                           {trustedDevice.alias || presentation.displayName}
                         </h3>
                         <span className={`badge badge-soft badge-sm shrink-0 ${presenceTone}`}>
-                          {blockReason === "adapterUnavailable"
+                          {isQuickConnecting
+                            ? t("overview.connecting")
+                            : blockReason === "adapterUnavailable"
                             ? t("overview.presence.adapterUnavailable")
                             : t(`overview.presence.${displayPresence}` as never)}
                         </span>
@@ -350,9 +360,14 @@ export default function OverviewPage(props: Props) {
                       ) : (
                         <button
                           className={`btn btn-sm gap-1.5 ${
-                            presence === "online" ? "btn-primary" : "btn-ghost"
+                            isQuickConnecting
+                              ? "liquid-quick-connect-pending btn-primary"
+                              : presence === "online"
+                                ? "btn-primary"
+                                : "btn-ghost"
                           }`}
                           type="button"
+                          aria-busy={isQuickConnecting}
                           disabled={
                             blockReason !== null ||
                             !scannedDevice ||
@@ -429,14 +444,18 @@ export default function OverviewPage(props: Props) {
                         </h3>
                         <span
                           className={`badge badge-soft badge-sm shrink-0 ${
-                            presence === "connected"
+                            isQuickConnecting
+                              ? "badge-primary"
+                              : presence === "connected"
                               ? "badge-success"
                               : presence === "online"
                                 ? "badge-info"
                                 : "badge-ghost"
                           }`}
                         >
-                          {t(`overview.presence.${presence}` as never)}
+                          {isQuickConnecting
+                            ? t("overview.connecting")
+                            : t(`overview.presence.${presence}` as never)}
                         </span>
                       </div>
                       <p className="m-0 mt-1 truncate text-xs font-semibold text-base-content/45">
@@ -483,9 +502,14 @@ export default function OverviewPage(props: Props) {
                       ) : (
                         <button
                           className={`btn btn-sm gap-1.5 ${
-                            presence === "online" ? "btn-primary" : "btn-ghost"
+                            isQuickConnecting
+                              ? "liquid-quick-connect-pending btn-primary"
+                              : presence === "online"
+                                ? "btn-primary"
+                                : "btn-ghost"
                           }`}
                           type="button"
+                          aria-busy={isQuickConnecting}
                           disabled={presence !== "online" || props.isConnecting}
                           onClick={() => void quickConnectWifi(device)}
                         >

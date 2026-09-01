@@ -17,6 +17,25 @@ test("PIN pairing persists trust only after explicit consent", () => {
   expect(connectionPage).toMatch(/onConnectBluetooth\([\s\S]*rememberTrust/);
   expect(connectionPage).toContain("onConnectBluetooth(device, alias, undefined, true)");
 
+  const overviewPage = readFileSync(
+    new URL("../src/lib/components/OverviewPage.tsx", import.meta.url),
+    "utf8",
+  );
+  expect(overviewPage).toContain("setQuickConnectingId(device.peripheralId)");
+  expect(overviewPage).toContain("window.requestAnimationFrame");
+  expect(overviewPage).toContain('t("overview.connecting")');
+  expect(overviewPage).toContain("loading loading-spinner loading-xs");
+  expect(overviewPage).toContain("liquid-quick-connect-pending btn-primary");
+  expect(overviewPage).toContain("aria-busy={isQuickConnecting}");
+  expect(overviewPage).toMatch(/isQuickConnecting[\s\S]*t\("overview\.connecting"\)/);
+
+  const appCss = readFileSync(
+    new URL("../src/app.css", import.meta.url),
+    "utf8",
+  );
+  expect(appCss).toContain(".btn.liquid-quick-connect-pending:disabled");
+  expect(appCss).toMatch(/liquid-quick-connect-pending[\s\S]*opacity: 1/);
+
   expect(app).toContain("control?.trustedWifi && control.rememberTrust");
   expect(app).toContain("trustedDeviceId: rememberTrust ? connected.peripheralId : null");
   expect(app).toMatch(/establishBleTelemetrySession\(\{[\s\S]*rememberTrust/);

@@ -66,4 +66,17 @@ describe("trusted WiFi telemetry session", () => {
 
     expect(disconnected).toEqual(["192.168.4.44:18080"]);
   });
+
+  test("accepts a profile 2 status routed through device-frame", async () => {
+    const infusionDevice = { ...connected, profileId: 2 };
+
+    const result = await establishTrustedWifiTelemetrySession("TS-1003A01234567", {
+      connectTrustedWifiDevice: async () => infusionDevice,
+      startWifiStream: async () => {},
+      getWifiStatus: async () => null,
+      disconnectWifiDevice: async () => {},
+    });
+
+    expect(result).toEqual({ connected: infusionDevice, status: null });
+  });
 });

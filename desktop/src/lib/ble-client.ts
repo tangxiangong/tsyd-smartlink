@@ -101,12 +101,12 @@ export type BleTelemetrySessionDeps = {
   connectBleDevice: (input: BleConnectInput) => Promise<BleConnectedDevice>;
   disconnectBleDevice: (peripheralId: string) => Promise<void>;
   startBleStream: (peripheralId: string) => Promise<void>;
-  getBleStatus: (peripheralId: string) => Promise<BleStatusEvent>;
+  getBleStatus: (peripheralId: string) => Promise<BleStatusEvent | null>;
 };
 
 export type BleTelemetrySession = {
   connected: BleConnectedDevice;
-  status: BleStatusEvent;
+  status: BleStatusEvent | null;
 };
 
 export class BleStreamStartError extends Error {
@@ -159,8 +159,8 @@ export function stopBleStream(peripheralId: string): Promise<void> {
   return invoke<void>("ble_stop_stream", { request: { peripheralId } });
 }
 
-export function getBleStatus(peripheralId: string): Promise<BleStatusEvent> {
-  return invoke<BleStatusEvent>("ble_get_status", { request: { peripheralId } });
+export function getBleStatus(peripheralId: string): Promise<BleStatusEvent | null> {
+  return invoke<BleStatusEvent | null>("ble_get_status", { request: { peripheralId } });
 }
 
 export function getBleBattery(peripheralId: string): Promise<BatteryDetails> {

@@ -22,9 +22,9 @@ use uuid::Uuid;
 
 use crate::cpr_protocol::{
     BatteryPayload, CPR_PROFILE_ID, CprFrame, CprMode, DeviceRunState, FrameType, HelloAckPayload,
-    LogDayPayload, LogEventPayload, LogLevel, LogModuleUsagePayload, LogStoragePayload,
-    SUPPORTED_LOG_EVENT_CODES, SessionCloseReason, StatusPayload, StoredLogPayload,
-    StreamSamplePayload, TargetsPayload,
+    INFUSION_PROFILE_ID, LogDayPayload, LogEventPayload, LogLevel, LogModuleUsagePayload,
+    LogStoragePayload, SUPPORTED_LOG_EVENT_CODES, SessionCloseReason, StatusPayload,
+    StoredLogPayload, StreamSamplePayload, TargetsPayload,
 };
 use crate::device_protocol::{
     DeviceFrame, DeviceFrameEvent, DeviceFrameStreamDecoder, MIN_FRAME_LEN,
@@ -537,7 +537,7 @@ impl DesktopBleState {
         session.write_command(frame_type).await
     }
 
-    async fn get_status(&self, peripheral_id: &str) -> Result<BleStatusEvent, String> {
+    async fn get_status(&self, peripheral_id: &str) -> Result<Option<BleStatusEvent>, String> {
         let session = self
             .sessions
             .lock()
@@ -1365,14 +1365,12 @@ impl DesktopBleSession {
         }
     }
 
-    pub async fn get_status(&self, peripheral_id: &str) -> Result<BleStatusEvent, String> {
+    pub async fn get_status(&self, peripheral_id: &str) -> Result<Option<BleStatusEvent>, String> {
         let _lifecycle = self.lifecycle.lock().await;
         let response = self
             .send_frame_and_wait(FrameType::GetStatus, &[FrameType::Status])
             .await?;
-        let status = StatusPayload::decode(response.payload())
-            .map_err(|error| format!("无法解码状态响应：{error:?}"))?;
-        Ok(status_event(&format!("ble:{peripheral_id}"), status))
+        decode_status_snapshot(&format!("ble:{peripheral_id}"), &response)
     }
 
     pub async fn get_battery(&self, _peripheral_id: &str) -> Result<BleBatteryDetails, String> {
@@ -2246,7 +2244,7 @@ pub async fn ble_start_stream(
 pub async fn ble_get_status(
     state: State<'_, DesktopBleState>,
     request: BleSessionRequest,
-) -> Result<BleStatusEvent, String> {
+) -> Result<Option<BleStatusEvent>, String> {
     state.get_status(&request.peripheral_id).await
 }
 
@@ -2595,6 +2593,21 @@ fn status_event(session_id: &str, status: StatusPayload) -> BleStatusEvent {
     }
 }
 
+fn decode_status_snapshot(
+    session_id: &str,
+    response: &CprFrame,
+) -> Result<Option<BleStatusEvent>, String> {
+    // Profile 2 STATUS is decoded from the transport-neutral `device-frame`
+    // event by the infusion module. Treating it as the CPR payload here makes
+    // a successful trusted reconnect fail during bootstrap.
+    if response.profile_id() == INFUSION_PROFILE_ID {
+        return Ok(None);
+    }
+    let status = StatusPayload::decode(response.payload())
+        .map_err(|error| format!("无法解码状态响应：{error:?}"))?;
+    Ok(Some(status_event(session_id, status)))
+}
+
 fn battery_details(battery: BatteryPayload) -> BleBatteryDetails {
     BleBatteryDetails {
         state_of_health_percent: battery.state_of_health_percent,
@@ -2904,6 +2917,23 @@ mod tests {
     use futures::executor::block_on;
 
     use super::*;
+
+    #[test]
+    fn profile_two_status_is_routed_through_device_frame() {
+        let frame = CprFrame::new_for_profile(
+            INFUSION_PROFILE_ID,
+            FrameType::Status,
+            4,
+            &[0, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        )
+        .unwrap();
+
+        assert!(
+            decode_status_snapshot("ble:device-1", &frame)
+                .unwrap()
+                .is_none()
+        );
+    }
 
     /// 固件 `WDG_LOG_QUERY_GRACE_MS = 3000`：日志查询走 Task_Log 委托并访问日志存储，
     /// 允许跑到 3 s。客户端超时必须比它长，否则设备还在正常应答就被判成读取失败。
