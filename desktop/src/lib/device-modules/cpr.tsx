@@ -8,6 +8,7 @@ import { localizeCprLog } from "$lib/cpr-log-i18n";
 import { useI18n } from "$lib/i18n-react";
 import { buildTelemetryTrendPoint } from "$lib/telemetry";
 import { describeCprFault } from "$lib/cpr-faults";
+import { CPR_MODEL_NAME } from "$lib/device-identification";
 import { getBleBattery, loadBleHistoryPage, loadBleLogStorage } from "$lib/ble-client";
 import { getWifiBattery, loadWifiHistoryPage, loadWifiLogStorage } from "$lib/wifi-client";
 import {
@@ -626,6 +627,9 @@ function CprView({
               <h1 className="m-0 truncate text-2xl font-extrabold tracking-[-0.025em] text-primary sm:text-3xl">
                 {profile.alias}
               </h1>
+              <span className="badge badge-info badge-soft badge-sm font-bold">
+                {CPR_MODEL_NAME}
+              </span>
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-3">

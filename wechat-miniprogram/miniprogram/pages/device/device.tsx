@@ -9,7 +9,7 @@ import {
 } from "../../components/device-workspace-header/device-workspace-header";
 import { MetricChart } from "../../components/metric-chart/metric-chart";
 import { RealtimeAlarmCenter } from "../../components/realtime-alarm-center/realtime-alarm-center";
-import { identifyDevice } from "../../services/device-identification";
+import { CPR_MODEL_NAME, identifyDevice } from "../../services/device-identification";
 import { InfusionPumpWorkspace } from "./infusion-pump-workspace";
 import type { BatteryDetails, DeviceSession, RunState } from "../../services/types";
 import { disconnectSession, getBatteryDetails } from "../../services/device-controller";
@@ -176,6 +176,7 @@ function DeviceWorkspace({ session }: { session: DeviceSession }) {
         session={session}
         activeTab={activeTab}
         disconnecting={disconnecting}
+        modelName={CPR_MODEL_NAME}
         onSelectTab={selectWorkspaceTab}
         onDisconnect={() => void handleDisconnect()}
       />

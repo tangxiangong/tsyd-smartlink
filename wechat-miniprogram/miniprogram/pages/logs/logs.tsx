@@ -13,6 +13,7 @@ import { RealtimeAlarmCenter } from "../../components/realtime-alarm-center/real
 import {
   disconnectSession,
 } from "../../services/device-controller";
+import { CPR_MODEL_NAME } from "../../services/device-identification";
 import { createInfusionCurrentAlarm } from "../../services/infusion-pump";
 import {
   countMatchingHistoryRecords,
@@ -428,6 +429,7 @@ export default function LogsPage() {
           session={storageSession}
           activeTab="logs"
           disconnecting={disconnecting}
+          modelName={storageSession.profile.profileId === 1 ? CPR_MODEL_NAME : undefined}
           onSelectTab={selectWorkspaceTab}
           onDisconnect={() => void handleDisconnect()}
         />
