@@ -98,6 +98,7 @@ export default function LogsPage({
   const [levelFilter, setLevelFilter] = useState<LevelFilter>("all");
   const [moduleFilter, setModuleFilter] = useState("all");
   const [eventFilter, setEventFilter] = useState("all");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [exportPath, setExportPath] = useState("");
   const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
@@ -711,8 +712,14 @@ export default function LogsPage({
 
       {showFilters && (
       <section className={`grid gap-3 p-3.5 sm:p-4 ${softSurface}`} aria-label={t("logs.filters")}>
-        <div className="flex min-h-8 items-center justify-between gap-3 border-b border-base-300/70 pb-3">
-          <div className="flex items-center gap-2.5">
+        <div className={`flex min-h-8 items-center justify-between gap-3 ${filtersOpen ? "border-b border-base-300/70 pb-3" : ""}`}>
+          <button
+            className="flex min-h-8 min-w-0 flex-1 items-center gap-2.5 text-left"
+            type="button"
+            aria-expanded={filtersOpen}
+            aria-label={t("logs.filters")}
+            onClick={() => setFiltersOpen((open) => !open)}
+          >
             <span className="grid size-8 place-items-center rounded-xl bg-primary/10 text-primary">
               <AppIcon name="sliders" className="size-4" />
             </span>
@@ -722,7 +729,8 @@ export default function LogsPage({
                 {t("logs.activeFilterCount", { count: activeFilterCount })}
               </span>
             )}
-          </div>
+            <span className={`ml-auto text-base-content/45 transition-transform ${filtersOpen ? "rotate-180" : ""}`} aria-hidden="true">⌄</span>
+          </button>
           <button
             className="btn btn-ghost btn-sm min-h-8 px-2.5 text-xs font-bold text-base-content/60"
             type="button"
@@ -733,6 +741,7 @@ export default function LogsPage({
           </button>
         </div>
 
+        {filtersOpen && (
         <div className="grid grid-cols-12 items-end gap-3">
           <label className={`${fieldLabel} col-span-12 md:col-span-4 xl:col-span-2`}>
             <span className={fieldLabelText}>{t("logs.keyword")}</span>
@@ -844,6 +853,7 @@ export default function LogsPage({
           </select>
         </label>
         </div>
+        )}
       </section>
       )}
 
