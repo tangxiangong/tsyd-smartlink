@@ -233,13 +233,30 @@ describe("infusion profile state ownership", () => {
     });
     expect(logged.summary.alarmCount).toBe(1);
 
-    const cleared = reduceInfusionPumpState(logged.state, {
+    const repeated = reduceInfusionPumpState(logged.state, {
+      type: "log",
+      payload: {
+        sessionId: status.sessionId,
+        level: "ERROR",
+        module: "输液泵",
+        eventName: "下气泡传感器故障",
+        code: 0x0212,
+        arg0: 0,
+        arg1: 0,
+        summary: "设备报警：下气泡传感器故障",
+      },
+      receivedAt: new Date(receivedAt.getTime() + 10_000),
+    });
+    expect((repeated.state as any).logs).toHaveLength(2);
+    expect((repeated.state as any).logs[0].id).not.toBe((repeated.state as any).logs[1].id);
+
+    const cleared = reduceInfusionPumpState(repeated.state, {
       type: "status",
       payload: { ...status, state: "idle", faultCode: 0 },
       receivedAt,
     });
     expect(cleared.summary.alarmCount).toBe(0);
-    expect((cleared.state as any).logs).toHaveLength(1);
+    expect((cleared.state as any).logs).toHaveLength(2);
   });
 
   test("keeps unknown device values empty and never substitutes English demo data", () => {
@@ -355,6 +372,8 @@ describe("infusion-pump UI boundaries", () => {
     expect(realtime).toContain("<RealtimeAlarmCenter logs={recentLogs} />");
     expect(alarms).toContain("currentAlarm = null");
     expect(alarms).toContain("alarm.id !== currentAlarm?.id");
+    expect(alarms).not.toContain("alarm.deviceEvent?.code !== currentCode");
+    expect(alarms).toContain("同码 LOG_EVENT 仍作为每周期一次的临时提醒叠放");
     expect(alarms).toContain("3_000");
     expect(alarms).toContain("clearAllAlarms");
     expect(alarms).toContain("clearAlarm");

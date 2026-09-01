@@ -50,11 +50,11 @@ export default function RealtimeAlarmCenter({ logs, currentAlarm = null }: Props
   const timedActiveAlarms = activeAlarmIds
     .map((id) => alarmHistory.find((alarm) => alarm.id === id))
     .filter((alarm): alarm is MachineLog => Boolean(alarm));
-  const currentCode = currentAlarm?.deviceEvent?.code;
   const activeAlarms = currentAlarm
     ? [
         currentAlarm,
-        ...timedActiveAlarms.filter((alarm) => alarm.deviceEvent?.code !== currentCode),
+        /* 当前报警常驻；同码 LOG_EVENT 仍作为每周期一次的临时提醒叠放。 */
+        ...timedActiveAlarms.filter((alarm) => alarm.id !== currentAlarm.id),
       ].slice(0, 3)
     : timedActiveAlarms;
 
@@ -85,8 +85,7 @@ export default function RealtimeAlarmCenter({ logs, currentAlarm = null }: Props
     if (unseenAlarmIds.length === 0) return;
 
     const newAlarmIds = unseenAlarms
-      .filter((alarm) => alarm.id !== currentAlarm?.id
-        && alarm.deviceEvent?.code !== currentCode)
+      .filter((alarm) => alarm.id !== currentAlarm?.id)
       .slice(0, 3)
       .map((alarm) => alarm.id);
     setSeenAlarmIds((current) => Array.from(new Set([...current, ...unseenAlarmIds])));

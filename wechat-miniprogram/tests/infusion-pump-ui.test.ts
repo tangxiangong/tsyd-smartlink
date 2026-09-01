@@ -36,7 +36,18 @@ test("production mini-program contains no infusion mock session or preview entry
   assert.doesNotMatch(workspace, /infusion-debug-|UI 预览/);
 });
 
-test("real profile 2 session bootstraps STATUS and never falls back to mock telemetry", () => {
+test("repeated current-alarm events remain visible as one toast per alarm cycle", () => {
+  const alarms = readFileSync(
+    "miniprogram/components/realtime-alarm-center/realtime-alarm-center.tsx",
+    "utf8",
+  );
+
+  assert.match(alarms, /alarm\.id !== currentAlarm\?\.id/);
+  assert.doesNotMatch(alarms, /alarm\.deviceEvent\?\.code !== currentCode/);
+  assert.match(alarms, /同码 LOG_EVENT 仍作为每周期一次的临时提醒叠放/);
+});
+
+test("real profile 2 session bootstraps STATUS and never falls back to mock telemetry", async () => {
   hydrateAppStore();
   const profile: DeviceProfile = {
     sessionId: "wifi:pump-state",
@@ -105,6 +116,25 @@ test("real profile 2 session bootstraps STATUS and never falls back to mock tele
   });
   session = getAppSnapshot().sessions.find((item) => item.profile.sessionId === profile.sessionId);
   assert.equal(session && getAlarmCount(session), 1);
+  assert.equal(session?.liveLogs.length, 1);
+
+  await new Promise((resolve) => setTimeout(resolve, 2));
+  emitTransportEvent({
+    type: "log",
+    payload: {
+      sessionId: profile.sessionId,
+      level: "ERROR",
+      module: "输液泵",
+      eventName: "系统故障",
+      code: 0x020c,
+      arg0: 0,
+      arg1: 0,
+      summary: "设备报警：系统故障",
+    },
+  });
+  session = getAppSnapshot().sessions.find((item) => item.profile.sessionId === profile.sessionId);
+  assert.equal(session?.liveLogs.length, 2);
+  assert.notEqual(session?.liveLogs[0]?.id, session?.liveLogs[1]?.id);
 
   emitTransportEvent({
     type: "infusion",
