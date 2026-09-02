@@ -16,7 +16,7 @@ seq + payload + CRC16-Modbus）与 TSYD CPR 完全一致，客户端的通用解
 | `0x01` | `HELLO` | 客户端→设备 | 无 |
 | `0x02` | `HELLO_ACK` | 设备→客户端 | `fw_major, fw_minor, fw_patch, product_number_len, product_number[]` |
 | `0x03` | `GET_STATUS` | 客户端→设备 | 无 |
-| `0x04` | `STATUS` | 设备→客户端 | 10 字节，布局与 CPR 相同 |
+| `0x04` | `STATUS` | 设备→客户端 | 10 字节，Profile 2 字段语义见下文 |
 | `0x05` | `START_STREAM` | 客户端→设备 | 无 |
 | `0x06` | `ACK` | 双向 | 无 |
 | `0x07` | `NACK` | 设备→客户端 | 无 |
@@ -97,19 +97,20 @@ session id、其余字段清零，作用是把已通过的认证绑定到某一�
 SoftAP 配网会话期间，WiFi 通路只走配网握手：`HELLO` 也会被回 `ERROR`，
 PIN 未过时回的是 `SETUP_AUTH_RESULT` 而不是 `AUTH_RESULT`。
 
-### `STATUS`（10 字节，与 CPR 相同）
+### `STATUS`（10 字节，Profile 2 活动态与报警态独立）
 
 | 偏移 | 长度 | 字段 |
 | ---: | ---: | --- |
-| 0 | 1 | `state`：0 待机、1 运行、2 暂停、3 故障 |
-| 1 | 1 | `mode`：仅运行态有效，其余固定 `0x00` |
+| 0 | 1 | `state`：0 待机、1 运行、2 暂停；3 保留，客户端必须拒绝 |
+| 1 | 1 | `mode`：当前输液模式，0 滴数、1 容量、2 体重、3 药物、4 编程、5 时间总量、6 新生儿、7 微量 |
 | 2 | 4 | `runtime_seconds` |
 | 6 | 1 | `battery_percent`，`0xFF` 未知 |
-| 7 | 2 | `fault_code` |
+| 7 | 2 | `fault_code`：0 无报警，1..19 当前活动报警 |
 | 9 | 1 | `charge_state`：0 未充电、1 充电中、2 已充满 |
 
-`state=3` 与 `fault_code!=0` 必须同时成立；任一方单独出现均为矛盾状态帧，客户端必须拒绝。
-客户端协议模型将其解码为 `AlarmLifecycle.Active`。
+`state` 只描述输注活动，`fault_code` 独立描述报警；因此“待机 + 长时间未操作”必须编码为
+`state=0, fault_code=17`，不得把报警覆盖成故障运行态。客户端协议模型将非零
+`fault_code` 解码为 `AlarmLifecycle.Active`。
 
 ### `AUTH_RESULT` 结果码
 
@@ -181,8 +182,8 @@ profile `0x0002` 的实时页占满 32 字节 payload，因此通用层必须同
 是独立的一次性事件并进入事件历史；仅在没有同设备同码活动报警时显示 3 秒提醒，活动
 报警接管后必须取消对应临时提醒，设备复位后不得再次浮现。
 客户端协议模型将 `LOG_EVENT` 解码为 `AlarmLifecycle.Transient`。
-特殊状态占偏移 5 的 bit0..1，运行状态占 bit2..3（0 待机、1 输液、2 暂停、3 故障）。
-实时页同样要求运行状态 3 与 `flags.bit3..7!=0` 同时成立。
+特殊状态占偏移 5 的 bit0..1，活动状态占 bit2..3（0 待机、1 输液、2 暂停；3 保留并拒绝）。
+活动状态与 `flags.bit3..7` 的当前报警编号相互独立。
 
 | 偏移 | 长度 | 字段与单位 |
 | ---: | ---: | --- |

@@ -12,7 +12,7 @@ import { AlarmLifecycle } from "../miniprogram/services/types";
 
 test("infusion profile decodes the same live vector as desktop", () => {
   const payload = new Uint8Array(32);
-  payload.set([1, 0, 7, 7 | (17 << 3), 1, 2 | (3 << 2), 20, 0]);
+  payload.set([1, 0, 7, 7 | (17 << 3), 1, 0, 20, 0]);
   const view = new DataView(payload.buffer);
   view.setUint32(8, 6025, true);
   view.setUint32(12, 5000, true);
@@ -25,21 +25,28 @@ test("infusion profile decodes the same live vector as desktop", () => {
   const patch = decodeInfusionFrame({ profileId: INFUSION_PROFILE_ID, opcode: 0x20, seq: 1, payload });
   assert.ok(patch);
   assert.equal(patch.generation, 7);
-  assert.equal(patch.runState, "fault");
+  assert.equal(patch.runState, "idle");
   assert.equal(patch.mode, "volume");
-  assert.equal(patch.specialState, "bolus");
+  assert.equal(patch.specialState, null);
   assert.equal(patch.faultCode, 17);
   assert.equal(patch.flowRateMlPerHour, 60.25);
   assert.equal(patch.pressureKpa, 12);
 });
 
-test("infusion protocol rejects contradictory active alarm state", () => {
-  assert.equal(decodeInfusionFrame({
+test("infusion protocol keeps activity state independent from active alarms", () => {
+  assert.deepEqual(decodeInfusionFrame({
     profileId: 2,
     opcode: 0x04,
     seq: 1,
-    payload: Uint8Array.of(1, 0, 0, 0, 0, 0, 50, 17, 0, 0),
-  }), null);
+    payload: Uint8Array.of(0, 4, 0, 0, 0, 0, 50, 17, 0, 0),
+  }), {
+    runState: "idle",
+    mode: "program",
+    runtimeSeconds: 0,
+    batteryPercent: 50,
+    faultCode: 17,
+    chargeState: "notCharging",
+  });
   assert.equal(decodeInfusionFrame({
     profileId: 2,
     opcode: 0x04,
@@ -49,12 +56,27 @@ test("infusion protocol rejects contradictory active alarm state", () => {
 
   const activeWithoutFaultState = new Uint8Array(32);
   activeWithoutFaultState.set([1, 0, 1, 17 << 3, 1, 0]);
-  assert.equal(decodeInfusionFrame({
+  assert.deepEqual(decodeInfusionFrame({
     profileId: 2,
     opcode: 0x20,
     seq: 1,
     payload: activeWithoutFaultState,
-  }), null);
+  }), {
+    generation: 1,
+    runState: "idle",
+    mode: "volume",
+    specialState: null,
+    faultCode: 17,
+    dropFactorDropsPerMl: 0,
+    flowRateMlPerHour: 0,
+    presetVolumeMl: 0,
+    accumulatedVolumeMl: 0,
+    remainingTimeSeconds: 0,
+    pressureKpa: null,
+    pressureScaleMaxKpa: 0,
+    heaterSetTemperatureC: null,
+    heaterCurrentTemperatureC: null,
+  });
 });
 
 test("infusion realtime logs accept only readable WARN/ERROR alarms", () => {
@@ -101,11 +123,11 @@ test("infusion status and mode details include ownership fields", () => {
     profileId: 2,
     opcode: 0x04,
     seq: 1,
-    payload: Uint8Array.of(3, 0, 42, 0, 0, 0, 88, 12, 0, 1),
+    payload: Uint8Array.of(0, 1, 42, 0, 0, 0, 88, 12, 0, 1),
   });
   assert.deepEqual(status, {
-    runState: "fault",
-    mode: "dropRate",
+    runState: "idle",
+    mode: "volume",
     runtimeSeconds: 42,
     batteryPercent: 88,
     faultCode: 12,

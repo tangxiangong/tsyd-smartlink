@@ -126,7 +126,7 @@ test("real profile 2 session bootstraps STATUS and never falls back to mock tele
   };
   const status: StatusEvent = {
     sessionId: profile.sessionId,
-    state: "fault",
+    state: "idle",
     mode: "unknown",
     runtimeSeconds: 42,
     batteryPercent: 27,
@@ -152,7 +152,7 @@ test("real profile 2 session bootstraps STATUS and never falls back to mock tele
     heaterSetTemperatureC: session.infusionTelemetry.heaterSetTemperatureC,
     drugConcentrationMgPerMl: session.infusionTelemetry.drugConcentrationMgPerMl,
   }, {
-    runState: "fault",
+    runState: "idle",
     runtimeSeconds: 42,
     batteryPercent: 27,
     faultCode: 12,

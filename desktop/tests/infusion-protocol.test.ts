@@ -28,7 +28,7 @@ describe("infusion profile 0x0002", () => {
 
   test("decodes the 32 byte live sample page including current alarm state", () => {
     const payload = new Uint8Array(32);
-    payload.set([1, 0, 7, 7 | (17 << 3), 1, 2 | (3 << 2), 20, 0]);
+    payload.set([1, 0, 7, 7 | (17 << 3), 1, 0, 20, 0]);
     new DataView(payload.buffer).setUint32(8, 6025, true);
     new DataView(payload.buffer).setUint32(12, 5000, true);
     new DataView(payload.buffer).setUint32(16, 368, true);
@@ -39,9 +39,9 @@ describe("infusion profile 0x0002", () => {
     new DataView(payload.buffer).setUint16(30, 368, true);
     expect(decodeInfusionFrame(frame(0x20, [...payload]))).toMatchObject({
       generation: 7,
-      runState: "fault",
+      runState: "idle",
       mode: "volume",
-      specialState: "bolus",
+      specialState: null,
       faultCode: 17,
       flowRateMlPerHour: 60.25,
       presetVolumeMl: 500,
@@ -55,14 +55,25 @@ describe("infusion profile 0x0002", () => {
     expect(decodeInfusionFrame({ ...frame(0x20, [1, 0]), profileId: 1 })).toBeNull();
     expect(decodeInfusionFrame(frame(0x20, [2, 0, 0, 0]))).toBeNull();
     expect(decodeInfusionFrame(frame(0x04, [3, 0, 0, 0, 0, 0, 50, 20, 0, 0]))).toBeNull();
-    expect(decodeInfusionFrame(frame(0x04, [1, 0, 0, 0, 0, 0, 50, 12, 0, 0]))).toBeNull();
+    expect(decodeInfusionFrame(frame(0x04, [0, 4, 0, 0, 0, 0, 50, 17, 0, 0]))).toEqual({
+      runState: "idle",
+      mode: "program",
+      runtimeSeconds: 0,
+      batteryPercent: 50,
+      faultCode: 17,
+      chargeState: "notCharging",
+    });
     expect(decodeInfusionFrame(frame(0x04, [3, 0, 0, 0, 0, 0, 50, 0, 0, 0]))).toBeNull();
     const invalidAlarm = new Array(32).fill(0);
     invalidAlarm.splice(0, 6, 1, 0, 1, 20 << 3, 1, 0);
     expect(decodeInfusionFrame(frame(0x20, invalidAlarm))).toBeNull();
     const activeWithoutFaultState = new Array(32).fill(0);
     activeWithoutFaultState.splice(0, 6, 1, 0, 1, 17 << 3, 1, 0);
-    expect(decodeInfusionFrame(frame(0x20, activeWithoutFaultState))).toBeNull();
+    expect(decodeInfusionFrame(frame(0x20, activeWithoutFaultState))).toMatchObject({
+      runState: "idle",
+      mode: "volume",
+      faultCode: 17,
+    });
     const faultStateWithoutActive = new Array(32).fill(0);
     faultStateWithoutActive.splice(0, 6, 1, 0, 1, 0, 1, 3 << 2);
     expect(decodeInfusionFrame(frame(0x20, faultStateWithoutActive))).toBeNull();

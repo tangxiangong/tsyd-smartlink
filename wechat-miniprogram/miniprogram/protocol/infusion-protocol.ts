@@ -89,14 +89,19 @@ export function infusionAlarmLevel(alarm: number): "WARN" | "ERROR" {
 
 function status(payload: Uint8Array): InfusionTelemetryPatch | null {
   if (payload.length !== 10) return null;
-  const state = (["idle", "running", "paused", "fault"] as RunState[])[payload[0]];
+  const state = (["idle", "running", "paused"] as RunState[])[payload[0]];
   const mode = modes[payload[1]];
   const chargeState = (["notCharging", "charging", "complete"] as BatteryChargeState[])[payload[9]];
   const faultCode = u16(payload, 7);
   if (!state || !mode || !chargeState || (payload[6] > 100 && payload[6] !== 0xff) || faultCode > 19) return null;
-  if ((state === "fault") !== (faultCode !== 0)) return null;
-  if (state !== "running" && payload[1] !== 0) return null;
-  return { runState: state, mode, runtimeSeconds: u32(payload, 2), batteryPercent: payload[6] === 0xff ? null : payload[6], faultCode, chargeState };
+  return {
+    runState: state,
+    mode,
+    runtimeSeconds: u32(payload, 2),
+    batteryPercent: payload[6] === 0xff ? null : payload[6],
+    faultCode,
+    chargeState,
+  };
 }
 
 function sample(payload: Uint8Array): InfusionTelemetryPatch | null {
@@ -104,9 +109,9 @@ function sample(payload: Uint8Array): InfusionTelemetryPatch | null {
   const generation = payload[2];
   if (payload[1] === 0) {
     if (payload.length !== 32 || !modes[payload[4]] || payload[5] > 0x0f || (payload[3] >> 3) > 19) return null;
-    const runState = (["idle", "running", "paused", "fault"] as const)[payload[5] >> 2];
+    const runState = (["idle", "running", "paused"] as const)[payload[5] >> 2];
     const faultCode = payload[3] >> 3;
-    if ((runState === "fault") !== (faultCode !== 0)) return null;
+    if (!runState) return null;
     return {
       generation,
       runState,

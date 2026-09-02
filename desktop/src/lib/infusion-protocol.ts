@@ -126,13 +126,11 @@ export function infusionAlarmLevel(alarm: number): "WARN" | "ERROR" {
 
 function decodeStatus(payload: Uint8Array): InfusionTelemetryPatch | null {
   if (payload.length !== 10) return null;
-  const runState: InfusionRunState[] = ["idle", "running", "paused", "fault"];
+  const runState: InfusionRunState[] = ["idle", "running", "paused"];
   const state = runState[payload[0]];
   const mode = modes[payload[1]];
   const faultCode = u16(payload, 7);
   if (!state || !mode || payload[6] > 100 && payload[6] !== 0xff || faultCode > 19 || payload[9] > 2) return null;
-  if ((state === "fault") !== (faultCode !== 0)) return null;
-  if (state !== "running" && payload[1] !== 0) return null;
   return {
     runState: state,
     mode,
@@ -149,9 +147,9 @@ function decodeSamplePage(payload: Uint8Array): InfusionTelemetryPatch | null {
   switch (payload[1]) {
     case 0: {
       if (payload.length !== 32 || !modes[payload[4]] || payload[5] > 0x0f || (payload[3] >> 3) > 19) return null;
-      const runState = (["idle", "running", "paused", "fault"] as const)[payload[5] >> 2];
+      const runState = (["idle", "running", "paused"] as const)[payload[5] >> 2];
       const faultCode = payload[3] >> 3;
-      if ((runState === "fault") !== (faultCode !== 0)) return null;
+      if (!runState) return null;
       return {
         generation,
         runState,

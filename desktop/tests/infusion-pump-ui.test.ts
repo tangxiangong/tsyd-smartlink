@@ -234,7 +234,7 @@ describe("infusion profile state ownership", () => {
   const receivedAt = new Date("2026-08-31T12:34:56Z");
   const status = {
     sessionId: "wifi:pump",
-    state: "fault" as const,
+    state: "idle" as const,
     mode: "unknown" as const,
     runtimeSeconds: 42,
     batteryPercent: 27,
@@ -251,7 +251,7 @@ describe("infusion profile state ownership", () => {
     });
     const state = result.state as any;
     expect(state.telemetry).toMatchObject({
-      runState: "fault",
+      runState: "idle",
       runtimeSeconds: 42,
       batteryPercent: 27,
       faultCode: 12,
@@ -263,7 +263,7 @@ describe("infusion profile state ownership", () => {
       doseRateMicrogramsPerKgMinute: null,
       weightKg: null,
     });
-    expect(result.summary).toMatchObject({ runState: "fault", batteryPercent: 27, alarmCount: 1 });
+    expect(result.summary).toMatchObject({ runState: "idle", batteryPercent: 27, alarmCount: 1 });
   });
 
   test("derives the current readable alarm from STATUS and counts only active state", () => {
@@ -336,10 +336,11 @@ describe("infusion profile state ownership", () => {
     });
     const active = reduceInfusionPumpState(connected.state, {
       type: "infusion",
-      payload: { generation: 1, runState: "fault", faultCode: 17 },
+      payload: { generation: 1, runState: "idle", faultCode: 17 },
       receivedAt: new Date(receivedAt.getTime() + 1_000),
     });
     expect(active.summary.alarmCount).toBe(1);
+    expect(active.summary.runState).toBe("idle");
     expect(createInfusionCurrentAlarm(
       (active.state as any).telemetry.faultCode,
       (active.state as any).lastSync,
