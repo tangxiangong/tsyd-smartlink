@@ -16,7 +16,7 @@ export const INFUSION_STORED_ACTION_MODULE = 0x01;
 export const INFUSION_STORED_ALARM_MODULE = 0x02;
 export const SUPPORTED_INFUSION_STORED_LOG_CODES = [
   0x0102, 0x0105, 0x0106, 0x0107, 0x0109, 0x010a,
-  ...Array.from({ length: 19 }, (_, index) => 0x0201 + index),
+  ...Array.from({ length: 20 }, (_, index) => 0x0201 + index),
 ] as readonly number[];
 const modes: InfusionMode[] = ["dropRate", "volume", "weight", "drugLibrary", "program", "timeVolume", "neonatal", "micro"];
 
@@ -97,18 +97,18 @@ export function decodeInfusionLogFrame(frame: DeviceFrame, sessionId: string): L
   const code = u16(frame.payload, 2);
   const arg0 = u16(frame.payload, 4);
   const arg1 = u16(frame.payload, 6);
-  const isAlarm = code >= 0x0201 && code <= 0x0213;
+  const isAlarm = code >= 0x0201 && code <= 0x0214;
   if (!isAlarm) return null;
   const label = infusionAlarmName(code - 0x0200);
   return { sessionId, level, module: "输液泵", eventName: label, code, arg0, arg1, summary: `设备报警：${label}`, alarmLifecycle: AlarmLifecycle.Transient };
 }
 
 export function infusionAlarmName(alarm: number): string {
-  return ["", "气泡报警", "泵门开启", "下游阻塞", "上游阻塞", "输液完成", "输液速度异常", "电池电量耗尽", "主从通信异常", "上气泡传感器故障", "上压力传感器故障", "温度过高", "系统故障", "泵故障", "电池电量低", "加热器故障", "交流电源断开", "长时间未操作", "下气泡传感器故障", "下压力传感器故障"][alarm] ?? "设备报警";
+  return ["", "下气泡报警", "泵门开启", "下游阻塞", "上游阻塞", "输液完成", "输液速度异常", "电池电量耗尽", "主从通信异常", "上气泡传感器故障", "上压力传感器故障", "温度过高", "系统故障", "泵故障", "上气泡报警", "下气泡传感器故障", "下压力传感器故障", "电池电量低", "加热器故障", "交流电源断开", "长时间未操作"][alarm] ?? "设备报警";
 }
 
 export function infusionAlarmLevel(alarm: number): "WARN" | "ERROR" {
-  return alarm >= 1 && (alarm <= 13 || alarm === 18 || alarm === 19) ? "ERROR" : "WARN";
+  return alarm >= 1 && alarm <= 16 ? "ERROR" : "WARN";
 }
 
 export function infusionStoredLogModuleLabel(module: number): string {
@@ -119,7 +119,7 @@ export function infusionStoredLogModuleLabel(module: number): string {
 
 export function infusionStoredLogEventName(code: number): string {
   if (code >= 0x0101 && code <= 0x010e) return infusionActionNames[code - 0x0100];
-  if (code >= 0x0201 && code <= 0x0213) return infusionAlarmName(code - 0x0200);
+  if (code >= 0x0201 && code <= 0x0214) return infusionAlarmName(code - 0x0200);
   throw new Error("输液泵日志事件无效");
 }
 
@@ -152,7 +152,7 @@ function status(payload: Uint8Array): InfusionTelemetryPatch | null {
   const mode = modes[payload[1]];
   const chargeState = (["notCharging", "charging", "complete"] as BatteryChargeState[])[payload[9]];
   const faultCode = u16(payload, 7);
-  if (!state || !mode || !chargeState || (payload[6] > 100 && payload[6] !== 0xff) || faultCode > 19) return null;
+  if (!state || !mode || !chargeState || (payload[6] > 100 && payload[6] !== 0xff) || faultCode > 20) return null;
   return {
     runState: state,
     mode,
@@ -167,7 +167,7 @@ function sample(payload: Uint8Array): InfusionTelemetryPatch | null {
   if (payload.length < 4 || payload[0] !== 1) return null;
   const generation = payload[2];
   if (payload[1] === 0) {
-    if (payload.length !== 32 || !modes[payload[4]] || payload[5] > 0x0f || (payload[3] >> 3) > 19) return null;
+    if (payload.length !== 32 || !modes[payload[4]] || payload[5] > 0x0f || (payload[3] >> 3) > 20) return null;
     const runState = (["idle", "running", "paused"] as const)[payload[5] >> 2];
     const faultCode = payload[3] >> 3;
     if (!runState) return null;

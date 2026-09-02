@@ -267,20 +267,20 @@ describe("infusion profile state ownership", () => {
   });
 
   test("derives the current readable alarm from STATUS and counts only active state", () => {
-    const current = createInfusionCurrentAlarm(18, "20:01:02", receivedAt);
+    const current = createInfusionCurrentAlarm(15, "20:01:02", receivedAt);
     expect(current).toMatchObject({
-      id: "infusion-current-alarm-18",
+      id: "infusion-current-alarm-15",
       level: "ERROR",
       event: "下气泡传感器故障",
       summary: "当前设备报警：下气泡传感器故障",
       alarmLifecycle: AlarmLifecycle.Active,
-      deviceEvent: { code: 0x0212 },
+      deviceEvent: { code: 0x020F },
     });
 
     const initial = createInfusionPumpModuleState();
     const faulted = reduceInfusionPumpState(initial.state, {
       type: "status",
-      payload: { ...status, faultCode: 18 },
+      payload: { ...status, faultCode: 15 },
       receivedAt,
     });
     const logged = reduceInfusionPumpState(faulted.state, {
@@ -290,7 +290,7 @@ describe("infusion profile state ownership", () => {
         level: "ERROR",
         module: "输液泵",
         eventName: "下气泡传感器故障",
-        code: 0x0212,
+        code: 0x020F,
         arg0: 0,
         arg1: 0,
         summary: "设备报警：下气泡传感器故障",
@@ -307,7 +307,7 @@ describe("infusion profile state ownership", () => {
         level: "ERROR",
         module: "输液泵",
         eventName: "下气泡传感器故障",
-        code: 0x0212,
+        code: 0x020F,
         arg0: 0,
         arg1: 0,
         summary: "设备报警：下气泡传感器故障",
@@ -336,7 +336,7 @@ describe("infusion profile state ownership", () => {
     });
     const active = reduceInfusionPumpState(connected.state, {
       type: "infusion",
-      payload: { generation: 1, runState: "idle", faultCode: 17 },
+      payload: { generation: 1, runState: "idle", faultCode: 20 },
       receivedAt: new Date(receivedAt.getTime() + 1_000),
     });
     expect(active.summary.alarmCount).toBe(1);
@@ -346,7 +346,7 @@ describe("infusion profile state ownership", () => {
       (active.state as any).lastSync,
       receivedAt,
     )).toMatchObject({
-      id: "infusion-current-alarm-17",
+      id: "infusion-current-alarm-20",
       event: "长时间未操作",
       summary: "当前设备报警：长时间未操作",
     });

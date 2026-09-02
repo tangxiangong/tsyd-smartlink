@@ -29,7 +29,7 @@ describe("infusion profile 0x0002", () => {
 
   test("decodes the 32 byte live sample page including current alarm state", () => {
     const payload = new Uint8Array(32);
-    payload.set([1, 0, 7, 7 | (17 << 3), 1, 0, 20, 0]);
+    payload.set([1, 0, 7, 7 | (20 << 3), 1, 0, 20, 0]);
     new DataView(payload.buffer).setUint32(8, 6025, true);
     new DataView(payload.buffer).setUint32(12, 5000, true);
     new DataView(payload.buffer).setUint32(16, 368, true);
@@ -43,7 +43,7 @@ describe("infusion profile 0x0002", () => {
       runState: "idle",
       mode: "volume",
       specialState: null,
-      faultCode: 17,
+      faultCode: 20,
       flowRateMlPerHour: 60.25,
       presetVolumeMl: 500,
       accumulatedVolumeMl: 36.8,
@@ -56,24 +56,24 @@ describe("infusion profile 0x0002", () => {
     expect(decodeInfusionFrame({ ...frame(0x20, [1, 0]), profileId: 1 })).toBeNull();
     expect(decodeInfusionFrame(frame(0x20, [2, 0, 0, 0]))).toBeNull();
     expect(decodeInfusionFrame(frame(0x04, [3, 0, 0, 0, 0, 0, 50, 20, 0, 0]))).toBeNull();
-    expect(decodeInfusionFrame(frame(0x04, [0, 4, 0, 0, 0, 0, 50, 17, 0, 0]))).toEqual({
+    expect(decodeInfusionFrame(frame(0x04, [0, 4, 0, 0, 0, 0, 50, 20, 0, 0]))).toEqual({
       runState: "idle",
       mode: "program",
       runtimeSeconds: 0,
       batteryPercent: 50,
-      faultCode: 17,
+      faultCode: 20,
       chargeState: "notCharging",
     });
     expect(decodeInfusionFrame(frame(0x04, [3, 0, 0, 0, 0, 0, 50, 0, 0, 0]))).toBeNull();
     const invalidAlarm = new Array(32).fill(0);
-    invalidAlarm.splice(0, 6, 1, 0, 1, 20 << 3, 1, 0);
+    invalidAlarm.splice(0, 6, 1, 0, 1, 21 << 3, 1, 0);
     expect(decodeInfusionFrame(frame(0x20, invalidAlarm))).toBeNull();
     const activeWithoutFaultState = new Array(32).fill(0);
-    activeWithoutFaultState.splice(0, 6, 1, 0, 1, 17 << 3, 1, 0);
+    activeWithoutFaultState.splice(0, 6, 1, 0, 1, 20 << 3, 1, 0);
     expect(decodeInfusionFrame(frame(0x20, activeWithoutFaultState))).toMatchObject({
       runState: "idle",
       mode: "volume",
-      faultCode: 17,
+      faultCode: 20,
     });
     const faultStateWithoutActive = new Array(32).fill(0);
     faultStateWithoutActive.splice(0, 6, 1, 0, 1, 0, 1, 3 << 2);
@@ -87,7 +87,7 @@ describe("infusion profile 0x0002", () => {
   test("accepts only WARN/ERROR alarm events with readable names", () => {
     expect(decodeInfusionLogFrame(frame(0x30, [0, 1, 4, 1, 0, 0, 0, 0]))).toBeNull();
     expect(decodeInfusionLogFrame(frame(0x30, [3, 1, 1, 2, 0, 0, 0, 0]))).toBeNull();
-    expect(decodeInfusionLogFrame(frame(0x30, [1, 1, 16, 2, 0, 0, 0, 0]))).toMatchObject({
+    expect(decodeInfusionLogFrame(frame(0x30, [1, 1, 19, 2, 0, 0, 0, 0]))).toMatchObject({
       level: "WARN",
       eventName: "交流电源断开",
       summary: "设备报警：交流电源断开",
@@ -95,13 +95,13 @@ describe("infusion profile 0x0002", () => {
     });
     expect(decodeInfusionLogFrame(frame(0x30, [2, 1, 1, 2, 0, 0, 0, 0]))).toMatchObject({
       level: "ERROR",
-      eventName: "气泡报警",
+      eventName: "下气泡报警",
     });
     const sensorAlarms = [
       [9, "上气泡传感器故障"],
       [10, "上压力传感器故障"],
-      [18, "下气泡传感器故障"],
-      [19, "下压力传感器故障"],
+      [15, "下气泡传感器故障"],
+      [16, "下压力传感器故障"],
     ] as const;
     sensorAlarms.forEach(([alarmId, eventName]) => {
       expect(infusionAlarmName(alarmId)).toBe(eventName);
@@ -117,7 +117,8 @@ describe("infusion profile 0x0002", () => {
   test("maps stored action and alarm codes without CPR semantics", () => {
     expect(infusionStoredEventName(0x0102)).toBe("关机");
     expect(infusionStoredEventName(0x010a)).toBe("停止 Bolus");
-    expect(infusionStoredEventName(0x0213)).toBe("下压力传感器故障");
+    expect(infusionStoredEventName(0x0210)).toBe("下压力传感器故障");
+    expect(infusionStoredEventName(0x0214)).toBe("长时间未操作");
   });
 
   test("assembles UTF-8 text by byte offset before decoding", () => {

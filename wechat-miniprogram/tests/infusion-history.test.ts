@@ -25,7 +25,7 @@ test("Profile 2 stored action and alarm records use the infusion catalog", () =>
   assert.equal(historicalLogToMachineLog(action).time, "01:00:00");
 
   const alarm = decodeStoredLogPayload(
-    [0x4e, 0x27, 0, 0, 2, 2, 0x13, 0x02, 0, 0, 0, 0],
+    [0x4e, 0x27, 0, 0, 2, 2, 0x10, 0x02, 0, 0, 0, 0],
     date,
     8,
     2,
@@ -43,10 +43,10 @@ test("Profile 2 stored action and alarm records use the infusion catalog", () =>
 });
 
 test("Profile 2 history filters accept its independent catalog without CPR collisions", async () => {
-  assert.equal(SUPPORTED_INFUSION_STORED_LOG_CODES.length, 25);
+  assert.equal(SUPPORTED_INFUSION_STORED_LOG_CODES.length, 26);
   assert.equal(infusionStoredLogModuleLabel(1), "输液操作");
   assert.equal(infusionStoredLogEventName(0x0102), "关机");
-  assert.equal(infusionStoredLogEventName(0x0201), "气泡报警");
+  assert.equal(infusionStoredLogEventName(0x0201), "下气泡报警");
 
   const page = await loadDeviceHistoryPage(
     {

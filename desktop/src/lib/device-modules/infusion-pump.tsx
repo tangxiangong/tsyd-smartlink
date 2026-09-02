@@ -578,7 +578,7 @@ export function createInfusionCurrentAlarm(
   lastSync: string,
   receivedAt = new Date(),
 ): MachineLog | null {
-  if (!Number.isInteger(faultCode) || faultCode <= 0 || faultCode > 19) return null;
+  if (!Number.isInteger(faultCode) || faultCode <= 0 || faultCode > 20) return null;
   const event = infusionAlarmName(faultCode);
   return {
     id: `infusion-current-alarm-${faultCode}`,

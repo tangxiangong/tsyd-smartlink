@@ -12,7 +12,7 @@ import { AlarmLifecycle } from "../miniprogram/services/types";
 
 test("infusion profile decodes the same live vector as desktop", () => {
   const payload = new Uint8Array(32);
-  payload.set([1, 0, 7, 7 | (17 << 3), 1, 0, 20, 0]);
+  payload.set([1, 0, 7, 7 | (20 << 3), 1, 0, 20, 0]);
   const view = new DataView(payload.buffer);
   view.setUint32(8, 6025, true);
   view.setUint32(12, 5000, true);
@@ -28,7 +28,7 @@ test("infusion profile decodes the same live vector as desktop", () => {
   assert.equal(patch.runState, "idle");
   assert.equal(patch.mode, "volume");
   assert.equal(patch.specialState, null);
-  assert.equal(patch.faultCode, 17);
+  assert.equal(patch.faultCode, 20);
   assert.equal(patch.flowRateMlPerHour, 60.25);
   assert.equal(patch.pressureKpa, 12);
 });
@@ -38,13 +38,13 @@ test("infusion protocol keeps activity state independent from active alarms", ()
     profileId: 2,
     opcode: 0x04,
     seq: 1,
-    payload: Uint8Array.of(0, 4, 0, 0, 0, 0, 50, 17, 0, 0),
+    payload: Uint8Array.of(0, 4, 0, 0, 0, 0, 50, 20, 0, 0),
   }), {
     runState: "idle",
     mode: "program",
     runtimeSeconds: 0,
     batteryPercent: 50,
-    faultCode: 17,
+    faultCode: 20,
     chargeState: "notCharging",
   });
   assert.equal(decodeInfusionFrame({
@@ -55,7 +55,7 @@ test("infusion protocol keeps activity state independent from active alarms", ()
   }), null);
 
   const activeWithoutFaultState = new Uint8Array(32);
-  activeWithoutFaultState.set([1, 0, 1, 17 << 3, 1, 0]);
+  activeWithoutFaultState.set([1, 0, 1, 20 << 3, 1, 0]);
   assert.deepEqual(decodeInfusionFrame({
     profileId: 2,
     opcode: 0x20,
@@ -66,7 +66,7 @@ test("infusion protocol keeps activity state independent from active alarms", ()
     runState: "idle",
     mode: "volume",
     specialState: null,
-    faultCode: 17,
+    faultCode: 20,
     dropFactorDropsPerMl: 0,
     flowRateMlPerHour: 0,
     presetVolumeMl: 0,
@@ -82,20 +82,20 @@ test("infusion protocol keeps activity state independent from active alarms", ()
 test("infusion realtime logs accept only readable WARN/ERROR alarms", () => {
   const infoAction = Uint8Array.of(0, 1, 4, 1, 0, 0, 0, 0);
   assert.equal(decodeInfusionLogFrame({ profileId: 2, opcode: 0x30, seq: 0x80, payload: infoAction }, "wifi:pump"), null);
-  const payload = Uint8Array.of(1, 1, 16, 2, 0, 0, 0, 0);
+  const payload = Uint8Array.of(1, 1, 19, 2, 0, 0, 0, 0);
   const log = decodeInfusionLogFrame({ profileId: 2, opcode: 0x30, seq: 0x81, payload }, "wifi:pump");
   assert.ok(log);
   assert.equal(log.level, "WARN");
   assert.equal(log.module, "输液泵");
   assert.equal(log.eventName, "交流电源断开");
-  assert.equal(log.code, 0x0210);
+  assert.equal(log.code, 0x0213);
   assert.equal(log.alarmLifecycle, AlarmLifecycle.Transient);
 
   const sensorAlarms = [
     [9, "上气泡传感器故障"],
     [10, "上压力传感器故障"],
-    [18, "下气泡传感器故障"],
-    [19, "下压力传感器故障"],
+    [15, "下气泡传感器故障"],
+    [16, "下压力传感器故障"],
   ] as const;
   sensorAlarms.forEach(([alarmId, eventName]) => {
     assert.equal(infusionAlarmName(alarmId), eventName);

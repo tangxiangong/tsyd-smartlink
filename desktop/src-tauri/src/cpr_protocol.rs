@@ -940,7 +940,7 @@ impl StoredLogPayload {
         let module = payload[STORED_LOG_MODULE_OFFSET];
         let code = read_u16_le(payload, STORED_LOG_CODE_OFFSET);
         let supported = if profile_id == INFUSION_PROFILE_ID {
-            matches!(code, 0x0102 | 0x0105..=0x0107 | 0x0109..=0x010A | 0x0201..=0x0213)
+            matches!(code, 0x0102 | 0x0105..=0x0107 | 0x0109..=0x010A | 0x0201..=0x0214)
                 && matches!(module, 1 | 2)
         } else {
             (1..=7).contains(&module) && SUPPORTED_LOG_EVENT_CODES.contains(&code)
@@ -1016,7 +1016,7 @@ fn infusion_log_event_label(code: u16) -> &'static str {
         0x010C => "修改速度",
         0x010D => "开始反抽",
         0x010E => "停止反抽",
-        0x0201 => "气泡报警",
+        0x0201 => "下气泡报警",
         0x0202 => "泵门开启",
         0x0203 => "下游阻塞",
         0x0204 => "上游阻塞",
@@ -1029,19 +1029,20 @@ fn infusion_log_event_label(code: u16) -> &'static str {
         0x020B => "温度过高",
         0x020C => "系统故障",
         0x020D => "泵故障",
-        0x020E => "电池电量低",
-        0x020F => "加热器故障",
-        0x0210 => "交流电源断开",
-        0x0211 => "长时间未操作",
-        0x0212 => "下气泡传感器故障",
-        0x0213 => "下压力传感器故障",
+        0x020E => "上气泡报警",
+        0x020F => "下气泡传感器故障",
+        0x0210 => "下压力传感器故障",
+        0x0211 => "电池电量低",
+        0x0212 => "加热器故障",
+        0x0213 => "交流电源断开",
+        0x0214 => "长时间未操作",
         _ => "输液泵日志",
     }
 }
 
 fn infusion_log_event_summary(code: u16, arg0: u16, arg1: u16) -> String {
     let event = infusion_log_event_label(code);
-    if matches!(code, 0x0201..=0x0213) {
+    if matches!(code, 0x0201..=0x0214) {
         return format!("设备报警：{event}");
     }
     let decimal_ml = |value: u16| format!("{}.{:01} mL", value / 10, value % 10);
@@ -1943,7 +1944,7 @@ mod tests {
         alarm[STORED_LOG_LEVEL_OFFSET] = 2;
         alarm[STORED_LOG_MODULE_OFFSET] = 2;
         alarm[STORED_LOG_CODE_OFFSET..STORED_LOG_CODE_OFFSET + 2]
-            .copy_from_slice(&0x0213u16.to_le_bytes());
+            .copy_from_slice(&0x0210u16.to_le_bytes());
         let alarm = StoredLogPayload::decode_for_profile(INFUSION_PROFILE_ID, &alarm).unwrap();
         assert_eq!(
             alarm.event_label_for_profile(INFUSION_PROFILE_ID),
@@ -1960,7 +1961,7 @@ mod tests {
         let mut payload = [0u8; STORED_LOG_PAYLOAD_LEN];
         payload[STORED_LOG_MODULE_OFFSET] = 2;
         payload[STORED_LOG_CODE_OFFSET..STORED_LOG_CODE_OFFSET + 2]
-            .copy_from_slice(&0x0213u16.to_le_bytes());
+            .copy_from_slice(&0x0214u16.to_le_bytes());
         assert_eq!(
             StoredLogPayload::decode(&payload),
             Err(ProtocolError::InvalidPayload)

@@ -168,10 +168,10 @@ test("real profile 2 session bootstraps STATUS and never falls back to mock tele
   emitTransportEvent({
     type: "infusion",
     sessionId: profile.sessionId,
-    payload: { generation: 1, runState: "idle", faultCode: 17 },
+    payload: { generation: 1, runState: "idle", faultCode: 20 },
   });
   session = getAppSnapshot().sessions.find((item) => item.profile.sessionId === profile.sessionId);
-  assert.equal(session?.infusionTelemetry?.faultCode, 17);
+  assert.equal(session?.infusionTelemetry?.faultCode, 20);
   assert.equal(session?.infusionTelemetry?.runState, "idle");
   assert.equal(session && getAlarmCount(session), 1);
 
@@ -179,10 +179,10 @@ test("real profile 2 session bootstraps STATUS and never falls back to mock tele
     type: "log",
     payload: {
       sessionId: profile.sessionId,
-      level: "ERROR",
+      level: "WARN",
       module: "输液泵",
       eventName: "长时间未操作",
-      code: 0x0211,
+      code: 0x0214,
       arg0: 0,
       arg1: 0,
       summary: "设备报警：长时间未操作",
@@ -198,10 +198,10 @@ test("real profile 2 session bootstraps STATUS and never falls back to mock tele
     type: "log",
     payload: {
       sessionId: profile.sessionId,
-      level: "ERROR",
+      level: "WARN",
       module: "输液泵",
       eventName: "长时间未操作",
-      code: 0x0211,
+      code: 0x0214,
       arg0: 0,
       arg1: 0,
       summary: "设备报警：长时间未操作",

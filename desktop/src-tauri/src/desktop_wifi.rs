@@ -300,7 +300,7 @@ fn validate_history_filters(profile_id: u16, filters: &HistoryFiltersDto) -> Res
     }
     let valid_event = |code: u16| {
         if profile_id == INFUSION_PROFILE_ID {
-            matches!(code, 0x0102 | 0x0105..=0x0107 | 0x0109..=0x010A | 0x0201..=0x0213)
+            matches!(code, 0x0102 | 0x0105..=0x0107 | 0x0109..=0x010A | 0x0201..=0x0214)
         } else {
             SUPPORTED_LOG_EVENT_CODES.contains(&code)
         }
@@ -2640,7 +2640,7 @@ mod tests {
                 INFUSION_PROFILE_ID,
                 &HistoryFiltersDto {
                     module_id: Some(2),
-                    event_code: Some(0x0213),
+                    event_code: Some(0x0214),
                     ..HistoryFiltersDto::default()
                 }
             )
