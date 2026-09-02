@@ -27,12 +27,13 @@ seq + payload + CRC16-Modbus）与 TSYD CPR 完全一致，客户端的通用解
 | `0x21` | `TARGETS` | 设备→客户端 | **接入方定义**（可不用） |
 | `0x30` | `LOG_EVENT` | 设备→客户端 | 8 字节 |
 | `0x31` | `LOG_ACK` | 客户端→设备 | 无 |
-| `0x32`~`0x35` | 存储日志分页 | 双向 | SDK 支持接入方回调；当前输液泵固件未接入本地历史，客户端不得主动查询 |
+| `0x32`~`0x35` | 存储日志分页 | 双向 | 与 MCC 一致，见“结构化日志” |
+| `0x36`~`0x37` | 日志占用 | 双向 | 与 Profile 1 相同的严格 13 字节响应，见“结构化日志” |
+| `0x38`~`0x39` | 日志模块统计 | 双向 | 严格 8 字节，仅输液操作、输液报警两项 |
 | `0x7F` | `ERROR` | 设备→客户端 | 1 字节，回显未识别的 opcode |
 
-当前输液泵接入只发布经过可读目录约束的实时报警，不注册存储日志、日志占用或电池详情
-回调。SmartLink 连接到 `profile_id=0x0002` 后不得发送 CPR 专属的 `0x36`~`0x39`
-日志占用请求，也不得把这些未实现能力的失败显示成设备故障。
+输液泵与 MCC 共用设备历史读取、分页、容量与分片导出机制；
+`profile_id` 只决定记录目录的可读语义，不能把 Profile 2 的动作/报警码按 CPR 事件解释。
 
 ### 配网与会话相关
 
@@ -124,9 +125,9 @@ BLE 通路上 `HELLO` 仍需先认证。
 
 ## 二、需要修改：通用层的长度上限
 
-profile `0x0002` 的实时页占满 32 字节 payload，因此通用层必须同时接受
+profile `0x0002` 的实时页使用协议上限 32 字节 payload，因此通用层必须同时接受
 `payload_len <= 32`、完整帧长 `<= 44`；桌面端和小程序的流式解码器必须用同一上限，
-不能只让 profile codec 接受 32 字节、却在外层传输解析时提前拒绝。
+不能由业务页突破这一上限。
 
 完整出厂编号也不能继续使用 CPR 旧客户端的 16 字节假设。
 
@@ -244,6 +245,46 @@ ERROR，中低优先级为 WARN。设备操作的 INFO 记录继续写入本地�
 的一次性报警事件，只用于通知与历史，不得累计成“活动报警”数量；与活动报警同设备同码
 时只保留常驻显示。当前协议只提供一个活动报警编号，因此概览统计“报警设备”，每台设备
 计 `0` 或 `1`。
+
+#### 存储历史、总条数与分片导出
+
+Profile 2 使用与 MCC 同类的二进制按日文件、运行时索引和固定容量循环保留，但记录目录
+只包含输液泵实际产生的操作与报警：
+
+| opcode | 名称 | payload |
+| ---: | --- | --- |
+| `0x32` | `LOG_DAY_REQUEST` | `day_index_le16`，0 为最新日期 |
+| `0x33` | `LOG_DAY` | `total_days_le16, valid_u8, date_yyyymmdd_le32, record_count_le32` |
+| `0x34` | `STORED_LOG_REQUEST` | `date_yyyymmdd_le32, record_index_le32` |
+| `0x35` | `STORED_LOG` | `timestamp_sec_le32, level_u8, module_u8, code_le16, arg0_le16, arg1_le16` |
+| `0x36` | `LOG_STORAGE_REQUEST` | 无 |
+| `0x37` | `LOG_STORAGE` | 严格 13 字节：`flags_u8, capacity_bytes_le32, total_records_le32, record_slot_size_le16, total_days_le16` |
+| `0x38` | `LOG_MODULE_USAGE_REQUEST` | 无 |
+| `0x39` | `LOG_MODULE_USAGE` | 严格 8 字节：`operation_records_le32, alarm_records_le32` |
+
+设备端每条二进制槽固定 32 字节，含结构化字段、CRC 与保留字节；CRC 只用于设备端读取
+校验，不进入 `0x35`。日志按日期文件存储，设备维护日期、总数与模块计数；到达容量水位后
+循环删除最旧日期文件。客户端容量条按 `total_records * record_slot_size` 计算日志记录占用，
+组成条只按 `0x39` 返回的两个真实模块计数生成，计数为零的模块不制造可见色段。
+
+`LOG_STORAGE.total_records` 是日志页显示的设备总条数与无筛选总页数的唯一依据，不能用
+本次连接期间收到的 `LOG_EVENT` 数组代替。客户端按日期从新到旧、日期内按
+`record_index` 从大到小读取，每个可见页面最多 10 条；导出按 50 条扫描批次分片读取，
+不能一次把设备全部历史装入内存。
+
+桌面端 `HistoryCursor` 保存 `day_index, record_offset, date_yyyymmdd,
+snapshot_record_count, before_date_yyyymmdd`。首次进入或刷新从空游标开始；翻页保存每页
+起点；导出每完成一个批次便持久化下一游标、已扫描条数、已匹配条数和文件已提交字节数。
+任何 Profile 的连接中断后都不得自动继续导出；已有检查点只供用户重新连接后手动继续。
+重复批次通过截断到已提交字节数保证幂等。
+若保留策略已移除游标日期或日期记录数回退，客户端必须明确提示游标失效并重新查询，
+不得静默跳记录。Profile 2 的 `timestamp_sec` 是当天秒数，显示时间由
+`date_yyyymmdd + timestamp_sec` 组合，不能按 Unix epoch 解读。
+
+存储目录独立于 CPR：`module=1` 只接受当前固件实际产生的关机 `0x0102`、开始输注
+`0x0105`、停止输注 `0x0106`、开始预充 `0x0107`、开始/停止 Bolus `0x0109/0x010A`；
+`module=2` 的 `0x0201..0x0213` 对应 19 个输液泵报警。客户端必须以中文
+可读名称和原因显示这些事件，不能展示裸代码、参数或 CRC。
 
 ## 四、传输层
 

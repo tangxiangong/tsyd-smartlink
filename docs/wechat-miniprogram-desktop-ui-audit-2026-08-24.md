@@ -277,7 +277,7 @@
 | 历史失败 | “读取设备日志失败/超时，请重试。” | “读取设备历史日志失败/超时，请重试” | 错误 | desktop i18n；mini `user-facing-error.ts:70` |
 | 格式选择标题/说明 | “选择导出格式”+三格式说明 | 原生ActionSheet，无标题/总说明 | 缺失 | desktop `LogsPage.tsx:1096-1118`；mini `logs.tsx:542-546` |
 | TXT格式名 | “制表符分隔文本” | “TXT（纯文本）” | 错误 | 同上 |
-| 导出连接中断 | “重连后可从当前进度继续” | “重连后自动继续” | 错误 | desktop i18n；mini `log-export-overlay.tsx:182` |
+| 导出连接中断 | “重新连接后手动继续” | “重新连接后手动继续” | 一致 | desktop i18n；mini `log-export-overlay.tsx` |
 | About版本 | `v{version}`，失败`v—` | “版本 {version}”，未发布为“开发版” | 错误 | desktop `StatusBar.tsx:248`；mini `overview.tsx:839-840` |
 | 通用错误标点 | 产品错误通常带中文句号 | mini错误门面普遍无句号 | 错误 | desktop i18n error区；mini `user-facing-error.ts:30-74` |
 | PIN错误 | “设备 PIN 错误，请重新输入。” | “设备 PIN 不正确，请重新输入” | 错误 | 同上 |
