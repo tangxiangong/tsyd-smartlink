@@ -313,7 +313,7 @@ fn log_storage_dto(storage: LogStoragePayload, usage: LogModuleUsagePayload) -> 
         total_records: storage.total_records,
         record_slot_size: storage.record_slot_size,
         total_days: storage.total_days,
-        module_records: usage.module_records.to_vec(),
+        module_records: usage.module_records,
     }
 }
 
@@ -408,23 +408,34 @@ pub struct HistoryPageDto {
     scanned_records: u32,
 }
 
-fn validate_history_filters(filters: &HistoryFiltersDto) -> Result<(), String> {
+fn validate_history_filters(profile_id: u16, filters: &HistoryFiltersDto) -> Result<(), String> {
     if !matches!(
         filters.level.as_str(),
         "" | "all" | "INFO" | "WARN" | "ERROR" | "DEBUG"
     ) {
         return Err("日志级别筛选值无效".to_string());
     }
+    let valid_module = |module: u8| {
+        if profile_id == INFUSION_PROFILE_ID {
+            (1..=2).contains(&module)
+        } else {
+            (1..=7).contains(&module)
+        }
+    };
     if filters
         .module_id
-        .is_some_and(|module| !(1..=7).contains(&module))
+        .is_some_and(|module| !valid_module(module))
     {
         return Err("日志模块筛选值无效".to_string());
     }
-    if filters
-        .event_code
-        .is_some_and(|code| !SUPPORTED_LOG_EVENT_CODES.contains(&code))
-    {
+    let valid_event = |code: u16| {
+        if profile_id == INFUSION_PROFILE_ID {
+            matches!(code, 0x0102 | 0x0105..=0x0107 | 0x0109..=0x010A | 0x0201..=0x0213)
+        } else {
+            SUPPORTED_LOG_EVENT_CODES.contains(&code)
+        }
+    };
+    if filters.event_code.is_some_and(|code| !valid_event(code)) {
         return Err("日志事件筛选值无效".to_string());
     }
     if let (Some(module), Some(code)) = (filters.module_id, filters.event_code)
@@ -1386,6 +1397,7 @@ impl DesktopBleSession {
 
     pub async fn load_history(&self, limit: usize) -> Result<Vec<HistoricalLogDto>, String> {
         let _lifecycle = self.lifecycle.lock().await;
+        let profile_id = self.inner.lock().await.profile_id;
         let limit = limit.min(HISTORY_LOG_LIMIT_MAX);
         let mut logs = Vec::with_capacity(limit);
         let mut day_index = 0u16;
@@ -1424,9 +1436,14 @@ impl DesktopBleSession {
                         LOG_QUERY_TIMEOUT,
                     )
                     .await?;
-                let record = StoredLogPayload::decode(response.payload())
+                let record = StoredLogPayload::decode_for_profile(profile_id, response.payload())
                     .map_err(|error| format!("无法解码历史日志响应：{error:?}"))?;
-                logs.push(historical_log(day.date_yyyymmdd, record_index, record));
+                logs.push(historical_log(
+                    profile_id,
+                    day.date_yyyymmdd,
+                    record_index,
+                    record,
+                ));
             }
             day_index = day_index.saturating_add(1);
         }
@@ -1439,7 +1456,8 @@ impl DesktopBleSession {
         request: BleHistoryPageRequest,
     ) -> Result<HistoryPageDto, String> {
         let _lifecycle = self.lifecycle.lock().await;
-        validate_history_filters(&request.filters)?;
+        let profile_id = self.inner.lock().await.profile_id;
+        validate_history_filters(profile_id, &request.filters)?;
         if !self.history_request_is_current(request.request_id) {
             return Err("日志查询已被新的请求取消".to_string());
         }
@@ -1533,11 +1551,11 @@ impl DesktopBleSession {
                 if !self.history_request_is_current(request.request_id) {
                     return Err("日志查询已被新的请求取消".to_string());
                 }
-                let stored = StoredLogPayload::decode(response.payload())
+                let stored = StoredLogPayload::decode_for_profile(profile_id, response.payload())
                     .map_err(|error| format!("无法解码历史日志响应：{error:?}"))?;
                 cursor.record_offset += 1;
                 scanned_records = scanned_records.saturating_add(1);
-                let record = historical_log(day.date_yyyymmdd, record_index, stored);
+                let record = historical_log(profile_id, day.date_yyyymmdd, record_index, stored);
                 if history_matches(&record, &request.filters) {
                     records.push(record);
                     if records.len() == page_size {
@@ -1600,6 +1618,7 @@ impl DesktopBleSession {
 
     pub async fn load_log_storage(&self) -> Result<LogStorageDto, String> {
         let _lifecycle = self.lifecycle.lock().await;
+        let profile_id = self.inner.lock().await.profile_id;
         let response = self
             .send_frame_with_payload_timeout_and_wait(
                 FrameType::LogStorageRequest,
@@ -1620,7 +1639,7 @@ impl DesktopBleSession {
                 LOG_QUERY_TIMEOUT,
             )
             .await?;
-        let usage = LogModuleUsagePayload::decode(response.payload())
+        let usage = LogModuleUsagePayload::decode_for_profile(profile_id, response.payload())
             .map_err(|error| format!("无法解码日志模块占用响应：{error:?}"))?;
         Ok(log_storage_dto(storage, usage))
     }
@@ -1846,16 +1865,6 @@ impl DesktopBleSession {
         for attempt in 0..=response_retries {
             let mut responses = self.responses.subscribe();
             self.write_frame(&frame).await?;
-            crate::diagnostic_log::event(
-                "DEBUG",
-                "telemetry.ble.protocol.request",
-                &format!(
-                    "frame_type={:?} seq={seq} attempt={} expected={expected:?} timeout_ms={}",
-                    frame.frame_type(),
-                    attempt + 1,
-                    response_timeout.as_millis()
-                ),
-            );
 
             match timeout(
                 response_timeout,
@@ -1863,19 +1872,7 @@ impl DesktopBleSession {
             )
             .await
             {
-                Ok(Ok(response)) => {
-                    crate::diagnostic_log::event(
-                        "DEBUG",
-                        "telemetry.ble.protocol.response",
-                        &format!(
-                            "request_type={:?} response_type={:?} seq={seq} attempt={}",
-                            frame.frame_type(),
-                            response.frame_type(),
-                            attempt + 1
-                        ),
-                    );
-                    return Ok(response);
-                }
+                Ok(Ok(response)) => return Ok(response),
                 Ok(Err(error)) => {
                     crate::diagnostic_log::event(
                         "ERROR",
@@ -2391,23 +2388,92 @@ async fn wait_for_response(
 ) -> Result<CprFrame, String> {
     loop {
         match responses.recv().await {
-            Ok(frame) if frame.profile_id() == profile_id && frame.seq() == seq => {
-                let frame = CprFrame::try_from(&frame)
-                    .map_err(|error| format!("无法解码蓝牙 CPR 响应：{error:?}"))?;
+            Ok(device_frame) => {
+                let profile_matches = device_frame.profile_id() == profile_id;
+                let sequence_matches = device_frame.seq() == seq;
+                if expected_contains_log_response(expected)
+                    && (!profile_matches || !sequence_matches)
+                    && (sequence_matches || is_log_response_opcode(device_frame.opcode()))
+                {
+                    let matcher = if !profile_matches {
+                        "profile-mismatch"
+                    } else {
+                        "sequence-mismatch"
+                    };
+                    crate::diagnostic_log::event(
+                        "DEBUG",
+                        "telemetry.ble.protocol.rx",
+                        &format!(
+                            "profile_id=0x{:04X} opcode=0x{:02X} seq={} payload_len={} matcher={matcher}",
+                            device_frame.profile_id(),
+                            device_frame.opcode(),
+                            device_frame.seq(),
+                            device_frame.payload().len(),
+                        ),
+                    );
+                }
+                if !profile_matches || !sequence_matches {
+                    continue;
+                }
+                let frame = CprFrame::try_from(&device_frame).map_err(|error| {
+                    crate::diagnostic_log::event(
+                        "ERROR",
+                        "telemetry.ble.protocol.decode_error",
+                        &format!(
+                            "profile_id=0x{profile_id:04X} opcode=0x{:02X} seq={seq} payload_len={} raw_error={error:?}",
+                            device_frame.opcode(),
+                            device_frame.payload().len(),
+                        ),
+                    );
+                    format!("无法解码蓝牙 CPR 响应：{error:?}")
+                })?;
                 if expected.contains(&frame.frame_type()) {
                     return Ok(frame);
                 }
                 if frame.frame_type() == FrameType::Error {
-                    return Err("设备返回蓝牙错误帧".to_string());
+                    return Err(device_error_message("蓝牙", &frame));
+                }
+                if expected_contains_log_response(expected) {
+                    crate::diagnostic_log::event(
+                        "DEBUG",
+                        "telemetry.ble.protocol.matcher_reject",
+                        &format!(
+                            "profile_id=0x{profile_id:04X} opcode=0x{:02X} seq={seq} payload_len={} matcher=opcode-mismatch expected={expected:?}",
+                            frame.frame_type() as u8,
+                            frame.payload().len(),
+                        ),
+                    );
                 }
             }
-            Ok(_) => continue,
             Err(broadcast::error::RecvError::Lagged(_)) => continue,
             Err(broadcast::error::RecvError::Closed) => {
                 return Err("蓝牙响应通道已关闭".to_string());
             }
         }
     }
+}
+
+fn expected_contains_log_response(expected: &[FrameType]) -> bool {
+    expected.iter().any(|frame_type| {
+        matches!(
+            frame_type,
+            FrameType::LogDay
+                | FrameType::StoredLog
+                | FrameType::LogStorage
+                | FrameType::LogModuleUsage
+        )
+    })
+}
+
+fn is_log_response_opcode(opcode: u8) -> bool {
+    matches!(opcode, 0x33 | 0x35 | 0x37 | 0x39 | 0x7F)
+}
+
+fn device_error_message(transport: &str, frame: &CprFrame) -> String {
+    frame.payload().first().map_or_else(
+        || format!("设备返回{transport}错误帧"),
+        |opcode| format!("设备返回{transport}错误帧：request_opcode=0x{opcode:02X}"),
+    )
 }
 
 async fn emit_decoded_frame(
@@ -2656,6 +2722,7 @@ fn log_event(session_id: &str, log: LogEventPayload) -> BleLogEvent {
 }
 
 fn historical_log(
+    profile_id: u16,
     date_yyyymmdd: u32,
     record_index: u32,
     log: StoredLogPayload,
@@ -2665,12 +2732,12 @@ fn historical_log(
         record_index,
         timestamp_sec: log.timestamp_sec,
         level: log.level.as_str(),
-        module: log.module_label().to_string(),
-        event_name: log.event_label().to_string(),
+        module: log.module_label_for_profile(profile_id).to_string(),
+        event_name: log.event_label_for_profile(profile_id).to_string(),
         code: log.code,
         arg0: log.arg0,
         arg1: log.arg1,
-        summary: log.summary(),
+        summary: log.summary_for_profile(profile_id),
     }
 }
 
@@ -2951,6 +3018,76 @@ mod tests {
     }
 
     #[test]
+    fn log_query_device_errors_finish_without_waiting_for_timeout() {
+        for rejected in [FrameType::LogDayRequest, FrameType::LogStorageRequest] {
+            let error = block_on(async {
+                let (responses, _) = broadcast::channel(2);
+                let mut receiver = responses.subscribe();
+                responses
+                    .send(
+                        CprFrame::new_for_profile(
+                            INFUSION_PROFILE_ID,
+                            FrameType::Error,
+                            7,
+                            &[rejected as u8],
+                        )
+                        .unwrap()
+                        .to_device_frame(),
+                    )
+                    .unwrap();
+                wait_for_response(
+                    &mut receiver,
+                    INFUSION_PROFILE_ID,
+                    7,
+                    &[FrameType::LogDay, FrameType::LogStorage],
+                )
+                .await
+                .unwrap_err()
+            });
+
+            assert!(error.contains(&format!("request_opcode=0x{:02X}", rejected as u8)));
+        }
+    }
+
+    #[test]
+    fn log_query_ignores_same_sequence_wrong_opcode_then_accepts_expected_response() {
+        let response = block_on(async {
+            let (responses, _) = broadcast::channel(3);
+            let mut receiver = responses.subscribe();
+            responses
+                .send(
+                    CprFrame::new_for_profile(INFUSION_PROFILE_ID, FrameType::LogDay, 9, &[])
+                        .unwrap()
+                        .to_device_frame(),
+                )
+                .unwrap();
+            responses
+                .send(
+                    CprFrame::new_for_profile(
+                        INFUSION_PROFILE_ID,
+                        FrameType::LogStorage,
+                        9,
+                        &[0; 17],
+                    )
+                    .unwrap()
+                    .to_device_frame(),
+                )
+                .unwrap();
+            wait_for_response(
+                &mut receiver,
+                INFUSION_PROFILE_ID,
+                9,
+                &[FrameType::LogStorage],
+            )
+            .await
+            .unwrap()
+        });
+
+        assert_eq!(response.frame_type(), FrameType::LogStorage);
+        assert_eq!(response.payload().len(), 17);
+    }
+
+    #[test]
     fn disconnect_confirmation_waits_while_the_link_is_still_converging() {
         assert_eq!(
             disconnect_confirmation_decision(true, false),
@@ -3016,40 +3153,89 @@ mod tests {
 
     #[test]
     fn history_filters_reject_values_outside_the_firmware_catalog() {
-        assert!(validate_history_filters(&HistoryFiltersDto::default()).is_ok());
+        assert!(validate_history_filters(CPR_PROFILE_ID, &HistoryFiltersDto::default()).is_ok());
         assert!(
-            validate_history_filters(&HistoryFiltersDto {
-                module_id: Some(8),
-                ..HistoryFiltersDto::default()
-            })
+            validate_history_filters(
+                CPR_PROFILE_ID,
+                &HistoryFiltersDto {
+                    module_id: Some(8),
+                    ..HistoryFiltersDto::default()
+                }
+            )
             .is_err()
         );
         assert!(
-            validate_history_filters(&HistoryFiltersDto {
-                module_id: Some(5),
-                event_code: Some(0x0602),
-                ..HistoryFiltersDto::default()
-            })
+            validate_history_filters(
+                CPR_PROFILE_ID,
+                &HistoryFiltersDto {
+                    module_id: Some(5),
+                    event_code: Some(0x0602),
+                    ..HistoryFiltersDto::default()
+                }
+            )
             .is_err()
         );
         assert!(
-            validate_history_filters(&HistoryFiltersDto {
-                event_code: Some(0xFFFF),
-                ..HistoryFiltersDto::default()
-            })
+            validate_history_filters(
+                CPR_PROFILE_ID,
+                &HistoryFiltersDto {
+                    event_code: Some(0xFFFF),
+                    ..HistoryFiltersDto::default()
+                }
+            )
             .is_err()
         );
         assert!(
-            validate_history_filters(&HistoryFiltersDto {
-                start_date: "2026-09-01".to_string(),
-                end_date: "2026-08-01".to_string(),
-                ..HistoryFiltersDto::default()
-            })
+            validate_history_filters(
+                CPR_PROFILE_ID,
+                &HistoryFiltersDto {
+                    start_date: "2026-09-01".to_string(),
+                    end_date: "2026-08-01".to_string(),
+                    ..HistoryFiltersDto::default()
+                }
+            )
             .is_err()
         );
         assert!(!valid_history_date("2023-12-31"));
         assert!(!valid_history_date("2026-13-01"));
         assert!(valid_history_date("2026-08-22"));
+    }
+
+    #[test]
+    fn profile_two_history_filters_accept_only_infusion_catalog_over_ble() {
+        assert!(
+            validate_history_filters(
+                INFUSION_PROFILE_ID,
+                &HistoryFiltersDto {
+                    module_id: Some(1),
+                    event_code: Some(0x010A),
+                    ..HistoryFiltersDto::default()
+                }
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_history_filters(
+                INFUSION_PROFILE_ID,
+                &HistoryFiltersDto {
+                    module_id: Some(2),
+                    event_code: Some(0x0213),
+                    ..HistoryFiltersDto::default()
+                }
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_history_filters(
+                CPR_PROFILE_ID,
+                &HistoryFiltersDto {
+                    module_id: Some(2),
+                    event_code: Some(0x0213),
+                    ..HistoryFiltersDto::default()
+                }
+            )
+            .is_err()
+        );
     }
 
     #[test]

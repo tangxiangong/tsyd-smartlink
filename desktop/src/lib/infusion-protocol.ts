@@ -124,6 +124,25 @@ export function infusionAlarmLevel(alarm: number): "WARN" | "ERROR" {
   return alarm >= 1 && (alarm <= 13 || alarm === 18 || alarm === 19) ? "ERROR" : "WARN";
 }
 
+export const INFUSION_STORED_ACTION_NAMES = [
+  "", "开机", "关机", "开始冲洗", "冲洗完成", "开始输注", "停止输注",
+  "开始预充", "停止预充", "开始 Bolus", "停止 Bolus", "静音",
+  "修改速度", "开始反抽", "停止反抽",
+] as const;
+
+export const SUPPORTED_INFUSION_STORED_LOG_CODES = [
+  0x0102, 0x0105, 0x0106, 0x0107, 0x0109, 0x010A,
+  ...Array.from({ length: 19 }, (_, index) => 0x0201 + index),
+] as readonly number[];
+
+export function infusionStoredEventName(code: number): string {
+  const module = code >> 8;
+  const id = code & 0xff;
+  if (module === 1) return INFUSION_STORED_ACTION_NAMES[id] ?? "输液泵操作";
+  if (module === 2) return infusionAlarmName(id);
+  return "输液泵日志";
+}
+
 function decodeStatus(payload: Uint8Array): InfusionTelemetryPatch | null {
   if (payload.length !== 10) return null;
   const runState: InfusionRunState[] = ["idle", "running", "paused"];

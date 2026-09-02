@@ -462,14 +462,51 @@ describe("infusion-pump UI boundaries", () => {
     expect(infusion).not.toContain("getWifiBattery");
   });
 
-  test("removes storage and filters only for infusion-pump logs", () => {
-    expect(infusion).toContain("showStorage={false}");
-    expect(infusion).toContain("showFilters={false}");
+  test("uses the same remote storage, cursor pagination and resumable export surface as CPR", () => {
+    expect(infusion).toContain("loadBleHistoryPage");
+    expect(infusion).toContain("loadWifiHistoryPage");
+    expect(infusion).toContain("remoteHistory={isLocalSession ? undefined");
+    expect(infusion).toContain("loadHistoryExportPage");
+    expect(infusion).toContain("onRefreshHistory={isLocalSession ? undefined : refreshLogs}");
+    expect(infusion).not.toContain("const info = await refreshLogStorage();");
+    expect(logs).not.toContain("autoResumeExport");
+    expect(logs).not.toContain("autoResumeCheckpointRef");
+    expect(logs).not.toContain("previousExportAvailableRef");
+    expect(logs).not.toContain("const reconnected =");
+    expect(i18n).toContain('"logs.exportInterrupted": "连接已中断，请重新连接后手动继续"');
     expect(logs).toContain("showStorage = true");
     expect(logs).toContain("showFilters = true");
-    expect(cpr).not.toContain("showStorage={false}");
-    expect(cpr).not.toContain("showFilters={false}");
-    expect(app.match(/if \(profile\.profileId === 1\) \{/g)).toHaveLength(3);
+    expect(logs).toContain("<LogRefreshButton");
+    expect(logs).toContain("onRefreshHistory(historyFilters)");
+    expect(infusion).toContain("totalRecords: historyTotalRecordCount");
+    expect(logs).toContain("profileId={exportContext?.profileId ?? undefined}");
+    expect(logs).not.toContain("clearFilters();\n                void onRefreshHistory");
+    expect(cpr).toContain("onRefreshHistory={refreshLogs}");
+    expect(infusion).toContain('activeTab !== "logs" || isLocalSession || connectionState !== "connected"');
+    const storageBar = readFileSync("src/lib/components/LogStorageBar.tsx", "utf8");
+    const refreshButton = readFileSync("src/lib/components/LogRefreshButton.tsx", "utf8");
+    expect(storageBar).toContain("<LogRefreshButton");
+    expect(refreshButton).toContain('className={`${buttonBase} btn-ghost shrink-0`}');
+    expect(refreshButton).toContain('<AppIcon name="refresh" className="size-4" />');
+    expect(refreshButton).toContain('t("logs.storageRefresh")');
+    expect(storageBar).toContain("USAGE_WATERMARK_RATIO");
+    expect(storageBar).toContain("storage-bar-composition");
+    expect(storageBar).toContain('t("logs.storageUsed"');
+    expect(storageBar).toContain('t("logs.storageFreeTip"');
+    expect(storageBar).toContain('["输液操作", "输液报警"]');
+  });
+
+  test("keeps successful per-record protocol traffic out of persistent diagnostics", () => {
+    const ble = readFileSync("src-tauri/src/desktop_ble.rs", "utf8");
+    const wifi = readFileSync("src-tauri/src/desktop_wifi.rs", "utf8");
+    expect(ble).not.toContain('"telemetry.ble.protocol.request"');
+    expect(ble).not.toContain('"telemetry.ble.protocol.response"');
+    expect(ble).not.toContain('"candidate"');
+    expect(ble).toContain('"telemetry.ble.protocol.timeout"');
+    expect(wifi).not.toContain('"telemetry.wifi.protocol.request"');
+    expect(wifi).not.toContain('"telemetry.wifi.protocol.response"');
+    expect(wifi).not.toContain('"candidate"');
+    expect(wifi).toContain('"telemetry.wifi.protocol.response_error"');
   });
 
   test("shares the exact realtime alarm center with the CPR workspace", () => {

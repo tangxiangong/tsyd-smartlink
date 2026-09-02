@@ -17,10 +17,11 @@ import {
 } from "$lib/ui";
 import { logLevelClass } from "$lib/format";
 import { describeCprLog, logModuleLabel, SUPPORTED_CPR_LOG_CODES } from "$lib/cpr-log-i18n";
+import { INFUSION_STORED_ACTION_NAMES, SUPPORTED_INFUSION_STORED_LOG_CODES, infusionAlarmName } from "$lib/infusion-protocol";
 import { resolveLocalizedText, type LocalizedText } from "$lib/i18n";
 import { useI18n } from "$lib/i18n-react";
 import type { LogStorageStatus } from "$lib/device-kernel/types";
-import { paginateLogs, paginationItems } from "$lib/log-view";
+import { DEFAULT_LOG_PAGE_SIZE, paginateLogs, paginationItems } from "$lib/log-view";
 import { formatLogTimestamp, machineLogMatchesKeyword } from "$lib/historical-logs";
 import {
   clearLogExportCheckpoint,
@@ -47,6 +48,7 @@ import type { HistoryCursor, HistoryFilters, LogLevel, LogStorageInfo, MachineLo
 import DateField from "./DateField";
 import AppIcon from "./AppIcon";
 import IconLabel from "./IconLabel";
+import LogRefreshButton from "./LogRefreshButton";
 import LogStorageBar from "./LogStorageBar";
 
 type LevelFilter = LogLevel | "all";
@@ -58,6 +60,7 @@ type Props = {
   storageStatus?: LogStorageStatus;
   storageError?: string | null;
   onRefreshStorage?: () => void;
+  onRefreshHistory?: (filters: HistoryFilters) => void | Promise<void>;
   showHeading?: boolean;
   showStorage?: boolean;
   showFilters?: boolean;
@@ -65,7 +68,7 @@ type Props = {
   exportAvailable?: boolean;
   exportContext?: LogExportContext;
   remoteHistory?: {
-    page: number; queryingPage: number; totalPages: number | null; counting: boolean;
+    page: number; queryingPage: number; totalPages: number | null; totalRecords: number | null; counting: boolean;
     hasPrevious: boolean; hasNext: boolean; loading: boolean;
     error: string | null;
     onQuery: (filters: HistoryFilters, action: "reset" | "next" | "previous" | number) => void | Promise<void>;
@@ -83,6 +86,7 @@ export default function LogsPage({
   storageStatus = "ready",
   storageError = null,
   onRefreshStorage,
+  onRefreshHistory,
   showHeading = true,
   showStorage = true,
   showFilters = true,
@@ -115,8 +119,6 @@ export default function LogsPage({
   const exportControlRef = useRef<ExportControl>("run");
   const exportRunRef = useRef(false);
   const exportActiveStartedAtRef = useRef<number | null>(null);
-  const autoResumeCheckpointRef = useRef<LogExportCheckpoint | null>(null);
-  const previousExportAvailableRef = useRef(exportAvailable);
   const listStartRef = useRef<HTMLDivElement | null>(null);
   const remoteQueryRef = useRef(remoteHistory?.onQuery);
   remoteQueryRef.current = remoteHistory?.onQuery;
@@ -125,9 +127,12 @@ export default function LogsPage({
     setExportOverlayHost(document.getElementById("global-export-overlays"));
   }, []);
 
+  const infusionProfile = exportContext?.profileId === 2;
   const moduleOptions = useMemo(
-    () => Array.from({ length: 7 }, (_, index) => [String(index + 1), logModuleLabel(index + 1, locale)] as const),
-    [locale],
+    () => infusionProfile
+      ? [["1", "输液操作"], ["2", "输液报警"]] as const
+      : Array.from({ length: 7 }, (_, index) => [String(index + 1), logModuleLabel(index + 1, locale)] as const),
+    [infusionProfile, locale],
   );
   const currentExportDeviceKey = useMemo(
     () => exportContext ? logExportDeviceKey(exportContext) : null,
@@ -135,12 +140,21 @@ export default function LogsPage({
   );
   const hasResumableExport = exportCheckpoint !== null;
   const exportLocked = isExporting || hasResumableExport;
-  const eventOptions = useMemo(
-    () => SUPPORTED_CPR_LOG_CODES
+  const eventOptions = useMemo(() => {
+    const catalog = infusionProfile
+      ? SUPPORTED_INFUSION_STORED_LOG_CODES
+      : SUPPORTED_CPR_LOG_CODES;
+    return catalog
       .filter((code) => moduleFilter === "all" || (code >> 8) === Number(moduleFilter))
-      .map((code) => [String(code), describeCprLog(code, 0, 0, locale).event] as const),
-    [locale, moduleFilter],
-  );
+      .map((code) => [
+        String(code),
+        infusionProfile
+          ? (code >> 8) === 1
+            ? INFUSION_STORED_ACTION_NAMES[code & 0xff]
+            : infusionAlarmName(code & 0xff)
+          : describeCprLog(code, 0, 0, locale).event,
+      ] as const);
+  }, [infusionProfile, locale, moduleFilter]);
   const normalizedQuery = query.trim().toLowerCase();
   const historyFilters = useMemo<HistoryFilters>(() => ({
     query: normalizedQuery,
@@ -626,27 +640,8 @@ export default function LogsPage({
       restored.activeElapsedMs,
     ));
     setShowExportNotice(true);
-    if (restored.status === "interrupted") autoResumeCheckpointRef.current = restored;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentExportDeviceKey]);
-
-  useEffect(() => {
-    const checkpoint = autoResumeCheckpointRef.current;
-    if (!checkpoint || !remoteHistory || !exportAvailable || checkpoint.deviceKey !== currentExportDeviceKey) return;
-    autoResumeCheckpointRef.current = null;
-    void runRemoteExport(checkpoint);
-    // Resume once when a disconnected device view is mounted again.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentExportDeviceKey, exportAvailable, Boolean(remoteHistory)]);
-
-  useEffect(() => {
-    const reconnected = !previousExportAvailableRef.current && exportAvailable;
-    previousExportAvailableRef.current = exportAvailable;
-    if (!reconnected || exportCheckpoint?.status !== "interrupted" || !remoteHistory) return;
-    void runRemoteExport(exportCheckpoint);
-    // Resume only on a real disconnected -> connected edge.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [exportAvailable, exportCheckpoint?.status, Boolean(remoteHistory)]);
 
   useEffect(() => {
     if (!isExporting) return;
@@ -707,6 +702,7 @@ export default function LogsPage({
           status={storageStatus}
           error={storageError}
           onRefresh={onRefreshStorage}
+          profileId={exportContext?.profileId ?? undefined}
         />
       )}
 
@@ -860,7 +856,17 @@ export default function LogsPage({
       <div ref={listStartRef} className="liquid-surface flex flex-wrap items-center justify-between gap-3 rounded-box border border-base-300 px-3.5 py-2.5">
         <span className="text-xs font-semibold text-base-content/60">
           {remoteHistory
-            ? t("logs.remotePageRecordCount", { page: remoteHistory.page, count: filteredLogs.length })
+            ? remoteHistory.totalRecords === null
+              ? t("logs.remotePageRecordCount", { page: remoteHistory.page, count: filteredLogs.length })
+              : remoteHistory.totalRecords === 0
+                ? t("logs.recordCount", { count: 0 })
+                : filteredLogs.length === 0
+                  ? t("logs.recordCount", { count: remoteHistory.totalRecords })
+                  : t("logs.pageRecordCount", {
+                      start: (remoteHistory.page - 1) * DEFAULT_LOG_PAGE_SIZE + 1,
+                      end: (remoteHistory.page - 1) * DEFAULT_LOG_PAGE_SIZE + filteredLogs.length,
+                      total: remoteHistory.totalRecords,
+                    })
             : filteredLogs.length === 0
             ? t("logs.recordCount", { count: 0 })
             : t("logs.pageRecordCount", {
@@ -869,15 +875,26 @@ export default function LogsPage({
                 total: logPage.totalItems,
               })}
         </span>
-        <button
-          className={`${buttonBase} ${primaryButton} shrink-0`}
-          type="button"
-          disabled={exportLocked || remoteHistory?.counting}
-          onClick={() => setExportFormatOpen(true)}
-        >
-          {isExporting && <span className="loading loading-spinner loading-sm" />}
-          <IconLabel icon="file-down" label={exportLocked ? t("logs.exportingAction") : t("logs.exportAction")} />
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {remoteHistory && onRefreshHistory && (
+            <LogRefreshButton
+              loading={remoteHistory.loading}
+              disabled={exportLocked || remoteHistory.loading || remoteHistory.counting}
+              onClick={() => {
+                void onRefreshHistory(historyFilters);
+              }}
+            />
+          )}
+          <button
+            className={`${buttonBase} ${primaryButton} shrink-0`}
+            type="button"
+            disabled={exportLocked || remoteHistory?.counting}
+            onClick={() => setExportFormatOpen(true)}
+          >
+            {isExporting && <span className="loading loading-spinner loading-sm" />}
+            <IconLabel icon="file-down" label={exportLocked ? t("logs.exportingAction") : t("logs.exportAction")} />
+          </button>
+        </div>
       </div>
 
       {remoteHistory?.error && (

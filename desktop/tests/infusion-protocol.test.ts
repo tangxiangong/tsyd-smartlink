@@ -5,6 +5,7 @@ import {
   decodeInfusionLogFrame,
   infusionAlarmLevel,
   infusionAlarmName,
+  infusionStoredEventName,
   INFUSION_PROFILE_ID,
 } from "../src/lib/infusion-protocol";
 import { AlarmLifecycle } from "../src/lib/types";
@@ -90,6 +91,7 @@ describe("infusion profile 0x0002", () => {
       level: "WARN",
       eventName: "交流电源断开",
       summary: "设备报警：交流电源断开",
+      alarmLifecycle: AlarmLifecycle.Transient,
     });
     expect(decodeInfusionLogFrame(frame(0x30, [2, 1, 1, 2, 0, 0, 0, 0]))).toMatchObject({
       level: "ERROR",
@@ -110,6 +112,12 @@ describe("infusion profile 0x0002", () => {
         code: 0x0200 + alarmId,
       });
     });
+  });
+
+  test("maps stored action and alarm codes without CPR semantics", () => {
+    expect(infusionStoredEventName(0x0102)).toBe("关机");
+    expect(infusionStoredEventName(0x010a)).toBe("停止 Bolus");
+    expect(infusionStoredEventName(0x0213)).toBe("下压力传感器故障");
   });
 
   test("assembles UTF-8 text by byte offset before decoding", () => {

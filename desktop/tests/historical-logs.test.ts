@@ -51,6 +51,35 @@ describe("stored history keyword filtering", () => {
     });
   });
 
+  test("formats profile two timestamps as seconds within the device day", () => {
+    const log = historicalLogToMachineLog({
+      dateYyyymmdd: 20260901,
+      recordIndex: 3,
+      timestampSec: 13 * 3600 + 7 * 60 + 9,
+      level: "INFO",
+      module: "输液操作",
+      eventName: "开始输注",
+      code: 0x0105,
+      arg0: 0,
+      arg1: 0,
+      summary: "输液泵操作：开始输注",
+    }, 2);
+
+    expect(log.time).toBe("13:07:09");
+    expect(historicalLogToMachineLog({
+      dateYyyymmdd: 20260901,
+      recordIndex: 4,
+      timestampSec: 0,
+      level: "INFO",
+      module: "输液操作",
+      eventName: "开机",
+      code: 0x0101,
+      arg0: 0,
+      arg1: 0,
+      summary: "输液泵操作：开机",
+    }, 2).time).toBe("00:00:00");
+  });
+
   test("matches the Chinese fields shown in the interface", () => {
     expect(machineLogMatchesKeyword(localizeCprLog(storedLog, "zh-CN"), "设备已开机")).toBe(true);
   });

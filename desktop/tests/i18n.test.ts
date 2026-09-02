@@ -66,7 +66,7 @@ describe("i18n", () => {
     );
     expect(translate("zh-CN", "logs.exportEta", { time: "2 分钟" })).toBe("预计剩余 2 分钟");
     expect(translate("en", "logs.exportInterrupted")).toBe(
-      "Connection lost. Export can continue after reconnecting.",
+      "Connection lost. Reconnect, then resume manually.",
     );
   });
 

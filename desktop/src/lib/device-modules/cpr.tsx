@@ -411,13 +411,14 @@ function CprView({
   const [historyQueryingPage, setHistoryQueryingPage] = useState(1);
   const [historyNextCursor, setHistoryNextCursor] = useState<HistoryCursor | null>(null);
   const [historyTotalPageCount, setHistoryTotalPageCount] = useState<number | null>(1);
+  const [historyTotalRecordCount, setHistoryTotalRecordCount] = useState<number | null>(null);
   const [historyCountLoading, setHistoryCountLoading] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const historyCursors = useRef<Array<HistoryCursor | null>>([null]);
   const historyGeneration = useRef(0);
   const state = isCprState(rawState) ? rawState : initialState();
-  const storedLogCount = (logStorageOverride ?? state.logStorage)?.totalRecords ?? 0;
+  const storedLogCount = (logStorageOverride ?? state.logStorage)?.totalRecords ?? null;
 
   const loadBattery = useCallback(async () => {
     const generation = ++batteryRequestGeneration.current;
@@ -476,6 +477,7 @@ function CprView({
       setHistoryNextCursor(null);
       setHistoryPage(1);
       setHistoryCountLoading(false);
+      setHistoryTotalRecordCount(historyFiltersActive(filters) ? null : storedLogCount);
       setHistoryTotalPageCount(historyFiltersActive(filters) ? null : historyTotalPages(storedLogCount));
     }
     try {
@@ -520,6 +522,7 @@ function CprView({
           (chunkCursor) => loadHistoryChunk(filters, chunkCursor, HISTORY_EXPORT_BATCH_SIZE),
         );
         if (historyGeneration.current !== generation) return;
+        setHistoryTotalRecordCount(matchingRecords);
         setHistoryTotalPageCount(historyTotalPages(matchingRecords));
         setHistoryCountLoading(false);
       }
@@ -573,13 +576,24 @@ function CprView({
       if (logStorageGeneration.current !== generation) return;
       setLogStorageOverride(info);
       setLogStorageStatusOverride("ready");
+      return info;
     } catch (error) {
       if (logStorageGeneration.current !== generation) return;
       void recordUiErrorDiagnosticEvent("logStorage", error);
       setLogStorageError(userFacingErrorText(locale, error, "logStorage"));
       setLogStorageStatusOverride("failed");
+      return null;
     }
   }, [locale, profile.address, profile.transport]);
+
+  const refreshLogs = useCallback(async (filters: HistoryFilters) => {
+    const info = await refreshLogStorage();
+    await queryHistory(filters, "reset");
+    if (info && !historyFiltersActive(filters)) {
+      setHistoryTotalRecordCount(info.totalRecords);
+      setHistoryTotalPageCount(historyTotalPages(info.totalRecords));
+    }
+  }, [queryHistory, refreshLogStorage]);
 
   useEffect(() => {
     if (activeTab !== "device") return;
@@ -753,10 +767,12 @@ function CprView({
           storageStatus={logStorageStatusOverride ?? state.logStorageStatus}
           storageError={logStorageError}
           onRefreshStorage={() => void refreshLogStorage()}
+          onRefreshHistory={refreshLogs}
           remoteHistory={{
             page: historyPage,
             queryingPage: historyQueryingPage,
             totalPages: historyTotalPageCount,
+            totalRecords: historyTotalRecordCount,
             counting: historyCountLoading,
             hasPrevious: historyPage > 1,
             hasNext: historyNextCursor !== null,

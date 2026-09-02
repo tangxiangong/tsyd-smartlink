@@ -11,15 +11,17 @@ import {
   USAGE_WATERMARK_RATIO,
   type UsageSegment,
 } from "$lib/log-storage";
-import { buttonBase, softSurface } from "$lib/ui";
+import { softSurface } from "$lib/ui";
 import type { LogStorageInfo } from "$lib/types";
 import { userFacingErrorText } from "$lib/user-facing-error";
+import LogRefreshButton from "./LogRefreshButton";
 
 type Props = {
   storage: LogStorageInfo | null;
   status?: LogStorageStatus;
   error?: string | null;
   onRefresh?: () => void;
+  profileId?: number;
 };
 
 /**
@@ -29,7 +31,7 @@ type Props = {
  * 面板在任何状态下都渲染：读取失败、设备未提供存储信息、旧固件不认识查询帧时，都要留下
  * 可见的说明和重试入口，否则"读取失败"和"这个版本没有这个功能"在界面上无法区分。
  */
-export default function LogStorageBar({ storage, status = "ready", error = null, onRefresh }: Props) {
+export default function LogStorageBar({ storage, status = "ready", error = null, onRefresh, profileId = 1 }: Props) {
   const { locale, t } = useI18n();
   const usage = useMemo(() => buildStorageUsage(storage), [storage]);
   const [activeSegmentIndex, setActiveSegmentIndex] = useState<number | null>(null);
@@ -41,7 +43,9 @@ export default function LogStorageBar({ storage, status = "ready", error = null,
   const segmentLabel = (colorIndex: number) =>
     colorIndex === UNCLASSIFIED_INDEX
       ? t("logs.storageUnclassified")
-      : logModuleLabel(colorIndex + 1, locale);
+      : profileId === 2
+        ? (["输液操作", "输液报警"][colorIndex] ?? t("logs.storageUnclassified"))
+        : logModuleLabel(colorIndex + 1, locale);
 
   const segmentTip = (segment: UsageSegment) =>
     t("logs.storageSegmentTip", {
@@ -89,14 +93,10 @@ export default function LogStorageBar({ storage, status = "ready", error = null,
         <div className="flex items-center gap-3">
           {headerNote()}
           {onRefresh && (
-            <button
-              type="button"
-              className={`${buttonBase} btn-ghost btn-xs`}
+            <LogRefreshButton
+              loading={status === "loading"}
               onClick={onRefresh}
-              disabled={status === "loading"}
-            >
-              {t("logs.storageRefresh")}
-            </button>
+            />
           )}
         </div>
       </div>
@@ -112,7 +112,9 @@ export default function LogStorageBar({ storage, status = "ready", error = null,
             )}
             <div
               className="storage-seg storage-free"
-              data-tip={t("logs.storageFreeTip", { free: formatBytes(usage.freeBytes) })}
+              data-tip={t("logs.storageFreeTip", {
+                free: formatBytes(usage.freeBytes),
+              })}
             >
               <span className="text-xs tabular-nums text-base-content/50">
                 {formatBytes(usage.freeBytes)}

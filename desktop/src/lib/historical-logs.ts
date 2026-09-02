@@ -26,16 +26,24 @@ function formatStoredDate(dateYyyymmdd: number) {
   return `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6, 8)}`;
 }
 
-function formatStoredTime(dateYyyymmdd: number, timestampSec: number) {
-  if (dateYyyymmdd === 0 || timestampSec === 0) return "--";
+function formatStoredTime(dateYyyymmdd: number, timestampSec: number, profileId?: number) {
+  if (dateYyyymmdd === 0) return "--";
+  if (profileId === 2) {
+    if (timestampSec >= 24 * 60 * 60) return "--";
+    const hours = Math.floor(timestampSec / 3600);
+    const minutes = Math.floor((timestampSec % 3600) / 60);
+    const seconds = timestampSec % 60;
+    return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
+  }
+  if (timestampSec === 0) return "--";
   const date = new Date(timestampSec * 1000);
   if (Number.isNaN(date.getTime())) return "--";
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
-export function historicalLogToMachineLog(log: HistoricalLogRecord): MachineLog {
+export function historicalLogToMachineLog(log: HistoricalLogRecord, profileId?: number): MachineLog {
   const date = formatStoredDate(log.dateYyyymmdd);
-  const time = formatStoredTime(log.dateYyyymmdd, log.timestampSec);
+  const time = formatStoredTime(log.dateYyyymmdd, log.timestampSec, profileId);
   return {
     id: `stored-${log.dateYyyymmdd}-${log.recordIndex}`,
     date,
