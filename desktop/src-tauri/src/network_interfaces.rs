@@ -30,7 +30,9 @@ pub fn wifi_adapter_available() -> Result<bool, String> {
 /// 判断接口能否用于定向广播；SoftAP 终态发现的 UDP 通道依赖它。
 pub fn supports_directed_broadcast(interface: &Ipv4Interface) -> bool {
     interface.prefix_length <= 30
+        && !interface.address.is_loopback()
         && !interface.address.is_link_local()
+        && !interface.name.starts_with("utun")
         && interface.broadcast_address != interface.address
 }
 
@@ -364,6 +366,13 @@ mod tests {
 
         assert!(!supports_directed_broadcast(&link_local));
         assert!(!supports_directed_broadcast(&host_only));
+    }
+
+    #[test]
+    fn directed_broadcast_rejects_utun_even_with_a_broadcast_prefix() {
+        let tunnel = interface("utun9", Ipv4Addr::new(198, 18, 0, 1), 24, Some("utun9")).unwrap();
+
+        assert!(!supports_directed_broadcast(&tunnel));
     }
 
     #[cfg(target_os = "macos")]

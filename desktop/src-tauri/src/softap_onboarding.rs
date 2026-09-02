@@ -26,6 +26,7 @@ const DEVICE_TCP_PORT: u16 = 18_080;
 const SOFTAP_TCP_WAIT: Duration = Duration::from_secs(20);
 const SOFTAP_TCP_ATTEMPT_WAIT: Duration = Duration::from_secs(2);
 const SOFTAP_TCP_SESSION_RETRY_DELAY: Duration = Duration::from_millis(500);
+const SOFTAP_RESULT_INTERFACE_POLL: Duration = Duration::from_millis(200);
 /*
  * Slave 在尚未绑定客户端时每 200 ms 用 AT+SOCKET? 补偿可能丢失的 SocketSeed。
  * 首帧至少覆盖四个对账周期，避免 TCP 已握手但 seed 尚未发布时丢弃 AuthRequest。
@@ -351,27 +352,8 @@ pub async fn run_softap_onboarding(
     onboarding_state.set_phase(generation, WifiOnboardingPhase::ConnectingTelemetry)?;
     let result_deadline = std::time::Instant::now() + SOFTAP_TCP_WAIT;
 
-    let interfaces = tokio::task::spawn_blocking(network_interfaces::enumerate_ipv4_interfaces)
-        .await
-        .map_err(|_| WifiOnboardingErrorDto::internal())?
-        .map_err(|_| {
-            WifiOnboardingErrorDto::new(
-                WifiOnboardingErrorCode::InterfaceUnavailable,
-                Some(WifiOnboardingErrorField::Interface),
-                true,
-            )
-        })?;
-    let discovery_interfaces = interfaces
-        .iter()
-        .filter(|interface| network_interfaces::supports_directed_broadcast(interface))
-        .collect::<Vec<_>>();
-    if discovery_interfaces.is_empty() {
-        return Err(WifiOnboardingErrorDto::new(
-            WifiOnboardingErrorCode::InterfaceUnavailable,
-            Some(WifiOnboardingErrorField::Interface),
-            true,
-        ));
-    }
+    let discovery_interfaces =
+        wait_for_result_discovery_interfaces(onboarding_state, generation, result_deadline).await?;
     crate::diagnostic_log::event(
         "INFO",
         "softap.result_udp.discovery.started",
@@ -445,6 +427,111 @@ pub async fn run_softap_onboarding(
         source_peripheral_id: None,
         network_recovery,
     })
+}
+
+async fn wait_for_result_discovery_interfaces(
+    state: &WifiOnboardingState,
+    generation: u64,
+    deadline: std::time::Instant,
+) -> Result<Vec<network_interfaces::Ipv4Interface>, WifiOnboardingErrorDto> {
+    let started_at = std::time::Instant::now();
+    let mut wait_logged = false;
+    loop {
+        state.ensure_current(generation)?;
+        let interfaces = tokio::task::spawn_blocking(network_interfaces::enumerate_ipv4_interfaces)
+            .await
+            .map_err(|_| WifiOnboardingErrorDto::internal())?
+            .map_err(|_| {
+                WifiOnboardingErrorDto::new(
+                    WifiOnboardingErrorCode::InterfaceUnavailable,
+                    Some(WifiOnboardingErrorField::Interface),
+                    true,
+                )
+            })?;
+        match result_interface_poll(state, generation, interfaces, deadline) {
+            Ok(ResultInterfacePoll::Ready(discovery_interfaces)) => {
+                crate::diagnostic_log::event(
+                    "INFO",
+                    "softap.result_udp.interfaces.ready",
+                    &format!(
+                        "generation={generation} elapsed_ms={} interfaces={:?}",
+                        started_at.elapsed().as_millis(),
+                        discovery_interfaces
+                            .iter()
+                            .map(|interface| interface.name.as_str())
+                            .collect::<Vec<_>>()
+                    ),
+                );
+                return Ok(discovery_interfaces);
+            }
+            Ok(ResultInterfacePoll::Wait(delay)) => {
+                if !wait_logged {
+                    crate::diagnostic_log::event(
+                        "INFO",
+                        "softap.result_udp.interfaces.waiting",
+                        &format!("generation={generation}"),
+                    );
+                    wait_logged = true;
+                }
+                tokio::time::sleep(delay).await;
+            }
+            Err(error) => {
+                if error.code == WifiOnboardingErrorCode::TimedOut {
+                    crate::diagnostic_log::event(
+                        "ERROR",
+                        "softap.result_udp.interfaces.timeout",
+                        &format!(
+                            "generation={generation} elapsed_ms={}",
+                            started_at.elapsed().as_millis()
+                        ),
+                    );
+                }
+                return Err(error);
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+enum ResultInterfacePoll {
+    Ready(Vec<network_interfaces::Ipv4Interface>),
+    Wait(Duration),
+}
+
+fn result_interface_poll(
+    state: &WifiOnboardingState,
+    generation: u64,
+    interfaces: Vec<network_interfaces::Ipv4Interface>,
+    deadline: std::time::Instant,
+) -> Result<ResultInterfacePoll, WifiOnboardingErrorDto> {
+    state.ensure_current(generation)?;
+    let discovery_interfaces = interfaces
+        .into_iter()
+        .filter(network_interfaces::supports_directed_broadcast)
+        .filter(|interface| {
+            !network_interfaces::subnet_overlaps(
+                interface.address,
+                interface.prefix_length,
+                SOFTAP_ADDRESS,
+                24,
+            )
+            .unwrap_or(true)
+        })
+        .collect::<Vec<_>>();
+    if !discovery_interfaces.is_empty() {
+        return Ok(ResultInterfacePoll::Ready(discovery_interfaces));
+    }
+    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+    if remaining.is_zero() {
+        return Err(WifiOnboardingErrorDto::new(
+            WifiOnboardingErrorCode::TimedOut,
+            Some(WifiOnboardingErrorField::Interface),
+            true,
+        ));
+    }
+    Ok(ResultInterfacePoll::Wait(
+        SOFTAP_RESULT_INTERFACE_POLL.min(remaining),
+    ))
 }
 
 /// 在触发 WJAP 前完成可恢复的鉴权、凭据上传和第一阶段 COMMIT。
@@ -989,6 +1076,22 @@ fn platform_scan_softaps() -> Result<Vec<ScannedNetwork>, String> {
 mod tests {
     use super::*;
 
+    fn test_interface(
+        name: &str,
+        address: std::net::Ipv4Addr,
+        prefix_length: u8,
+    ) -> network_interfaces::Ipv4Interface {
+        network_interfaces::Ipv4Interface {
+            id: format!("{name}|{address}"),
+            name: name.to_string(),
+            address,
+            prefix_length,
+            broadcast_address: network_interfaces::broadcast_address(address, prefix_length)
+                .unwrap(),
+            is_default: false,
+        }
+    }
+
     async fn read_test_frame(stream: &mut tokio::net::TcpStream) -> crate::cpr_protocol::CprFrame {
         use tokio::io::AsyncReadExt as _;
 
@@ -1084,6 +1187,63 @@ mod tests {
     #[test]
     fn normalization_requires_a_real_visible_hotspot() {
         assert!(normalize_softaps([]).is_empty());
+    }
+
+    #[test]
+    fn result_interface_waits_past_utun_until_wifi_ipv4_is_ready() {
+        let tunnel = test_interface("utun9", std::net::Ipv4Addr::new(198, 18, 0, 1), 24);
+        let stale_softap = test_interface("en0", std::net::Ipv4Addr::new(192, 168, 240, 20), 24);
+        let wifi = test_interface("en0", std::net::Ipv4Addr::new(192, 168, 1, 6), 24);
+        let state = WifiOnboardingState::default();
+        state.prepare(11, WifiOnboardingMethod::Softap).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+
+        let waiting =
+            result_interface_poll(&state, 11, vec![tunnel, stale_softap], deadline).unwrap();
+        assert!(matches!(waiting, ResultInterfacePoll::Wait(_)));
+
+        let ResultInterfacePoll::Ready(interfaces) =
+            result_interface_poll(&state, 11, vec![wifi], deadline).unwrap()
+        else {
+            panic!("restored WiFi IPv4 interface should be ready");
+        };
+        assert_eq!(interfaces.len(), 1);
+        assert_eq!(interfaces[0].name, "en0");
+        assert_eq!(
+            interfaces[0].broadcast_address,
+            std::net::Ipv4Addr::new(192, 168, 1, 255)
+        );
+    }
+
+    #[test]
+    fn result_interface_wait_is_bounded_by_the_result_deadline() {
+        let tunnel = test_interface("utun9", std::net::Ipv4Addr::new(198, 18, 0, 1), 24);
+        let state = WifiOnboardingState::default();
+        state.prepare(12, WifiOnboardingMethod::Softap).unwrap();
+
+        let error =
+            result_interface_poll(&state, 12, vec![tunnel], std::time::Instant::now()).unwrap_err();
+
+        assert_eq!(error.code, WifiOnboardingErrorCode::TimedOut);
+        assert_eq!(error.field, Some(WifiOnboardingErrorField::Interface));
+    }
+
+    #[test]
+    fn result_interface_wait_observes_generation_cancellation_after_probe() {
+        let wifi = test_interface("en0", std::net::Ipv4Addr::new(192, 168, 1, 6), 24);
+        let state = WifiOnboardingState::default();
+        state.prepare(13, WifiOnboardingMethod::Softap).unwrap();
+        state.invalidate(13).unwrap();
+
+        let error = result_interface_poll(
+            &state,
+            13,
+            vec![wifi],
+            std::time::Instant::now() + Duration::from_secs(1),
+        )
+        .unwrap_err();
+
+        assert_eq!(error, WifiOnboardingErrorDto::cancelled());
     }
 
     #[test]
