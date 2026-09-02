@@ -38,6 +38,23 @@ test("splits used space by module and keeps the remainder free", () => {
   );
 });
 
+test("uses the infusion pump 8 MiB and 32-byte binary slot contract with two modules", () => {
+  const usage = buildStorageUsage({
+    ...storage(30, [12, 18]),
+    capacityBytes: 8 * 1024 * 1024,
+    recordSlotSize: 32,
+  });
+
+  assert.ok(usage);
+  assert.equal(usage.capacityBytes, 8 * 1024 * 1024);
+  assert.equal(usage.usedBytes, 30 * 32);
+  assert.equal(usage.freeBytes, 8 * 1024 * 1024 - 30 * 32);
+  assert.deepEqual(usage.segments.map(({ colorIndex, records }) => [colorIndex, records]), [
+    [0, 12],
+    [1, 18],
+  ]);
+});
+
 test("normalizes segment shares against the used space, not the capacity", () => {
   const usage = buildStorageUsage(storage(300, [100, 0, 50, 0, 0, 150, 0]));
 

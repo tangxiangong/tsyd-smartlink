@@ -51,6 +51,15 @@ import {
   beginTransportClose,
   type PendingTransportClose,
 } from "./session-close";
+import {
+  deviceErrorMessage,
+  expectsLogResponse,
+  traceLogRequest,
+  traceLogResponse,
+} from "./log-protocol-diagnostics";
+import { matchPendingResponse } from "./response-matcher";
+import { LogOperationQueue } from "./log-operation-queue";
+import { requestAfterWriteStarts } from "./request-write-lifecycle";
 
 const SERVICE_UUID = "55535343-FE7D-4AE5-8FA9-9FAFD205E455";
 const TX_UUID = "49535343-8841-43F4-A8D4-ECBE34729BB3";
@@ -98,6 +107,7 @@ interface BleSession {
   pending: PendingResponse[];
   frameListeners: Set<FrameListener>;
   writeQueue: Promise<void>;
+  logOperationQueue: LogOperationQueue;
   active: boolean;
   telemetryWatchdogEnabled: boolean;
   watchdogTimer: ReturnType<typeof setTimeout> | null;
@@ -237,6 +247,7 @@ async function establishBleLink(
       pending: [],
       frameListeners: new Set(),
       writeQueue: Promise.resolve(),
+      logOperationQueue: new LogOperationQueue(),
       active: true,
       telemetryWatchdogEnabled,
       watchdogTimer: null,
@@ -345,41 +356,43 @@ export async function loadBleHistory(
   limit = 50,
 ): Promise<HistoricalLogRecord[]> {
   const session = requireSession(peripheralId);
-  const targetLimit = Math.min(limit, HISTORY_LIMIT_MAX);
-  const logs: HistoricalLogRecord[] = [];
-  let dayIndex = 0;
-  let totalDays = 0xffff;
+  return runLogOperation(session, async () => {
+    const targetLimit = Math.min(limit, HISTORY_LIMIT_MAX);
+    const logs: HistoricalLogRecord[] = [];
+    let dayIndex = 0;
+    let totalDays = 0xffff;
 
-  while (logs.length < targetLimit && dayIndex < totalDays) {
-    const dayFrame = await request(
-      session,
-      FrameType.LogDayRequest,
-      u16Le(dayIndex),
-      [FrameType.LogDay],
-      RESPONSE_RETRIES,
-      LOG_QUERY_TIMEOUT_MS,
-    );
-    const day = decodeLogDayPayload(dayFrame.payload);
-    totalDays = day.totalDays;
-    if (!day.valid) break;
-
-    for (let index = day.recordCount - 1; index >= 0 && logs.length < targetLimit; index -= 1) {
-      const payload = new Uint8Array(8);
-      payload.set(u32Le(day.dateYyyymmdd), 0);
-      payload.set(u32Le(index), 4);
-      const record = await request(
+    while (logs.length < targetLimit && dayIndex < totalDays) {
+      const dayFrame = await request(
         session,
-        FrameType.StoredLogRequest,
-        payload,
-        [FrameType.StoredLog],
+        FrameType.LogDayRequest,
+        u16Le(dayIndex),
+        [FrameType.LogDay],
         RESPONSE_RETRIES,
         LOG_QUERY_TIMEOUT_MS,
       );
-      logs.push(decodeStoredLogPayload(record.payload, day.dateYyyymmdd, index));
+      const day = decodeLogDayPayload(dayFrame.payload);
+      totalDays = day.totalDays;
+      if (!day.valid) break;
+
+      for (let index = day.recordCount - 1; index >= 0 && logs.length < targetLimit; index -= 1) {
+        const payload = new Uint8Array(8);
+        payload.set(u32Le(day.dateYyyymmdd), 0);
+        payload.set(u32Le(index), 4);
+        const record = await request(
+          session,
+          FrameType.StoredLogRequest,
+          payload,
+          [FrameType.StoredLog],
+          RESPONSE_RETRIES,
+          LOG_QUERY_TIMEOUT_MS,
+        );
+        logs.push(decodeStoredLogPayload(record.payload, day.dateYyyymmdd, index, session.profileId));
+      }
+      dayIndex += 1;
     }
-    dayIndex += 1;
-  }
-  return logs;
+    return logs;
+  });
 }
 
 export async function loadBleHistoryPage(
@@ -388,7 +401,7 @@ export async function loadBleHistoryPage(
 ): Promise<HistoryPage> {
   const session = requireSession(peripheralId);
   session.historyRequestId = Math.max(session.historyRequestId, pageRequest.requestId);
-  return loadDeviceHistoryPage(pageRequest, {
+  return runLogOperation(session, () => loadDeviceHistoryPage({ ...pageRequest, profileId: session.profileId }, {
     isCurrent: () =>
       session.active &&
       sessions.get(peripheralId) === session &&
@@ -416,31 +429,36 @@ export async function loadBleHistoryPage(
         RESPONSE_RETRIES,
         LOG_QUERY_TIMEOUT_MS,
       );
-      return decodeStoredLogPayload(record.payload, dateYyyymmdd, recordIndex);
+      return decodeStoredLogPayload(record.payload, dateYyyymmdd, recordIndex, session.profileId);
     },
-  });
+  }));
 }
 
 export async function loadBleLogStorage(peripheralId: string): Promise<LogStorageInfo> {
   const session = requireSession(peripheralId);
-  const storageFrame = await request(
-    session,
-    FrameType.LogStorageRequest,
-    EMPTY_PAYLOAD,
-    [FrameType.LogStorage],
-    LOG_QUERY_RETRIES,
-    LOG_QUERY_TIMEOUT_MS,
-  );
-  const storage = decodeLogStoragePayload(storageFrame.payload);
-  const usageFrame = await request(
-    session,
-    FrameType.LogModuleUsageRequest,
-    EMPTY_PAYLOAD,
-    [FrameType.LogModuleUsage],
-    LOG_QUERY_RETRIES,
-    LOG_QUERY_TIMEOUT_MS,
-  );
-  return { ...storage, moduleRecords: decodeLogModuleUsagePayload(usageFrame.payload) };
+  return runLogOperation(session, async () => {
+    const storageFrame = await request(
+      session,
+      FrameType.LogStorageRequest,
+      EMPTY_PAYLOAD,
+      [FrameType.LogStorage],
+      LOG_QUERY_RETRIES,
+      LOG_QUERY_TIMEOUT_MS,
+    );
+    const storage = decodeLogStoragePayload(storageFrame.payload);
+    const usageFrame = await request(
+      session,
+      FrameType.LogModuleUsageRequest,
+      EMPTY_PAYLOAD,
+      [FrameType.LogModuleUsage],
+      LOG_QUERY_RETRIES,
+      LOG_QUERY_TIMEOUT_MS,
+    );
+    return {
+      ...storage,
+      moduleRecords: decodeLogModuleUsagePayload(usageFrame.payload, session.profileId),
+    };
+  });
 }
 
 export async function scanWifiOverBle(peripheralId: string): Promise<WifiNetwork[]> {
@@ -588,10 +606,18 @@ function dispatchFrame(session: BleSession, frame: CprFrame): void {
   armBleWatchdog(session);
   for (const listener of [...session.frameListeners]) listener(frame);
   for (const pending of [...session.pending]) {
-    if (pending.seq !== frame.seq) continue;
-    if (frame.frameType === FrameType.Error) {
-      settlePending(session, pending, new Error("设备返回蓝牙错误帧"));
-    } else if (pending.expected.includes(frame.frameType)) {
+    const responseMatch = matchPendingResponse(
+      session.profileId,
+      pending.seq,
+      pending.expected,
+      frame,
+    );
+    if (expectsLogResponse(pending.expected) && responseMatch !== "sequence-mismatch") {
+      traceLogResponse("BLE", frame, responseMatch);
+    }
+    if (responseMatch === "error") {
+      settlePending(session, pending, new Error(deviceErrorMessage("BLE", frame)));
+    } else if (responseMatch === "expected") {
       settlePending(session, pending, frame);
     }
   }
@@ -692,16 +718,18 @@ async function request(
 ): Promise<CprFrame> {
   const seq = nextSeq(session);
   const encoded = encodeCprFrame(createCprFrame(frameType, seq, payload, session.profileId));
+  traceLogRequest("BLE", session.profileId, frameType, seq, payload, expected);
   for (let attempt = 0; attempt <= retries; attempt += 1) {
-    const response = waitForResponse(session, seq, expected, timeoutMs);
-    const write = enqueueWrite(session, encoded);
     try {
-      const [, frame] = await Promise.all([write, response]);
-      return frame;
+      return await requestAfterWriteStarts(
+        (onStart) => enqueueWrite(session, encoded, onStart),
+        () => waitForResponse(session, seq, expected, timeoutMs),
+        (error) => {
+          const pending = session.pending.find((item) => item.seq === seq);
+          if (pending) settlePending(session, pending, toError(error));
+        },
+      );
     } catch (error) {
-      const pending = session.pending.find((item) => item.seq === seq);
-      if (pending) settlePending(session, pending, toError(error));
-      await Promise.allSettled([write, response]);
       if (attempt === retries) throw error;
     }
   }
@@ -756,9 +784,10 @@ function rejectFrameListeners(session: BleSession, error: Error): void {
   session.frameListeners.clear();
 }
 
-function enqueueWrite(session: BleSession, bytes: Uint8Array): Promise<void> {
+function enqueueWrite(session: BleSession, bytes: Uint8Array, onStart?: () => void): Promise<void> {
   const next = session.writeQueue.catch(() => undefined).then(async () => {
     if (!session.active) throw new Error("蓝牙设备未连接");
+    onStart?.();
     for (let offset = 0; offset < bytes.length; offset += BLE_WRITE_CHUNK_LEN) {
       const value = Uint8Array.from(bytes.slice(offset, offset + BLE_WRITE_CHUNK_LEN)).buffer;
       await wx.writeBLECharacteristicValue({
@@ -772,6 +801,13 @@ function enqueueWrite(session: BleSession, bytes: Uint8Array): Promise<void> {
   });
   session.writeQueue = next;
   return next;
+}
+
+function runLogOperation<T>(session: BleSession, operation: () => Promise<T>): Promise<T> {
+  return session.logOperationQueue.run(async () => {
+    if (!session.active) throw new Error("蓝牙设备未连接");
+    return operation();
+  });
 }
 
 async function ensureAdapter(): Promise<void> {

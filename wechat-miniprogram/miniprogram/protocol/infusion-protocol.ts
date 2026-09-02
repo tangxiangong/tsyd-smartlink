@@ -12,7 +12,31 @@ export const INFUSION_PROFILE_ID = 0x0002;
 export const INFUSION_STATUS_OPCODE = 0x04;
 export const INFUSION_STREAM_SAMPLE_OPCODE = 0x20;
 export const INFUSION_LOG_EVENT_OPCODE = 0x30;
+export const INFUSION_STORED_ACTION_MODULE = 0x01;
+export const INFUSION_STORED_ALARM_MODULE = 0x02;
+export const SUPPORTED_INFUSION_STORED_LOG_CODES = [
+  0x0102, 0x0105, 0x0106, 0x0107, 0x0109, 0x010a,
+  ...Array.from({ length: 19 }, (_, index) => 0x0201 + index),
+] as readonly number[];
 const modes: InfusionMode[] = ["dropRate", "volume", "weight", "drugLibrary", "program", "timeVolume", "neonatal", "micro"];
+
+const infusionActionNames = [
+  "",
+  "开机",
+  "关机",
+  "开始冲洗",
+  "冲洗完成",
+  "开始输注",
+  "停止输注",
+  "开始预充",
+  "停止预充",
+  "开始 Bolus",
+  "停止 Bolus",
+  "静音",
+  "修改速度",
+  "开始反抽",
+  "停止反抽",
+] as const;
 
 export interface InfusionTextChunk {
   kind: "infusionSetBrand" | "drug";
@@ -85,6 +109,41 @@ export function infusionAlarmName(alarm: number): string {
 
 export function infusionAlarmLevel(alarm: number): "WARN" | "ERROR" {
   return alarm >= 1 && (alarm <= 13 || alarm === 18 || alarm === 19) ? "ERROR" : "WARN";
+}
+
+export function infusionStoredLogModuleLabel(module: number): string {
+  if (module === INFUSION_STORED_ACTION_MODULE) return "输液操作";
+  if (module === INFUSION_STORED_ALARM_MODULE) return "输液报警";
+  throw new Error("输液泵日志模块无效");
+}
+
+export function infusionStoredLogEventName(code: number): string {
+  if (code >= 0x0101 && code <= 0x010e) return infusionActionNames[code - 0x0100];
+  if (code >= 0x0201 && code <= 0x0213) return infusionAlarmName(code - 0x0200);
+  throw new Error("输液泵日志事件无效");
+}
+
+export function infusionStoredLogSummary(code: number, arg0: number, arg1: number): string {
+  const eventName = infusionStoredLogEventName(code);
+  if (code >= 0x0200) return `设备报警：${eventName}`;
+  const decimal = (value: number) => `${(value / 10).toFixed(1)} mL`;
+  switch (code) {
+    case 0x0103: return `开始冲洗：速度 ${decimal(arg0)}/h`;
+    case 0x0104: return `冲洗完成：冲洗量 ${decimal(arg0)}`;
+    case 0x0105: {
+      const mode = ["滴数模式", "容量模式", "体重模式", "药物模式", "程序模式", "时间容量模式", "新生儿模式", "微量模式"][arg0];
+      return mode ? `开始输注：${mode}` : "开始输注";
+    }
+    case 0x0106: return `停止输注：累计输注 ${decimal(arg0)}`;
+    case 0x0107: return `开始预充：速度 ${decimal(arg0)}/h`;
+    case 0x0109: return arg1 > 0
+      ? `开始 Bolus：速度 ${decimal(arg0)}/h，单次剂量 ${arg1} mL`
+      : `开始 Bolus：速度 ${decimal(arg0)}/h`;
+    case 0x010c: return `修改速度：${decimal(arg0)}/h`;
+    case 0x010d: return `开始反抽：速度 ${decimal(arg0)}/h`;
+    case 0x010e: return `停止反抽：反抽量 ${decimal(arg0)}`;
+    default: return `设备操作：${eventName}`;
+  }
 }
 
 function status(payload: Uint8Array): InfusionTelemetryPatch | null {

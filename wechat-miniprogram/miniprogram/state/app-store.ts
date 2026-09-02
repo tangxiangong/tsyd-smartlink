@@ -100,7 +100,7 @@ export function addSession(profile: DeviceProfile, status: StatusEvent | null = 
     liveLogs: [],
     storedLogs: [],
     logStorage: null,
-    logStorageStatus: profile.profileId === 1 ? "loading" : "ready",
+    logStorageStatus: "loading",
     lastSync: status ? nowTime() : "--",
     lastSampleAtMs: null,
     lastPulseOxSampleAtMs: null,
@@ -567,7 +567,7 @@ export function historicalLogToMachineLog(log: HistoricalLogRecord): MachineLog 
   return {
     id: `stored-${log.dateYyyymmdd}-${log.recordIndex}`,
     date: storedDate(log.dateYyyymmdd),
-    time: storedTime(log.dateYyyymmdd, log.timestampSec),
+    time: storedTime(log.dateYyyymmdd, log.timestampSec, log.profileId),
     level: log.level,
     module: log.module,
     event: log.eventName,
@@ -639,8 +639,17 @@ function storedDate(value: number): string {
   return `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6, 8)}`;
 }
 
-function storedTime(dateValue: number, timestamp: number): string {
-  if (dateValue === 0 || timestamp === 0) return "--";
+function storedTime(dateValue: number, timestamp: number, profileId?: number): string {
+  if (dateValue === 0 || timestamp < 0 || !Number.isFinite(timestamp)) return "--";
+  if (profileId === 2) {
+    if (timestamp > 86_399) return "--";
+    const seconds = Math.trunc(timestamp);
+    const hours = Math.floor(seconds / 3_600);
+    const minutes = Math.floor(seconds / 60) % 60;
+    const remainder = seconds % 60;
+    return [hours, minutes, remainder].map((part) => String(part).padStart(2, "0")).join(":");
+  }
+  if (timestamp === 0) return "--";
   const date = new Date(timestamp * 1_000);
   return Number.isNaN(date.getTime()) ? "--" : formatTime(date);
 }

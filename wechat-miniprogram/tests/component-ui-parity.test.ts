@@ -333,10 +333,18 @@ test("logs render only desktop list fields and keep filters and storage meaning 
   const css = read("miniprogram/pages/logs/logs.css");
   const storage = read("miniprogram/components/log-storage-bar/log-storage-bar.tsx");
   const storageCss = read("miniprogram/components/log-storage-bar/log-storage-bar.css");
+  const refresh = read("miniprogram/components/log-refresh-button/log-refresh-button.tsx");
+  const refreshCss = read("miniprogram/components/log-refresh-button/log-refresh-button.css");
+  const diagnostics = read("miniprogram/transports/log-protocol-diagnostics.ts");
   const chrome = read("miniprogram/components/app-chrome/app-chrome.tsx");
   const device = read("miniprogram/pages/device/device.tsx");
 
   assert.match(source, /日志筛选/);
+  assert.match(source, /refreshDeviceLogs/);
+  assert.match(source, /<LogRefreshButton/);
+  assert.match(storage, /<LogRefreshButton/);
+  assert.match(refresh, /label={loading \? "刷新中" : "刷新"}/);
+  assert.match(source, /共 \$\{historyTotalRecordCount\} 条/);
   assert.match(source, /const \[filtersOpen, setFiltersOpen\] = useState\(false\)/);
   assert.match(source, /aria-expanded=\{filtersOpen\}/);
   assert.match(source, /\{filtersOpen && \(/);
@@ -371,11 +379,14 @@ test("logs render only desktop list fields and keep filters and storage meaning 
   assert.match(storageCss, /\.storage-legend\s*\{[^}]*flex-wrap:\s*wrap/s);
   assert.match(storageCss, /\.storage-legend\s*\{[^}]*gap:\s*14rpx 28rpx/s);
   assert.match(storageCss, /\.storage-legend-item text\s*\{[^}]*word-break:\s*keep-all;[^}]*white-space:\s*nowrap/s);
-  assert.match(storageCss, /\.storage-refresh\s*\{[^}]*width:\s*136rpx;[^}]*height:\s*88rpx;[^}]*background:\s*transparent/s);
-  assert.match(storageCss, /\.storage-refresh-visual\s*\{[^}]*width:\s*136rpx;[^}]*height:\s*56rpx/s);
-  assert.match(storageCss, /\.storage-refresh-label\s*\{[^}]*flex:\s*0 0 auto;[^}]*overflow:\s*visible;[^}]*white-space:\s*nowrap/s);
-  assert.match(storage, /iconClassName=\{status === "loading" \? "storage-refresh-icon is-spinning" : "storage-refresh-icon"\}/);
-  assert.match(storage, /labelClassName="storage-refresh-label"/);
+  assert.match(refreshCss, /\.log-refresh-button\s*\{[^}]*width:\s*144rpx;[^}]*height:\s*88rpx;[^}]*background:\s*transparent/s);
+  assert.match(refreshCss, /\.log-refresh-visual\s*\{[^}]*width:\s*144rpx;[^}]*height:\s*56rpx;[^}]*border:\s*1rpx solid var\(--base-300\);[^}]*background:\s*var\(--base-100\)/s);
+  assert.match(refreshCss, /\.log-refresh-label\s*\{[^}]*flex:\s*0 0 auto;[^}]*overflow:\s*visible;[^}]*white-space:\s*nowrap/s);
+  assert.match(refresh, /iconClassName=\{loading \? "log-refresh-icon is-spinning" : "log-refresh-icon"\}/);
+  assert.match(refresh, /labelClassName="log-refresh-label"/);
+  assert.doesNotMatch(storageCss, /\.storage-refresh/);
+  assert.doesNotMatch(diagnostics, /payload=\$\{hexBytes/);
+  assert.match(diagnostics, /sample_count=\$\{sample\.count\}/);
   assert.match(source, /<AppIcon name="refresh" tone="primary" className="query-state-spinner" \/>/);
   assert.doesNotMatch(css, /\.query-state-spinner\s*\{[^}]*border:/s);
 });

@@ -295,6 +295,7 @@ test("log storage payloads decode the desktop golden vectors", () => {
     totalDays: 7,
   });
   assert.throws(() => decodeLogStoragePayload(storage.slice(0, 12)), CprProtocolError);
+  assert.throws(() => decodeLogStoragePayload([...storage, 0]), CprProtocolError);
 
   const usage: number[] = [];
   for (const records of [700, 0, 34, 0, 0, 500, 0]) {
@@ -307,6 +308,8 @@ test("log storage payloads decode the desktop golden vectors", () => {
   }
   assert.deepEqual(decodeLogModuleUsagePayload(usage), [700, 0, 34, 0, 0, 500, 0]);
   assert.throws(() => decodeLogModuleUsagePayload(usage.slice(0, 24)), CprProtocolError);
+  assert.deepEqual(decodeLogModuleUsagePayload(usage.slice(0, 8), 2), [700, 0]);
+  assert.throws(() => decodeLogModuleUsagePayload(usage, 2), CprProtocolError);
 
   // 两个应答分成两帧，正是因为通用帧只有 32 字节 Payload。
   assert.ok(storage.length + usage.length > 32);

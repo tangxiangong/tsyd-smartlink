@@ -277,6 +277,7 @@
   margin-bottom: 16rpx;
   padding: 8rpx 22rpx;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16rpx;
@@ -284,6 +285,7 @@
 
 .log-count {
   min-width: 0;
+  flex: 1 1 260rpx;
   color: var(--muted);
   font-size: 24rpx;
   line-height: 34rpx;

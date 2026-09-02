@@ -162,7 +162,17 @@ test("real profile 2 session bootstraps STATUS and never falls back to mock tele
     heaterSetTemperatureC: null,
     drugConcentrationMgPerMl: null,
   });
-  assert.equal(session?.logStorageStatus, "ready");
+  assert.equal(session?.logStorageStatus, "loading");
+  assert.equal(session && getAlarmCount(session), 1);
+
+  emitTransportEvent({
+    type: "infusion",
+    sessionId: profile.sessionId,
+    payload: { generation: 1, runState: "idle", faultCode: 17 },
+  });
+  session = getAppSnapshot().sessions.find((item) => item.profile.sessionId === profile.sessionId);
+  assert.equal(session?.infusionTelemetry?.faultCode, 17);
+  assert.equal(session?.infusionTelemetry?.runState, "idle");
   assert.equal(session && getAlarmCount(session), 1);
 
   emitTransportEvent({
@@ -171,11 +181,11 @@ test("real profile 2 session bootstraps STATUS and never falls back to mock tele
       sessionId: profile.sessionId,
       level: "ERROR",
       module: "输液泵",
-      eventName: "系统故障",
-      code: 0x020c,
+      eventName: "长时间未操作",
+      code: 0x0211,
       arg0: 0,
       arg1: 0,
-      summary: "设备报警：系统故障",
+      summary: "设备报警：长时间未操作",
       alarmLifecycle: AlarmLifecycle.Transient,
     },
   });
@@ -190,11 +200,11 @@ test("real profile 2 session bootstraps STATUS and never falls back to mock tele
       sessionId: profile.sessionId,
       level: "ERROR",
       module: "输液泵",
-      eventName: "系统故障",
-      code: 0x020c,
+      eventName: "长时间未操作",
+      code: 0x0211,
       arg0: 0,
       arg1: 0,
-      summary: "设备报警：系统故障",
+      summary: "设备报警：长时间未操作",
       alarmLifecycle: AlarmLifecycle.Transient,
     },
   });
@@ -359,9 +369,10 @@ test("infusion workspace keeps desktop boundaries while using Skyline-safe mobil
   assert.match(styles, /\.pressure-band \.is-high[^}]*background: #ef625c/);
   assert.doesNotMatch(styles, /display:\s*grid|grid-template/);
   assert.doesNotMatch(styles, /\binset\s*:|:not\(|@media \(max-width: 360px\)/);
-  assert.doesNotMatch(logs, /LogStorageBar|日志筛选|filter-/);
-  assert.match(logs, /exporter\.appendLogs\(logs\)/);
+  assert.match(logs, /<LogsPage requiredProfileId=\{2\}/);
+  assert.doesNotMatch(logs, /getSessionLogs|paginateLogs|appendLogs/);
   const controller = readFileSync("miniprogram/services/device-controller.ts", "utf8");
-  assert.match(controller, /if \(profile\.profileId === 1\) \{\s*void loadBleLogStorage/);
-  assert.match(controller, /if \(profile\.profileId === 1\) \{\s*void loadWifiLogStorage/);
+  assert.match(controller, /void loadBleLogStorage\(profile\.address\)/);
+  assert.match(controller, /void loadWifiLogStorage\(profile\.address\)/);
+  assert.doesNotMatch(controller, /profile\.profileId === 1[\s\S]{0,80}load(?:Ble|Wifi)LogStorage/);
 });

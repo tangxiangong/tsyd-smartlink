@@ -1,0 +1,102 @@
+import {
+  FrameType,
+  type CprFrame,
+  type FrameType as FrameTypeValue,
+} from "../protocol/cpr-protocol";
+import type { ResponseMatch } from "./response-matcher";
+
+type Transport = "BLE" | "Wi-Fi";
+
+const LOG_REQUESTS: readonly FrameTypeValue[] = [
+  FrameType.LogDayRequest,
+  FrameType.StoredLogRequest,
+  FrameType.LogStorageRequest,
+  FrameType.LogModuleUsageRequest,
+];
+
+const LOG_RESPONSES: readonly FrameTypeValue[] = [
+  FrameType.LogDay,
+  FrameType.StoredLog,
+  FrameType.LogStorage,
+  FrameType.LogModuleUsage,
+];
+
+const STORED_LOG_TRACE_SAMPLE_INTERVAL = 50;
+const storedLogTraceCounts: Record<`${Transport}-${"request" | "response"}`, number> = {
+  "BLE-request": 0,
+  "BLE-response": 0,
+  "Wi-Fi-request": 0,
+  "Wi-Fi-response": 0,
+};
+
+export function isLogRequest(frameType: FrameTypeValue): boolean {
+  return LOG_REQUESTS.includes(frameType);
+}
+
+export function expectsLogResponse(expected: readonly FrameTypeValue[]): boolean {
+  return expected.some((frameType) => LOG_RESPONSES.includes(frameType));
+}
+
+export function traceLogRequest(
+  transport: Transport,
+  profileId: number,
+  frameType: FrameTypeValue,
+  seq: number,
+  payload: ArrayLike<number>,
+  expected: readonly FrameTypeValue[],
+): void {
+  if (!isLogRequest(frameType)) return;
+  const sample = frameType === FrameType.StoredLogRequest
+    ? nextStoredLogSample(transport, "request")
+    : null;
+  if (sample !== null && !sample.emit) return;
+  console.debug(
+    `[SmartLink][${transport}][log-request] profile=0x${hex(profileId, 4)}`
+      + ` opcode=0x${hex(frameType, 2)} seq=${seq} payload_len=${payload.length}`
+      + ` expected=${expected.map((value) => `0x${hex(value, 2)}`).join(",")}`
+      + (sample ? ` sample_count=${sample.count}` : ""),
+  );
+}
+
+export function traceLogResponse(
+  transport: Transport,
+  frame: CprFrame,
+  match?: ResponseMatch,
+): void {
+  const logFrame = LOG_RESPONSES.includes(frame.frameType) || frame.frameType === FrameType.Error;
+  if (!logFrame && match !== "profile-mismatch" && match !== "opcode-mismatch") return;
+  const sample = frame.frameType === FrameType.StoredLog && match === "expected"
+    ? nextStoredLogSample(transport, "response")
+    : null;
+  if (sample !== null && !sample.emit) return;
+  console.debug(
+    `[SmartLink][${transport}][log-response] profile=0x${hex(frame.profileId, 4)}`
+      + ` opcode=0x${hex(frame.frameType, 2)} seq=${frame.seq}`
+      + ` payload_len=${frame.payload.length}`
+      + (match ? ` matcher=${match}` : "")
+      + (frame.frameType === FrameType.Error && frame.payload[0] !== undefined
+        ? ` reject_opcode=0x${hex(frame.payload[0], 2)}`
+        : "")
+      + (sample ? ` sample_count=${sample.count}` : ""),
+  );
+}
+
+export function deviceErrorMessage(transport: Transport, frame: CprFrame): string {
+  const rejectedOpcode = frame.payload[0];
+  const suffix = rejectedOpcode === undefined ? "" : `：request_opcode=0x${hex(rejectedOpcode, 2)}`;
+  return `设备返回${transport}错误帧${suffix}`;
+}
+
+function hex(value: number, width: number): string {
+  return Math.trunc(value).toString(16).toUpperCase().padStart(width, "0");
+}
+
+function nextStoredLogSample(transport: Transport, direction: "request" | "response") {
+  const key = `${transport}-${direction}` as const;
+  const count = storedLogTraceCounts[key] + 1;
+  storedLogTraceCounts[key] = count;
+  return {
+    count,
+    emit: count === 1 || count % STORED_LOG_TRACE_SAMPLE_INTERVAL === 0,
+  };
+}

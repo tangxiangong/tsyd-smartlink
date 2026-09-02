@@ -138,6 +138,7 @@ export interface LogEvent {
 }
 
 export interface HistoricalLogRecord {
+  profileId?: number;
   dateYyyymmdd: number;
   recordIndex: number;
   timestampSec: number;

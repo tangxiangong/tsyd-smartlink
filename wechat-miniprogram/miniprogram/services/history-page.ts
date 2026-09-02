@@ -1,7 +1,9 @@
 import {
   SUPPORTED_CPR_LOG_CODES,
+  INFUSION_PROFILE_ID,
   type LogDayPayload,
 } from "../protocol/cpr-protocol";
+import { SUPPORTED_INFUSION_STORED_LOG_CODES } from "../protocol/infusion-protocol";
 import type {
   HistoricalLogRecord,
   HistoryCursor,
@@ -13,6 +15,7 @@ export interface HistoryPageRequest {
   requestId: number;
   cursor: HistoryCursor | null;
   filters: HistoryFilters;
+  profileId?: number;
   pageSize?: number;
   scanSize?: number;
 }
@@ -35,7 +38,7 @@ export async function loadDeviceHistoryPage(
   request: HistoryPageRequest,
   source: HistoryPageSource,
 ): Promise<HistoryPage> {
-  validateHistoryFilters(request.filters);
+  validateHistoryFilters(request.filters, request.profileId ?? 1);
   ensureCurrent(source);
   const pageSize = clamp(request.pageSize ?? 10, 1, 50);
   const scanSize = clamp(request.scanSize ?? pageSize, 1, 50);
@@ -146,18 +149,22 @@ export function historyRecordMatchesFilters(
   );
 }
 
-function validateHistoryFilters(filters: HistoryFilters): void {
+function validateHistoryFilters(filters: HistoryFilters, profileId: number): void {
   if (filters.startDate && !validIsoDate(filters.startDate)) throw new Error("日志开始日期无效");
   if (filters.endDate && !validIsoDate(filters.endDate)) throw new Error("日志结束日期无效");
   if (filters.startDate && filters.endDate && filters.startDate > filters.endDate) {
     throw new Error("日志开始日期不能晚于结束日期");
   }
-  if (filters.moduleId !== undefined && (filters.moduleId < 1 || filters.moduleId > 7)) {
+  const maxModule = profileId === INFUSION_PROFILE_ID ? 2 : 7;
+  if (filters.moduleId !== undefined && (filters.moduleId < 1 || filters.moduleId > maxModule)) {
     throw new Error("日志模块筛选无效");
   }
+  const supportedCodes: readonly number[] = profileId === INFUSION_PROFILE_ID
+    ? SUPPORTED_INFUSION_STORED_LOG_CODES
+    : SUPPORTED_CPR_LOG_CODES;
   if (
     filters.eventCode !== undefined &&
-    !SUPPORTED_CPR_LOG_CODES.includes(filters.eventCode as typeof SUPPORTED_CPR_LOG_CODES[number])
+    !supportedCodes.includes(filters.eventCode)
   ) {
     throw new Error("日志事件筛选无效");
   }

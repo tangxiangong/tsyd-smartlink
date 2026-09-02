@@ -37,7 +37,15 @@ import { bindSocketToWifi, type LanTcpSocket as TcpSocket } from "../services/wi
 import { emitTransportEvent } from "./transport-events";
 import { decodeInfusionFrame, decodeInfusionLogFrame, INFUSION_PROFILE_ID } from "../protocol/infusion-protocol";
 import { takeWifiRequestSequence } from "./wifi-request-sequence";
-import { matchWifiPendingResponse } from "./wifi-response-matcher";
+import {
+  deviceErrorMessage,
+  expectsLogResponse,
+  traceLogRequest,
+  traceLogResponse,
+} from "./log-protocol-diagnostics";
+import { matchPendingResponse } from "./response-matcher";
+import { LogOperationQueue } from "./log-operation-queue";
+import { requestAfterWriteStarts } from "./request-write-lifecycle";
 import {
   activeTransportClose,
   beginTransportClose,
@@ -64,6 +72,7 @@ interface WifiSession {
   pendingClose: PendingTransportClose | null;
   historyRequestId: number;
   profileId: number;
+  logOperationQueue: LogOperationQueue;
 }
 
 const sessions = new Map<string, WifiSession>();
@@ -115,6 +124,7 @@ async function connectWifiDeviceNow(
     pendingClose: null,
     historyRequestId: 0,
     profileId,
+    logOperationQueue: new LogOperationQueue(),
   };
   sessions.set(endpoint, session);
   bindSocket(session);
@@ -208,25 +218,27 @@ const EMPTY_PAYLOAD = new Uint8Array(0);
 
 export async function loadWifiHistory(endpoint: string, limit = 50): Promise<HistoricalLogRecord[]> {
   const session = requireSession(endpoint);
-  const targetLimit = Math.min(limit, HISTORY_LIMIT_MAX);
-  const logs: HistoricalLogRecord[] = [];
-  let dayIndex = 0;
-  let totalDays = 0xffff;
-  while (logs.length < targetLimit && dayIndex < totalDays) {
-    const dayFrame = await request(session, FrameType.LogDayRequest, u16Le(dayIndex), [FrameType.LogDay], LOG_QUERY_TIMEOUT_MS);
-    const day = decodeLogDayPayload(dayFrame.payload);
-    totalDays = day.totalDays;
-    if (!day.valid) break;
-    for (let index = day.recordCount - 1; index >= 0 && logs.length < targetLimit; index -= 1) {
-      const payload = new Uint8Array(8);
-      payload.set(u32Le(day.dateYyyymmdd));
-      payload.set(u32Le(index), 4);
-      const record = await request(session, FrameType.StoredLogRequest, payload, [FrameType.StoredLog], LOG_QUERY_TIMEOUT_MS);
-      logs.push(decodeStoredLogPayload(record.payload, day.dateYyyymmdd, index));
+  return runLogOperation(session, async () => {
+    const targetLimit = Math.min(limit, HISTORY_LIMIT_MAX);
+    const logs: HistoricalLogRecord[] = [];
+    let dayIndex = 0;
+    let totalDays = 0xffff;
+    while (logs.length < targetLimit && dayIndex < totalDays) {
+      const dayFrame = await request(session, FrameType.LogDayRequest, u16Le(dayIndex), [FrameType.LogDay], LOG_QUERY_TIMEOUT_MS);
+      const day = decodeLogDayPayload(dayFrame.payload);
+      totalDays = day.totalDays;
+      if (!day.valid) break;
+      for (let index = day.recordCount - 1; index >= 0 && logs.length < targetLimit; index -= 1) {
+        const payload = new Uint8Array(8);
+        payload.set(u32Le(day.dateYyyymmdd));
+        payload.set(u32Le(index), 4);
+        const record = await request(session, FrameType.StoredLogRequest, payload, [FrameType.StoredLog], LOG_QUERY_TIMEOUT_MS);
+        logs.push(decodeStoredLogPayload(record.payload, day.dateYyyymmdd, index, session.profileId));
+      }
+      dayIndex += 1;
     }
-    dayIndex += 1;
-  }
-  return logs;
+    return logs;
+  });
 }
 
 export async function loadWifiHistoryPage(
@@ -235,7 +247,7 @@ export async function loadWifiHistoryPage(
 ): Promise<HistoryPage> {
   const session = requireSession(endpoint);
   session.historyRequestId = Math.max(session.historyRequestId, pageRequest.requestId);
-  return loadDeviceHistoryPage(pageRequest, {
+  return runLogOperation(session, () => loadDeviceHistoryPage({ ...pageRequest, profileId: session.profileId }, {
     isCurrent: () =>
       session.connected &&
       sessions.get(endpoint) === session &&
@@ -261,29 +273,34 @@ export async function loadWifiHistoryPage(
         [FrameType.StoredLog],
         LOG_QUERY_TIMEOUT_MS,
       );
-      return decodeStoredLogPayload(frame.payload, dateYyyymmdd, recordIndex);
+      return decodeStoredLogPayload(frame.payload, dateYyyymmdd, recordIndex, session.profileId);
     },
-  });
+  }));
 }
 
 export async function loadWifiLogStorage(endpoint: string): Promise<LogStorageInfo> {
   const session = requireSession(endpoint);
-  const storageFrame = await request(
-    session,
-    FrameType.LogStorageRequest,
-    EMPTY_PAYLOAD,
-    [FrameType.LogStorage],
-    LOG_QUERY_TIMEOUT_MS,
-  );
-  const storage = decodeLogStoragePayload(storageFrame.payload);
-  const usageFrame = await request(
-    session,
-    FrameType.LogModuleUsageRequest,
-    EMPTY_PAYLOAD,
-    [FrameType.LogModuleUsage],
-    LOG_QUERY_TIMEOUT_MS,
-  );
-  return { ...storage, moduleRecords: decodeLogModuleUsagePayload(usageFrame.payload) };
+  return runLogOperation(session, async () => {
+    const storageFrame = await request(
+      session,
+      FrameType.LogStorageRequest,
+      EMPTY_PAYLOAD,
+      [FrameType.LogStorage],
+      LOG_QUERY_TIMEOUT_MS,
+    );
+    const storage = decodeLogStoragePayload(storageFrame.payload);
+    const usageFrame = await request(
+      session,
+      FrameType.LogModuleUsageRequest,
+      EMPTY_PAYLOAD,
+      [FrameType.LogModuleUsage],
+      LOG_QUERY_TIMEOUT_MS,
+    );
+    return {
+      ...storage,
+      moduleRecords: decodeLogModuleUsagePayload(usageFrame.payload, session.profileId),
+    };
+  });
 }
 
 function bindSocket(session: WifiSession): void {
@@ -316,17 +333,24 @@ function bindSocket(session: WifiSession): void {
 }
 
 function dispatchFrame(session: WifiSession, generic: DeviceFrame): void {
-  if (generic.profileId !== session.profileId) return;
   const frame = createCprFrame(generic.opcode as FrameTypeValue, generic.seq, generic.payload, generic.profileId);
+  if (generic.profileId !== session.profileId) {
+    traceLogResponse("Wi-Fi", frame, "profile-mismatch");
+    return;
+  }
   armWifiWatchdog(session);
   for (const pending of [...session.pending]) {
-    const responseMatch = matchWifiPendingResponse(
+    const responseMatch = matchPendingResponse(
+      session.profileId,
       pending.seq,
       pending.expected,
       frame,
     );
+    if (expectsLogResponse(pending.expected) && responseMatch !== "sequence-mismatch") {
+      traceLogResponse("Wi-Fi", frame, responseMatch);
+    }
     if (responseMatch === "error") {
-      settlePending(session, pending, new Error("设备返回 Wi-Fi 错误帧"));
+      settlePending(session, pending, new Error(deviceErrorMessage("Wi-Fi", frame)));
     } else if (responseMatch === "expected") {
       settlePending(session, pending, frame);
     }
@@ -409,16 +433,19 @@ async function request(
   timeoutMs = RESPONSE_TIMEOUT_MS,
 ): Promise<CprFrame> {
   const seq = nextSeq(session);
-  const response = waitForResponse(session, seq, expected, timeoutMs);
-  try {
-    writeFrame(session, createCprFrame(type, seq, payload, session.profileId));
-  } catch (error) {
-    const pending = session.pending.find((item) => item.seq === seq);
-    if (pending) settlePending(session, pending, toError(error));
-    await response.catch(() => undefined);
-    throw error;
-  }
-  return response;
+  traceLogRequest("Wi-Fi", session.profileId, type, seq, payload, expected);
+  return requestAfterWriteStarts(
+    async (onStart) => {
+      if (!session.connected) throw new Error("Wi-Fi 未连接");
+      onStart();
+      writeFrame(session, createCprFrame(type, seq, payload, session.profileId));
+    },
+    () => waitForResponse(session, seq, expected, timeoutMs),
+    (error) => {
+      const pending = session.pending.find((item) => item.seq === seq);
+      if (pending) settlePending(session, pending, toError(error));
+    },
+  );
 }
 
 function writeFrame(session: WifiSession, frame: CprFrame): void {
@@ -455,6 +482,13 @@ function settlePending(session: WifiSession, pending: PendingResponse, result: C
   session.pending = session.pending.filter((item) => item !== pending);
   if (result instanceof Error) pending.reject(result);
   else pending.resolve(result);
+}
+
+function runLogOperation<T>(session: WifiSession, operation: () => Promise<T>): Promise<T> {
+  return session.logOperationQueue.run(async () => {
+    if (!session.connected) throw new Error("Wi-Fi 设备会话不存在");
+    return operation();
+  });
 }
 
 function rejectPending(session: WifiSession, error: Error): void {

@@ -9,11 +9,12 @@ import {
   type DeviceWorkspaceTab,
 } from "../../components/device-workspace-header/device-workspace-header";
 import { LogStorageBar } from "../../components/log-storage-bar/log-storage-bar";
+import { LogRefreshButton } from "../../components/log-refresh-button/log-refresh-button";
 import { RealtimeAlarmCenter } from "../../components/realtime-alarm-center/realtime-alarm-center";
 import {
   disconnectSession,
 } from "../../services/device-controller";
-import { CPR_MODEL_NAME } from "../../services/device-identification";
+import { CPR_MODEL_NAME, infusionPumpDisplayModel } from "../../services/device-identification";
 import { createInfusionCurrentAlarm } from "../../services/infusion-pump";
 import { createCprCurrentAlarm } from "../../services/cpr-alarm";
 import {
@@ -32,8 +33,12 @@ import {
   logModuleLabel,
 } from "../../protocol/cpr-protocol";
 import {
+  SUPPORTED_INFUSION_STORED_LOG_CODES,
+  infusionStoredLogEventName,
+  infusionStoredLogModuleLabel,
+} from "../../protocol/infusion-protocol";
+import {
   allocateHistoryRequestId,
-  type HistoryPageRequest,
 } from "../../services/history-page";
 import {
   LogTextExporter,
@@ -80,15 +85,7 @@ const levelOptions: Array<{ value: LevelFilter; label: string }> = [
   { value: "DEBUG", label: "调试" },
 ];
 
-const moduleOptions = [
-  { value: "all", label: "全部模块" },
-  ...Array.from({ length: 7 }, (_, index) => ({
-    value: String(index + 1),
-    label: logModuleLabel(index + 1),
-  })),
-];
-
-export default function LogsPage() {
+export default function LogsPage({ requiredProfileId }: { requiredProfileId?: number } = {}) {
   const snapshot = useAppStore();
   const [query, setQuery] = useState("");
   const [startDate, setStartDate] = useState("");
@@ -104,8 +101,10 @@ export default function LogsPage() {
   const [historyQueryPage, setHistoryQueryPage] = useState(1);
   const [historyNextCursor, setHistoryNextCursor] = useState<HistoryCursor | null>(null);
   const [historyTotalPageCount, setHistoryTotalPageCount] = useState<number | null>(1);
+  const [historyTotalRecordCount, setHistoryTotalRecordCount] = useState<number | null>(null);
   const [historyCountLoading, setHistoryCountLoading] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [refreshingLogs, setRefreshingLogs] = useState(false);
   const [historyError, setHistoryError] = useState("");
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectError, setDisconnectError] = useState("");
@@ -116,10 +115,13 @@ export default function LogsPage() {
   const historyGeneration = useRef(0);
 
   const storageSession = useMemo(() => {
-    return snapshot.sessions.find(
+    const matching = requiredProfileId === undefined
+      ? snapshot.sessions
+      : snapshot.sessions.filter((item) => item.profile.profileId === requiredProfileId);
+    return matching.find(
       (item) => item.profile.sessionId === snapshot.activeSessionId,
-    ) ?? snapshot.sessions[0] ?? null;
-  }, [snapshot.activeSessionId, snapshot.sessions]);
+    ) ?? matching[0] ?? null;
+  }, [requiredProfileId, snapshot.activeSessionId, snapshot.sessions]);
 
   useEffect(() => {
     if (storageSession && snapshot.activeSessionId !== storageSession.profile.sessionId) {
@@ -151,7 +153,18 @@ export default function LogsPage() {
     : "";
   const historyProfileRef = useRef<DeviceProfile | null>(historyProfile);
   historyProfileRef.current = historyProfile;
+  const storageTotalRecordsRef = useRef<number | null>(storageSession?.logStorage?.totalRecords ?? null);
+  storageTotalRecordsRef.current = storageSession?.logStorage?.totalRecords ?? null;
   const exportLocked = !["idle", "finished", "failed"].includes(exportTask.status);
+  const headerModelName = storageSession?.profile.profileId === 2
+    ? infusionPumpDisplayModel(
+        storageSession.profile.productNumber,
+        storageSession.profile.advertisedName,
+        "输液泵",
+      )
+    : storageSession?.profile.profileId === 1
+      ? CPR_MODEL_NAME
+      : undefined;
 
   useEffect(() => logExportTask.subscribe(setExportTask), []);
 
@@ -163,20 +176,39 @@ export default function LogsPage() {
         ? await loadBleLogStorage(profile.address)
         : await loadWifiLogStorage(profile.address);
       setSessionLogStorage(profile.sessionId, "ready", info);
+      return info;
     } catch (error) {
       setStorageError(userFacingErrorText(error, "logStorage"));
       setSessionLogStorage(profile.sessionId, "failed");
+      return null;
     }
   }, []);
+
+  const profileId = historyProfile?.profileId ?? requiredProfileId ?? 1;
+  const supportedLogCodes = useMemo(() => profileId === 2
+    ? SUPPORTED_INFUSION_STORED_LOG_CODES
+    : SUPPORTED_CPR_LOG_CODES, [profileId]);
+  const moduleOptions = useMemo(() => [
+    { value: "all", label: "全部模块" },
+    ...Array.from({ length: profileId === 2 ? 2 : 7 }, (_, index) => ({
+      value: String(index + 1),
+      label: profileId === 2
+        ? infusionStoredLogModuleLabel(index + 1)
+        : logModuleLabel(index + 1),
+    })),
+  ], [profileId]);
 
   const eventOptions = useMemo(
     () => [
       { value: "all", label: "全部事件" },
-      ...SUPPORTED_CPR_LOG_CODES
+      ...supportedLogCodes
         .filter((code) => module === "all" || (code >> 8) === Number(module))
-        .map((code) => ({ value: String(code), label: logEventLabel(code) })),
+        .map((code) => ({
+          value: String(code),
+          label: profileId === 2 ? infusionStoredLogEventName(code) : logEventLabel(code),
+        })),
     ],
-    [module],
+    [module, profileId, supportedLogCodes],
   );
   const normalizedQuery = query.trim().toLowerCase();
   const historyFilters = useMemo<HistoryFilters>(() => ({
@@ -199,7 +231,10 @@ export default function LogsPage() {
   const activeFilterCount = [normalizedQuery, startDate, endDate, level !== "all", module !== "all", event !== "all"]
     .filter(Boolean).length;
 
-  const queryHistory = useCallback(async (action: "reset" | "next" | "previous") => {
+  const queryHistory = useCallback(async (
+    action: "reset" | "next" | "previous",
+    refreshedTotalRecords?: number,
+  ) => {
     const profile = historyProfileRef.current;
     if (!profile) return;
     const currentPageValue = historyPageRef.current;
@@ -218,14 +253,16 @@ export default function LogsPage() {
     setHistoryLoading(true);
     setHistoryError("");
     if (action === "reset") {
+      const totalRecords = refreshedTotalRecords ?? storageTotalRecordsRef.current;
       setHistoryLogs([]);
       setHistoryPage(1);
       setHistoryNextCursor(null);
       setHistoryCountLoading(false);
+      setHistoryTotalRecordCount(historyFiltersActive(historyFilters) ? null : totalRecords);
       setHistoryTotalPageCount(
         historyFiltersActive(historyFilters)
           ? null
-          : historyTotalPages(storageSession?.logStorage?.totalRecords),
+          : historyTotalPages(totalRecords),
       );
       historyPageRef.current = 1;
       historyNextCursorRef.current = null;
@@ -272,6 +309,7 @@ export default function LogsPage() {
           return { records: chunk.records, nextCursor: chunk.nextCursor };
         });
         if (historyGeneration.current !== generation) return;
+        setHistoryTotalRecordCount(matchingRecords);
         setHistoryTotalPageCount(historyTotalPages(matchingRecords));
         setHistoryCountLoading(false);
       }
@@ -285,7 +323,24 @@ export default function LogsPage() {
         setHistoryCountLoading(false);
       }
     }
-  }, [historyFilters, storageSession?.logStorage?.totalRecords]);
+  }, [historyFilters]);
+
+  async function refreshDeviceLogs(): Promise<void> {
+    if (!historyProfileRef.current || refreshingLogs || exportLocked) return;
+    setRefreshingLogs(true);
+    try {
+      await queryHistory("reset");
+    } finally {
+      setRefreshingLogs(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!historyProfile || historyFiltersActive(historyFilters)) return;
+    const totalRecords = storageSession?.logStorage?.totalRecords ?? null;
+    setHistoryTotalRecordCount(totalRecords);
+    setHistoryTotalPageCount(historyTotalPages(totalRecords));
+  }, [historyFilters, historyProfile, storageSession?.logStorage?.totalRecords]);
 
   useEffect(() => {
     if (!historyProfile) {
@@ -420,8 +475,12 @@ export default function LogsPage() {
         <View className="logs-workspace screen-scroll-content">
         {!storageSession ? (
           <View className="logs-no-session surface">
-            <View className="logs-no-session-icon"><AppIcon name="devices" tone="primary" /></View>
-            <Text className="logs-no-session-title">未选择设备</Text>
+            <View className="logs-no-session-icon">
+              <AppIcon name={requiredProfileId === 2 ? "infusion-pump" : "devices"} tone="primary" />
+            </View>
+            <Text className="logs-no-session-title">
+              {requiredProfileId === 2 ? "未选择输液泵" : "未选择设备"}
+            </Text>
             <Button className="primary-button logs-no-session-action" onClick={() => void Taro.redirectTo({ url: "/pages/overview/overview" })}>
               设备
             </Button>
@@ -432,7 +491,8 @@ export default function LogsPage() {
           session={storageSession}
           activeTab="logs"
           disconnecting={disconnecting}
-          modelName={storageSession.profile.profileId === 1 ? CPR_MODEL_NAME : undefined}
+          showBattery={storageSession.profile.profileId !== 2}
+          modelName={headerModelName}
           onSelectTab={selectWorkspaceTab}
           onDisconnect={() => void handleDisconnect()}
         />
@@ -441,6 +501,7 @@ export default function LogsPage() {
         <LogStorageBar
           storage={storageSession?.logStorage ?? null}
           status={storageSession?.logStorageStatus ?? "ready"}
+          profileId={storageSession?.profile.profileId}
           error={storageError}
           onRefresh={storageSession
             ? () => void refreshLogStorage(storageSession.profile)
@@ -532,11 +593,24 @@ export default function LogsPage() {
         <View id="logs-list-start" className="log-list-toolbar surface">
           <Text className="log-count">
             {historyProfile
-              ? `第 ${historyPage} 页 · 当前 ${visible.length} 条`
+              ? historyTotalRecordCount === null
+                ? storageSession.logStorageStatus === "failed" && !historyFiltersActive(historyFilters)
+                  ? `第 ${historyPage} 页 · 当前 ${visible.length} 条（总条数读取失败）`
+                  : `第 ${historyPage} 页 · 当前 ${visible.length} 条（正在统计总条数）`
+                : historyTotalRecordCount === 0
+                  ? "0 条设备记录"
+                  : visible.length === 0
+                    ? `共 ${historyTotalRecordCount} 条设备记录`
+                    : `第 ${(historyPage - 1) * 10 + 1}–${(historyPage - 1) * 10 + visible.length} 条，共 ${historyTotalRecordCount} 条`
               : logPage.totalItems === 0
               ? "0 条机器记录"
               : `第 ${logPage.startIndex}–${logPage.endIndex} 条，共 ${logPage.totalItems} 条`}
           </Text>
+          <LogRefreshButton
+            loading={refreshingLogs}
+            disabled={!historyProfile || historyLoading || refreshingLogs || exportLocked}
+            onClick={() => void refreshDeviceLogs()}
+          />
           <Button className="export-button" size="mini" disabled={historyLoading || historyCountLoading || exportLocked} onClick={() => void exportLogs()}>
             <IconLabel icon="file-down" label={exportLocked ? `导出中 ${exportTask.matched} 条` : "导出"} tone="on-primary" />
           </Button>
@@ -557,7 +631,7 @@ export default function LogsPage() {
             {historyCountLoading && (
               <View className="logs-query-counting surface">
                 <AppIcon name="refresh" tone="primary" className="query-state-spinner" />
-                <Text>正在统计当前筛选条件下的总页数…</Text>
+                <Text>正在统计当前筛选条件下的总条数和总页数…</Text>
               </View>
             )}
             {visible.length === 0 ? (
@@ -617,7 +691,9 @@ export default function LogsPage() {
           <View className="log-pagination surface">
             <Text className="log-page-status">
               {historyTotalPageCount === null
-                ? `第 ${historyPage} 页，正在统计总页数`
+                ? storageSession.logStorageStatus === "failed" && !historyFiltersActive(historyFilters)
+                  ? `第 ${historyPage} 页，总页数读取失败`
+                  : `第 ${historyPage} 页，正在统计总页数`
                 : `第 ${historyPage} 页，共 ${historyTotalPageCount} 页`}
             </Text>
             <View className="log-page-buttons">

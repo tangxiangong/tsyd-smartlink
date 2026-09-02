@@ -42,68 +42,6 @@
   color: var(--warning);
 }
 
-.storage-refresh {
-  width: 136rpx;
-  min-width: 136rpx;
-  max-width: 136rpx;
-  height: 88rpx;
-  margin: 0;
-  padding: 0;
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  border-radius: 44rpx;
-  background: transparent;
-  color: var(--primary);
-  font-size: 24rpx;
-  line-height: 56rpx;
-  font-weight: 800;
-}
-
-.storage-refresh-visual {
-  width: 136rpx;
-  min-width: 136rpx;
-  max-width: 136rpx;
-  height: 56rpx;
-  padding: 0 12rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8rpx;
-  border-radius: 14rpx;
-  box-sizing: border-box;
-}
-
-.storage-refresh-icon {
-  width: 26rpx;
-  height: 26rpx;
-  flex: 0 0 auto;
-}
-
-.storage-refresh-label {
-  min-width: 48rpx;
-  flex: 0 0 auto;
-  overflow: visible;
-  line-height: 34rpx;
-  word-break: keep-all;
-  white-space: nowrap;
-}
-
-.storage-refresh-icon.is-spinning {
-  animation: log-refresh-spin 0.8s linear infinite;
-}
-
-.storage-refresh:active .storage-refresh-visual {
-  background: var(--base-200);
-}
-
-.storage-refresh[disabled] {
-  color: var(--muted);
-  opacity: 0.5;
-}
-
 .storage-bar {
   position: relative;
   display: flex;
@@ -279,10 +217,6 @@
   100% { background-position: -50% 0; }
 }
 
-@keyframes log-refresh-spin {
-  to { transform: rotate(360deg); }
-}
-
 .usage-0 { background: var(--usage-0); }
 .usage-1 { background: var(--usage-1); }
 .usage-2 { background: var(--usage-2); }
@@ -293,8 +227,7 @@
 .usage-7 { background: var(--usage-7); }
 
 @media (prefers-reduced-motion: reduce) {
-  .storage-bar-loading,
-  .storage-refresh-icon.is-spinning {
+  .storage-bar-loading {
     animation: none;
   }
 }

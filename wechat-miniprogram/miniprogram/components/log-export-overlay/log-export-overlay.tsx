@@ -9,7 +9,6 @@ import { AppIcon } from "../app-icon/app-icon";
 import "./log-export-overlay.css";
 
 let overlayMinimized = false;
-const autoResumeAttemptedDeviceKeys = new Set<string>();
 
 export function LogExportOverlay() {
   const app = useAppStore();
@@ -28,29 +27,13 @@ export function LogExportOverlay() {
   );
 
   useEffect(() => {
-    if (task.status === "idle") {
-      autoResumeAttemptedDeviceKeys.clear();
-      for (const session of app.sessions) {
-        if (session.connectionState !== "connected") continue;
-        const restored = logExportTask.restore(session.profile);
-        if (restored.status !== "idle") break;
-      }
-      return;
+    if (task.status !== "idle") return;
+    for (const session of app.sessions) {
+      if (session.connectionState !== "connected") continue;
+      const restored = logExportTask.restore(session.profile);
+      if (restored.status !== "idle") break;
     }
-    if (!task.deviceKey) return;
-    if (task.status === "finished" || task.status === "failed") {
-      autoResumeAttemptedDeviceKeys.delete(task.deviceKey);
-      return;
-    }
-    if (!profile) {
-      autoResumeAttemptedDeviceKeys.delete(task.deviceKey);
-      return;
-    }
-    if (task.status === "interrupted" && !autoResumeAttemptedDeviceKeys.has(task.deviceKey)) {
-      autoResumeAttemptedDeviceKeys.add(task.deviceKey);
-      void logExportTask.resume(profile);
-    }
-  }, [app.sessions, profile, task.deviceKey, task.status]);
+  }, [app.sessions, task.status]);
 
   if (task.status === "idle") return null;
 
@@ -180,7 +163,7 @@ function statusText(task: LogExportTaskSnapshot): string {
     case "running": return `正在读取并写入：${progress}`;
     case "pausing": return `正在暂停，当前记录块完成后停止：${progress}`;
     case "paused": return `已暂停，可从当前进度继续：${progress}`;
-    case "interrupted": return `连接已中断，重连后自动继续：${progress}`;
+    case "interrupted": return `连接已中断，请重新连接后手动继续：${progress}`;
     case "canceling": return "正在取消导出";
     case "finishing": return `正在生成导出文件：${progress}`;
     case "finished": return `导出完成，共 ${task.matched} 条`;
@@ -196,7 +179,7 @@ function statusText(task: LogExportTaskSnapshot): string {
 function shortStatus(task: LogExportTaskSnapshot): string {
   switch (task.status) {
     case "paused": return "已暂停";
-    case "interrupted": return "等待重连";
+    case "interrupted": return "等待手动继续";
     case "finished": return "已完成";
     case "failed": return "导出失败";
     case "canceling": return "取消中";

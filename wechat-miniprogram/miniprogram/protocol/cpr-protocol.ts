@@ -10,18 +10,24 @@ import {
   readU32Le,
   u32Le,
 } from "./device-protocol";
-import type {
-  CprMode,
-  HistoricalLogRecord,
-  LogEvent,
-  LogLevel,
-  RunState,
-  StatusEvent,
-  BatteryDetails,
-  StreamSampleEvent,
-  TargetsEvent,
+import {
+  AlarmLifecycle,
+  type BatteryDetails,
+  type CprMode,
+  type HistoricalLogRecord,
+  type LogEvent,
+  type LogLevel,
+  type RunState,
+  type StatusEvent,
+  type StreamSampleEvent,
+  type TargetsEvent,
 } from "../services/types";
-import { AlarmLifecycle } from "../services/types";
+import {
+  SUPPORTED_INFUSION_STORED_LOG_CODES,
+  infusionStoredLogEventName,
+  infusionStoredLogModuleLabel,
+  infusionStoredLogSummary,
+} from "./infusion-protocol";
 
 export const CPR_PROFILE_ID = 1;
 export const INFUSION_PROFILE_ID = 2;
@@ -172,8 +178,6 @@ export const SUPPORTED_CPR_LOG_CODES = [
   0x0501, 0x0502, 0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x0606, 0x0607, 0x0608, 0x0609, 0x060a,
   0x0701, 0x0702, 0x0703, 0x0704, 0x0705, 0x0706, 0x0707,
 ] as const;
-const supportedLogCodes = new Set<number>(SUPPORTED_CPR_LOG_CODES);
-
 export function createCprFrame(
   frameType: FrameType,
   seq: number,
@@ -391,7 +395,7 @@ export function decodeLogEventPayload(payload: ArrayLike<number>, sessionId: str
   if (level !== "WARN" && level !== "ERROR") invalid();
   const module = bytes[1];
   const code = readU16Le(bytes, 2);
-  validateLogCatalogEntry(module, code);
+  validateLogCatalogEntry(module, code, CPR_PROFILE_ID);
   const arg0 = readU16Le(bytes, 4);
   const arg1 = readU16Le(bytes, 6);
   return {
@@ -437,10 +441,14 @@ export function decodeLogStoragePayload(payload: ArrayLike<number>): LogStorageP
 }
 
 /** 按日志模块分类的记录条数，下标 `i` 对应 `moduleId = i + 1`。 */
-export function decodeLogModuleUsagePayload(payload: ArrayLike<number>): number[] {
-  const bytes = exactBytes(payload, LOG_MODULE_COUNT * 4);
+export function decodeLogModuleUsagePayload(
+  payload: ArrayLike<number>,
+  profileId = CPR_PROFILE_ID,
+): number[] {
+  const moduleCount = profileId === INFUSION_PROFILE_ID ? 2 : LOG_MODULE_COUNT;
+  const bytes = exactBytes(payload, moduleCount * 4);
   const records: number[] = [];
-  for (let index = 0; index < LOG_MODULE_COUNT; index += 1) {
+  for (let index = 0; index < moduleCount; index += 1) {
     records.push(readU32Le(bytes, index * 4));
   }
   return records;
@@ -450,24 +458,27 @@ export function decodeStoredLogPayload(
   payload: ArrayLike<number>,
   dateYyyymmdd: number,
   recordIndex: number,
+  profileId = CPR_PROFILE_ID,
 ): HistoricalLogRecord {
   const bytes = exactBytes(payload, 12);
   const module = bytes[5];
   const code = readU16Le(bytes, 6);
-  validateLogCatalogEntry(module, code);
+  validateLogCatalogEntry(module, code, profileId);
   const arg0 = readU16Le(bytes, 8);
   const arg1 = readU16Le(bytes, 10);
+  const infusionProfile = profileId === INFUSION_PROFILE_ID;
   return {
+    profileId,
     dateYyyymmdd,
     recordIndex,
     timestampSec: readU32Le(bytes, 0),
     level: decodeLogLevel(bytes[4]),
-    module: logModuleLabel(module),
-    eventName: logEventLabel(code),
+    module: infusionProfile ? infusionStoredLogModuleLabel(module) : logModuleLabel(module),
+    eventName: infusionProfile ? infusionStoredLogEventName(code) : logEventLabel(code),
     code,
     arg0,
     arg1,
-    summary: logEventSummary(code, arg0, arg1),
+    summary: infusionProfile ? infusionStoredLogSummary(code, arg0, arg1) : logEventSummary(code, arg0, arg1),
   };
 }
 
@@ -489,8 +500,17 @@ export function decodeWifiAuthResult(payload: ArrayLike<number>): void {
   throw new Error("设备返回了无效的 Wi-Fi 配对结果");
 }
 
-function validateLogCatalogEntry(module: number, code: number): void {
-  if (module < 1 || module > 7 || module !== (code >> 8) || !supportedLogCodes.has(code)) invalid();
+function validateLogCatalogEntry(module: number, code: number, profileId: number): void {
+  const supportedCodes = profileId === INFUSION_PROFILE_ID
+    ? SUPPORTED_INFUSION_STORED_LOG_CODES
+    : SUPPORTED_CPR_LOG_CODES;
+  const maxModule = profileId === INFUSION_PROFILE_ID ? 2 : 7;
+  if (
+    module < 1
+    || module > maxModule
+    || module !== (code >> 8)
+    || !supportedCodes.includes(code)
+  ) invalid();
 }
 
 function decodeRunState(value: number): RunState {

@@ -1,0 +1,75 @@
+.log-refresh-button {
+  width: 144rpx;
+  min-width: 144rpx;
+  max-width: 144rpx;
+  height: 88rpx;
+  margin: 0;
+  padding: 0;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 44rpx;
+  background: transparent;
+  color: var(--primary);
+  font-size: 24rpx;
+  line-height: 56rpx;
+  font-weight: 800;
+}
+
+.log-refresh-visual {
+  width: 144rpx;
+  min-width: 144rpx;
+  max-width: 144rpx;
+  height: 56rpx;
+  padding: 0 12rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8rpx;
+  border: 1rpx solid var(--base-300);
+  border-radius: 16rpx;
+  background: var(--base-100);
+  box-shadow: 0 2rpx 8rpx rgba(18, 36, 38, 0.08);
+  box-sizing: border-box;
+}
+
+.log-refresh-icon {
+  width: 26rpx;
+  height: 26rpx;
+  flex: 0 0 auto;
+}
+
+.log-refresh-label {
+  min-width: 48rpx;
+  flex: 0 0 auto;
+  overflow: visible;
+  line-height: 34rpx;
+  word-break: keep-all;
+  white-space: nowrap;
+}
+
+.log-refresh-icon.is-spinning {
+  animation: log-refresh-spin 0.8s linear infinite;
+}
+
+.log-refresh-button:active .log-refresh-visual {
+  background: var(--base-200);
+  box-shadow: none;
+}
+
+.log-refresh-button[disabled] {
+  color: var(--muted);
+  opacity: 0.5;
+}
+
+@keyframes log-refresh-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .log-refresh-icon.is-spinning {
+    animation: none;
+  }
+}

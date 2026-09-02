@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Button, Text, View } from "@tarojs/components";
+import { Text, View } from "@tarojs/components";
 import {
   buildStorageUsage,
   formatBytes,
@@ -7,10 +7,10 @@ import {
   USAGE_WATERMARK_RATIO,
 } from "../../services/log-storage";
 import type { LogStorageInfo, LogStorageStatus } from "../../services/types";
-import { IconLabel } from "../icon-label/icon-label";
+import { LogRefreshButton } from "../log-refresh-button/log-refresh-button";
 import "./log-storage-bar.css";
 
-const MODULE_LABELS = [
+const CPR_MODULE_LABELS = [
   "按压控制",
   "通气控制",
   "电池管理",
@@ -20,16 +20,20 @@ const MODULE_LABELS = [
   "有线手柄",
 ];
 
+const INFUSION_MODULE_LABELS = ["输液操作", "输液报警"];
+
 type Props = {
   storage: LogStorageInfo | null;
   status?: LogStorageStatus;
   error?: string | null;
   onRefresh?: () => void;
   unavailableText?: string;
+  profileId?: number;
 };
 
-function segmentLabel(colorIndex: number): string {
-  return colorIndex === UNCLASSIFIED_INDEX ? "未分类" : MODULE_LABELS[colorIndex] ?? "未知模块";
+function segmentLabel(colorIndex: number, profileId: number): string {
+  const labels = profileId === 2 ? INFUSION_MODULE_LABELS : CPR_MODULE_LABELS;
+  return colorIndex === UNCLASSIFIED_INDEX ? "未分类" : labels[colorIndex] ?? "未知模块";
 }
 
 /**
@@ -44,6 +48,7 @@ export function LogStorageBar({
   error = null,
   onRefresh,
   unavailableText = "设备未提供日志存储信息",
+  profileId = 1,
 }: Props) {
   const usage = useMemo(() => buildStorageUsage(storage), [storage]);
   const [selected, setSelected] = useState<number | null>(null);
@@ -63,22 +68,10 @@ export function LogStorageBar({
           {headerNote()}
         </Text>
         {onRefresh && (
-          <Button
-            className="storage-refresh"
-            size="mini"
-            aria-label={status === "loading" ? "正在刷新日志占用" : "刷新日志占用"}
-            disabled={status === "loading"}
+          <LogRefreshButton
+            loading={status === "loading"}
             onClick={onRefresh}
-          >
-            <IconLabel
-              icon="refresh"
-              label="刷新"
-              tone={status === "loading" ? "muted" : "primary"}
-              className="storage-refresh-visual"
-              iconClassName={status === "loading" ? "storage-refresh-icon is-spinning" : "storage-refresh-icon"}
-              labelClassName="storage-refresh-label"
-            />
-          </Button>
+          />
         )}
       </View>
     </View>
@@ -97,7 +90,7 @@ export function LogStorageBar({
 
   const active = usage.segments.find((segment) => segment.colorIndex === selected) ?? null;
   const detail = active
-    ? `${segmentLabel(active.colorIndex)} · ${formatBytes(active.bytes)} · ${active.records} 条`
+    ? `${segmentLabel(active.colorIndex, profileId)} · ${formatBytes(active.bytes)} · ${active.records} 条`
     : null;
 
   return (
@@ -112,7 +105,9 @@ export function LogStorageBar({
           />
         )}
         <View className="storage-seg storage-free">
-          <Text className="storage-free-value">{formatBytes(usage.freeBytes)}</Text>
+          <Text className="storage-free-value">
+            {formatBytes(usage.freeBytes)}
+          </Text>
         </View>
         <View className="storage-watermark" style={{ left: `${USAGE_WATERMARK_RATIO * 100}%` }} />
       </View>
@@ -126,7 +121,7 @@ export function LogStorageBar({
                 key={segment.colorIndex}
                 className="storage-composition-hit"
                 role="button"
-                aria-label={`查看${segmentLabel(segment.colorIndex)}占用详情`}
+                aria-label={`查看${segmentLabel(segment.colorIndex, profileId)}占用详情`}
                 style={{ flexGrow: segment.shareOfUsed }}
                 onClick={() =>
                   setSelected((current) => (current === segment.colorIndex ? null : segment.colorIndex))
@@ -144,15 +139,15 @@ export function LogStorageBar({
       {detail && <Text className="storage-detail">{detail}</Text>}
 
       <View className="storage-legend">
-        {usage.segments.map((segment) => (
-          <View
-            key={segment.colorIndex}
-            className="storage-legend-item"
-          >
-            <View className={`storage-dot usage-${segment.colorIndex}`} />
-            <Text>{segmentLabel(segment.colorIndex)}</Text>
-          </View>
-        ))}
+          {usage.segments.map((segment) => (
+            <View
+              key={segment.colorIndex}
+              className="storage-legend-item"
+            >
+              <View className={`storage-dot usage-${segment.colorIndex}`} />
+              <Text>{segmentLabel(segment.colorIndex, profileId)}</Text>
+            </View>
+          ))}
       </View>
     </View>
   );
