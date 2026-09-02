@@ -704,9 +704,12 @@ export default function ConnectionPage(props: Props) {
                   </p>
                 </div>
                 <button
-                  className="btn btn-primary btn-sm gap-2"
+                  className={`btn btn-primary btn-sm gap-2${
+                    isScanningLan ? " liquid-scan-pending" : ""
+                  }`}
                   type="button"
                   disabled={isBusy || isScanningLan}
+                  aria-busy={isScanningLan}
                   onClick={() => void scanLan()}
                 >
                   {isScanningLan ? (
@@ -845,16 +848,24 @@ export default function ConnectionPage(props: Props) {
             {t("connection.selectDevice")}
           </h3>
           <button
-            className="btn btn-primary btn-sm gap-2"
+            className={`btn btn-primary btn-sm gap-2${
+              listIsRefreshing ? " liquid-scan-pending" : ""
+            }`}
             type="button"
             disabled={listIsRefreshing || isBusy}
+            aria-busy={listIsRefreshing}
             onClick={() =>
+              props.connectionKind === "wifi" &&
               wifiProvisionMethod === "softap"
                 ? void scanSoftAp()
                 : props.onRefresh()
             }
           >
-            <AppIcon name="search" className="size-4" />
+            {listIsRefreshing ? (
+              <span className="loading loading-spinner loading-xs" />
+            ) : (
+              <AppIcon name="search" className="size-4" />
+            )}
             {listIsRefreshing
               ? t("connection.scanning")
               : t("connection.scan")}

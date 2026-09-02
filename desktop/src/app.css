@@ -2150,11 +2150,13 @@
   opacity: 0.48;
 }
 
-/* A pending quick connection is locked against duplicate clicks, but it is
-   active progress rather than an unavailable action. Keep the primary action
-   readable while the rest of the card remains safely disabled. */
+/* Pending connections and scans are locked against duplicate clicks, but they
+   are active progress rather than unavailable actions. Keep the primary action
+   readable while the control remains safely disabled. */
 .app-shell .btn.liquid-quick-connect-pending:disabled,
-.app-shell .btn.liquid-quick-connect-pending[aria-disabled="true"] {
+.app-shell .btn.liquid-quick-connect-pending[aria-disabled="true"],
+.app-shell .btn.liquid-scan-pending:disabled,
+.app-shell .btn.liquid-scan-pending[aria-disabled="true"] {
   border-color: color-mix(in srgb, var(--color-primary) 74%, var(--glass-border));
   background:
     linear-gradient(136deg, color-mix(in srgb, white 34%, transparent), transparent 44%),

@@ -40,3 +40,29 @@ test("PIN pairing persists trust only after explicit consent", () => {
   expect(app).toContain("trustedDeviceId: rememberTrust ? connected.peripheralId : null");
   expect(app).toMatch(/establishBleTelemetrySession\(\{[\s\S]*rememberTrust/);
 });
+
+test("active scans remain visible while duplicate clicks are disabled", () => {
+  const connectionPage = readFileSync(
+    new URL("../src/lib/components/ConnectionPage.tsx", import.meta.url),
+    "utf8",
+  );
+  const appCss = readFileSync(
+    new URL("../src/app.css", import.meta.url),
+    "utf8",
+  );
+
+  expect(connectionPage).toContain(
+    'isScanningLan ? " liquid-scan-pending" : ""',
+  );
+  expect(connectionPage).toContain(
+    'listIsRefreshing ? " liquid-scan-pending" : ""',
+  );
+  expect(connectionPage).toContain("aria-busy={isScanningLan}");
+  expect(connectionPage).toContain("aria-busy={listIsRefreshing}");
+  expect(connectionPage).toMatch(
+    /onClick=\{\(\) =>\s+props\.connectionKind === "wifi" &&\s+wifiProvisionMethod === "softap"\s+\? void scanSoftAp\(\)\s+: props\.onRefresh\(\)/,
+  );
+  expect(connectionPage.match(/loading loading-spinner loading-xs/g)).toHaveLength(2);
+  expect(appCss).toContain(".btn.liquid-scan-pending:disabled");
+  expect(appCss).toMatch(/liquid-scan-pending[\s\S]*opacity: 1/);
+});
