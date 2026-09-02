@@ -22,7 +22,7 @@ import {
   type InfusionTextAssembly,
   type InfusionTextChunk,
 } from "$lib/infusion-protocol";
-import type { MachineLog } from "$lib/types";
+import { AlarmLifecycle, type MachineLog } from "$lib/types";
 import { statusBadge } from "$lib/ui";
 
 export const INFUSION_PUMP_LOCAL_SESSION_ID = "local:infusion-pump";
@@ -550,6 +550,7 @@ export function createInfusionCurrentAlarm(
     summary: `当前设备报警：${event}`,
     integrity: "需复核",
     source: "realtime",
+    alarmLifecycle: AlarmLifecycle.Active,
     deviceEvent: { code: 0x0200 + faultCode, arg0: 0, arg1: 0 },
   };
 }
@@ -591,6 +592,7 @@ export function reduceInfusionPumpState(
         summary: log.summary,
         integrity: "需复核" as const,
         source: "realtime" as const,
+        alarmLifecycle: log.alarmLifecycle,
         deviceEvent: { code: log.code, arg0: log.arg0, arg1: log.arg1 },
       }, ...current.logs].slice(0, 200),
       lastSync: event.receivedAt.toLocaleTimeString("zh-CN", { hour12: false }),

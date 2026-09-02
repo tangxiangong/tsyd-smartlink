@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 import {
+  selectActiveAlarms,
+  type AlarmEntry,
+} from "../src/lib/components/alarm-aggregation";
+import {
   INFUSION_MODES,
   INFUSION_SPECIAL_STATE_MOCKS,
   calculateInfusionRemainingSeconds,
@@ -15,6 +19,67 @@ import {
   reduceInfusionPumpState,
   resolveInfusionRemainingTime,
 } from "../src/lib/device-modules/infusion-pump";
+import { AlarmLifecycle } from "../src/lib/types";
+
+function alarmEntry(key: string, profileId: number, sourceId: string, code: number, lifecycle: AlarmLifecycle): AlarmEntry {
+  return {
+    key,
+    profileId,
+    sourceId,
+    deviceName: sourceId,
+    lifecycle,
+    alarm: {
+      id: key,
+      date: "2026-09-02",
+      time: "12:00:00",
+      level: "ERROR",
+      module: "输液泵",
+      event: `报警 ${code}`,
+      summary: `报警 ${code}`,
+      integrity: "需复核",
+      source: "realtime",
+      alarmLifecycle: lifecycle,
+      deviceEvent: { code, arg0: 0, arg1: 0 },
+    },
+  };
+}
+
+describe("realtime alarm aggregation", () => {
+  test("deduplicates by device and code with active alarms taking priority", () => {
+    const current = alarmEntry("current", 2, "pump-a", 0x0211, AlarmLifecycle.Active);
+    const sameEvent = alarmEntry("same-event", 2, "pump-a", 0x0211, AlarmLifecycle.Transient);
+    const otherProfile = alarmEntry("other-profile", 1, "pump-a", 0x0211, AlarmLifecycle.Transient);
+    const otherDevice = alarmEntry("other-device", 2, "pump-b", 0x0211, AlarmLifecycle.Transient);
+    const otherCode = alarmEntry("other-code", 2, "pump-a", 0x020c, AlarmLifecycle.Transient);
+
+    const selection = selectActiveAlarms(
+      [current],
+      [sameEvent, otherProfile, otherDevice, otherCode],
+      5,
+    );
+
+    expect(selection.activeAlarms.map((entry) => entry.key)).toEqual([
+      "current",
+      "other-profile",
+      "other-device",
+      "other-code",
+    ]);
+    expect(selection.activeAlarms[0]?.lifecycle).toBe(AlarmLifecycle.Active);
+    expect(selection.shadowedEventKeys).toEqual(["same-event"]);
+  });
+
+  test("removes a shadowed transient event before an active alarm is reset", () => {
+    const current = alarmEntry("current", 2, "pump-a", 0x0211, AlarmLifecycle.Active);
+    const sameEvent = alarmEntry("same-event", 2, "pump-a", 0x0211, AlarmLifecycle.Transient);
+    const selection = selectActiveAlarms([current], [sameEvent]);
+    const remainingEvents = [sameEvent].filter(
+      (entry) => !selection.shadowedEventKeys.includes(entry.key),
+    );
+
+    expect(selectActiveAlarms([], remainingEvents).activeAlarms).toEqual([]);
+  });
+});
+
 describe("infusion mode parameters", () => {
   test("contains all eight modes from the UI specification", () => {
     expect(INFUSION_MODES).toEqual([
@@ -208,6 +273,7 @@ describe("infusion profile state ownership", () => {
       level: "ERROR",
       event: "下气泡传感器故障",
       summary: "当前设备报警：下气泡传感器故障",
+      alarmLifecycle: AlarmLifecycle.Active,
       deviceEvent: { code: 0x0212 },
     });
 
@@ -228,6 +294,7 @@ describe("infusion profile state ownership", () => {
         arg0: 0,
         arg1: 0,
         summary: "设备报警：下气泡传感器故障",
+        alarmLifecycle: AlarmLifecycle.Transient,
       },
       receivedAt,
     });
@@ -244,6 +311,7 @@ describe("infusion profile state ownership", () => {
         arg0: 0,
         arg1: 0,
         summary: "设备报警：下气泡传感器故障",
+        alarmLifecycle: AlarmLifecycle.Transient,
       },
       receivedAt: new Date(receivedAt.getTime() + 10_000),
     });
@@ -257,6 +325,42 @@ describe("infusion profile state ownership", () => {
     });
     expect(cleared.summary.alarmCount).toBe(0);
     expect((cleared.state as any).logs).toHaveLength(2);
+  });
+
+  test("keeps long-no-operation persistent from live samples until the device clears it", () => {
+    const initial = createInfusionPumpModuleState();
+    const connected = reduceInfusionPumpState(initial.state, {
+      type: "status",
+      payload: { ...status, state: "idle", faultCode: 0 },
+      receivedAt,
+    });
+    const active = reduceInfusionPumpState(connected.state, {
+      type: "infusion",
+      payload: { generation: 1, runState: "fault", faultCode: 17 },
+      receivedAt: new Date(receivedAt.getTime() + 1_000),
+    });
+    expect(active.summary.alarmCount).toBe(1);
+    expect(createInfusionCurrentAlarm(
+      (active.state as any).telemetry.faultCode,
+      (active.state as any).lastSync,
+      receivedAt,
+    )).toMatchObject({
+      id: "infusion-current-alarm-17",
+      event: "长时间未操作",
+      summary: "当前设备报警：长时间未操作",
+    });
+
+    const cleared = reduceInfusionPumpState(active.state, {
+      type: "infusion",
+      payload: { generation: 2, runState: "idle", faultCode: 0 },
+      receivedAt: new Date(receivedAt.getTime() + 2_000),
+    });
+    expect(cleared.summary.alarmCount).toBe(0);
+    expect(createInfusionCurrentAlarm(
+      (cleared.state as any).telemetry.faultCode,
+      (cleared.state as any).lastSync,
+      receivedAt,
+    )).toBeNull();
   });
 
   test("keeps unknown device values empty and never substitutes English demo data", () => {
@@ -373,14 +477,20 @@ describe("infusion-pump UI boundaries", () => {
     expect(app).toContain("<RealtimeAlarmCenter");
     expect(app).toContain("sources={alarmSources}");
     expect(app).toContain("deviceName: session.profile.alias");
+    expect(app).toContain("profileId: session.profile.profileId");
     expect(app).toContain('showDeviceName={activePage === "overview"}');
     const overview = readFileSync("src/lib/components/OverviewPage.tsx", "utf8");
     expect(overview).toContain("online.filter((session) => session.summary.alarmCount > 0).length");
     expect(alarms).toContain("sources, showDeviceName = false");
-    expect(alarms).toContain("const currentAlarm = source.currentAlarm ?? null");
-    expect(alarms).toContain("!currentAlarmKeys.has(entry.key)");
+    expect(alarms).toContain("source.currentAlarm?.alarmLifecycle === AlarmLifecycle.Active");
+    expect(alarms).toContain("alarm.alarmLifecycle === AlarmLifecycle.Transient");
+    expect(alarms).toContain("entry.lifecycle === AlarmLifecycle.Transient");
+    expect(alarms).not.toContain("persistent");
+    expect(alarms).toContain("selectActiveAlarms(");
+    expect(alarms).toContain("shadowedEventKeySignature");
+    expect(alarms).not.toContain("currentAlarmKeys");
     expect(alarms).not.toContain("alarm.deviceEvent?.code !== currentCode");
-    expect(alarms).toContain("同码 LOG_EVENT 仍作为每周期一次的临时提醒叠放");
+    expect(alarms).not.toContain("同码 LOG_EVENT 仍作为每周期一次的临时提醒叠放");
     expect(alarms).toContain("3_000");
     expect(alarms).toContain("clearAllAlarms");
     expect(alarms).toContain("clearAlarm");

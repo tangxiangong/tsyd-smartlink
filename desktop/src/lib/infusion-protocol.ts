@@ -1,3 +1,5 @@
+import { AlarmLifecycle } from "$lib/types";
+
 export const INFUSION_PROFILE_ID = 0x0002;
 export const INFUSION_STATUS_OPCODE = 0x04;
 export const INFUSION_STREAM_SAMPLE_OPCODE = 0x20;
@@ -76,6 +78,7 @@ export type InfusionLogEvent = {
   arg0: number;
   arg1: number;
   summary: string;
+  alarmLifecycle: AlarmLifecycle.Transient;
 };
 
 const modes: InfusionMode[] = ["dropRate", "volume", "weight", "drugLibrary", "program", "timeVolume", "neonatal", "micro"];
@@ -109,6 +112,7 @@ export function decodeInfusionLogFrame(frame: DeviceFrameEvent): InfusionLogEven
     arg0,
     arg1,
     summary: `设备报警：${label}`,
+    alarmLifecycle: AlarmLifecycle.Transient,
   };
 }
 
@@ -127,6 +131,8 @@ function decodeStatus(payload: Uint8Array): InfusionTelemetryPatch | null {
   const mode = modes[payload[1]];
   const faultCode = u16(payload, 7);
   if (!state || !mode || payload[6] > 100 && payload[6] !== 0xff || faultCode > 19 || payload[9] > 2) return null;
+  if ((state === "fault") !== (faultCode !== 0)) return null;
+  if (state !== "running" && payload[1] !== 0) return null;
   return {
     runState: state,
     mode,
@@ -141,12 +147,17 @@ function decodeSamplePage(payload: Uint8Array): InfusionTelemetryPatch | null {
   if (payload.length < 4 || payload[0] !== SCHEMA_VERSION) return null;
   const generation = payload[2];
   switch (payload[1]) {
-    case 0:
-      if (payload.length !== 32 || !modes[payload[4]] || payload[5] > 3) return null;
+    case 0: {
+      if (payload.length !== 32 || !modes[payload[4]] || payload[5] > 0x0f || (payload[3] >> 3) > 19) return null;
+      const runState = (["idle", "running", "paused", "fault"] as const)[payload[5] >> 2];
+      const faultCode = payload[3] >> 3;
+      if ((runState === "fault") !== (faultCode !== 0)) return null;
       return {
         generation,
+        runState,
         mode: modes[payload[4]],
-        specialState: ([null, "kvo", "bolus", "prime"] as const)[payload[5]],
+        specialState: ([null, "kvo", "bolus", "prime"] as const)[payload[5] & 0x03],
+        faultCode,
         dropFactorDropsPerMl: u16(payload, 6),
         flowRateMlPerHour: u32(payload, 8) / 100,
         presetVolumeMl: u32(payload, 12) / 10,
@@ -157,6 +168,7 @@ function decodeSamplePage(payload: Uint8Array): InfusionTelemetryPatch | null {
         heaterSetTemperatureC: (payload[3] & 2) !== 0 ? u16(payload, 28) / 10 : null,
         heaterCurrentTemperatureC: (payload[3] & 4) !== 0 ? u16(payload, 30) / 10 : null,
       };
+    }
     case 1:
       if (payload.length !== 28 || payload[14] > 7 || payload[15] > 8) return null;
       return {

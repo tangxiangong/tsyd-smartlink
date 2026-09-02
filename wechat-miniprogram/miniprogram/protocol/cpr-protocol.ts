@@ -21,6 +21,7 @@ import type {
   StreamSampleEvent,
   TargetsEvent,
 } from "../services/types";
+import { AlarmLifecycle } from "../services/types";
 
 export const CPR_PROFILE_ID = 1;
 export const INFUSION_PROFILE_ID = 2;
@@ -322,11 +323,15 @@ export function decodeStatusPayload(payload: ArrayLike<number>, sessionId: strin
   if (battery !== 0xff && battery > 100) invalid();
   const chargeState = (["notCharging", "charging", "complete"] as const)[bytes[9]];
   if (chargeState === undefined) invalid();
+  const state = decodeRunState(bytes[0]);
+  if ((state === "fault") !== (faultCode !== 0)) invalid();
+  const mode = decodeCprMode(bytes[1]);
+  if (state !== "running" && mode !== "unknown") invalid();
 
   return {
     sessionId,
-    state: decodeRunState(bytes[0]),
-    mode: decodeCprMode(bytes[1]),
+    state,
+    mode,
     runtimeSeconds: readU32Le(bytes, 2),
     batteryPercent: battery === 0xff ? null : battery,
     faultCode,
@@ -398,6 +403,7 @@ export function decodeLogEventPayload(payload: ArrayLike<number>, sessionId: str
     arg0,
     arg1,
     summary: logEventSummary(code, arg0, arg1),
+    alarmLifecycle: AlarmLifecycle.Transient,
   };
 }
 

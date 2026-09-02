@@ -42,6 +42,7 @@ import {
 } from "../../services/device-identification";
 import { userFacingErrorText } from "../../services/user-facing-error";
 import { createInfusionCurrentAlarm } from "../../services/infusion-pump";
+import { createCprCurrentAlarm } from "../../services/cpr-alarm";
 import {
   getAlarmCount,
   setActiveSession,
@@ -133,11 +134,14 @@ export default function OverviewPage() {
   const alarmSources = useMemo<RealtimeAlarmSource[]>(
     () => snapshot.sessions.map((session) => ({
       id: session.profile.sessionId,
+      profileId: session.profile.profileId,
       deviceName: session.profile.alias,
       logs: session.liveLogs,
       currentAlarm: session.profile.profileId === 2
         ? createInfusionCurrentAlarm(session.infusionTelemetry?.faultCode ?? 0, session.lastSync)
-        : null,
+        : session.profile.profileId === 1
+          ? createCprCurrentAlarm(session.status?.faultCode ?? 0, session.lastSync)
+          : null,
     })),
     [snapshot.sessions],
   );

@@ -156,6 +156,11 @@ export interface BleTargetsEvent {
   targetTidalVolumeMl: number | null;
 }
 
+export enum AlarmLifecycle {
+  Active = "active",
+  Transient = "transient",
+}
+
 export interface BleLogEvent {
   sessionId: string;
   level: LogLevel;
@@ -165,6 +170,7 @@ export interface BleLogEvent {
   arg0: number;
   arg1: number;
   summary: string;
+  alarmLifecycle: AlarmLifecycle.Transient;
 }
 
 export interface HistoricalLogRecord {
@@ -273,6 +279,7 @@ export interface MachineLog {
   summary: string;
   integrity: LogIntegrity;
   source?: "realtime" | "stored";
+  alarmLifecycle?: AlarmLifecycle;
   history?: {
     dateYyyymmdd: number;
     recordIndex: number;

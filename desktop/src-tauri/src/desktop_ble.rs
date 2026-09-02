@@ -21,10 +21,10 @@ use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
 use crate::cpr_protocol::{
-    BatteryPayload, CPR_PROFILE_ID, CprFrame, CprMode, DeviceRunState, FrameType, HelloAckPayload,
-    INFUSION_PROFILE_ID, LogDayPayload, LogEventPayload, LogLevel, LogModuleUsagePayload,
-    LogStoragePayload, SUPPORTED_LOG_EVENT_CODES, SessionCloseReason, StatusPayload,
-    StoredLogPayload, StreamSamplePayload, TargetsPayload,
+    AlarmLifecycle, BatteryPayload, CPR_PROFILE_ID, CprFrame, CprMode, DeviceRunState, FrameType,
+    HelloAckPayload, INFUSION_PROFILE_ID, LogDayPayload, LogEventPayload, LogLevel,
+    LogModuleUsagePayload, LogStoragePayload, SUPPORTED_LOG_EVENT_CODES, SessionCloseReason,
+    StatusPayload, StoredLogPayload, StreamSamplePayload, TargetsPayload,
 };
 use crate::device_protocol::{
     DeviceFrame, DeviceFrameEvent, DeviceFrameStreamDecoder, MIN_FRAME_LEN,
@@ -351,6 +351,7 @@ struct BleLogEvent {
     arg0: u16,
     arg1: u16,
     summary: String,
+    alarm_lifecycle: AlarmLifecycle,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -2650,6 +2651,7 @@ fn log_event(session_id: &str, log: LogEventPayload) -> BleLogEvent {
         arg0: log.arg0,
         arg1: log.arg1,
         summary: log.summary(),
+        alarm_lifecycle: AlarmLifecycle::Transient,
     }
 }
 

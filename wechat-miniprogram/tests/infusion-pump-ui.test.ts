@@ -11,6 +11,10 @@ import {
   resolveInfusionRemainingSeconds,
 } from "../miniprogram/services/infusion-pump";
 import {
+  selectActiveAlarms,
+  type AlarmEntry,
+} from "../miniprogram/components/realtime-alarm-center/alarm-aggregation";
+import {
   addSession,
   getAlarmCount,
   getAppSnapshot,
@@ -19,7 +23,36 @@ import {
 } from "../miniprogram/state/app-store";
 import { infusionPumpDisplayModel } from "../miniprogram/services/device-identification";
 import { emitTransportEvent } from "../miniprogram/transports/transport-events";
-import type { DeviceProfile, InfusionProgramStage, StatusEvent } from "../miniprogram/services/types";
+import { AlarmLifecycle, type DeviceProfile, type InfusionProgramStage, type StatusEvent } from "../miniprogram/services/types";
+
+function alarmEntry(
+  key: string,
+  profileId: number,
+  sourceId: string,
+  code: number,
+  lifecycle: AlarmLifecycle,
+): AlarmEntry {
+  return {
+    key,
+    profileId,
+    sourceId,
+    deviceName: sourceId,
+    lifecycle,
+    alarm: {
+      id: key,
+      date: "2026-09-02",
+      time: "12:00:00",
+      level: "ERROR",
+      module: "输液泵",
+      event: `报警 ${code}`,
+      summary: `报警 ${code}`,
+      integrity: "需复核",
+      source: "realtime",
+      alarmLifecycle: lifecycle,
+      deviceEvent: { code, arg0: 0, arg1: 0 },
+    },
+  };
+}
 
 test("production mini-program contains no infusion mock session or preview entry", () => {
   const overview = readFileSync("miniprogram/pages/overview/overview.tsx", "utf8");
@@ -36,16 +69,46 @@ test("production mini-program contains no infusion mock session or preview entry
   assert.doesNotMatch(workspace, /infusion-debug-|UI 预览/);
 });
 
-test("repeated current-alarm events remain visible as one toast per alarm cycle", () => {
+test("same-device current-alarm events stay in history without a duplicate toast", () => {
   const alarms = readFileSync(
     "miniprogram/components/realtime-alarm-center/realtime-alarm-center.tsx",
     "utf8",
   );
+  const selection = selectActiveAlarms(
+    [alarmEntry("current", 2, "pump-a", 0x0211, AlarmLifecycle.Active)],
+    [
+      alarmEntry("same-event", 2, "pump-a", 0x0211, AlarmLifecycle.Transient),
+      alarmEntry("other-profile", 1, "pump-a", 0x0211, AlarmLifecycle.Transient),
+      alarmEntry("other-device", 2, "pump-b", 0x0211, AlarmLifecycle.Transient),
+      alarmEntry("other-code", 2, "pump-a", 0x020c, AlarmLifecycle.Transient),
+    ],
+    5,
+  );
 
-  assert.match(alarms, /\.filter\(\(entry\) => !entry\.persistent\)/);
-  assert.match(alarms, /!currentAlarmKeys\.has\(entry\.key\)/);
+  assert.deepEqual(selection.activeAlarms.map((item) => item.key), [
+    "current",
+    "other-profile",
+    "other-device",
+    "other-code",
+  ]);
+  assert.equal(selection.activeAlarms[0]?.lifecycle, AlarmLifecycle.Active);
+  assert.deepEqual(selection.shadowedEventKeys, ["same-event"]);
+  assert.match(alarms, /selectActiveAlarms\(/);
+  assert.match(alarms, /shadowedEventKeySignature/);
+  assert.doesNotMatch(alarms, /currentAlarmKeys/);
   assert.doesNotMatch(alarms, /alarm\.deviceEvent\?\.code !== currentCode/);
-  assert.match(alarms, /同码 LOG_EVENT 仍作为每周期一次的临时提醒叠放/);
+  assert.doesNotMatch(alarms, /同码 LOG_EVENT 仍作为每周期一次的临时提醒叠放/);
+});
+
+test("a shadowed transient alarm cannot reappear after device reset", () => {
+  const current = alarmEntry("current", 2, "pump-a", 0x0211, AlarmLifecycle.Active);
+  const sameEvent = alarmEntry("same-event", 2, "pump-a", 0x0211, AlarmLifecycle.Transient);
+  const selection = selectActiveAlarms([current], [sameEvent]);
+  const remainingEvents = [sameEvent].filter(
+    (entry) => !selection.shadowedEventKeys.includes(entry.key),
+  );
+
+  assert.deepEqual(selectActiveAlarms([], remainingEvents).activeAlarms, []);
 });
 
 test("real profile 2 session bootstraps STATUS and never falls back to mock telemetry", async () => {
@@ -113,6 +176,7 @@ test("real profile 2 session bootstraps STATUS and never falls back to mock tele
       arg0: 0,
       arg1: 0,
       summary: "设备报警：系统故障",
+      alarmLifecycle: AlarmLifecycle.Transient,
     },
   });
   session = getAppSnapshot().sessions.find((item) => item.profile.sessionId === profile.sessionId);
@@ -131,6 +195,7 @@ test("real profile 2 session bootstraps STATUS and never falls back to mock tele
       arg0: 0,
       arg1: 0,
       summary: "设备报警：系统故障",
+      alarmLifecycle: AlarmLifecycle.Transient,
     },
   });
   session = getAppSnapshot().sessions.find((item) => item.profile.sessionId === profile.sessionId);
@@ -264,19 +329,24 @@ test("infusion workspace keeps desktop boundaries while using Skyline-safe mobil
   assert.doesNotMatch(device, /params\.preview|openInfusionPumpPreviewSession/);
   assert.match(workspace, /showBattery=\{false\}/);
   assert.doesNotMatch(workspace, /getBatteryDetails|MetricChart/);
-  assert.match(workspace, /<RealtimeAlarmCenter logs=\{session\.liveLogs\} currentAlarm=\{currentAlarm\}/);
-  assert.match(device, /<RealtimeAlarmCenter logs=\{session\.liveLogs\}/);
+  assert.match(workspace, /<RealtimeAlarmCenter profileId=\{session\.profile\.profileId\} logs=\{session\.liveLogs\} currentAlarm=\{currentAlarm\}/);
+  assert.match(device, /<RealtimeAlarmCenter[\s\S]{0,100}profileId=\{session\.profile\.profileId\}[\s\S]{0,100}logs=\{session\.liveLogs\}[\s\S]{0,160}currentAlarm=\{createCprCurrentAlarm/);
   assert.match(alarms, /3_000/);
   assert.match(alarms, /clearAllAlarms/);
-  assert.match(alarms, /!entry\.persistent/);
+  assert.match(alarms, /entry\.lifecycle === AlarmLifecycle\.Transient/);
+  assert.match(alarms, /source\.currentAlarm\?\.alarmLifecycle === AlarmLifecycle\.Active/);
+  assert.match(alarms, /alarm\.alarmLifecycle === AlarmLifecycle\.Transient/);
+  assert.doesNotMatch(alarms, /persistent/);
   const overview = readFileSync("miniprogram/pages/overview/overview.tsx", "utf8");
   const logsPage = readFileSync("miniprogram/pages/logs/logs.tsx", "utf8");
   assert.match(overview, /sources=\{alarmSources\}/);
   assert.match(overview, /showDeviceName/);
   assert.match(overview, /deviceName: session\.profile\.alias/);
+  assert.match(overview, /profileId: session\.profile\.profileId/);
   assert.match(overview, /online\.filter\(\(session\) => getAlarmCount\(session\) > 0\)\.length/);
   assert.match(alarms, /className="alarm-toast-copy"/);
   assert.match(logsPage, /<RealtimeAlarmCenter/);
+  assert.match(logsPage, /profileId=\{storageSession\.profile\.profileId\}/);
   assert.match(logsPage, /logs=\{storageSession\.liveLogs\}/);
   assert.match(workspace, /infusionModeSupportsDropRate/);
   assert.match(workspace, /src="\/assets\/infusion-pump-apparatus\.svg"/);

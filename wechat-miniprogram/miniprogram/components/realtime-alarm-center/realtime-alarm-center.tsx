@@ -1,41 +1,54 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Text, View } from "@tarojs/components";
-import type { MachineLog } from "../../services/types";
+import { AlarmLifecycle, type MachineLog } from "../../services/types";
+import { selectActiveAlarms, type AlarmEntry } from "./alarm-aggregation";
 import "./realtime-alarm-center.css";
 
 export type RealtimeAlarmSource = {
   id: string;
+  profileId: number;
   deviceName: string;
   logs: readonly MachineLog[];
   currentAlarm?: MachineLog | null;
 };
 
-type AlarmEntry = {
-  key: string;
-  alarm: MachineLog;
-  deviceName: string;
-  persistent: boolean;
-};
-
-type Props = {
-  logs?: readonly MachineLog[];
-  currentAlarm?: MachineLog | null;
-  sources?: readonly RealtimeAlarmSource[];
+type SharedProps = {
   showDeviceName?: boolean;
 };
 
+type MultiSourceProps = SharedProps & {
+  sources: readonly RealtimeAlarmSource[];
+  logs?: never;
+  currentAlarm?: never;
+  profileId?: never;
+};
+
+type SingleSourceProps = SharedProps & {
+  sources?: never;
+  logs?: readonly MachineLog[];
+  currentAlarm?: MachineLog | null;
+  profileId: number;
+};
+
+type Props = MultiSourceProps | SingleSourceProps;
+
 const EMPTY_ALARM_LOGS: readonly MachineLog[] = [];
 
-export function RealtimeAlarmCenter({
-  logs = EMPTY_ALARM_LOGS,
-  currentAlarm = null,
-  sources,
-  showDeviceName = false,
-}: Props) {
-  const alarmSources = useMemo<readonly RealtimeAlarmSource[]>(
-    () => sources ?? [{ id: "active-device", deviceName: "", logs, currentAlarm }],
-    [currentAlarm, logs, sources],
-  );
+function isMultiSourceProps(props: Props): props is MultiSourceProps {
+  return props.sources !== undefined;
+}
+
+export function RealtimeAlarmCenter(props: Props) {
+  const showDeviceName = props.showDeviceName ?? false;
+  const alarmSources: readonly RealtimeAlarmSource[] = isMultiSourceProps(props)
+    ? props.sources
+    : [{
+        id: "active-device",
+        profileId: props.profileId,
+        deviceName: "",
+        logs: props.logs ?? EMPTY_ALARM_LOGS,
+        currentAlarm: props.currentAlarm ?? null,
+      }];
   const [seenAlarmKeys, setSeenAlarmKeys] = useState<string[]>(() =>
     alarmSources.flatMap((source) => source.logs
       .filter((log) => log.level === "WARN" || log.level === "ERROR")
@@ -49,49 +62,42 @@ export function RealtimeAlarmCenter({
   const alarmHistory = useMemo(
     () => alarmSources.flatMap((source) => {
       const alarms = source.logs
-        .filter((alarm) => alarm.level === "WARN" || alarm.level === "ERROR")
+        .filter((alarm) => (alarm.level === "WARN" || alarm.level === "ERROR")
+          && alarm.alarmLifecycle === AlarmLifecycle.Transient)
         .map((alarm): AlarmEntry => ({
           key: `${source.id}:${alarm.id}`,
+          profileId: source.profileId,
+          sourceId: source.id,
           alarm,
           deviceName: source.deviceName,
-          persistent: false,
+          lifecycle: AlarmLifecycle.Transient,
         }))
         .filter((entry) => !clearedAlarmKeys.includes(entry.key));
-      const sourceCurrentAlarm = source.currentAlarm ?? null;
-      const currentCode = sourceCurrentAlarm?.deviceEvent?.code;
-      const hasCurrentEvent = currentCode !== undefined
-        && alarms.some((entry) => entry.alarm.deviceEvent?.code === currentCode);
-      return sourceCurrentAlarm && !hasCurrentEvent
-        ? [{
-            key: `${source.id}:${sourceCurrentAlarm.id}`,
-            alarm: sourceCurrentAlarm,
-            deviceName: source.deviceName,
-            persistent: true,
-          }, ...alarms]
-        : alarms;
+      return alarms;
     }),
     [alarmSources, clearedAlarmKeys],
   );
   const currentAlarms = useMemo(
-    () => alarmSources.flatMap((source) => source.currentAlarm
+    () => alarmSources.flatMap((source) => source.currentAlarm?.alarmLifecycle === AlarmLifecycle.Active
       ? [{
           key: `${source.id}:${source.currentAlarm.id}`,
+          profileId: source.profileId,
+          sourceId: source.id,
           alarm: source.currentAlarm,
           deviceName: source.deviceName,
-          persistent: true,
+          lifecycle: AlarmLifecycle.Active,
         }]
       : []),
     [alarmSources],
   );
-  const currentAlarmKeys = new Set(currentAlarms.map((entry) => entry.key));
   const timedActiveAlarms = activeAlarmKeys
     .map((key) => alarmHistory.find((entry) => entry.key === key))
     .filter((entry): entry is AlarmEntry => Boolean(entry));
-  const activeAlarms = [
-    ...currentAlarms,
-    /* 当前报警常驻；同码 LOG_EVENT 仍作为每周期一次的临时提醒叠放。 */
-    ...timedActiveAlarms.filter((entry) => !currentAlarmKeys.has(entry.key)),
-  ].slice(0, 3);
+  const { activeAlarms, shadowedEventKeys } = selectActiveAlarms(
+    currentAlarms,
+    timedActiveAlarms,
+  );
+  const shadowedEventKeySignature = shadowedEventKeys.join("\u0000");
   const warningAlarmCount = alarmHistory.filter((entry) => entry.alarm.level === "WARN").length;
   const errorAlarmCount = alarmHistory.filter((entry) => entry.alarm.level === "ERROR").length;
 
@@ -100,7 +106,7 @@ export function RealtimeAlarmCenter({
     const unseenAlarmKeys = unseenAlarms.map((entry) => entry.key);
     if (unseenAlarmKeys.length === 0) return;
     const nextActiveKeys = unseenAlarms
-      .filter((entry) => !entry.persistent)
+      .filter((entry) => entry.lifecycle === AlarmLifecycle.Transient)
       .slice(0, 3)
       .map((entry) => entry.key);
     setSeenAlarmKeys((current) => Array.from(new Set([...current, ...unseenAlarmKeys])));
@@ -114,6 +120,17 @@ export function RealtimeAlarmCenter({
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alarmHistory]);
+
+  useEffect(() => {
+    if (shadowedEventKeySignature.length === 0) return;
+    const shadowed = new Set(shadowedEventKeySignature.split("\u0000"));
+    shadowed.forEach((key) => {
+      const timer = alarmTimersRef.current.get(key);
+      if (timer !== undefined) clearTimeout(timer);
+      alarmTimersRef.current.delete(key);
+    });
+    setActiveAlarmKeys((current) => current.filter((key) => !shadowed.has(key)));
+  }, [shadowedEventKeySignature]);
 
   useEffect(() => () => {
     alarmTimersRef.current.forEach((timer) => clearTimeout(timer));
@@ -154,7 +171,7 @@ export function RealtimeAlarmCenter({
               ) : (
                 <Text className="alarm-toast-summary">{entry.alarm.summary}</Text>
               )}
-              {!entry.persistent && (
+              {entry.lifecycle === AlarmLifecycle.Transient && (
                 <Button className="alarm-toast-close" aria-label={`关闭提示：${entry.alarm.summary}`} onClick={() => dismissAlarm(entry.key)}>×</Button>
               )}
             </View>

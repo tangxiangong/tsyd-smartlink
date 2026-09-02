@@ -15,6 +15,7 @@ import {
 } from "../../services/device-controller";
 import { CPR_MODEL_NAME } from "../../services/device-identification";
 import { createInfusionCurrentAlarm } from "../../services/infusion-pump";
+import { createCprCurrentAlarm } from "../../services/cpr-alarm";
 import {
   countMatchingHistoryRecords,
   formatLogTimestamp,
@@ -138,7 +139,9 @@ export default function LogsPage() {
           storageSession.infusionTelemetry?.faultCode ?? 0,
           storageSession.lastSync,
         )
-      : null,
+      : storageSession?.profile.profileId === 1
+        ? createCprCurrentAlarm(storageSession.status?.faultCode ?? 0, storageSession.lastSync)
+        : null,
     [storageSession],
   );
   const [storageError, setStorageError] = useState<string | null>(null);
@@ -641,6 +644,7 @@ export default function LogsPage() {
         )}
         {storageSession && (
           <RealtimeAlarmCenter
+            profileId={storageSession.profile.profileId}
             logs={storageSession.liveLogs}
             currentAlarm={currentAlarm}
           />

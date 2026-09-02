@@ -5,6 +5,7 @@ import type {
   InfusionSpecialState,
   MachineLog,
 } from "./types";
+import { AlarmLifecycle } from "./types";
 import { infusionAlarmLevel, infusionAlarmName } from "../protocol/infusion-protocol";
 
 export const INFUSION_MODES: InfusionMode[] = [
@@ -52,6 +53,7 @@ export function createInfusionCurrentAlarm(
     summary: `当前设备报警：${event}`,
     integrity: "需复核",
     source: "realtime",
+    alarmLifecycle: AlarmLifecycle.Active,
     deviceEvent: { code: 0x0200 + faultCode, arg0: 0, arg1: 0 },
   };
 }

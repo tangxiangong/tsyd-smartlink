@@ -1,4 +1,5 @@
 use crate::device_protocol::{self, DeviceFrame, DeviceFrameStreamDecoder};
+use serde::Serialize;
 use zeroize::Zeroize;
 
 pub use crate::device_protocol::{
@@ -8,6 +9,13 @@ pub use crate::device_protocol::{
 
 pub const CPR_PROFILE_ID: u16 = 1;
 pub const INFUSION_PROFILE_ID: u16 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AlarmLifecycle {
+    Active,
+    Transient,
+}
 
 const STATUS_PAYLOAD_LEN: usize = 10;
 const STATUS_STATE_OFFSET: usize = 0;
@@ -474,6 +482,14 @@ impl StatusPayload {
         if !SUPPORTED_STATUS_FAULT_CODES.contains(&fault_code) {
             return Err(ProtocolError::InvalidPayload);
         }
+        let state = DeviceRunState::try_from(payload[STATUS_STATE_OFFSET])?;
+        if (state == DeviceRunState::Fault) != (fault_code != 0) {
+            return Err(ProtocolError::InvalidPayload);
+        }
+        let mode = CprMode::try_from(payload[STATUS_MODE_OFFSET])?;
+        if state != DeviceRunState::Running && mode != CprMode::Unknown {
+            return Err(ProtocolError::InvalidPayload);
+        }
 
         let battery_percent = match payload[STATUS_BATTERY_PERCENT_OFFSET] {
             BATTERY_PERCENT_UNKNOWN => None,
@@ -482,8 +498,8 @@ impl StatusPayload {
         };
 
         Ok(Self {
-            state: DeviceRunState::try_from(payload[STATUS_STATE_OFFSET])?,
-            mode: CprMode::try_from(payload[STATUS_MODE_OFFSET])?,
+            state,
+            mode,
             runtime_seconds: read_u32_le(payload, STATUS_RUNTIME_SECONDS_OFFSET),
             battery_percent,
             fault_code,
@@ -1449,6 +1465,18 @@ mod tests {
     }
 
     #[test]
+    fn alarm_lifecycle_serializes_with_protocol_names() {
+        assert_eq!(
+            serde_json::to_string(&AlarmLifecycle::Active).unwrap(),
+            "\"active\""
+        );
+        assert_eq!(
+            serde_json::to_string(&AlarmLifecycle::Transient).unwrap(),
+            "\"transient\""
+        );
+    }
+
+    #[test]
     fn decodes_on_demand_battery_payload() {
         let payload = [93, 0x7F, 0x00, 0xD8, 0x0E, 0x88, 0x13];
 
@@ -1495,8 +1523,21 @@ mod tests {
         for &fault_code in SUPPORTED_STATUS_FAULT_CODES {
             let mut payload = [0x01, 0x04, 0x2A, 0x00, 0x00, 0x00, 82, 0, 0, 0];
             payload[7..9].copy_from_slice(&fault_code.to_le_bytes());
+            payload[0] = if fault_code == 0 { 1 } else { 3 };
+            payload[1] = if fault_code == 0 { 4 } else { 0 };
             assert!(StatusPayload::decode(&payload).is_ok());
         }
+
+        let active_without_fault_state = [0x01, 0x00, 0x2A, 0x00, 0x00, 0x00, 82, 0x01, 0x01, 0];
+        assert_eq!(
+            StatusPayload::decode(&active_without_fault_state),
+            Err(ProtocolError::InvalidPayload)
+        );
+        let fault_state_without_active = [0x03, 0x00, 0x2A, 0x00, 0x00, 0x00, 82, 0x00, 0x00, 0];
+        assert_eq!(
+            StatusPayload::decode(&fault_state_without_active),
+            Err(ProtocolError::InvalidPayload)
+        );
 
         let invalid = [0x01, 0x04, 0x2A, 0x00, 0x00, 0x00, 82, 0x34, 0x12, 0];
         assert_eq!(

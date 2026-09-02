@@ -89,7 +89,7 @@ export function InfusionPumpWorkspace({ session }: { session: DeviceSession }) {
       ) : (
         <InfusionDevicePanel session={session} modelName={modelName} />
       )}
-      <RealtimeAlarmCenter logs={session.liveLogs} currentAlarm={currentAlarm} />
+      <RealtimeAlarmCenter profileId={session.profile.profileId} logs={session.liveLogs} currentAlarm={currentAlarm} />
     </View>
   );
 }

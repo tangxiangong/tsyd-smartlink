@@ -20,7 +20,8 @@ import {
 } from "$lib/historical-logs";
 import { recordUiErrorDiagnosticEvent } from "$lib/tauri-commands";
 import { userFacingErrorText } from "$lib/user-facing-error";
-import type { Locale } from "$lib/i18n";
+import { translate, type Locale } from "$lib/i18n";
+import { AlarmLifecycle } from "$lib/types";
 import type { BatteryDetails, BleStatusEvent, HistoryCursor, HistoryFilters, HistoryPage, LogStorageInfo, MachineLog, RealtimeMetric, RealtimeState, TrendPoint } from "$lib/types";
 import type { DeviceEvent, DeviceModule, DeviceModuleUpdate, DeviceModuleViewProps, DeviceSummary, LogStorageStatus } from "$lib/device-kernel/types";
 
@@ -307,6 +308,7 @@ export function reduceCprState(value: unknown, event: DeviceEvent): DeviceModule
         summary: log.summary,
         integrity: "需复核" as const,
         source: "realtime" as const,
+        alarmLifecycle: log.alarmLifecycle,
         deviceEvent: {
           code: log.code,
           arg0: log.arg0,
@@ -332,6 +334,29 @@ export function refreshCprState(value: unknown, receivedAt: Date): DeviceModuleU
   }
   const next = { ...state, sample: null };
   return { state: next, summary: summary(next) };
+}
+
+export function createCprCurrentAlarm(
+  faultCode: number,
+  lastSync: string,
+  locale: Locale,
+  receivedAt = new Date(),
+): MachineLog | null {
+  if (faultCode === 0) return null;
+  const fault = describeCprFault(faultCode, (key, values) => translate(locale, key, values));
+  return {
+    id: `cpr-current-alarm-${faultCode}`,
+    date: receivedAt.toLocaleDateString("zh-CN"),
+    time: lastSync,
+    level: "ERROR",
+    module: locale === "zh-CN" ? "心肺复苏机" : "CPR Device",
+    event: fault.title,
+    summary: locale === "zh-CN" ? `当前设备报警：${fault.title}` : `Active device alarm: ${fault.title}`,
+    integrity: "需复核",
+    source: "realtime",
+    alarmLifecycle: AlarmLifecycle.Active,
+    deviceEvent: { code: faultCode, arg0: 0, arg1: 0 },
+  };
 }
 
 function formatValue(value: number | null, fractionDigits = 1) {
@@ -759,7 +784,9 @@ export const cprDeviceModule: DeviceModule = {
   logs: (state) => isCprState(state) ? combinedLogs(state) : [],
   alarms: (state, locale) => ({
     logs: isCprState(state) ? state.liveLogs.map((log) => localizeCprLog(log, locale)) : [],
-    currentAlarm: null,
+    currentAlarm: isCprState(state)
+      ? createCprCurrentAlarm(state.status?.faultCode ?? 0, state.lastSync, locale)
+      : null,
   }),
   View: CprView,
 };

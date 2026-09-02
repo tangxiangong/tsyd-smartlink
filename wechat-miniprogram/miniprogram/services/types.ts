@@ -120,6 +120,11 @@ export interface TargetsEvent {
   targetTidalVolumeMl: number | null;
 }
 
+export enum AlarmLifecycle {
+  Active = "active",
+  Transient = "transient",
+}
+
 export interface LogEvent {
   sessionId: string;
   level: LogLevel;
@@ -129,6 +134,7 @@ export interface LogEvent {
   arg0: number;
   arg1: number;
   summary: string;
+  alarmLifecycle: AlarmLifecycle.Transient;
 }
 
 export interface HistoricalLogRecord {
@@ -177,6 +183,7 @@ export interface MachineLog {
   summary: string;
   integrity: LogIntegrity;
   source?: "realtime" | "stored";
+  alarmLifecycle?: AlarmLifecycle;
   history?: {
     dateYyyymmdd: number;
     recordIndex: number;

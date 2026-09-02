@@ -12,7 +12,7 @@ import {
   shouldShowCprComparison,
   shouldShowCprMode,
 } from "../src/lib/device-modules/cpr";
-import type { BleStatusEvent, BleStreamSampleEvent, MachineLog, TrendPoint } from "../src/lib/types";
+import { AlarmLifecycle, type BleStatusEvent, type BleStreamSampleEvent, type MachineLog, type TrendPoint } from "../src/lib/types";
 
 type CprStateSnapshot = {
   sample: BleStreamSampleEvent | null;
@@ -368,6 +368,7 @@ describe("reduceCprState", () => {
         arg0: 19,
         arg1: 0,
         summary: "电池电量过低",
+        alarmLifecycle: AlarmLifecycle.Transient,
       },
       receivedAt,
     });
@@ -376,6 +377,24 @@ describe("reduceCprState", () => {
     expect(state.liveLogs).toHaveLength(1);
     expect(state.storedLogs).toEqual([]);
     expect(reduced.summary.alarmCount).toBe(1);
+    expect(state.liveLogs[0]?.alarmLifecycle).toBe(AlarmLifecycle.Transient);
+  });
+
+  test("exposes STATUS faults as active alarms that cannot become history events", () => {
+    const reduced = reduceCprState(null, {
+      type: "status",
+      payload: status("fault"),
+      receivedAt: new Date(2026, 6, 23, 10, 0, 1),
+    });
+    expect(cprDeviceModule.alarms?.(reduced.state, "zh-CN")).toMatchObject({
+      logs: [],
+      currentAlarm: {
+        id: "cpr-current-alarm-257",
+        alarmLifecycle: AlarmLifecycle.Active,
+        event: "按压硬件故障",
+        deviceEvent: { code: 0x0101 },
+      },
+    });
   });
 
   test("shows realtime info events without counting them as alarms", () => {
@@ -390,6 +409,7 @@ describe("reduceCprState", () => {
         arg0: 5,
         arg1: 4,
         summary: "主控与从控通信已建立，自检用时 4 ms",
+        alarmLifecycle: AlarmLifecycle.Transient,
       },
       receivedAt: new Date(2026, 6, 23, 10, 0, 1),
     });

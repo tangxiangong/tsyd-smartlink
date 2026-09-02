@@ -2,20 +2,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { useI18n } from "$lib/i18n-react";
 import { plainBadge, surface } from "$lib/ui";
-import type { MachineLog } from "$lib/types";
+import { AlarmLifecycle, type MachineLog } from "$lib/types";
+import { selectActiveAlarms, type AlarmEntry } from "$lib/components/alarm-aggregation";
 
 export type RealtimeAlarmSource = {
   id: string;
+  profileId: number;
   deviceName: string;
   logs: readonly MachineLog[];
   currentAlarm?: MachineLog | null;
-};
-
-type AlarmEntry = {
-  key: string;
-  alarm: MachineLog;
-  deviceName: string;
-  persistent: boolean;
 };
 
 type Props = {
@@ -50,50 +45,43 @@ export default function RealtimeAlarmCenter({ sources, showDeviceName = false }:
   const alarmHistory = useMemo(() => {
     return sources.flatMap((source) => {
       const alarms = source.logs
-        .filter((alarm) => alarm.level === "ERROR" || alarm.level === "WARN")
+        .filter((alarm) => (alarm.level === "ERROR" || alarm.level === "WARN")
+          && alarm.alarmLifecycle === AlarmLifecycle.Transient)
         .map((alarm): AlarmEntry => ({
           key: `${source.id}:${alarm.id}`,
+          profileId: source.profileId,
+          sourceId: source.id,
           alarm,
           deviceName: source.deviceName,
-          persistent: false,
+          lifecycle: AlarmLifecycle.Transient,
         }))
         .filter((entry) => !clearedAlarmKeys.includes(entry.key));
-      const currentAlarm = source.currentAlarm ?? null;
-      const currentCode = currentAlarm?.deviceEvent?.code;
-      const hasCurrentEvent = currentCode !== undefined
-        && alarms.some((entry) => entry.alarm.deviceEvent?.code === currentCode);
-      return currentAlarm && !hasCurrentEvent
-        ? [{
-            key: `${source.id}:${currentAlarm.id}`,
-            alarm: currentAlarm,
-            deviceName: source.deviceName,
-            persistent: true,
-          }, ...alarms]
-        : alarms;
+      return alarms;
     });
   }, [clearedAlarmKeys, sources]);
   const currentAlarms = useMemo(
-    () => sources.flatMap((source) => source.currentAlarm
+    () => sources.flatMap((source) => source.currentAlarm?.alarmLifecycle === AlarmLifecycle.Active
       ? [{
           key: `${source.id}:${source.currentAlarm.id}`,
+          profileId: source.profileId,
+          sourceId: source.id,
           alarm: source.currentAlarm,
           deviceName: source.deviceName,
-          persistent: true,
+          lifecycle: AlarmLifecycle.Active,
         }]
       : []),
     [sources],
   );
-  const currentAlarmKeys = new Set(currentAlarms.map((entry) => entry.key));
   const warningAlarmCount = alarmHistory.filter((entry) => entry.alarm.level === "WARN").length;
   const errorAlarmCount = alarmHistory.filter((entry) => entry.alarm.level === "ERROR").length;
   const timedActiveAlarms = activeAlarmKeys
     .map((key) => alarmHistory.find((entry) => entry.key === key))
     .filter((entry): entry is AlarmEntry => Boolean(entry));
-  const activeAlarms = [
-    ...currentAlarms,
-    /* 当前报警常驻；同码 LOG_EVENT 仍作为每周期一次的临时提醒叠放。 */
-    ...timedActiveAlarms.filter((entry) => !currentAlarmKeys.has(entry.key)),
-  ].slice(0, 3);
+  const { activeAlarms, shadowedEventKeys } = selectActiveAlarms(
+    currentAlarms,
+    timedActiveAlarms,
+  );
+  const shadowedEventKeySignature = shadowedEventKeys.join("\u0000");
 
   function dismissAlarm(key: string) {
     const timer = alarmTimersRef.current.get(key);
@@ -122,7 +110,7 @@ export default function RealtimeAlarmCenter({ sources, showDeviceName = false }:
     if (unseenAlarmKeys.length === 0) return;
 
     const newAlarmKeys = unseenAlarms
-      .filter((entry) => !entry.persistent)
+      .filter((entry) => entry.lifecycle === AlarmLifecycle.Transient)
       .slice(0, 3)
       .map((entry) => entry.key);
     setSeenAlarmKeys((current) => Array.from(new Set([...current, ...unseenAlarmKeys])));
@@ -141,6 +129,17 @@ export default function RealtimeAlarmCenter({ sources, showDeviceName = false }:
     // this alarm center instance.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alarmHistory]);
+
+  useEffect(() => {
+    if (shadowedEventKeySignature.length === 0) return;
+    const shadowed = new Set(shadowedEventKeySignature.split("\u0000"));
+    shadowed.forEach((key) => {
+      const timer = alarmTimersRef.current.get(key);
+      if (timer !== undefined) window.clearTimeout(timer);
+      alarmTimersRef.current.delete(key);
+    });
+    setActiveAlarmKeys((current) => current.filter((key) => !shadowed.has(key)));
+  }, [shadowedEventKeySignature]);
 
   useEffect(
     () => () => {
@@ -190,7 +189,7 @@ export default function RealtimeAlarmCenter({ sources, showDeviceName = false }:
                   {entry.alarm.summary}
                 </span>
               )}
-              {!entry.persistent && (
+              {entry.lifecycle === AlarmLifecycle.Transient && (
                 <button
                   className="btn btn-ghost btn-xs btn-circle pointer-events-auto ml-auto shrink-0 text-current hover:bg-black/10"
                   type="button"

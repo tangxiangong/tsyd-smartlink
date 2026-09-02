@@ -1,5 +1,12 @@
 import type { DeviceFrame } from "./device-protocol";
-import type { BatteryChargeState, InfusionMode, InfusionSpecialState, LogEvent, RunState } from "../services/types";
+import {
+  AlarmLifecycle,
+  type BatteryChargeState,
+  type InfusionMode,
+  type InfusionSpecialState,
+  type LogEvent,
+  type RunState,
+} from "../services/types";
 
 export const INFUSION_PROFILE_ID = 0x0002;
 export const INFUSION_STATUS_OPCODE = 0x04;
@@ -69,7 +76,7 @@ export function decodeInfusionLogFrame(frame: DeviceFrame, sessionId: string): L
   const isAlarm = code >= 0x0201 && code <= 0x0213;
   if (!isAlarm) return null;
   const label = infusionAlarmName(code - 0x0200);
-  return { sessionId, level, module: "输液泵", eventName: label, code, arg0, arg1, summary: `设备报警：${label}` };
+  return { sessionId, level, module: "输液泵", eventName: label, code, arg0, arg1, summary: `设备报警：${label}`, alarmLifecycle: AlarmLifecycle.Transient };
 }
 
 export function infusionAlarmName(alarm: number): string {
@@ -87,6 +94,8 @@ function status(payload: Uint8Array): InfusionTelemetryPatch | null {
   const chargeState = (["notCharging", "charging", "complete"] as BatteryChargeState[])[payload[9]];
   const faultCode = u16(payload, 7);
   if (!state || !mode || !chargeState || (payload[6] > 100 && payload[6] !== 0xff) || faultCode > 19) return null;
+  if ((state === "fault") !== (faultCode !== 0)) return null;
+  if (state !== "running" && payload[1] !== 0) return null;
   return { runState: state, mode, runtimeSeconds: u32(payload, 2), batteryPercent: payload[6] === 0xff ? null : payload[6], faultCode, chargeState };
 }
 
@@ -94,11 +103,16 @@ function sample(payload: Uint8Array): InfusionTelemetryPatch | null {
   if (payload.length < 4 || payload[0] !== 1) return null;
   const generation = payload[2];
   if (payload[1] === 0) {
-    if (payload.length !== 32 || !modes[payload[4]] || payload[5] > 3) return null;
+    if (payload.length !== 32 || !modes[payload[4]] || payload[5] > 0x0f || (payload[3] >> 3) > 19) return null;
+    const runState = (["idle", "running", "paused", "fault"] as const)[payload[5] >> 2];
+    const faultCode = payload[3] >> 3;
+    if ((runState === "fault") !== (faultCode !== 0)) return null;
     return {
       generation,
+      runState,
       mode: modes[payload[4]],
-      specialState: ([null, "kvo", "bolus", "prime"] as const)[payload[5]],
+      specialState: ([null, "kvo", "bolus", "prime"] as const)[payload[5] & 0x03],
+      faultCode,
       dropFactorDropsPerMl: u16(payload, 6),
       flowRateMlPerHour: u32(payload, 8) / 100,
       presetVolumeMl: u32(payload, 12) / 10,

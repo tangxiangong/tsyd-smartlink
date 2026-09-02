@@ -8,10 +8,11 @@ import {
   infusionAlarmName,
   INFUSION_PROFILE_ID,
 } from "../miniprogram/protocol/infusion-protocol";
+import { AlarmLifecycle } from "../miniprogram/services/types";
 
 test("infusion profile decodes the same live vector as desktop", () => {
   const payload = new Uint8Array(32);
-  payload.set([1, 0, 7, 7, 1, 2, 20, 0]);
+  payload.set([1, 0, 7, 7 | (17 << 3), 1, 2 | (3 << 2), 20, 0]);
   const view = new DataView(payload.buffer);
   view.setUint32(8, 6025, true);
   view.setUint32(12, 5000, true);
@@ -24,10 +25,36 @@ test("infusion profile decodes the same live vector as desktop", () => {
   const patch = decodeInfusionFrame({ profileId: INFUSION_PROFILE_ID, opcode: 0x20, seq: 1, payload });
   assert.ok(patch);
   assert.equal(patch.generation, 7);
+  assert.equal(patch.runState, "fault");
   assert.equal(patch.mode, "volume");
   assert.equal(patch.specialState, "bolus");
+  assert.equal(patch.faultCode, 17);
   assert.equal(patch.flowRateMlPerHour, 60.25);
   assert.equal(patch.pressureKpa, 12);
+});
+
+test("infusion protocol rejects contradictory active alarm state", () => {
+  assert.equal(decodeInfusionFrame({
+    profileId: 2,
+    opcode: 0x04,
+    seq: 1,
+    payload: Uint8Array.of(1, 0, 0, 0, 0, 0, 50, 17, 0, 0),
+  }), null);
+  assert.equal(decodeInfusionFrame({
+    profileId: 2,
+    opcode: 0x04,
+    seq: 1,
+    payload: Uint8Array.of(3, 0, 0, 0, 0, 0, 50, 0, 0, 0),
+  }), null);
+
+  const activeWithoutFaultState = new Uint8Array(32);
+  activeWithoutFaultState.set([1, 0, 1, 17 << 3, 1, 0]);
+  assert.equal(decodeInfusionFrame({
+    profileId: 2,
+    opcode: 0x20,
+    seq: 1,
+    payload: activeWithoutFaultState,
+  }), null);
 });
 
 test("infusion realtime logs accept only readable WARN/ERROR alarms", () => {
@@ -40,6 +67,7 @@ test("infusion realtime logs accept only readable WARN/ERROR alarms", () => {
   assert.equal(log.module, "输液泵");
   assert.equal(log.eventName, "交流电源断开");
   assert.equal(log.code, 0x0210);
+  assert.equal(log.alarmLifecycle, AlarmLifecycle.Transient);
 
   const sensorAlarms = [
     [9, "上气泡传感器故障"],
@@ -73,11 +101,11 @@ test("infusion status and mode details include ownership fields", () => {
     profileId: 2,
     opcode: 0x04,
     seq: 1,
-    payload: Uint8Array.of(1, 4, 42, 0, 0, 0, 88, 12, 0, 1),
+    payload: Uint8Array.of(3, 0, 42, 0, 0, 0, 88, 12, 0, 1),
   });
   assert.deepEqual(status, {
-    runState: "running",
-    mode: "program",
+    runState: "fault",
+    mode: "dropRate",
     runtimeSeconds: 42,
     batteryPercent: 88,
     faultCode: 12,

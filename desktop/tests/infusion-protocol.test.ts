@@ -7,6 +7,7 @@ import {
   infusionAlarmName,
   INFUSION_PROFILE_ID,
 } from "../src/lib/infusion-protocol";
+import { AlarmLifecycle } from "../src/lib/types";
 
 function frame(opcode: number, payload: number[]) {
   return { sessionId: "ble:pump", profileId: INFUSION_PROFILE_ID, opcode, seq: 1, payload };
@@ -25,9 +26,9 @@ describe("infusion profile 0x0002", () => {
     });
   });
 
-  test("decodes the 32 byte live sample page", () => {
+  test("decodes the 32 byte live sample page including current alarm state", () => {
     const payload = new Uint8Array(32);
-    payload.set([1, 0, 7, 7, 1, 2, 20, 0]);
+    payload.set([1, 0, 7, 7 | (17 << 3), 1, 2 | (3 << 2), 20, 0]);
     new DataView(payload.buffer).setUint32(8, 6025, true);
     new DataView(payload.buffer).setUint32(12, 5000, true);
     new DataView(payload.buffer).setUint32(16, 368, true);
@@ -36,11 +37,12 @@ describe("infusion profile 0x0002", () => {
     new DataView(payload.buffer).setUint16(26, 500, true);
     new DataView(payload.buffer).setUint16(28, 370, true);
     new DataView(payload.buffer).setUint16(30, 368, true);
-
     expect(decodeInfusionFrame(frame(0x20, [...payload]))).toMatchObject({
       generation: 7,
+      runState: "fault",
       mode: "volume",
       specialState: "bolus",
+      faultCode: 17,
       flowRateMlPerHour: 60.25,
       presetVolumeMl: 500,
       accumulatedVolumeMl: 36.8,
@@ -53,6 +55,17 @@ describe("infusion profile 0x0002", () => {
     expect(decodeInfusionFrame({ ...frame(0x20, [1, 0]), profileId: 1 })).toBeNull();
     expect(decodeInfusionFrame(frame(0x20, [2, 0, 0, 0]))).toBeNull();
     expect(decodeInfusionFrame(frame(0x04, [3, 0, 0, 0, 0, 0, 50, 20, 0, 0]))).toBeNull();
+    expect(decodeInfusionFrame(frame(0x04, [1, 0, 0, 0, 0, 0, 50, 12, 0, 0]))).toBeNull();
+    expect(decodeInfusionFrame(frame(0x04, [3, 0, 0, 0, 0, 0, 50, 0, 0, 0]))).toBeNull();
+    const invalidAlarm = new Array(32).fill(0);
+    invalidAlarm.splice(0, 6, 1, 0, 1, 20 << 3, 1, 0);
+    expect(decodeInfusionFrame(frame(0x20, invalidAlarm))).toBeNull();
+    const activeWithoutFaultState = new Array(32).fill(0);
+    activeWithoutFaultState.splice(0, 6, 1, 0, 1, 17 << 3, 1, 0);
+    expect(decodeInfusionFrame(frame(0x20, activeWithoutFaultState))).toBeNull();
+    const faultStateWithoutActive = new Array(32).fill(0);
+    faultStateWithoutActive.splice(0, 6, 1, 0, 1, 0, 1, 3 << 2);
+    expect(decodeInfusionFrame(frame(0x20, faultStateWithoutActive))).toBeNull();
     const invalidProgram = new Array(28).fill(0);
     invalidProgram.splice(0, 4, 1, 1, 1, 0);
     invalidProgram[14] = 8;

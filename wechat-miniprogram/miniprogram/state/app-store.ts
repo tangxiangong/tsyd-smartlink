@@ -367,6 +367,7 @@ function reduceLog(log: LogEvent): void {
     summary: log.summary,
     integrity: "需复核",
     source: "realtime",
+    alarmLifecycle: log.alarmLifecycle,
     deviceEvent: {
       code: log.code,
       arg0: log.arg0,

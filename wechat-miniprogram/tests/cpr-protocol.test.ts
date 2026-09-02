@@ -23,6 +23,8 @@ import {
   encodeCprFrame,
   createWifiProvisionAck,
 } from "../miniprogram/protocol/cpr-protocol";
+import { createCprCurrentAlarm } from "../miniprogram/services/cpr-alarm";
+import { AlarmLifecycle } from "../miniprogram/services/types";
 
 test("Hello frame matches current desktop wire header", () => {
   const encoded = encodeCprFrame(createCprFrame(FrameType.Hello, 7));
@@ -105,11 +107,21 @@ test("battery decoder preserves unavailable gauge fields as null", () => {
 
 test("status decoder accepts only firmware-supported facade fault codes", () => {
   for (const fault of [0x0000, 0x0101, 0x0601]) {
+    const state = fault === 0 ? 1 : 3;
+    const mode = fault === 0 ? 4 : 0;
     assert.equal(
-      decodeStatusPayload([1, 4, 42, 0, 0, 0, 82, fault & 0xff, fault >> 8, 0], "session").faultCode,
+      decodeStatusPayload([state, mode, 42, 0, 0, 0, 82, fault & 0xff, fault >> 8, 0], "session").faultCode,
       fault,
     );
   }
+  assert.throws(
+    () => decodeStatusPayload([1, 4, 42, 0, 0, 0, 82, 1, 1, 0], "session"),
+    (error) => error instanceof CprProtocolError && error.code === "invalid-payload",
+  );
+  assert.throws(
+    () => decodeStatusPayload([3, 4, 42, 0, 0, 0, 82, 0, 0, 0], "session"),
+    (error) => error instanceof CprProtocolError && error.code === "invalid-payload",
+  );
   assert.throws(
     () => decodeStatusPayload([1, 4, 42, 0, 0, 0, 82, 0x34, 0x12, 0], "session"),
     (error) => error instanceof CprProtocolError && error.code === "invalid-payload",
@@ -177,6 +189,7 @@ test("HelloAck, targets and logs decode like desktop", () => {
   assert.equal(event.module, "无线通信");
   assert.equal(event.eventName, "无线链路状态");
   assert.equal(event.summary, "无线外设已连接");
+  assert.equal(event.alarmLifecycle, AlarmLifecycle.Transient);
   const wirelessFault = decodeLogEventPayload(
     [2, 5, 2, 5, 0x07, 0x03, 0x0a, 0x01],
     "session",
@@ -186,6 +199,23 @@ test("HelloAck, targets and logs decode like desktop", () => {
     wirelessFault.summary,
     "Wi-Fi、桌面蓝牙、PO50B连续 3 次启动失败，设备已断电并停止自动重试",
   );
+});
+
+test("STATUS faults create explicit active alarms", () => {
+  assert.deepEqual(createCprCurrentAlarm(0x0101, "12:00:00", new Date("2026-09-02T04:00:00Z")), {
+    id: "cpr-current-alarm-257",
+    date: "2026/9/2",
+    time: "12:00:00",
+    level: "ERROR",
+    module: "心肺复苏机",
+    event: "按压硬件故障",
+    summary: "当前设备报警：按压硬件故障",
+    integrity: "需复核",
+    source: "realtime",
+    alarmLifecycle: AlarmLifecycle.Active,
+    deviceEvent: { code: 0x0101, arg0: 0, arg1: 0 },
+  });
+  assert.equal(createCprCurrentAlarm(0, "12:00:00"), null);
 });
 
 test("history payloads decode current desktop layout", () => {

@@ -140,6 +140,7 @@ export default function App() {
       };
       return {
         id: session.profile.sessionId,
+        profileId: session.profile.profileId,
         deviceName: session.profile.alias,
         ...snapshot,
       };

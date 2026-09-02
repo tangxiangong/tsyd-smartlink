@@ -10,6 +10,7 @@ import {
 import { MetricChart } from "../../components/metric-chart/metric-chart";
 import { RealtimeAlarmCenter } from "../../components/realtime-alarm-center/realtime-alarm-center";
 import { CPR_MODEL_NAME, identifyDevice } from "../../services/device-identification";
+import { createCprCurrentAlarm } from "../../services/cpr-alarm";
 import { InfusionPumpWorkspace } from "./infusion-pump-workspace";
 import type { BatteryDetails, DeviceSession, RunState } from "../../services/types";
 import { disconnectSession, getBatteryDetails } from "../../services/device-controller";
@@ -198,7 +199,11 @@ function DeviceWorkspace({ session }: { session: DeviceSession }) {
           <BatteryDetailsPanel details={batteryDetails} loading={batteryLoading} error={batteryError} onRefresh={() => void loadBattery()} />
         </View>
       )}
-      <RealtimeAlarmCenter logs={session.liveLogs} />
+      <RealtimeAlarmCenter
+        profileId={session.profile.profileId}
+        logs={session.liveLogs}
+        currentAlarm={createCprCurrentAlarm(session.status?.faultCode ?? 0, session.lastSync)}
+      />
     </View>
   );
 }

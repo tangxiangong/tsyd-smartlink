@@ -23,8 +23,8 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     cpr_protocol::{
-        BatteryPayload, CPR_PROFILE_ID, CprFrame, CprMode, DeviceRunState, FrameType,
-        HelloAckPayload, INFUSION_PROFILE_ID, LogDayPayload, LogEventPayload, LogLevel,
+        AlarmLifecycle, BatteryPayload, CPR_PROFILE_ID, CprFrame, CprMode, DeviceRunState,
+        FrameType, HelloAckPayload, INFUSION_PROFILE_ID, LogDayPayload, LogEventPayload, LogLevel,
         LogModuleUsagePayload, LogStoragePayload, SUPPORTED_LOG_EVENT_CODES, SessionCloseReason,
         StatusPayload, StoredLogPayload, StreamSamplePayload, TargetsPayload,
     },
@@ -179,6 +179,7 @@ struct TelemetryLogEvent {
     arg0: u16,
     arg1: u16,
     summary: String,
+    alarm_lifecycle: AlarmLifecycle,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2329,6 +2330,7 @@ fn log_event(endpoint: &str, log: LogEventPayload) -> TelemetryLogEvent {
         arg0: log.arg0,
         arg1: log.arg1,
         summary: log.summary(),
+        alarm_lifecycle: AlarmLifecycle::Transient,
     }
 }
 
