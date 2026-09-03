@@ -2995,7 +2995,7 @@ mod tests {
             INFUSION_PROFILE_ID,
             FrameType::Status,
             4,
-            &[0, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+            &[0, 0, 0, 0, 0, 0, 0x38, 0x31, 0, 0, 0],
         )
         .unwrap();
 

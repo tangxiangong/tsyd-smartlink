@@ -1,3 +1,4 @@
+import { estimateInfusionBatteryPercent } from "./infusion-battery";
 import type { DeviceFrame } from "./device-protocol";
 import {
   AlarmLifecycle,
@@ -147,17 +148,17 @@ export function infusionStoredLogSummary(code: number, arg0: number, arg1: numbe
 }
 
 function status(payload: Uint8Array): InfusionTelemetryPatch | null {
-  if (payload.length !== 10) return null;
+  if (payload.length !== 11) return null;
   const state = (["idle", "running", "paused"] as RunState[])[payload[0]];
   const mode = modes[payload[1]];
-  const chargeState = (["notCharging", "charging", "complete"] as BatteryChargeState[])[payload[9]];
-  const faultCode = u16(payload, 7);
-  if (!state || !mode || !chargeState || (payload[6] > 100 && payload[6] !== 0xff) || faultCode > 20) return null;
+  const chargeState = (["notCharging", "charging", "complete"] as BatteryChargeState[])[payload[10]];
+  const faultCode = u16(payload, 8);
+  if (!state || !mode || !chargeState || faultCode > 20) return null;
   return {
     runState: state,
     mode,
     runtimeSeconds: u32(payload, 2),
-    batteryPercent: payload[6] === 0xff ? null : payload[6],
+    batteryPercent: estimateInfusionBatteryPercent(u16(payload, 6)),
     faultCode,
     chargeState,
   };

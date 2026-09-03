@@ -38,12 +38,12 @@ test("infusion protocol keeps activity state independent from active alarms", ()
     profileId: 2,
     opcode: 0x04,
     seq: 1,
-    payload: Uint8Array.of(0, 4, 0, 0, 0, 0, 50, 20, 0, 0),
+    payload: Uint8Array.of(0, 4, 0, 0, 0, 0, 0xe0, 0x2e, 20, 0, 0),
   }), {
     runState: "idle",
     mode: "program",
     runtimeSeconds: 0,
-    batteryPercent: 50,
+    batteryPercent: 80,
     faultCode: 20,
     chargeState: "notCharging",
   });
@@ -51,7 +51,7 @@ test("infusion protocol keeps activity state independent from active alarms", ()
     profileId: 2,
     opcode: 0x04,
     seq: 1,
-    payload: Uint8Array.of(3, 0, 0, 0, 0, 0, 50, 0, 0, 0),
+    payload: Uint8Array.of(3, 0, 0, 0, 0, 0, 0xe0, 0x2e, 0, 0, 0),
   }), null);
 
   const activeWithoutFaultState = new Uint8Array(32);
@@ -117,19 +117,19 @@ test("infusion status and mode details include ownership fields", () => {
     profileId: 2,
     opcode: 0x04,
     seq: 1,
-    payload: Uint8Array.of(3, 0, 0, 0, 0, 0, 50, 20, 0, 0),
+    payload: Uint8Array.of(3, 0, 0, 0, 0, 0, 0xe0, 0x2e, 20, 0, 0),
   }), null);
   const status = decodeInfusionFrame({
     profileId: 2,
     opcode: 0x04,
     seq: 1,
-    payload: Uint8Array.of(0, 1, 42, 0, 0, 0, 88, 12, 0, 1),
+    payload: Uint8Array.of(0, 1, 42, 0, 0, 0, 0xe0, 0x2e, 12, 0, 1),
   });
   assert.deepEqual(status, {
     runState: "idle",
     mode: "volume",
     runtimeSeconds: 42,
-    batteryPercent: 88,
+    batteryPercent: 80,
     faultCode: 12,
     chargeState: "charging",
   });

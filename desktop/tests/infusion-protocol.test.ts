@@ -15,13 +15,13 @@ function frame(opcode: number, payload: number[]) {
 }
 
 describe("infusion profile 0x0002", () => {
-  test("decodes the common status payload without CPR mode mapping", () => {
-    const patch = decodeInfusionFrame(frame(0x04, [1, 4, 42, 0, 0, 0, 88, 0, 0, 1]));
+  test("decodes voltage status without CPR mode mapping", () => {
+    const patch = decodeInfusionFrame(frame(0x04, [1, 4, 42, 0, 0, 0, 0xe0, 0x2e, 0, 0, 1]));
     expect(patch).toEqual({
       runState: "running",
       mode: "program",
       runtimeSeconds: 42,
-      batteryPercent: 88,
+      batteryPercent: 80,
       faultCode: 0,
       chargeState: "charging",
     });
@@ -55,16 +55,16 @@ describe("infusion profile 0x0002", () => {
   test("rejects malformed and foreign profile pages", () => {
     expect(decodeInfusionFrame({ ...frame(0x20, [1, 0]), profileId: 1 })).toBeNull();
     expect(decodeInfusionFrame(frame(0x20, [2, 0, 0, 0]))).toBeNull();
-    expect(decodeInfusionFrame(frame(0x04, [3, 0, 0, 0, 0, 0, 50, 20, 0, 0]))).toBeNull();
-    expect(decodeInfusionFrame(frame(0x04, [0, 4, 0, 0, 0, 0, 50, 20, 0, 0]))).toEqual({
+    expect(decodeInfusionFrame(frame(0x04, [3, 0, 0, 0, 0, 0, 0xe0, 0x2e, 20, 0, 0]))).toBeNull();
+    expect(decodeInfusionFrame(frame(0x04, [0, 4, 0, 0, 0, 0, 0xe0, 0x2e, 20, 0, 0]))).toEqual({
       runState: "idle",
       mode: "program",
       runtimeSeconds: 0,
-      batteryPercent: 50,
+      batteryPercent: 80,
       faultCode: 20,
       chargeState: "notCharging",
     });
-    expect(decodeInfusionFrame(frame(0x04, [3, 0, 0, 0, 0, 0, 50, 0, 0, 0]))).toBeNull();
+    expect(decodeInfusionFrame(frame(0x04, [3, 0, 0, 0, 0, 0, 0xe0, 0x2e, 0, 0, 0]))).toBeNull();
     const invalidAlarm = new Array(32).fill(0);
     invalidAlarm.splice(0, 6, 1, 0, 1, 21 << 3, 1, 0);
     expect(decodeInfusionFrame(frame(0x20, invalidAlarm))).toBeNull();

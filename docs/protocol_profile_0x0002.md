@@ -16,7 +16,7 @@ seq + payload + CRC16-Modbus）与 TSYD CPR 完全一致，客户端的通用解
 | `0x01` | `HELLO` | 客户端→设备 | 无 |
 | `0x02` | `HELLO_ACK` | 设备→客户端 | `fw_major, fw_minor, fw_patch, model_len, serial_suffix_len, model[], serial_suffix[]` |
 | `0x03` | `GET_STATUS` | 客户端→设备 | 无 |
-| `0x04` | `STATUS` | 设备→客户端 | 10 字节，Profile 2 字段语义见下文 |
+| `0x04` | `STATUS` | 设备→客户端 | 11 字节，Profile 2 字段语义见下文 |
 | `0x05` | `START_STREAM` | 客户端→设备 | 无 |
 | `0x06` | `ACK` | 双向 | 无 |
 | `0x07` | `NACK` | 设备→客户端 | 无 |
@@ -98,20 +98,45 @@ session id、其余字段清零，作用是把已通过的认证绑定到某一�
 SoftAP 配网会话期间，WiFi 通路只走配网握手：`HELLO` 也会被回 `ERROR`，
 PIN 未过时回的是 `SETUP_AUTH_RESULT` 而不是 `AUTH_RESULT`。
 
-### `STATUS`（10 字节，Profile 2 活动态与报警态独立）
+### `STATUS`（11 字节，Profile 2 活动态与报警态独立）
 
 | 偏移 | 长度 | 字段 |
 | ---: | ---: | --- |
 | 0 | 1 | `state`：0 待机、1 运行、2 暂停；3 保留，客户端必须拒绝 |
 | 1 | 1 | `mode`：当前输液模式，0 滴数、1 容量、2 体重、3 药物、4 编程、5 时间总量、6 新生儿、7 微量 |
 | 2 | 4 | `runtime_seconds` |
-| 6 | 1 | `battery_percent`，`0xFF` 未知 |
-| 7 | 2 | `fault_code`：0 无报警，1..20 当前活动报警 |
-| 9 | 1 | `charge_state`：0 未充电、1 充电中、2 已充满 |
+| 6 | 2 | `battery_voltage_mv`，小端毫伏，`0xFFFF` 未知 |
+| 8 | 2 | `fault_code`：0 无报警，1..20 当前活动报警 |
+| 10 | 1 | `charge_state`：0 未充电、1 充电中、2 已充满 |
 
 `state` 只描述输注活动，`fault_code` 独立描述报警；因此“待机 + 长时间未操作”必须编码为
 `state=0, fault_code=20`，不得把报警覆盖成故障运行态。客户端协议模型将非零
 `fault_code` 解码为 `AlarmLifecycle.Active`。
+
+电池电量仅传输电压，固件直接使用从机上报的 mV 值，避免 HMI 的 0.1 V 截断。
+`0xFFFF` 和 0 mV 均显示未知。桌面端与小程序使用相同的分段线性估算并四舍五入到整数，
+结果限制在 0..100%；充电状态独立展示，不覆盖电压估算结果。
+
+电池参数为三节串联锂电池、标称 11.1 V、2200 mAh / 24.42 Wh。容量不是电压换算系数，
+标称电压也不代表满电。默认显示曲线如下，9.7 V 取自现有固件耗尽阈值，12.6 V 为
+3 × 4.2 V；中间点是产品显示估算值，尚未经过该型号电池实测标定。
+
+| 电压（V） | 估算电量（%） |
+| ---: | ---: |
+| ≤ 9.7 | 0 |
+| 10.5 | 5 |
+| 10.8 | 10 |
+| 11.1 | 20 |
+| 11.4 | 40 |
+| 11.7 | 60 |
+| 12.0 | 80 |
+| 12.3 | 90 |
+| ≥ 12.6 | 100 |
+
+电压法受负载、充电、温度和老化影响；后续应使用该电池包的实测曲线校准，不能据此保证
+剩余运行时间。参见 [TI 电量计说明](https://www.ti.com/product-category/battery-management-ics/battery-fuel-gauges/overview.html)。
+这次变更不支持旧的 10 字节百分比状态包，固件与客户端必须同步升级。
+CPR Profile 0x0001 保持原有协议。
 
 ### `AUTH_RESULT` 结果码
 

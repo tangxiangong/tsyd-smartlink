@@ -12,14 +12,14 @@ const profile: DeviceProfile = {
 const flush = () => new Promise<void>((resolve) => queueMicrotask(resolve));
 
 describe("infusion status refresh", () => {
-  test("refreshes battery and charging every five seconds without changing device values", async () => {
+  test("refreshes battery and charging every five seconds from device voltage", async () => {
     let state = createInfusionPumpModuleState().state;
     let calls = 0;
     const poller = new InfusionStatusPoller(async () => {
-      const battery = calls++ === 0 ? 70 : 0xff;
+      const voltageMv = calls++ === 0 ? 11_850 : 0xffff;
       const payload = decodeInfusionFrame({
         sessionId: profile.sessionId, profileId: 2, opcode: 4, seq: calls,
-        payload: [0, 1, 0, 0, 0, 0, battery, 0, 0, calls === 1 ? 1 : 0],
+        payload: [0, 1, 0, 0, 0, 0, voltageMv & 0xff, voltageMv >> 8, 0, 0, calls === 1 ? 1 : 0],
       });
       state = reduceInfusionPumpState(state, { type: "infusion", payload: payload!, receivedAt: new Date() }).state;
     }, () => {});
