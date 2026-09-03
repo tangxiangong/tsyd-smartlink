@@ -86,7 +86,8 @@ export type WifiOnboardingStartResult = {
   method: WifiOnboardingMethod;
   endpoint: WifiOnboardingEndpoint;
   deviceSessionId: number | null;
-  deviceDisplayName: string;
+  /** Model-bearing BLE name or identity parsed from the SoftAP SSID; never an alias. */
+  advertisedName: string;
   sourcePeripheralId: string | null;
   networkRecovery: "notRequired" | "restored" | "manualRequired";
 };
@@ -95,7 +96,7 @@ export type WifiOnboardingBleStartRequest = {
   generation: number;
   method: "ble";
   peripheralId: string;
-  deviceDisplayName: string;
+  advertisedName: string;
 };
 
 export type WifiOnboardingSoftApStartRequest = {

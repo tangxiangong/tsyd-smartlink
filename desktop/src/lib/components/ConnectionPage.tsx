@@ -432,7 +432,7 @@ export default function ConnectionPage(props: Props) {
       endpoint,
       result,
       isCancelled,
-      aliasDraft.trim() || result.deviceDisplayName,
+      aliasDraft.trim() || result.advertisedName,
       pairingPinDraft,
       rememberTrust,
     );
@@ -470,11 +470,7 @@ export default function ConnectionPage(props: Props) {
       wifiProvisionMethod === "ble"
     ) {
       const connected = await controller.startBle(
-        {
-          method: "ble",
-          peripheralId: pendingDevice.peripheralId,
-          deviceDisplayName: alias,
-        },
+        pendingDevice,
         () =>
           props.onConnectWifiDevice(
             pendingDevice,

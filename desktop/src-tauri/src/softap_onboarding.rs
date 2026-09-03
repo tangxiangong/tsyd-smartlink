@@ -423,7 +423,7 @@ pub async fn run_softap_onboarding(
         method: WifiOnboardingMethod::Softap,
         endpoint,
         device_session_id: Some(device_session_id),
-        device_display_name,
+        advertised_name: device_display_name,
         source_peripheral_id: None,
         network_recovery,
     })

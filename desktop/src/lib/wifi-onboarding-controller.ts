@@ -1,7 +1,6 @@
 import {
   normalizeWifiOnboardingError,
   type WifiOnboardingCapabilities,
-  type WifiOnboardingBleStartRequest,
   type WifiOnboardingClient,
   type WifiOnboardingClientError,
   type WifiOnboardingEndpoint,
@@ -14,6 +13,7 @@ import {
   type WifiOnboardingStartResult,
 } from "./wifi-onboarding-client";
 import type { BleConnectAttemptResult } from "./ble-client";
+import type { BleDevice } from "./types";
 
 export type WifiOnboardingControllerError = {
   code: WifiOnboardingErrorCode;
@@ -170,7 +170,7 @@ export class WifiOnboardingController {
   }
 
   async startBle(
-    request: Omit<WifiOnboardingBleStartRequest, "generation">,
+    device: Pick<BleDevice, "peripheralId" | "advertisedName">,
     operation: WifiOnboardingBleOperation,
     connectTelemetry?: WifiOnboardingTelemetryConnector,
     rollbackPeripheral?: WifiOnboardingBleRollback,
@@ -181,7 +181,7 @@ export class WifiOnboardingController {
       const result = await operation(generation);
       if (!this.canComplete(generation)) {
         try {
-          await rollbackPeripheral?.(request.peripheralId);
+          await rollbackPeripheral?.(device.peripheralId);
         } catch {
           // Cancellation already owns the user-visible error; rollback is best effort.
         }
@@ -206,8 +206,15 @@ export class WifiOnboardingController {
         return false;
       }
       return (
-        (await this.startPrepared({ ...request, generation }, connectTelemetry)) !==
-        null
+        (await this.startPrepared(
+          {
+            generation,
+            method: "ble",
+            peripheralId: device.peripheralId,
+            advertisedName: device.advertisedName,
+          },
+          connectTelemetry,
+        )) !== null
       );
     } catch (error) {
       if (this.canComplete(generation)) this.fail(error);

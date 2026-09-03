@@ -911,12 +911,12 @@ export default function App() {
         displayName: alias,
         isCancelled,
         trustedWifi: {
-          advertisedName: result.deviceDisplayName,
+          advertisedName: result.advertisedName,
           alias,
         },
         pairingPin,
         rememberTrust,
-        profileId: infusionPumpModelName(result.deviceDisplayName) ? 2 : 1,
+        profileId: infusionPumpModelName(result.advertisedName) ? 2 : 1,
       },
     );
   }

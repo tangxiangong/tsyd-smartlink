@@ -180,7 +180,7 @@ pub enum WifiOnboardingStartRequest {
     Ble {
         generation: u64,
         peripheral_id: String,
-        device_display_name: String,
+        advertised_name: String,
     },
     Softap {
         generation: u64,
@@ -209,11 +209,11 @@ impl Drop for WifiOnboardingStartRequest {
         match self {
             Self::Ble {
                 peripheral_id,
-                device_display_name,
+                advertised_name,
                 ..
             } => {
                 peripheral_id.zeroize();
-                device_display_name.zeroize();
+                advertised_name.zeroize();
             }
             Self::Softap {
                 soft_ap_ssid,
@@ -253,7 +253,7 @@ pub struct WifiOnboardingStartResultDto {
     pub method: WifiOnboardingMethod,
     pub endpoint: WifiOnboardingEndpointDto,
     pub device_session_id: Option<u32>,
-    pub device_display_name: String,
+    pub advertised_name: String,
     pub source_peripheral_id: Option<String>,
     pub network_recovery: WifiOnboardingNetworkRecovery,
 }
@@ -667,7 +667,7 @@ pub async fn wifi_onboarding_start(
         match &request {
             WifiOnboardingStartRequest::Ble {
                 peripheral_id,
-                device_display_name,
+                advertised_name,
                 ..
             } => match desktop_ble_state
                 .wifi_provision_current(&app, peripheral_id)
@@ -685,7 +685,7 @@ pub async fn wifi_onboarding_start(
                         method: WifiOnboardingMethod::Ble,
                         endpoint,
                         device_session_id: None,
-                        device_display_name: device_display_name.clone(),
+                        advertised_name: advertised_name.clone(),
                         source_peripheral_id: Some(peripheral_id.clone()),
                         network_recovery: WifiOnboardingNetworkRecovery::NotRequired,
                     })

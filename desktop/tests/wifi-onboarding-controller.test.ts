@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { infusionPumpModelName } from "../src/lib/device-identification";
 import {
   WifiOnboardingController,
   wifiOnboardingUsesSessionTimeout,
@@ -49,7 +50,7 @@ function result(
     method,
     endpoint: { host: "192.168.1.44", port: 18080 },
     deviceSessionId: method === "ble" ? null : 9,
-    deviceDisplayName: "TSYD Device",
+    advertisedName: "TSYD Device",
     sourcePeripheralId: method === "ble" ? "ble-device" : null,
     networkRecovery: method === "softap" ? "restored" : "notRequired",
   };
@@ -92,6 +93,52 @@ function createClient(overrides: Partial<WifiOnboardingClient> = {}) {
 }
 
 describe("WifiOnboardingController", () => {
+  test("hands the BLE model name to WiFi regardless of the display alias", async () => {
+    for (const model of ["TS-1003A", "TS-1003B", "TS-1003AH", "TS-1003BH", "TS-3003E"]) {
+      for (const alias of ["输液泵", "Infusion Pump", "急救车 A", "TS-3003E", "TS-1003AH"]) {
+        const device = {
+          peripheralId: "ble-device",
+          advertisedName: `${model}20260001`,
+          alias,
+        };
+        const { client } = createClient({
+          start: async (request) => {
+            expect(request).toEqual({
+              generation: 3,
+              method: "ble",
+              peripheralId: device.peripheralId,
+              advertisedName: device.advertisedName,
+            });
+            if (request.method !== "ble") {
+              throw new Error("expected BLE onboarding");
+            }
+            return {
+              ...result(request.generation, "ble"),
+              advertisedName: request.advertisedName,
+            };
+          },
+        });
+        const controller = new WifiOnboardingController(client);
+        await controller.prepare();
+        await controller.selectMethod("ble");
+        let handedOffName: string | undefined;
+        const connected = await controller.startBle(
+          device,
+          async () => "connected",
+          async (_, handoff) => {
+            handedOffName = handoff.advertisedName;
+          },
+        );
+
+        expect(connected).toBe(true);
+        expect(handedOffName).toBe(device.advertisedName);
+        expect(infusionPumpModelName(handedOffName!) ? 2 : 1).toBe(
+          model === "TS-3003E" ? 1 : 2,
+        );
+      }
+    }
+  });
+
   test("keeps generations monotonic across remounted controllers", async () => {
     const { client, calls } = createClient();
     let sharedGeneration = 100;
@@ -226,9 +273,8 @@ describe("WifiOnboardingController", () => {
     expect(
       await controller.startBle(
         {
-          method: "ble",
           peripheralId: "ble-device",
-          deviceDisplayName: "TSYD Device",
+          advertisedName: "TSYD Device",
         },
         async (generation) => {
           observed.push(generation);
@@ -251,9 +297,8 @@ describe("WifiOnboardingController", () => {
     expect(
       await controller.startBle(
         {
-          method: "ble",
           peripheralId: "ble-device",
-          deviceDisplayName: "TSYD Device",
+          advertisedName: "TSYD Device",
         },
         async () => "pairing-required",
       ),
@@ -275,9 +320,8 @@ describe("WifiOnboardingController", () => {
 
     const start = controller.startBle(
       {
-        method: "ble",
         peripheralId: "ble-device",
-        deviceDisplayName: "TSYD Device",
+        advertisedName: "TSYD Device",
       },
       () =>
         new Promise((resolve) => {
