@@ -53,7 +53,7 @@ import {
 import { createDeviceSession, deviceRegistry, reduceDeviceSession, refreshDeviceSession, type DeviceEvent, type DeviceProfile, type DeviceSession } from "$lib/device-kernel";
 import { cprPulseOxReadings } from "$lib/device-modules/cpr";
 import { canonicalDeviceName, infusionPumpModelName } from "$lib/device-identification";
-import { decodeInfusionFrame, decodeInfusionLogFrame, type DeviceFrameEvent } from "$lib/infusion-protocol";
+import { decodeInfusionFrame, decodeInfusionLogFrame, INFUSION_STREAM_SAMPLE_OPCODE, type DeviceFrameEvent } from "$lib/infusion-protocol";
 import { forgetTrustedDeviceConnections } from "$lib/forget-device";
 import { resolveLocalizedText, translate, type LocalizedText } from "$lib/i18n";
 import { useI18n } from "$lib/i18n-react";
@@ -402,11 +402,16 @@ export default function App() {
           listen<DeviceFrameEvent>("device-frame", ({ payload }) => {
             const decoded = decodeInfusionFrame(payload);
             if (decoded) {
-              dispatch(payload.sessionId, {
+              const receivedAt = new Date();
+              const routed = dispatch(payload.sessionId, {
                 type: "infusion",
                 payload: decoded,
-                receivedAt: new Date(),
+                receivedAt,
               });
+              // 输液泵样本走通用帧事件，也必须更新推流健康状态。
+              if (routed && payload.opcode === INFUSION_STREAM_SAMPLE_OPCODE) {
+                wifiStreamHealthRef.current.observeSample(payload.sessionId, receivedAt.getTime());
+              }
             }
             const log = decodeInfusionLogFrame(payload);
             if (log) dispatch(payload.sessionId, { type: "log", payload: log, receivedAt: new Date() });
