@@ -69,6 +69,14 @@ test("production mini-program contains no infusion mock session or preview entry
   assert.doesNotMatch(workspace, /infusion-debug-|UI 预览/);
 });
 
+test("infusion monitor and logs retain the shared battery indicator", () => {
+  for (const file of ["miniprogram/pages/device/infusion-pump-workspace.tsx", "miniprogram/pages/logs/logs.tsx"]) {
+    const source = readFileSync(file, "utf8");
+    assert.match(source, /DeviceWorkspaceHeader/);
+    assert.doesNotMatch(source, /showBattery=/);
+  }
+});
+
 test("same-device current-alarm events stay in history without a duplicate toast", () => {
   const alarms = readFileSync(
     "miniprogram/components/realtime-alarm-center/realtime-alarm-center.tsx",
@@ -337,7 +345,7 @@ test("infusion workspace keeps desktop boundaries while using Skyline-safe mobil
 
   assert.match(device, /deviceType === "infusionPump"/);
   assert.doesNotMatch(device, /params\.preview|openInfusionPumpPreviewSession/);
-  assert.match(workspace, /showBattery=\{false\}/);
+  assert.doesNotMatch(workspace, /showBattery=\{false\}/);
   assert.doesNotMatch(workspace, /getBatteryDetails|MetricChart/);
   assert.match(workspace, /<RealtimeAlarmCenter profileId=\{session\.profile\.profileId\} logs=\{session\.liveLogs\} currentAlarm=\{currentAlarm\}/);
   assert.match(device, /<RealtimeAlarmCenter[\s\S]{0,100}profileId=\{session\.profile\.profileId\}[\s\S]{0,100}logs=\{session\.liveLogs\}[\s\S]{0,160}currentAlarm=\{createCprCurrentAlarm/);

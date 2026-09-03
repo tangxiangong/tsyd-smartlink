@@ -75,7 +75,6 @@ export function InfusionPumpWorkspace({ session }: { session: DeviceSession }) {
         session={session}
         activeTab={activeTab}
         disconnecting={disconnecting}
-        showBattery={false}
         modelName={modelName}
         onSelectTab={selectWorkspaceTab}
         onDisconnect={() => void handleDisconnect()}

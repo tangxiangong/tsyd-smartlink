@@ -151,10 +151,12 @@ export async function establishTrustedWifiTelemetrySession(
     startWifiStream,
     getWifiStatus,
   },
+  onConnected?: (connected: WifiConnectedDevice) => void,
 ): Promise<WifiTelemetrySession> {
   return establishConnectedWifiSession(
     () => deps.connectTrustedWifiDevice(deviceId),
     deps,
+    onConnected,
   );
 }
 
@@ -164,9 +166,12 @@ async function establishConnectedWifiSession(
     WifiTelemetrySessionDeps,
     "disconnectWifiDevice" | "startWifiStream" | "getWifiStatus"
   >,
+  onConnected?: (connected: WifiConnectedDevice) => void,
 ): Promise<WifiTelemetrySession> {
   const connected = await connect();
   try {
+    // Profile 2 status is an event, not a returned snapshot. Prepare its receiver first.
+    onConnected?.(connected);
     await deps.startWifiStream(connected.endpoint);
     const status = await deps.getWifiStatus(connected.endpoint);
     return { connected, status };

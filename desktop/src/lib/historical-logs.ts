@@ -27,15 +27,16 @@ function formatStoredDate(dateYyyymmdd: number) {
 }
 
 function formatStoredTime(dateYyyymmdd: number, timestampSec: number, profileId?: number) {
-  if (dateYyyymmdd === 0) return "--";
   if (profileId === 2) {
-    if (timestampSec >= 24 * 60 * 60) return "--";
+    // The pump stores seconds within the day, independently of its calendar.
+    // An unavailable date must not hide a time that is present in the record.
+    if (!Number.isInteger(timestampSec) || timestampSec < 0 || timestampSec >= 24 * 60 * 60) return "--";
     const hours = Math.floor(timestampSec / 3600);
     const minutes = Math.floor((timestampSec % 3600) / 60);
     const seconds = timestampSec % 60;
     return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
   }
-  if (timestampSec === 0) return "--";
+  if (dateYyyymmdd === 0 || timestampSec === 0) return "--";
   const date = new Date(timestampSec * 1000);
   if (Number.isNaN(date.getTime())) return "--";
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;

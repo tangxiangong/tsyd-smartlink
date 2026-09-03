@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import AppIcon from "$lib/components/AppIcon";
+import BatteryIndicator from "$lib/components/BatteryIndicator";
 import DeviceVersionInfo from "$lib/components/DeviceVersionInfo";
 import LogsPage from "$lib/components/LogsPage";
 import type {
@@ -1502,6 +1503,10 @@ function InfusionPumpView({
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-3">
+            <BatteryIndicator
+              percent={telemetry.batteryPercent}
+              chargeState={telemetry.chargeState}
+            />
             <div role="tablist" className="liquid-tab-switcher grid min-w-[21rem] grid-cols-3 rounded-xl p-1">
               {(["monitor", "device", "logs"] as const).map((tab) => (
                 <button

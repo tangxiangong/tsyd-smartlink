@@ -12,6 +12,7 @@ import {
   disconnectBleDevice,
   establishBleTelemetrySession,
   forgetBleDevice,
+  getBleStatus,
   getCurrentWifiNetwork,
   listenBleConnectionState,
   listenBleLogEvent,
@@ -37,6 +38,7 @@ import {
   establishTrustedWifiTelemetrySession,
   establishWifiTelemetrySession,
   forgetTrustedWifiDevice,
+  getWifiStatus,
   listenWifiConnectionState,
   listenWifiLogEvent,
   listenWifiStatus,
@@ -82,6 +84,7 @@ import type {
   WifiOnboardingStartResult,
 } from "$lib/wifi-onboarding-client";
 import { WifiStreamHealth } from "$lib/wifi-stream-health";
+import { InfusionStatusPoller } from "$lib/infusion-status-poller";
 import {
   isBleConnectionTerminalState,
   type BleDevice,
@@ -172,6 +175,17 @@ export default function App() {
   const knownSessionIdsRef = useRef(new Set<string>());
   const connectionAttemptEventsRef = useRef(new ConnectionAttemptEvents<DeviceEvent>());
   const wifiStreamHealthRef = useRef(new WifiStreamHealth());
+  const infusionStatusPollerRef = useRef(new InfusionStatusPoller(
+    (profile) => profile.transport === "wifi"
+      ? getWifiStatus(profile.address)
+      : getBleStatus(profile.address),
+    (error, profile) => {
+      void recordUiErrorDiagnosticEvent(
+        profile.transport === "wifi" ? "wifiConnect" : "bluetoothConnect",
+        error,
+      );
+    },
+  ));
   const wifiPulseOxTraceRef = useRef(new Map<string, string>());
   const displayedPulseOxRef = useRef(new Map<string, ReturnType<typeof cprPulseOxReadings>>());
   const pendingSessionCloseRef = useRef(
@@ -263,6 +277,7 @@ export default function App() {
   function registerSession(session: DeviceSession, generation: number) {
     const sessionId = session.profile.sessionId;
     knownSessionIdsRef.current.add(sessionId);
+    infusionStatusPollerRef.current.register(session.profile, Date.now());
     const pending = connectionAttemptEventsRef.current.commit(sessionId, generation);
     const hydrated = pending.reduce(
       (current, event) => reduceDeviceSession(current, event, deviceRegistry),
@@ -280,6 +295,7 @@ export default function App() {
   }
 
   function unregisterSession(sessionId: string) {
+    infusionStatusPollerRef.current.remove(sessionId);
     knownSessionIdsRef.current.delete(sessionId);
     connectionAttemptEventsRef.current.remove(sessionId);
     wifiStreamHealthRef.current.remove(sessionId);
@@ -328,6 +344,7 @@ export default function App() {
     sessionId: string,
     reason: SessionCloseReason | null | undefined,
   ) {
+    infusionStatusPollerRef.current.remove(sessionId);
     const resolvedMessage = sessionCloseText(reason, true);
     pendingSessionCloseRef.current.set(
       sessionId,
@@ -545,6 +562,7 @@ export default function App() {
   useEffect(() => {
     const timer = window.setInterval(() => {
       const receivedAt = new Date();
+      infusionStatusPollerRef.current.poll(receivedAt.getTime());
       for (const sessionId of knownSessionIdsRef.current) {
         restartWifiStreamIfDue(
           sessionId,
@@ -967,8 +985,14 @@ export default function App() {
     connectingRef.current = true;
     setIsConnecting(true);
     let connectedEndpoint: string | null = null;
+    const attempt = { sessionId: "", generation: 0 };
     try {
-      const bootstrap = await establishTrustedWifiTelemetrySession(target.deviceId);
+      const bootstrap = await establishTrustedWifiTelemetrySession(target.deviceId, undefined, (connected) => {
+        // The saved address may have changed; buffer against the resolved endpoint.
+        attempt.sessionId = `wifi:${connected.endpoint}`;
+        attempt.generation = connectionAttemptEventsRef.current.begin(attempt.sessionId);
+        wifiStreamHealthRef.current.remove(attempt.sessionId);
+      });
       const { connected, status } = bootstrap;
       connectedEndpoint = connected.endpoint;
       const refreshedTrust = await trustWifiDevice({
@@ -992,9 +1016,8 @@ export default function App() {
         firmware: connected.firmware,
         productNumber: connected.productNumber,
       };
-      const generation = connectionAttemptEventsRef.current.begin(profile.sessionId);
       const session = createBootstrappedSession(profile, status);
-      registerSession(session, generation);
+      registerSession(session, attempt.generation);
       setTrustedWifiDevices((current) =>
         upsertTrustedWifiDevice(current, refreshedTrust),
       );
@@ -1005,6 +1028,8 @@ export default function App() {
       }
       return "connected" as const;
     } catch (error) {
+      connectionAttemptEventsRef.current.cancel(attempt.sessionId, attempt.generation);
+      wifiStreamHealthRef.current.remove(attempt.sessionId);
       if (connectedEndpoint !== null) {
         try {
           await disconnectWifiDevice(connectedEndpoint);
@@ -1128,6 +1153,7 @@ export default function App() {
     if (!session) return;
     const feedbackGeneration = resetConnectionFeedback();
     setDisconnectingSessionId(sessionId);
+    infusionStatusPollerRef.current.remove(sessionId);
     try {
       if (session.profile.transport === "bluetooth") await disconnectBleDevice(session.profile.address);
       else await disconnectWifiDevice(session.profile.address);
@@ -1144,6 +1170,9 @@ export default function App() {
       }
       void refresh();
     } catch (error) {
+      if (knownSessionIdsRef.current.has(sessionId)) {
+        infusionStatusPollerRef.current.register(session.profile, Date.now());
+      }
       reportConnectionError(
         feedbackGeneration,
         presentError(error, "deviceDisconnect"),

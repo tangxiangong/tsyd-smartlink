@@ -42,6 +42,18 @@ test("Profile 2 stored action and alarm records use the infusion catalog", () =>
   ));
 });
 
+test("Profile 2 missing dates do not hide the stored time of day", () => {
+  const record = decodeStoredLogPayload(
+    [0xaa, 0x26, 0, 0, 1, 2, 0x14, 0x02, 0, 0, 0, 0], 0, 0, 2,
+  );
+  assert.equal(historicalLogToMachineLog(record).date, "--");
+  assert.equal(historicalLogToMachineLog(record).time, "02:44:58");
+  assert.equal(historicalLogToMachineLog({ ...record, timestampSec: 0 }).time, "00:00:00");
+  for (const timestampSec of [-1, 86400, NaN, 1.5]) {
+    assert.equal(historicalLogToMachineLog({ ...record, timestampSec }).time, "--");
+  }
+});
+
 test("Profile 2 history filters accept its independent catalog without CPR collisions", async () => {
   assert.equal(SUPPORTED_INFUSION_STORED_LOG_CODES.length, 26);
   assert.equal(infusionStoredLogModuleLabel(1), "输液操作");

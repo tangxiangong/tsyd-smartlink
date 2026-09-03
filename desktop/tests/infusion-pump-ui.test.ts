@@ -456,8 +456,10 @@ describe("infusion-pump UI boundaries", () => {
   const app = readFileSync("src/App.tsx", "utf8");
   const i18n = readFileSync("src/lib/i18n.ts", "utf8");
 
-  test("does not render or request battery data for the infusion pump", () => {
-    expect(infusion).not.toContain("BatteryIndicator");
+  test("renders the shared battery indicator from STATUS without requesting CPR battery details", () => {
+    expect(infusion).toContain("<BatteryIndicator");
+    expect(infusion).toContain("percent={telemetry.batteryPercent}");
+    expect(infusion).toContain("chargeState={telemetry.chargeState}");
     expect(infusion).not.toContain("getBleBattery");
     expect(infusion).not.toContain("getWifiBattery");
   });

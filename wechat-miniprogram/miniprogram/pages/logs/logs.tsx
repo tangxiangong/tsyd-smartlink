@@ -491,7 +491,6 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
           session={storageSession}
           activeTab="logs"
           disconnecting={disconnecting}
-          showBattery={storageSession.profile.profileId !== 2}
           modelName={headerModelName}
           onSelectTab={selectWorkspaceTab}
           onDisconnect={() => void handleDisconnect()}

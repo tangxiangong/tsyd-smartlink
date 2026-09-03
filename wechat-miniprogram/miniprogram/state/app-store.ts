@@ -640,16 +640,16 @@ function storedDate(value: number): string {
 }
 
 function storedTime(dateValue: number, timestamp: number, profileId?: number): string {
-  if (dateValue === 0 || timestamp < 0 || !Number.isFinite(timestamp)) return "--";
+  if (timestamp < 0 || !Number.isFinite(timestamp)) return "--";
   if (profileId === 2) {
-    if (timestamp > 86_399) return "--";
+    if (!Number.isInteger(timestamp) || timestamp > 86_399) return "--";
     const seconds = Math.trunc(timestamp);
     const hours = Math.floor(seconds / 3_600);
     const minutes = Math.floor(seconds / 60) % 60;
     const remainder = seconds % 60;
     return [hours, minutes, remainder].map((part) => String(part).padStart(2, "0")).join(":");
   }
-  if (timestamp === 0) return "--";
+  if (dateValue === 0 || timestamp === 0) return "--";
   const date = new Date(timestamp * 1_000);
   return Number.isNaN(date.getTime()) ? "--" : formatTime(date);
 }

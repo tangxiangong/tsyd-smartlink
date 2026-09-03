@@ -84,6 +84,22 @@ describe("stored history keyword filtering", () => {
     expect(machineLogMatchesKeyword(localizeCprLog(storedLog, "zh-CN"), "设备已开机")).toBe(true);
   });
 
+  test("preserves pump time when its stored calendar was unavailable", () => {
+    const record = {
+      dateYyyymmdd: 0, recordIndex: 1, timestampSec: 9898,
+      level: "WARN" as const, module: "输液报警", eventName: "长时间未操作",
+      code: 0x0214, arg0: 0, arg1: 0, summary: "设备报警：长时间未操作",
+    };
+    const log = historicalLogToMachineLog(record, 2);
+    expect(log.date).toBe("--");
+    expect(formatLogTimestamp(log)).toBe("02:44:58");
+    expect(historicalLogToMachineLog({ ...record, timestampSec: 0 }, 2).time).toBe("00:00:00");
+    for (const timestampSec of [-1, 86_400, NaN, 1.5]) {
+      expect(historicalLogToMachineLog({ ...record, timestampSec }, 2).time).toBe("--");
+    }
+    expect(historicalLogToMachineLog(record, 1).time).toBe("--");
+  });
+
   test("matches the English fields shown after localization", () => {
     const localized = localizeCprLog(storedLog, "en");
 
