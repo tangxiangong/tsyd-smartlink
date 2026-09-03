@@ -903,7 +903,7 @@ export default function OverviewPage() {
                           </Text>
                         </View>
                         <Text className="trusted-model">
-                          {device.productNumber ?? presentation.displayName}
+                          {device.productNumber ?? device.advertisedName}
                         </Text>
                       </View>
                     </View>
@@ -1218,8 +1218,8 @@ export default function OverviewPage() {
                           return {
                             id: entry.deviceId,
                             icon: deviceTypeIcon(presentation.type),
-                            name: entry.alias ?? presentation.displayName,
-                            identifier: entry.device.productNumber ?? presentation.displayName ?? "--",
+                            name: presentation.displayName,
+                            identifier: entry.device.productNumber ?? entry.device.model,
                             badges: entry.trusted ? [{ label: "已信任", tone: "success" }] : [],
                             onSelect: () => void selectLanDevice(entry),
                           };

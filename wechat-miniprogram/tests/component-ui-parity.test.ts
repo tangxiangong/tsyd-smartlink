@@ -161,7 +161,7 @@ test("overview uses semantic signal and complete trust and pairing actions", () 
   assert.match(trustedSection, /trustedDevice\.alias \|\| presentation\.displayName/);
   assert.match(trustedSection, /device\.alias \|\| presentation\.displayName/);
   assert.match(trustedSection, /trustedDevice\.advertisedName/);
-  assert.match(trustedSection, /device\.productNumber \?\? presentation\.displayName/);
+  assert.match(trustedSection, /device\.productNumber \?\? device\.advertisedName/);
   assert.match(trustedSection, /上次连接 \{formatLastConnected\(trustedDevice\.lastConnectedAt\)\}/);
   assert.match(trustedSection, /上次连接 \{formatLastConnected\(device\.lastConnectedAt\)\}/);
   assert.match(trustedSection, /<SignalIndicator rssi=\{scannedDevice\.rssi\}/);

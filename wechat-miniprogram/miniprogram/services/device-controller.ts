@@ -156,7 +156,7 @@ export async function establishWifiEndpointSession(
     profile = {
       ...connected,
       alias: handoff.deviceDisplayName,
-      advertisedName: connected.productNumber ?? handoff.advertisedName,
+      advertisedName: connected.advertisedName,
     };
     await startWifiStream(profile.address);
     const status = await getWifiStatus(profile.address);

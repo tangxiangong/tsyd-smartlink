@@ -47,8 +47,10 @@ const HISTORY_LOG_LIMIT_MAX: usize = 200;
 const HISTORY_SCAN_BATCH_MAX: u32 = 50;
 const REQUEST_SEQ_MIN: u8 = 0x01;
 const REQUEST_SEQ_MAX: u8 = 0x7F;
-const TRUSTED_PROBE_CONNECT_TIMEOUT_MS: u64 = 350;
+// 扫描也需要等待首次地址解析及 TCP 重传，建连预算与直接连接保持一致。
+const TRUSTED_PROBE_CONNECT_TIMEOUT_MS: u64 = TCP_CONNECT_TIMEOUT_MS;
 const TRUSTED_PROBE_RESPONSE_TIMEOUT_MS: u64 = 700;
+const LAN_PROBE_HELLO_ATTEMPTS: usize = 3;
 const TRUSTED_PROBE_CONCURRENCY: usize = 32;
 const DEVICE_TCP_PORT: u16 = 18_080;
 const PAIRING_PIN_LEN: usize = 6;
@@ -100,6 +102,7 @@ pub struct WifiConnectedDto {
     profile_id: u16,
     firmware: String,
     product_number: Option<String>,
+    model: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -113,6 +116,7 @@ pub struct LanWifiDeviceDto {
     profile_id: u16,
     trusted: bool,
     alias: Option<String>,
+    model: String,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -1282,6 +1286,8 @@ pub async fn wifi_scan_lan(
     app: AppHandle,
     state: State<'_, DesktopWifiState>,
 ) -> Result<Vec<LanWifiDeviceDto>, String> {
+    // 2939 只有一个活动客户端；发现、在线探测与连接必须共用生命周期锁。
+    let _lifecycle = state.lifecycle.lock().await;
     let interfaces =
         tokio::task::spawn_blocking(crate::network_interfaces::enumerate_ipv4_interfaces)
             .await
@@ -1295,7 +1301,10 @@ pub async fn wifi_scan_lan(
     crate::diagnostic_log::event(
         "INFO",
         "telemetry.lan.discovery.started",
-        &format!("candidates={}", candidates.len()),
+        &format!(
+            "candidates={} connect_timeout_ms={TRUSTED_PROBE_CONNECT_TIMEOUT_MS}",
+            candidates.len()
+        ),
     );
 
     let mut probes = stream::iter(candidates)
@@ -1308,8 +1317,25 @@ pub async fn wifi_scan_lan(
         })
         .buffer_unordered(TRUSTED_PROBE_CONCURRENCY);
     let mut discovered = HashMap::new();
+    let mut connect_timeouts = 0;
+    let mut connect_failures = 0;
+    let mut handshake_failures = 0;
     while let Some(result) = probes.next().await {
-        let Ok(connected) = result else { continue };
+        let connected = match result {
+            Ok(connected) => connected,
+            Err(LanProbeError::ConnectTimeout) => {
+                connect_timeouts += 1;
+                continue;
+            }
+            Err(LanProbeError::ConnectFailed) => {
+                connect_failures += 1;
+                continue;
+            }
+            Err(LanProbeError::Handshake(_)) => {
+                handshake_failures += 1;
+                continue;
+            }
+        };
         let device = lan_device_from_probe(connected, &trusted);
         discovered.insert(device.device_id.clone(), device);
     }
@@ -1318,7 +1344,10 @@ pub async fn wifi_scan_lan(
     crate::diagnostic_log::event(
         "INFO",
         "telemetry.lan.discovery.finished",
-        &format!("devices={}", devices.len()),
+        &format!(
+            "devices={} connect_timeouts={connect_timeouts} connect_failures={connect_failures} handshake_failures={handshake_failures}",
+            devices.len()
+        ),
     );
     Ok(devices)
 }
@@ -1334,6 +1363,7 @@ pub async fn wifi_trusted_presence(
     app: AppHandle,
     state: State<'_, DesktopWifiState>,
 ) -> Result<Vec<String>, String> {
+    let _lifecycle = state.lifecycle.lock().await;
     let trusted = crate::trusted_wifi_device_store(&app)?.list_trusted()?;
     let total = trusted.len();
     let active_endpoints = state.session_endpoints().await;
@@ -1372,7 +1402,7 @@ pub async fn wifi_trusted_presence(
             );
             return None;
         };
-        match probe_lan_device(addr, Duration::from_millis(TCP_CONNECT_TIMEOUT_MS)).await {
+        match probe_presence_device(addr).await {
             Ok(connected) if trusted_identity_matches(&record, &connected) => {
                 Some(record.device_id)
             }
@@ -1419,7 +1449,9 @@ pub async fn wifi_trusted_presence(
             tokio::task::spawn_blocking(crate::network_interfaces::enumerate_ipv4_interfaces)
                 .await
                 .map_err(|_| "无法枚举当前局域网".to_string())??;
-        let candidates = lan_discovery_candidates(&interfaces, DEVICE_TCP_PORT, None);
+        let candidates = lan_discovery_candidates(&interfaces, DEVICE_TCP_PORT, None)
+            .into_iter()
+            .filter(|candidate| !active_endpoints.contains(&candidate.to_string()));
         let wanted: HashMap<_, _> = missing_numbered.into_iter().collect();
         let mut sweep = stream::iter(candidates)
             .map(|candidate| async move {
@@ -1570,40 +1602,121 @@ fn wifi_auth_result(payload: &[u8]) -> Result<(), String> {
     }
 }
 
+#[derive(Debug)]
+enum LanProbeError {
+    ConnectTimeout,
+    ConnectFailed,
+    Handshake(String),
+}
+
+async fn probe_presence_device(addr: SocketAddr) -> Result<WifiConnectedDto, LanProbeError> {
+    let mut result = probe_lan_device(addr, Duration::from_millis(TCP_CONNECT_TIMEOUT_MS)).await;
+    for attempt in 1..3 {
+        // 主动断开后模组还在释放旧 seed，此时新探测可能立即被关闭。
+        // 只对保存的端点有限重试，避免瞬时 EOF 让信任卡片停在未在线。
+        if result.is_ok() || matches!(result, Err(LanProbeError::ConnectTimeout)) {
+            return result;
+        }
+        crate::diagnostic_log::event(
+            "INFO",
+            "telemetry.trusted.presence.retry",
+            &format!("endpoint={addr} attempt={attempt} reason=连接暂未就绪，等待设备释放后重试"),
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        result = probe_lan_device(addr, Duration::from_millis(TCP_CONNECT_TIMEOUT_MS)).await;
+    }
+    result
+}
+
+impl std::fmt::Display for LanProbeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ConnectTimeout => f.write_str("局域网设备建连超时"),
+            Self::ConnectFailed => f.write_str("局域网地址没有设备响应"),
+            Self::Handshake(reason) => f.write_str(reason),
+        }
+    }
+}
+
 async fn probe_lan_device(
     addr: SocketAddr,
     connect_timeout: Duration,
-) -> Result<WifiConnectedDto, String> {
-    let mut stream = timeout(connect_timeout, TcpStream::connect(addr))
+) -> Result<WifiConnectedDto, LanProbeError> {
+    probe_lan_device_with_connect(addr, connect_timeout, TcpStream::connect(addr)).await
+}
+
+async fn probe_lan_device_with_connect(
+    addr: SocketAddr,
+    connect_timeout: Duration,
+    connect: impl std::future::Future<Output = io::Result<TcpStream>>,
+) -> Result<WifiConnectedDto, LanProbeError> {
+    let started = std::time::Instant::now();
+    let mut stream = timeout(connect_timeout, connect)
         .await
-        .map_err(|_| "局域网设备探测超时".to_string())?
-        .map_err(|_| "局域网地址没有设备响应".to_string())?;
+        .map_err(|_| LanProbeError::ConnectTimeout)?
+        .map_err(|_| LanProbeError::ConnectFailed)?;
     stream
         .set_nodelay(true)
-        .map_err(|_| "无法配置局域网设备探测连接".to_string())?;
+        .map_err(|_| LanProbeError::ConnectFailed)?;
 
+    let connect_elapsed_ms = started.elapsed().as_millis();
+    let result = probe_device_identity(
+        &mut stream,
+        &addr.to_string(),
+        &[CPR_PROFILE_ID, INFUSION_PROFILE_ID],
+    )
+    .await;
+    // 只逐项记录端口已连接的地址；空地址的失败由扫描汇总，避免刷屏。
+    match &result {
+        Ok(connected) => crate::diagnostic_log::event(
+            "INFO",
+            "telemetry.lan.probe.succeeded",
+            &format!(
+                "endpoint={addr} connect_elapsed_ms={connect_elapsed_ms} total_elapsed_ms={} profile_id={} result=设备识别成功",
+                started.elapsed().as_millis(),
+                connected.profile_id
+            ),
+        ),
+        Err(reason) => crate::diagnostic_log::event(
+            "WARN",
+            "telemetry.lan.probe.handshake_failed",
+            &format!(
+                "endpoint={addr} connect_elapsed_ms={connect_elapsed_ms} total_elapsed_ms={} reason={reason}",
+                started.elapsed().as_millis()
+            ),
+        ),
+    }
+    result.map_err(LanProbeError::Handshake)
+}
+
+async fn probe_device_identity(
+    stream: &mut TcpStream,
+    endpoint: &str,
+    profiles: &[u16],
+) -> Result<WifiConnectedDto, String> {
     /*
      * 同一台 2939 TCP server 只有一条当前 seed。若 profile 1 探测无响应后先
      * 断开再为 profile 2 重连，第二次 connect 会与设备侧 seed 回收/对账竞争。
      * 和小程序保持一致：在同一 TCP 会话内连续发送两个 HELLO，设备只应答自己
      * 的 profile。
      */
-    for profile_id in [CPR_PROFILE_ID, crate::cpr_protocol::INFUSION_PROFILE_ID] {
-        write_probe_frame(
-            &mut stream,
-            profile_id,
-            FrameType::Hello,
-            REQUEST_SEQ_MIN,
-            &[],
+    let mut parser = WifiEnvelopeParser::new();
+    for _ in 0..LAN_PROBE_HELLO_ATTEMPTS {
+        for &profile_id in profiles {
+            write_probe_frame(stream, profile_id, FrameType::Hello, REQUEST_SEQ_MIN, &[]).await?;
+        }
+        // TCP 建连可能早于固件登记 SocketSeed；同一连接内重发免认证 Hello，
+        // 保留解析器中的半帧，避免断开重连再次撞上连接号回收窗口。
+        if let Ok(result) = timeout(
+            Duration::from_millis(TRUSTED_PROBE_RESPONSE_TIMEOUT_MS),
+            read_probe_hello_ack(stream, endpoint, &mut parser),
         )
-        .await?;
+        .await
+        {
+            return result;
+        }
     }
-    timeout(
-        Duration::from_millis(TRUSTED_PROBE_RESPONSE_TIMEOUT_MS),
-        read_probe_hello_ack(&mut stream, &addr.to_string()),
-    )
-    .await
-    .map_err(|_| "局域网设备握手超时".to_string())?
+    Err("局域网设备握手超时".to_string())
 }
 
 async fn discover_trusted_device(
@@ -1693,23 +1806,8 @@ async fn probe_trusted_device(
         .set_nodelay(true)
         .map_err(|_| "无法配置已配网设备探测连接".to_string())?;
     let profile_id = record.profile_id.unwrap_or(CPR_PROFILE_ID);
-    let mut hello = CprFrame::new_for_profile(profile_id, FrameType::Hello, REQUEST_SEQ_MIN, &[])
-        .map_err(|_| "无法创建已配网设备探测请求".to_string())?;
-    let raw = Zeroizing::new(hello.encode());
-    let encoded = Zeroizing::new(encode_wifi_envelope(raw.as_slice()));
-    hello.zeroize_payload();
-    stream
-        .write_all(encoded.as_slice())
-        .await
-        .map_err(|_| "无法发送已配网设备探测请求".to_string())?;
-
     let endpoint = addr.to_string();
-    let connected = timeout(
-        Duration::from_millis(TRUSTED_PROBE_RESPONSE_TIMEOUT_MS),
-        read_probe_hello_ack(&mut stream, &endpoint),
-    )
-    .await
-    .map_err(|_| "已配网设备握手超时".to_string())??;
+    let connected = probe_device_identity(&mut stream, &endpoint, &[profile_id]).await?;
     if !trusted_identity_matches(record, &connected) {
         return Err("网络地址上的设备与信任记录不匹配".to_string());
     }
@@ -1785,8 +1883,8 @@ async fn read_probe_response(
 async fn read_probe_hello_ack(
     stream: &mut TcpStream,
     endpoint: &str,
+    parser: &mut WifiEnvelopeParser,
 ) -> Result<WifiConnectedDto, String> {
-    let mut parser = WifiEnvelopeParser::new();
     let mut buf = [0u8; 256];
     loop {
         let read_len = stream
@@ -1812,6 +1910,12 @@ fn trusted_identity_matches(
     record: &TrustedWifiDeviceRecord,
     connected: &WifiConnectedDto,
 ) -> bool {
+    if record
+        .profile_id
+        .is_some_and(|profile_id| profile_id != connected.profile_id)
+    {
+        return false;
+    }
     match record.product_number.as_deref() {
         Some(expected) => connected.product_number.as_deref() == Some(expected),
         None => connected.product_number.is_none(),
@@ -1842,13 +1946,14 @@ fn lan_device_from_probe(
     let advertised_name = trusted_record
         .map(|record| record.advertised_name.clone())
         .or_else(|| product_number.map(str::to_string))
-        .unwrap_or_else(|| connected.endpoint.clone());
+        .unwrap_or_else(|| connected.model.clone());
 
     LanWifiDeviceDto {
         device_id,
         advertised_name,
         endpoint: connected.endpoint,
         product_number: connected.product_number,
+        model: connected.model,
         firmware: connected.firmware,
         profile_id: connected.profile_id,
         trusted: trusted_record.is_some(),
@@ -2359,6 +2464,7 @@ fn connected_dto_from_hello_ack(
         profile_id: info.profile_id,
         firmware: info.firmware(),
         product_number: info.product_number(),
+        model: info.model,
     })
 }
 
@@ -2697,8 +2803,8 @@ mod tests {
                     .collect::<Vec<_>>();
                 assert_eq!(profiles, vec![1, 2]);
 
-                let mut payload = vec![0, 1, 0, 8];
-                payload.extend_from_slice(b"TS-1003A");
+                let mut payload = vec![0, 1, 0, 8, 8];
+                payload.extend_from_slice(b"TS-1003A20260001");
                 let response = CprFrame::new_for_profile(
                     crate::cpr_protocol::INFUSION_PROFILE_ID,
                     FrameType::HelloAck,
@@ -2718,7 +2824,121 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(connected.profile_id, 2);
-            assert_eq!(connected.product_number.as_deref(), Some("TS-1003A"));
+            assert_eq!(
+                connected.product_number.as_deref(),
+                Some("TS-1003A20260001")
+            );
+            server.await.unwrap();
+        });
+    }
+
+    #[test]
+    fn trusted_presence_recovers_after_device_closes_first_post_disconnect_probe() {
+        tauri::async_runtime::block_on(async {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let (first, _) = listener.accept().await.unwrap();
+                drop(first);
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut probes = [0u8; 60];
+                socket.read_exact(&mut probes).await.unwrap();
+                let response = CprFrame::new_for_profile(
+                    INFUSION_PROFILE_ID,
+                    FrameType::HelloAck,
+                    REQUEST_SEQ_MIN,
+                    &[
+                        1, 0, 0, 9, 0, b'T', b'S', b'-', b'1', b'0', b'0', b'3', b'A', b'H',
+                    ],
+                )
+                .unwrap();
+                socket
+                    .write_all(&crate::wifi_envelope::encode_wifi_envelope(
+                        &response.encode(),
+                    ))
+                    .await
+                    .unwrap();
+            });
+            let connected = super::probe_presence_device(addr).await.unwrap();
+            assert_eq!(connected.model, "TS-1003AH");
+            assert_eq!(connected.product_number, None);
+            server.await.unwrap();
+        });
+    }
+
+    #[test]
+    fn lan_probe_waits_for_cold_connection_before_starting_hello_timeout() {
+        tauri::async_runtime::block_on(async {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut probes = [0u8; 60];
+                socket.read_exact(&mut probes).await.unwrap();
+                let response = CprFrame::new_for_profile(
+                    INFUSION_PROFILE_ID,
+                    FrameType::HelloAck,
+                    REQUEST_SEQ_MIN,
+                    &[
+                        1, 0, 0, 9, 0, b'T', b'S', b'-', b'1', b'0', b'0', b'3', b'A', b'H',
+                    ],
+                )
+                .unwrap();
+                socket
+                    .write_all(&crate::wifi_envelope::encode_wifi_envelope(
+                        &response.encode(),
+                    ))
+                    .await
+                    .unwrap();
+            });
+            let connected = super::probe_lan_device_with_connect(
+                addr,
+                Duration::from_millis(super::TRUSTED_PROBE_CONNECT_TIMEOUT_MS),
+                async {
+                    // 首次地址解析/重传超过旧的 350 ms，设备仍应被发现。
+                    tokio::time::sleep(Duration::from_millis(600)).await;
+                    super::TcpStream::connect(addr).await
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(connected.profile_id, INFUSION_PROFILE_ID);
+            assert_eq!(connected.product_number, None);
+            server.await.unwrap();
+        });
+    }
+
+    #[test]
+    fn lan_probe_retries_lost_hello_and_preserves_split_reply() {
+        tauri::async_runtime::block_on(async {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut probes = [0u8; 60];
+                // 模拟模组已接受 TCP，但固件尚未登记 seed，首轮 Hello 丢失。
+                socket.read_exact(&mut probes).await.unwrap();
+                socket.read_exact(&mut probes).await.unwrap();
+                let response = CprFrame::new_for_profile(
+                    INFUSION_PROFILE_ID,
+                    FrameType::HelloAck,
+                    REQUEST_SEQ_MIN,
+                    &[
+                        1, 0, 0, 9, 0, b'T', b'S', b'-', b'1', b'0', b'0', b'3', b'A', b'H',
+                    ],
+                )
+                .unwrap();
+                let encoded = crate::wifi_envelope::encode_wifi_envelope(&response.encode());
+                socket.write_all(&encoded[..8]).await.unwrap();
+                // 半帧跨越下一轮重试边界，必须继续使用同一个解码器。
+                socket.read_exact(&mut probes).await.unwrap();
+                socket.write_all(&encoded[8..]).await.unwrap();
+            });
+            let connected = probe_lan_device(addr, Duration::from_secs(1))
+                .await
+                .unwrap();
+            assert_eq!(connected.profile_id, INFUSION_PROFILE_ID);
+            assert_eq!(connected.product_number, None);
             server.await.unwrap();
         });
     }
@@ -2917,6 +3137,7 @@ mod tests {
             trusted: true,
         };
         let connected = WifiConnectedDto {
+            model: "TS-3003E".to_string(),
             endpoint: "192.168.4.91:18080".to_string(),
             protocol_version: "1.0".to_string(),
             profile_id: 1,
@@ -2940,6 +3161,7 @@ mod tests {
             trusted: true,
         };
         let connected = WifiConnectedDto {
+            model: "TS-3003E".to_string(),
             endpoint: record.endpoint.clone(),
             protocol_version: "1.0".to_string(),
             profile_id: 1,
@@ -2968,6 +3190,7 @@ mod tests {
         }];
         let device = lan_device_from_probe(
             WifiConnectedDto {
+                model: "TS-3003E".to_string(),
                 endpoint: "172.20.10.3:18080".to_string(),
                 protocol_version: "V1.0".to_string(),
                 profile_id: 2,
@@ -2978,7 +3201,7 @@ mod tests {
         );
 
         assert_eq!(device.device_id, "172.20.10.3:18080");
-        assert_eq!(device.advertised_name, "172.20.10.3:18080");
+        assert_eq!(device.advertised_name, "TS-3003E");
         assert!(device.alias.is_none());
         assert!(!device.trusted);
     }
@@ -2987,6 +3210,7 @@ mod tests {
     fn lan_scan_keeps_unnumbered_untrusted_device_by_endpoint() {
         let device = lan_device_from_probe(
             WifiConnectedDto {
+                model: "TS-1003BH".to_string(),
                 endpoint: "192.168.1.25:18080".to_string(),
                 protocol_version: "V1.0".to_string(),
                 profile_id: 2,
@@ -2997,7 +3221,8 @@ mod tests {
         );
 
         assert_eq!(device.device_id, "192.168.1.25:18080");
-        assert_eq!(device.advertised_name, "192.168.1.25:18080");
+        assert_eq!(device.advertised_name, "TS-1003BH");
+        assert_eq!(device.model, "TS-1003BH");
         assert!(!device.trusted);
         assert!(device.alias.is_none());
     }

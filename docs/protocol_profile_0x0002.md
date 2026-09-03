@@ -14,7 +14,7 @@ seq + payload + CRC16-Modbus）与 TSYD CPR 完全一致，客户端的通用解
 | opcode | 名称 | 方向 | payload |
 | ---: | --- | --- | --- |
 | `0x01` | `HELLO` | 客户端→设备 | 无 |
-| `0x02` | `HELLO_ACK` | 设备→客户端 | `fw_major, fw_minor, fw_patch, product_number_len, product_number[]` |
+| `0x02` | `HELLO_ACK` | 设备→客户端 | `fw_major, fw_minor, fw_patch, model_len, serial_suffix_len, model[], serial_suffix[]` |
 | `0x03` | `GET_STATUS` | 客户端→设备 | 无 |
 | `0x04` | `STATUS` | 设备→客户端 | 10 字节，Profile 2 字段语义见下文 |
 | `0x05` | `START_STREAM` | 客户端→设备 | 无 |
@@ -138,9 +138,10 @@ profile `0x0002` 的实时页使用协议上限 32 字节 payload，因此通用
 | `TS-3003E` | `TS-3003E20260001` | 16 |
 | `TS-1003AH` | `TS-1003AH20260001` | **17** |
 
-客户端此前把 `product_number_len > 16` 判为非法帧，17 字符编号的设备会**直接
-连不上**。上限须放宽到协议上限 `28`（最大 payload `32` − `HELLO_ACK` 固定头 `4`），
-并一律按 `product_number_len` 字段读取，不得假设固定长度。
+握手固定头 5 字节，型号长度 1..16，编号后缀长度只能为 0 或 8。
+型号始终返回，编号后缀只在已编号时返回；最大载荷 29 字节。客户端把二者拼接为完整编号，
+未编号时保持 `productNumber=null`，使用独立的 `model` 展示型号。
+此格式与 MCC 一致，固件与桌面/小程序需配套升级，不保留旧握手格式降级。
 
 **发现列表的广播名也不得按固定长度切分**，前缀长度是变量。
 

@@ -87,6 +87,7 @@ test("trusted identity falls back to the advertised name", () => {
 });
 
 const unnumberedLanDevice: LanDevice = {
+  model: "TS-3003E",
   host: "172.20.10.3",
   port: 18080,
   endpoint: "172.20.10.3:18080",

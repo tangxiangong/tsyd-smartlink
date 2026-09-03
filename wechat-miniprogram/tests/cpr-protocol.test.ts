@@ -157,26 +157,27 @@ test("session closing reason is strict and readable", () => {
 test("HelloAck accepts factory numbers longer than sixteen bytes", () => {
   // TS-1001AH 前缀 9 字符，完整编号 17 字符，超过旧的 16 字节上限。
   const info = decodeHelloAckPayload([
-    1, 2, 3, 17, 0x54, 0x53, 0x2d, 0x31, 0x30, 0x30, 0x31, 0x41, 0x48, 0x32,
+    1, 2, 3, 9, 8, 0x54, 0x53, 0x2d, 0x31, 0x30, 0x30, 0x31, 0x41, 0x48, 0x32,
     0x30, 0x32, 0x36, 0x30, 0x30, 0x30, 0x31,
   ]);
   assert.equal(info.productNumber, "TS-1001AH20260001");
 
-  // 协议上限 28 = 最大 Payload 32 − 固定头 4。
+  // 型号字段的上限为 16 字节。
   assert.throws(() =>
-    decodeHelloAckPayload([1, 2, 3, 29, ...new Array(29).fill(0x41)]),
+    decodeHelloAckPayload([1, 2, 3, 17, 0, ...new Array(17).fill(0x41)]),
   );
 });
 
 test("HelloAck, targets and logs decode like desktop", () => {
   const info = decodeHelloAckPayload([
-    1, 2, 3, 16, 0x54, 0x53, 0x2d, 0x33, 0x30, 0x30, 0x33, 0x45, 0x30, 0x31,
+    1, 2, 3, 8, 8, 0x54, 0x53, 0x2d, 0x33, 0x30, 0x30, 0x33, 0x45, 0x30, 0x31,
     0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
   ]);
   assert.deepEqual(info, {
     profileId: 1,
     protocolVersion: "1.0",
     firmware: "1.2.3",
+    model: "TS-3003E",
     productNumber: "TS-3003E01234567",
   });
   assert.deepEqual(decodeTargetsPayload([0x90, 0x01, 0x4c, 0x04, 0xf4, 0x01], "session"), {
@@ -315,4 +316,17 @@ test("log storage payloads decode the desktop golden vectors", () => {
   assert.ok(storage.length + usage.length > 32);
   assert.equal(FrameType.LogStorage, 0x37);
   assert.equal(FrameType.LogModuleUsage, 0x39);
+});
+
+
+test("unnumbered HelloAck retains the exact model for every pump variant", () => {
+  for (const model of ["TS-1003A", "TS-1003B", "TS-1003AH", "TS-1003BH"]) {
+    const payload = [1, 0, 0, model.length, 0, ...Array.from(model, (char) => char.charCodeAt(0))];
+    const info = decodeHelloAckPayload(payload, 2);
+    assert.equal(info.model, model);
+    assert.equal(info.productNumber, null);
+    assert.throws(() => decodeHelloAckPayload(payload.slice(0, -1), 2));
+  }
+  assert.throws(() => decodeHelloAckPayload([1, 0, 0, 0], 2));
+  assert.throws(() => decodeHelloAckPayload([1, 0, 0, 1, 1, 65, 49], 2));
 });

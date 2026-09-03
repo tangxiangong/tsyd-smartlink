@@ -113,6 +113,7 @@ pub struct BleConnectedDto {
     pub profile_id: u16,
     pub firmware: String,
     pub product_number: Option<String>,
+    pub model: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -2645,6 +2646,7 @@ fn connected_dto_from_hello_ack(
         profile_id: info.profile_id,
         firmware: info.firmware(),
         product_number: info.product_number(),
+        model: info.model,
     })
 }
 

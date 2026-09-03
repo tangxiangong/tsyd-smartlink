@@ -85,6 +85,9 @@ describe("canonicalDeviceName", () => {
 describe("recognizedDeviceModelName", () => {
   test("does not turn an unknown endpoint into a visible model", () => {
     expect(recognizedDeviceModelName("172.20.10.3:18080", 0x22)).toBeNull();
+    expect(recognizedDeviceModelName("192.168.1.109:18080", 2)).toBeNull();
+    expect(recognizedDeviceModelName("输液泵", 2)).toBeNull();
+    expect(recognizedDeviceModelName("TS-1003AH20260001", 2)).toBe("TS-1003AH");
   });
 });
 

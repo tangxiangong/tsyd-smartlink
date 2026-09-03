@@ -54,7 +54,7 @@ TSL1LL<UPPERCASE_HEX_FRAME>
 | Opcode | 名称 | 方向 | Payload |
 | ---: | --- | --- | --- |
 | `01` | `HELLO` | Client → Device | 空 |
-| `02` | `HELLO_ACK` | Device → Client | `fw_major, fw_minor, fw_patch, product_number_len, product_number` |
+| `02` | `HELLO_ACK` | Device → Client | `fw_major, fw_minor, fw_patch, model_len, serial_suffix_len, model[], serial_suffix[]` |
 | `03` | `GET_STATUS` | Client → Device | 空 |
 | `04` | `STATUS` | Device → Client | 固定 10 字节：末字节为 `charge_state`（0 未充电、1 充电中、2 已充满） |
 | `05` | `START_STREAM` | Client → Device | 空 |
@@ -95,10 +95,12 @@ SOH 的未知值为 `0xFF`，三个 `u16` 字段的未知值为 `0xFFFF`。
 断开一台设备不得清除其他会话。产品路由使用 `profile_id`，`HELLO_ACK` 中的
 `product_number` 用于识别具体设备；广播名称只用于发现列表展示。
 
-`product_number_len` 的取值范围是 `0..28`（协议上限 = 最大 Payload `32` 减去固定头 `4`）。
-完整编号由**型号前缀加 8 位数字后缀**构成，前缀长度随型号变化：`TS-3003E` 为 8 字符
-（完整编号 16），`TS-1001AH` 为 9 字符（完整编号 17）。客户端必须按 `product_number_len`
-读取，**不得假设编号为固定 16 字节**，也不得按固定长度切分广播名。
+`HELLO_ACK` 固定头为 5 字节：固件版本 3 字节、型号长度 1 字节、编号后缀长度 1 字节。
+随后依次携带型号和编号后缀。型号为 1..16 字节 ASCII 字母、数字或连字符，必须存在；
+编号后缀为 0 或 8 字节，非空时只允许 ASCII 数字。最大载荷 29 字节。
+客户端独立保留 `model`；`productNumber` 为型号加编号后缀，未编号时为 `null`。
+因此未编号设备仍能显示真实型号，且不会用型号冒充可恢复信任的设备编号。
+固件与客户端需同步升级，此格式不接受旧的仅上报完整编号的握手载荷。
 
 新增产品时必须分配独立 Profile，并提供对应的 codec、状态归约器、界面和协议测试；
 不得向 CPR Payload 添加跨产品字段，也不得用 TLV 或旧帧格式做隐式降级。

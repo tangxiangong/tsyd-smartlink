@@ -42,6 +42,7 @@ export interface BleConnectedDevice {
   profileId: number;
   firmware: string;
   productNumber: string | null;
+  model: string;
 }
 
 export interface WifiConnectedDevice {
@@ -50,6 +51,7 @@ export interface WifiConnectedDevice {
   profileId: number;
   firmware: string;
   productNumber: string | null;
+  model: string;
 }
 
 export interface TrustedWifiDevice {
@@ -72,6 +74,7 @@ export interface LanWifiDevice {
   profileId: number;
   trusted: boolean;
   alias: string | null;
+  model: string;
 }
 
 export type TrustedWifiConnectResult =

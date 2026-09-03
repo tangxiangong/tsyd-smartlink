@@ -32,13 +32,8 @@ import {
 export const CPR_PROFILE_ID = 1;
 export const INFUSION_PROFILE_ID = 2;
 
-/**
- * HELLO_ACK 中出厂编号的协议上限 = 最大 Payload 32 − 固定头 4。
- *
- * 型号前缀长度随产品变化：`TS-3003E` 为 8 字符（完整编号 16），
- * `TS-1001AH` 为 9 字符（完整编号 17）。不得按固定 16 字节假设编号长度。
- */
-export const HELLO_ACK_PRODUCT_NUMBER_MAX_LEN = 28;
+const HELLO_ACK_MODEL_MAX_LEN = 16;
+const HELLO_ACK_SERIAL_SUFFIX_LEN = 8;
 
 export const FrameType = {
   Hello: 0x01,
@@ -115,6 +110,7 @@ export interface HelloAckPayload {
   protocolVersion: string;
   firmware: string;
   productNumber: string | null;
+  model: string;
 }
 
 export interface LogDayPayload {
@@ -235,32 +231,21 @@ export class CprFrameStreamDecoder {
 
 export function decodeHelloAckPayload(payload: ArrayLike<number>, profileId = CPR_PROFILE_ID): HelloAckPayload {
   const bytes = toBytes(payload);
-  if (bytes.length < 4) invalid();
-  const productNumberLength = bytes[3];
-  if (productNumberLength > HELLO_ACK_PRODUCT_NUMBER_MAX_LEN || bytes.length !== 4 + productNumberLength) invalid();
-
-  let productNumber: string | null = null;
-  if (productNumberLength > 0) {
-    const productBytes = bytes.slice(4);
-    if (
-      !Array.from(productBytes).every(
-        (byte) =>
-          (byte >= 0x30 && byte <= 0x39) ||
-          (byte >= 0x41 && byte <= 0x5a) ||
-          (byte >= 0x61 && byte <= 0x7a) ||
-          byte === 0x2d,
-      )
-    ) {
-      invalid();
-    }
-    productNumber = String.fromCharCode(...productBytes);
-  }
-
+  if (bytes.length < 5) invalid();
+  const modelLength = bytes[3];
+  const suffixLength = bytes[4];
+  if (modelLength < 1 || modelLength > HELLO_ACK_MODEL_MAX_LEN
+      || (suffixLength !== 0 && suffixLength !== HELLO_ACK_SERIAL_SUFFIX_LEN)
+      || bytes.length !== 5 + modelLength + suffixLength) invalid();
+  const model = String.fromCharCode(...bytes.slice(5, 5 + modelLength));
+  const suffix = String.fromCharCode(...bytes.slice(5 + modelLength));
+  if (!/^[A-Za-z0-9-]+$/.test(model) || (suffixLength > 0 && !/^\d{8}$/.test(suffix))) invalid();
   return {
     profileId,
     protocolVersion: protocolVersionString(),
     firmware: `${bytes[0]}.${bytes[1]}.${bytes[2]}`,
-    productNumber,
+    model,
+    productNumber: suffixLength === 0 ? null : `${model}${suffix}`,
   };
 }
 

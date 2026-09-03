@@ -37,6 +37,7 @@ export interface LanDevice {
   port: number;
   endpoint: string;
   productNumber: string | null;
+  model: string;
   firmware: string;
   profileId: number;
   protocolVersion: string;
@@ -243,6 +244,7 @@ export async function probeLanDevice(
             port,
             endpoint: `${host}:${port}`,
             productNumber: info.productNumber,
+            model: info.model,
             firmware: info.firmware,
             profileId: info.profileId,
             protocolVersion: info.protocolVersion,

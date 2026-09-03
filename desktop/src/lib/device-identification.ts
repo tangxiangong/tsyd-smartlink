@@ -27,9 +27,6 @@ export function recognizedDeviceModelName(
   ) {
     return CPR_MODEL_NAME;
   }
-  if (profileId === INFUSION_PUMP_PROFILE_ID) {
-    return infusionPumpModelName(advertisedName) ?? advertisedName.trim();
-  }
   return infusionPumpModelName(advertisedName);
 }
 

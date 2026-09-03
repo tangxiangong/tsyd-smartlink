@@ -40,7 +40,7 @@ class FakeBlePeripheral {
       }
       case FrameType.Hello:
         // firmware 1.2.3, product number "AB01".
-        return answer(FrameType.HelloAck, [1, 2, 3, 4, 0x41, 0x42, 0x30, 0x31]);
+        return answer(FrameType.HelloAck, [1, 2, 3, 4, 0, 0x41, 0x42, 0x30, 0x31]);
       case FrameType.WifiProvisionBegin:
       case FrameType.WifiProvisionChunk:
         return answer(FrameType.Ack);

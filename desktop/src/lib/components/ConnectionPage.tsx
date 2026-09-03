@@ -731,6 +731,7 @@ export default function ConnectionPage(props: Props) {
                       locale,
                       device.profileId,
                     );
+                    const modelAndNumber = device.productNumber ?? device.model;
                     return (
                       <button
                         key={device.deviceId}
@@ -745,7 +746,7 @@ export default function ConnectionPage(props: Props) {
                         <span className="min-w-0 flex-1">
                           <span className="flex items-center gap-2">
                             <strong className="truncate text-sm">
-                              {device.alias ?? presentation.displayName}
+                              {presentation.displayName}
                             </strong>
                             {device.trusted && (
                               <span className="badge badge-success badge-soft badge-xs shrink-0">
@@ -754,7 +755,7 @@ export default function ConnectionPage(props: Props) {
                             )}
                           </span>
                           <span className="block truncate text-xs text-base-content/45">
-                            {device.productNumber ?? presentation.displayName}
+                            {modelAndNumber}
                           </span>
                         </span>
                       </button>

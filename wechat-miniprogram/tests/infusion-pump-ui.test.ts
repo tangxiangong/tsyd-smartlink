@@ -272,9 +272,9 @@ test("Wi-Fi infusion model prefers HELLO product number and never fabricates AH"
   assert.equal(infusionPumpDisplayModel(null, "TS-1003A0001"), "TS-1003A");
   assert.equal(infusionPumpDisplayModel("UNKNOWN-1", "192.0.2.1:18080"), "输液泵");
   const wifi = readFileSync("miniprogram/transports/wifi-transport.ts", "utf8");
-  assert.match(wifi, /advertisedName: info\.productNumber \?\? endpoint/);
+  assert.match(wifi, /advertisedName: info\.productNumber \?\? info\.model/);
   const controller = readFileSync("miniprogram/services/device-controller.ts", "utf8");
-  assert.match(controller, /advertisedName: connected\.productNumber \?\? handoff\.advertisedName/);
+  assert.match(controller, /advertisedName: connected\.advertisedName/);
 });
 
 test("all eight desktop infusion modes are available with the same drop-rate rules", () => {

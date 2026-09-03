@@ -748,7 +748,7 @@ export default function App() {
       const trustedWifi = control?.trustedWifi && control.rememberTrust
           ? await trustWifiDevice({
             deviceId: control.trustedWifi.deviceId,
-            advertisedName: control.trustedWifi.advertisedName,
+            advertisedName: connected.productNumber ?? connected.model,
             alias: control.trustedWifi.alias,
             endpoint: connected.endpoint,
             productNumber: connected.productNumber,
@@ -775,10 +775,7 @@ export default function App() {
           control?.displayName ??
           connected.endpoint,
         advertisedName:
-          trustedDevice?.advertisedName ??
-          connected.productNumber ??
-          control?.displayName ??
-          "",
+          connected.productNumber ?? connected.model,
         protocolVersion: connected.protocolVersion,
         profileId: connected.profileId,
         firmware: connected.firmware,
@@ -976,10 +973,10 @@ export default function App() {
       connectedEndpoint = connected.endpoint;
       const refreshedTrust = await trustWifiDevice({
         deviceId: target.deviceId,
-        advertisedName: target.advertisedName,
+        advertisedName: connected.productNumber ?? connected.model,
         alias: target.alias,
         endpoint: connected.endpoint,
-        productNumber: connected.productNumber ?? target.productNumber,
+        productNumber: connected.productNumber,
         profileId: target.profileId ?? connected.profileId,
         lastConnectedAt: new Date().toISOString(),
       });
