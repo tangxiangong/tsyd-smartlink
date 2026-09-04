@@ -56,13 +56,25 @@ Tauri updater 验证所需的内嵌签名。客户端根据已安装版本筛选
 
 ## 发布
 
+发布前，在 `desktop/release-notes/vX.Y.Z/` 中提交 `zh-CN.md` 和 `en.md`。
+两份文件只写对应语言的正文，不重复版本标题，不手写语言分区标记。
+英文应完整对应中文，包括重要提示和支持平台；可保留 `## 完整变更` /
+`## Full Changelog`，客户端会隐藏这些章节。
+
+COS 发布准备阶段以 GitHub 正式 Release 列表决定纳入哪些版本，正文取自版本库。
+任何纳入版本缺少语言文件或正文为空都会阻止发布，不使用 GitHub 单语正文代替。
+新增版本必须同时补齐两份 Markdown；已有 7 个版本的双语正文随下一次发布一起汇总。
+`latest.json.notes` 保持字符串，每个版本下使用 `<!-- locale:zh-CN -->` 或
+`<!-- locale:en -->` 开始语言分区，并以 `<!-- /locale -->` 结束。
+客户端缓存原始内容，按当前显示语言及已安装版本即时筛选，无需切换语言后重新联网。
+
 在 GitHub Releases 发布 tag 为 `vX.Y.Z` 的 Release。工作流将：
 
 1. 校验 tag 中的 `X.Y.Z` 与 `package.json`、`Cargo.toml` 和
    `tauri.conf.json` 的版本完全一致，不一致时立即停止发布；
 2. 为 Windows x64、macOS x64/arm64、Linux x64/arm64 构建并签名；
 3. 把产物和原始 `latest.json` 保留在 GitHub Release；
-4. 读取全部正式 GitHub Release，按版本生成累计更新说明；
+4. 读取全部正式 GitHub Release，验证版本库中两种语言的正文，按版本生成双语累计更新说明；
 5. 校验 Windows x64、macOS Intel 和 macOS Apple Silicon 均存在后，将下载地址
    改写为 COS 默认域名，并过滤 Linux 条目；
 6. 上传更新包，最后发布 `smartlink/stable/latest.json`。

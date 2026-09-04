@@ -45,6 +45,18 @@ describe("identifyDevice", () => {
 });
 
 describe("defaultDeviceAlias", () => {
+  test("numbering and transport do not change default aliases or overwrite user aliases", () => {
+    for (const model of ["TS-3003E", "TS-1003AH", "TS-1003BH"]) {
+      for (const suffix of ["", "20260001", "-SETUP", "20260001-SETUP"]) {
+        for (const locale of ["zh-CN", "en"] as const) {
+          const name = model + suffix;
+          expect(defaultDeviceAlias(name, locale)).toBe(identifyDevice(model, locale).displayName);
+          expect(defaultDeviceAlias(name, locale, "手术室 A")).toBe("手术室 A");
+          expect(defaultDeviceAlias(name, locale, "  ")).toBe(identifyDevice(model, locale).displayName);
+        }
+      }
+    }
+  });
   test("uses the same product alias for BLE, SoftAP, and LAN CPR identities", () => {
     expect(defaultDeviceAlias("TS-3003E20260001", "zh-CN")).toBe("心肺复苏机");
     expect(defaultDeviceAlias("TS-3003E20260001-SETUP", "zh-CN")).toBe("心肺复苏机");

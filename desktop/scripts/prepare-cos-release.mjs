@@ -70,6 +70,37 @@ function compareSemanticVersions(left, right) {
   return 0;
 }
 
+/** Only published desktop versions are included. Every included version must
+ * have reviewed source text in both languages; never publish a partial catalog. */
+export async function loadLocalizedReleaseHistory(
+  releaseHistory,
+  releaseTag,
+  notesDirectory = fileURLToPath(new URL("../release-notes/", import.meta.url)),
+) {
+  if (!Array.isArray(releaseHistory)) throw new Error("GitHub release history must be an array");
+  const latest = RELEASE_TAG_PATTERN.exec(releaseTag)?.[1];
+  if (!latest) throw new Error(`Invalid desktop release tag: ${releaseTag}`);
+  const published = releaseHistory.filter((release) => {
+    const version = RELEASE_TAG_PATTERN.exec(release?.tagName ?? "")?.[1];
+    return version && !parseSemanticVersion(version).prerelease &&
+      !release.draft && !release.prerelease && compareSemanticVersions(version, latest) <= 0;
+  });
+  if (!published.some((release) => release.tagName === releaseTag)) {
+    throw new Error(`GitHub Release ${releaseTag} must exist`);
+  }
+  return Promise.all(published.map(async (release) => {
+    const sections = await Promise.all(["zh-CN", "en"].map(async (locale) => {
+      const filename = path.join(notesDirectory, release.tagName, `${locale}.md`);
+      const notes = (await readFile(filename, "utf8")).trim();
+      if (!notes || /<!--\s*\/?locale\b/.test(notes)) {
+        throw new Error(`Invalid or empty ${locale} release notes for ${release.tagName}`);
+      }
+      return `<!-- locale:${locale} -->\n${notes}\n<!-- /locale -->`;
+    }));
+    return { ...release, body: sections.join("\n\n") };
+  }));
+}
+
 export function buildCumulativeReleaseNotes(releaseHistory, releaseTag) {
   if (!Array.isArray(releaseHistory)) {
     throw new Error("GitHub release history must be an array");
@@ -179,10 +210,10 @@ async function main() {
   const assetNames = await readdir(inputDirectory);
   const latestPath = path.join(inputDirectory, "latest.json");
   const latest = JSON.parse(await readFile(latestPath, "utf8"));
-  const releaseHistory = JSON.parse(await readFile(
+  const releaseHistory = await loadLocalizedReleaseHistory(JSON.parse(await readFile(
     path.join(inputDirectory, "release-history.json"),
     "utf8",
-  ));
+  )), releaseTag);
   const { manifest, referencedAssets } = rewriteUpdaterManifest(latest, {
     releaseTag,
     bucket,

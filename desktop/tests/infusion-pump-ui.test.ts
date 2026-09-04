@@ -518,8 +518,9 @@ describe("infusion-pump UI boundaries", () => {
     expect(app).toContain("sources={alarmSources}");
     expect(app).toContain("deviceName: session.profile.alias");
     expect(app).toContain("profileId: session.profile.profileId");
-    expect(app).toContain('showDeviceName={activePage === "overview"}');
     const overview = readFileSync("src/lib/components/OverviewPage.tsx", "utf8");
+    expect(app).toContain('activePage !== "overview" && <RealtimeAlarmCenter');
+    expect(overview).toContain('sources={props.alarmSources} showDeviceName notificationPlacement="before-actions"');
     expect(overview).toContain("online.filter((session) => session.summary.alarmCount > 0).length");
     expect(alarms).toContain("sources, showDeviceName = false");
     expect(alarms).toContain("source.currentAlarm?.alarmLifecycle === AlarmLifecycle.Active");

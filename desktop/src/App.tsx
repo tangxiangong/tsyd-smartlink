@@ -1243,6 +1243,7 @@ export default function App() {
           {activePage === "overview" && (
             <div className="page-enter mx-auto w-full max-w-7xl">
               <OverviewPage
+                alarmSources={alarmSources}
                 sessions={visibleSessions}
                 trustedDevices={trustedDevices}
                 trustedWifiDevices={trustedWifiDevices}
@@ -1289,11 +1290,10 @@ export default function App() {
           ))}
         </main>
       </div>
-      <RealtimeAlarmCenter
-        key={activePage === "overview" ? "overview" : activeSessionId ?? "device"}
+      {activePage !== "overview" && <RealtimeAlarmCenter
+        key={activeSessionId ?? "device"}
         sources={alarmSources}
-        showDeviceName={activePage === "overview"}
-      />
+      />}
       <div
         id="global-export-overlays"
         className="pointer-events-none fixed bottom-5 right-5 z-[60] flex max-h-[calc(100dvh-2.5rem)] flex-col-reverse items-end gap-2 overflow-y-auto"

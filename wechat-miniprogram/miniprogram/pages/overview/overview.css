@@ -74,6 +74,7 @@
 }
 
 .overview-actions {
+  position: relative;
   margin-left: auto;
   flex: 0 0 auto;
   display: flex;
@@ -809,21 +810,13 @@
 .connection-body {
   width: 100%;
   min-height: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+
+.connection-body-content {
   padding: 6rpx 28rpx calc(34rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
-}
-
-.connection-body.is-wifi {
-  height: 62vh;
-  min-height: 520rpx;
-  max-height: calc(92vh - 220rpx);
-}
-
-.connection-body.is-bluetooth {
-  height: auto;
-  min-height: 0;
-  max-height: none;
-  overflow: visible;
 }
 
 .connection-alert {

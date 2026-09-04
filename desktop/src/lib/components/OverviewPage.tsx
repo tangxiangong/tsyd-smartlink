@@ -25,8 +25,10 @@ import AppIcon from "./AppIcon";
 import ConnectionPage from "./ConnectionPage";
 import DeviceTypeIcon from "./DeviceTypeIcon";
 import SignalIndicator from "./SignalIndicator";
+import RealtimeAlarmCenter, { type RealtimeAlarmSource } from "./RealtimeAlarmCenter";
 
 type Props = {
+  alarmSources: readonly RealtimeAlarmSource[];
   sessions: DeviceSession[];
   trustedDevices: TrustedBleDevice[];
   trustedWifiDevices: TrustedWifiDevice[];
@@ -185,11 +187,12 @@ export default function OverviewPage(props: Props) {
     <section className="liquid-overview grid gap-4">
       <header className="flex min-h-12 flex-wrap items-center justify-between gap-4">
         <h1 className="m-0 text-2xl font-extrabold tracking-[-0.03em]">{t("nav.connectShort")}</h1>
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="relative flex flex-wrap items-center justify-end gap-2">
           <button className="btn btn-primary gap-2 font-bold" type="button" onClick={openConnectionPage}>
             <AppIcon name="plus" className="size-4" />
             {t("overview.add")}
           </button>
+          <RealtimeAlarmCenter sources={props.alarmSources} showDeviceName notificationPlacement="before-actions" />
         </div>
       </header>
 
@@ -615,8 +618,8 @@ export default function OverviewPage(props: Props) {
       )}
 
       {adding && (
-        <dialog className="modal modal-open">
-          <div className="modal-box max-h-[88dvh] max-w-3xl overflow-y-auto p-0">
+        <dialog className="connection-dialog modal modal-open">
+          <div className="connection-dialog-box modal-box p-0">
             <ConnectionPage
               initialPairingDevice={initialPairingDevice}
               connectionKind={props.connectionKind}

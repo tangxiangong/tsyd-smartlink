@@ -37,7 +37,8 @@ describe("trusted WiFi telemetry session", () => {
         calls.push("status");
         const patch = decodeInfusionFrame({
           sessionId, profileId: 2, opcode: 4, seq: 1,
-          payload: [0, 1, 0, 0, 0, 0, 70, 0, 0, 1],
+          // STATUS carries battery voltage: 11850 mV maps to 70%.
+          payload: [0, 1, 0, 0, 0, 0, 0x4a, 0x2e, 0, 0, 1],
         });
         expect(patch).not.toBeNull();
         expect(events.capture(sessionId, {

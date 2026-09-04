@@ -14,6 +14,7 @@ export type RealtimeAlarmSource = {
 
 type SharedProps = {
   showDeviceName?: boolean;
+  notificationPlacement?: "before-actions" | "viewport";
 };
 
 type MultiSourceProps = SharedProps & {
@@ -40,6 +41,7 @@ function isMultiSourceProps(props: Props): props is MultiSourceProps {
 
 export function RealtimeAlarmCenter(props: Props) {
   const showDeviceName = props.showDeviceName ?? false;
+  const anchoredNotifications = props.notificationPlacement === "before-actions";
   const alarmSources: readonly RealtimeAlarmSource[] = isMultiSourceProps(props)
     ? props.sources
     : [{
@@ -159,7 +161,7 @@ export function RealtimeAlarmCenter(props: Props) {
   return (
     <>
       {activeAlarms.length > 0 && (
-        <View className="alarm-toast-region" aria-live="assertive">
+        <View className={`alarm-toast-region${anchoredNotifications ? " alarm-anchored-region" : ""}`} aria-live="assertive">
           {activeAlarms.map((entry) => (
             <View key={entry.key} className={`alarm-toast ${entry.alarm.level === "ERROR" ? "is-error" : "is-warning"}`}>
               <Text className="alarm-toast-level">{entry.alarm.level === "ERROR" ? "故障" : "警告"}</Text>
@@ -181,7 +183,7 @@ export function RealtimeAlarmCenter(props: Props) {
 
       {alarmHistory.length > 0 && (
         <>
-          <View className="alarm-floating-spacer" aria-hidden="true" />
+          {!anchoredNotifications && <View className="alarm-floating-spacer" aria-hidden="true" />}
           <View className="alarm-floating-shell">
             {alarmHistoryOpen && (
               <View className="alarm-history-panel surface" aria-label="本次连接故障与警告">

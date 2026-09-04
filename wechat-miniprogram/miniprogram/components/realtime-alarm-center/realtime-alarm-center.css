@@ -11,6 +11,16 @@
   top: calc(env(safe-area-inset-top) + 368rpx);
 }
 
+.alarm-toast-region.alarm-anchored-region {
+  position: absolute;
+  top: -16rpx;
+  right: calc(100% + 12rpx);
+  left: auto;
+  width: 440rpx;
+  max-width: calc(100vw - 320rpx);
+  box-sizing: border-box;
+}
+
 .alarm-toast {
   min-height: 88rpx;
   margin-bottom: 10rpx;

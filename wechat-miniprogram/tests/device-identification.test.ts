@@ -7,6 +7,15 @@ import {
   identifyDevice,
 } from "../miniprogram/services/device-identification";
 
+test("numbered and unnumbered BLE and SoftAP devices share their product alias", () => {
+  for (const model of ["TS-3003E", "TS-1003AH", "TS-1003BH"]) {
+    for (const suffix of ["", "20260001", "-SETUP", "20260001-SETUP"]) {
+      assert.equal(defaultDeviceAlias(model + suffix), identifyDevice(model).displayName);
+      assert.equal(defaultDeviceAlias(model + suffix, "手术室 A"), "手术室 A");
+    }
+  }
+});
+
 test("a CPR device is named by type, however it is advertised", () => {
   for (const name of ["TS-3003E", "TS-3003E12345678", "TS-3003E-SETUP", "ts-3003e"]) {
     const presentation = identifyDevice(name);

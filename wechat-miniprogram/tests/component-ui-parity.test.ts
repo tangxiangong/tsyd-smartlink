@@ -145,8 +145,8 @@ test("overview uses semantic signal and complete trust and pairing actions", () 
   assert.match(source, /className="overview-empty-title">尚未连接设备/);
   assert.doesNotMatch(source, /device-empty-title|device-empty-detail|暂未发现设备|请确认设备已开机/);
   assert.doesNotMatch(css, /word-break:\s*(?:break-all|anywhere)/);
-  assert.match(source, /snapshot\.connectionKind === "wifi" \? ScrollView : View/);
-  assert.match(css, /\.connection-body\.is-bluetooth\s*\{[^}]*height:\s*auto;[^}]*min-height:\s*0;/s);
+  assert.match(source, /<ConnectionBody>/);
+  assert.doesNotMatch(css, /height:\s*62vh/);
   assert.match(source, /const bleScanning = snapshot\.connectionState === "discovering"/);
   assert.match(source, /scan-button \$\{bleScanning \? "is-scanning" : ""\}[\s\S]*disabled=\{busy \|\| bleScanning\}[\s\S]*\{bleScanning \? "扫描中" : "扫描"\}/);
   assert.match(source, /scan-button \$\{lanScanning \? "is-scanning" : ""\}/);

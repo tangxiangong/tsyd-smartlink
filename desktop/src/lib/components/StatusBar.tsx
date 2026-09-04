@@ -5,6 +5,7 @@ import type { DeviceSession } from "$lib/device-kernel";
 import type { PageKey, ThemeMode } from "$lib/types";
 import { statusBadge } from "$lib/ui";
 import { useAppUpdater } from "$lib/use-app-updater";
+import { releaseNotesForDisplay } from "$lib/update-check";
 import AppIcon, { type AppIconName } from "./AppIcon";
 
 type Props = {
@@ -175,7 +176,7 @@ export default function StatusBar({ sessions, themeMode, onThemeChange, onNaviga
 
                 <ReleaseNotesPanel
                   emptyText={t("update.noReleaseNotes")}
-                  notes={updater.result.notes}
+                  notes={releaseNotesForDisplay(updater.result.notes, updater.result.currentVersion, locale)}
                   title={t("update.releaseNotes")}
                   version={updater.result.latestVersion}
                 />
@@ -230,7 +231,7 @@ export default function StatusBar({ sessions, themeMode, onThemeChange, onNaviga
                 {updater.result && (
                   <ReleaseNotesPanel
                     emptyText={t("update.noReleaseNotes")}
-                    notes={updater.result.notes}
+                    notes={releaseNotesForDisplay(updater.result.notes, updater.result.currentVersion, locale)}
                     title={t("update.releaseNotes")}
                     version={updater.result.latestVersion}
                   />

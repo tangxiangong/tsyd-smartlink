@@ -357,13 +357,11 @@ export default function ConnectionPage(props: Props) {
     }
   }
 
-  function openPairingDialog(device: BleDevice, aliasDefault?: string) {
+  function openPairingDialog(device: BleDevice) {
     setPendingLanDevice(null);
     setPendingDevice(device);
     setAliasDraft(
-      device.alias ??
-        aliasDefault ??
-        defaultDeviceAlias(device.advertisedName, locale),
+      defaultDeviceAlias(device.advertisedName, locale, device.alias),
     );
     setPairingPinDraft("");
     setRememberTrust(false);
@@ -394,12 +392,7 @@ export default function ConnectionPage(props: Props) {
       );
       if (!softApDevice) return;
       setSoftApSsidDraft(softApDevice.ssid);
-      openPairingDialog(
-        device,
-        softApDevice.productSuffix === ""
-          ? t("connection.wifiSoftApUnnumbered")
-          : softApDevice.displayName,
-      );
+      openPairingDialog(device);
       return;
     }
     if (requiresPairingDialog(props.connectionKind, device)) {
@@ -407,7 +400,7 @@ export default function ConnectionPage(props: Props) {
       return;
     }
 
-    const alias = device.alias ?? device.advertisedName;
+    const alias = defaultDeviceAlias(device.advertisedName, locale, device.alias);
     const result = props.connectionKind === "wifi"
       ? await props.onConnectWifiDevice(device, alias)
       : await props.onConnectBluetooth(device, alias, undefined, true);
@@ -570,7 +563,7 @@ export default function ConnectionPage(props: Props) {
   }
 
   return (
-    <section>
+    <section className="connection-page">
       <header className="flex items-center justify-between border-b border-base-300 px-5 py-4">
         <h2 className="m-0 text-lg font-extrabold">
           {t("overview.addDevice")}
@@ -673,7 +666,7 @@ export default function ConnectionPage(props: Props) {
         </div>
       )}
 
-      <div className="grid gap-4 p-5">
+      <div className="connection-content grid min-h-0 gap-4 p-5">
         {props.connectionKind === "wifi" && (
           <>
             {hostWifiAdapterMissing(props.hostCapabilities) && (

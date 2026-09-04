@@ -16,6 +16,7 @@ export type RealtimeAlarmSource = {
 type Props = {
   sources: readonly RealtimeAlarmSource[];
   showDeviceName?: boolean;
+  notificationPlacement?: "before-actions" | "viewport";
 };
 
 function alarmSeverityLabel(
@@ -30,7 +31,8 @@ function alarmSeverityLabel(
  * Existing alarms populate history without replaying old toasts; only alarm
  * records appended after mount produce the three-second stacked notification.
  */
-export default function RealtimeAlarmCenter({ sources, showDeviceName = false }: Props) {
+export default function RealtimeAlarmCenter({ sources, showDeviceName = false, notificationPlacement = "viewport" }: Props) {
+  const anchoredNotifications = notificationPlacement === "before-actions";
   const { t } = useI18n();
   const [activeAlarmKeys, setActiveAlarmKeys] = useState<string[]>([]);
   const [seenAlarmKeys, setSeenAlarmKeys] = useState<string[]>(() =>
@@ -153,7 +155,7 @@ export default function RealtimeAlarmCenter({ sources, showDeviceName = false }:
     <>
       {activeAlarms.length > 0 && (
         <div
-          className="pointer-events-none fixed inset-x-3 top-[3.8rem] z-[60] sm:inset-x-auto sm:right-5 sm:w-[min(22rem,36vw)]"
+          className={anchoredNotifications ? "alarm-anchored-region" : "pointer-events-none fixed inset-x-3 top-[3.8rem] z-[60] sm:inset-x-auto sm:right-5 sm:w-[min(22rem,36vw)]"}
           aria-live="assertive"
         >
           {activeAlarms.map((entry, index) => (
@@ -206,10 +208,10 @@ export default function RealtimeAlarmCenter({ sources, showDeviceName = false }:
       )}
 
       {alarmHistory.length > 0 && (
-        <div className="fixed bottom-5 right-5 z-40 grid max-w-[calc(100vw-1.5rem)] justify-items-end gap-2.5">
+        <div className="alarm-history-shell">
           {alarmHistoryOpen && (
             <section
-              className={`grid max-h-[min(22rem,52vh)] w-[min(25rem,calc(100vw-1.5rem))] gap-2.5 overflow-hidden p-3 shadow-2xl ${surface}`}
+              className={`alarm-history-panel grid min-h-0 w-full min-w-0 gap-2.5 overflow-hidden p-3 shadow-2xl ${surface}`}
               aria-label={t("realtime.connectionAlerts")}
             >
               <div className="flex min-w-0 items-center justify-between gap-3">
@@ -224,7 +226,7 @@ export default function RealtimeAlarmCenter({ sources, showDeviceName = false }:
                   {t("realtime.clearAll")}
                 </button>
               </div>
-              <div className="grid gap-1.5 overflow-auto">
+              <div className="grid min-h-0 min-w-0 gap-1.5 overflow-y-auto">
                 {alarmHistory.map((entry) => (
                   <article
                     key={entry.key}
@@ -246,7 +248,7 @@ export default function RealtimeAlarmCenter({ sources, showDeviceName = false }:
                         </span>
                       )}
                       <strong className="truncate text-sm font-bold">{entry.alarm.event}</strong>
-                      <span className="text-xs font-medium leading-relaxed text-base-content/60">
+                      <span className="break-words text-xs font-medium leading-relaxed text-base-content/60">
                         {entry.alarm.summary}
                       </span>
                     </div>

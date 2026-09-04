@@ -375,6 +375,88 @@
   backdrop-filter: blur(5px);
 }
 
+/* Let asynchronous content determine the dialog height in WebKit as well as
+   Chromium. The header stays outside the one scrolling content region. */
+.connection-dialog {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.connection-dialog > .modal-backdrop {
+  position: absolute;
+  inset: 0;
+}
+
+.connection-dialog-box {
+  width: calc(100% - 3rem);
+  max-width: 48rem;
+  height: auto;
+  max-height: 88dvh;
+  overflow: hidden;
+}
+
+.connection-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 88dvh;
+}
+
+.connection-page > * {
+  flex-shrink: 0;
+}
+
+.connection-page > .connection-content {
+  flex: 0 1 auto;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.alarm-anchored-region {
+  position: absolute;
+  top: -0.5rem;
+  right: calc(100% + 0.75rem);
+  z-index: 60;
+  width: 22rem;
+  max-width: calc(100vw - 12rem);
+  pointer-events: none;
+}
+
+.alarm-anchored-region > .alert {
+  display: flex;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.alarm-anchored-region .badge {
+  flex-shrink: 0;
+}
+
+.alarm-history-shell {
+  position: fixed;
+  right: 1.25rem;
+  bottom: 1.25rem;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.625rem;
+  width: 25rem;
+  max-width: calc(100vw - 2.5rem);
+  pointer-events: none;
+}
+
+.alarm-history-shell > * {
+  pointer-events: auto;
+}
+
+.alarm-history-panel {
+  max-height: min(22rem, 52dvh);
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
 @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
   .liquid-topbar,
   .liquid-stats,

@@ -70,6 +70,47 @@ describe("checkForUpdates", () => {
 });
 
 describe("releaseNotesForDisplay", () => {
+  test("switches a cached bilingual history without mixing languages or losing version filtering", async () => {
+    const notes = ["0.2.4", "0.2.3", "0.2.2"].map((version) => [
+      `# TSYD SmartLink v${version}`,
+      "<!-- locale:zh-CN -->",
+      "## 更新公告",
+      `- 中文 ${version}`,
+      "## 完整变更",
+      "https://example.test/zh",
+      "<!-- /locale -->",
+      "<!-- locale:en -->",
+      "## Release notes",
+      `- English ${version}`,
+      "## Full Changelog",
+      "https://example.test/en",
+      "<!-- /locale -->",
+    ].join("\n")).join("\n\n");
+    let requests = 0;
+    const result = await checkForUpdates("0.2.2", {
+      check: async () => null,
+      latestReleaseInfo: async () => {
+        requests++;
+        return { version: "0.2.4", notes, publishedAt: null };
+      },
+    });
+    expect(result.notes).toBe(notes);
+    for (const locale of ["en", "zh-CN", "en"] as const) {
+      const visible = releaseNotesForDisplay(result.notes, result.currentVersion, locale)!;
+      expect(visible).toContain("## v0.2.4");
+      expect(visible).toContain("## v0.2.3");
+      expect(visible).not.toContain("0.2.2");
+      expect(visible).toContain(locale === "en" ? "English" : "中文");
+      expect(visible).not.toContain(locale === "en" ? "中文" : "English");
+      expect(visible).not.toContain("<!--");
+      expect(visible).not.toContain("https://");
+    }
+    const latest = releaseNotesForDisplay(result.notes, "0.2.4", "en")!;
+    expect(latest).toContain("English 0.2.4");
+    expect(latest).not.toContain("## v");
+    expect(latest).not.toContain("0.2.3");
+    expect(requests).toBe(1);
+  });
   test("shows every skipped release newer than the installed version", () => {
     expect(releaseNotesForDisplay([
       "# TSYD SmartLink v0.5.0",

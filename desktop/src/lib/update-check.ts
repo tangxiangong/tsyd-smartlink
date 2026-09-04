@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
+import type { Locale } from "$lib/i18n";
 
 const CHECK_TIMEOUT_MS = 30_000;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
@@ -152,16 +153,30 @@ function releaseNotesAfterVersion(notes: string, currentVersion: string) {
 export function releaseNotesForDisplay(
   notes: string | null | undefined,
   currentVersion?: string,
+  locale: Locale = "zh-CN",
 ) {
   if (!notes) return null;
 
   const visibleLines: string[] = [];
   let hiddenHeadingLevel: number | null = null;
+  let sectionLocale: string | null = null;
   const relevantNotes = currentVersion
     ? releaseNotesAfterVersion(notes, currentVersion)
     : notes;
 
   for (const line of relevantNotes.split(/\r?\n/)) {
+    const languageMarker = line.match(/^\s*<!-- locale:([\w-]+) -->\s*$/);
+    if (languageMarker) {
+      sectionLocale = languageMarker[1];
+      hiddenHeadingLevel = null;
+      continue;
+    }
+    if (line.trim() === "<!-- /locale -->") {
+      sectionLocale = null;
+      hiddenHeadingLevel = null;
+      continue;
+    }
+    if (sectionLocale !== null && sectionLocale !== locale) continue;
     const heading = line.match(/^\s*(#{1,6})\s+(.+?)\s*$/);
     if (heading) {
       const headingLevel = heading[1].length;
@@ -230,7 +245,7 @@ export async function checkForUpdates(
     return {
       currentVersion,
       latestVersion: latest.version,
-      notes: releaseNotesForDisplay(latest.notes, currentVersion),
+      notes: latest.notes,
       publishedAt: latest.publishedAt,
       update: null,
       updateAvailable: false,
@@ -240,7 +255,7 @@ export async function checkForUpdates(
   return {
     currentVersion: update.currentVersion,
     latestVersion: update.version,
-    notes: releaseNotesForDisplay(update.body, update.currentVersion),
+    notes: update.body ?? null,
     publishedAt: update.date ?? null,
     update,
     updateAvailable: true,

@@ -1,10 +1,15 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { releaseNotesForDisplay } from "../src/lib/update-check";
 import {
   createUpdaterBuildConfig,
   matchingSourceVersion,
 } from "../scripts/generate-updater-config.mjs";
 import {
   buildCumulativeReleaseNotes,
+  loadLocalizedReleaseHistory,
   rewriteUpdaterManifest,
 } from "../scripts/prepare-cos-release.mjs";
 import {
@@ -22,6 +27,51 @@ const releaseHistory = [
   { tagName: "v1.2.3", body: "Published release notes" },
   { tagName: "v1.2.2", body: "Previous release notes" },
 ];
+
+describe("localized release catalog", () => {
+  test("ships both languages for all seven published versions", async () => {
+    const tags = ["v0.1.0", "v0.1.1", "v0.2.0", "v0.2.1", "v0.2.2", "v0.2.3", "v0.2.4"];
+    const localized = await loadLocalizedReleaseHistory([
+      ...tags.map((tagName) => ({ tagName })),
+      { tagName: "v9.0.0" },
+      { tagName: "v0.2.5-beta.1" },
+      { tagName: "v0.0.8", draft: true },
+      { tagName: "v0.0.9", prerelease: true },
+      { tagName: "miniprogram-v0.2.4" },
+    ], "v0.2.4");
+    expect(localized).toHaveLength(7);
+    const notes = buildCumulativeReleaseNotes(localized, "v0.2.4");
+    for (const locale of ["zh-CN", "en"] as const) {
+      const visible = releaseNotesForDisplay(notes, "0.0.0", locale)!;
+      expect(visible.match(/^## v/gm)).toHaveLength(7);
+      expect(visible).not.toContain("<!--");
+      expect(visible).not.toContain("Full Changelog");
+      expect(visible).not.toContain("完整变更");
+      if (locale === "en") expect(visible).not.toMatch(/[\u4e00-\u9fff]/);
+    }
+    const english = releaseNotesForDisplay(notes, "0.0.0", "en")!;
+    expect(english).toContain("not migrated automatically");
+    expect(english).toContain("Linux arm64");
+  });
+
+  test("rejects missing or empty translations before generating a manifest", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "smartlink-notes-"));
+    try {
+      await mkdir(path.join(directory, "v1.0.0"));
+      await writeFile(path.join(directory, "v1.0.0/zh-CN.md"), "- 更新内容");
+      const history = [{ tagName: "v1.0.0", body: "Do not use the GitHub body" }];
+      await expect(loadLocalizedReleaseHistory(history, "v1.0.0", directory)).rejects.toThrow();
+      await writeFile(path.join(directory, "v1.0.0/en.md"), " \n");
+      await expect(loadLocalizedReleaseHistory(history, "v1.0.0", directory)).rejects.toThrow("empty en");
+      await writeFile(path.join(directory, "v1.0.0/en.md"), "- Changes");
+      const [release] = await loadLocalizedReleaseHistory(history, "v1.0.0", directory);
+      expect(release.body).toContain("<!-- locale:en -->\n- Changes");
+      expect(release.body).not.toContain("GitHub body");
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("createUpdaterBuildConfig", () => {
   test("requires the release tag to match source and writes the COS endpoint", () => {

@@ -4,6 +4,7 @@ import Taro from "@tarojs/taro";
 import { AppChrome } from "../../components/app-chrome/app-chrome";
 import { AppIcon, type AppIconName } from "../../components/app-icon/app-icon";
 import { IconLabel } from "../../components/icon-label/icon-label";
+import { ConnectionBody } from "../../components/connection-body/connection-body";
 import {
   RealtimeAlarmCenter,
   type RealtimeAlarmSource,
@@ -150,9 +151,6 @@ export default function OverviewPage() {
   ) === "running").length;
   const alarms = online.filter((session) => getAlarmCount(session) > 0).length;
   const bleScanning = snapshot.connectionState === "discovering";
-  const ConnectionBody = (
-    snapshot.connectionKind === "wifi" ? ScrollView : View
-  ) as typeof ScrollView;
   const connectionFlowError = snapshot.connectionState === "failed"
     ? snapshot.connectionError
     : "";
@@ -548,7 +546,7 @@ export default function OverviewPage() {
 
   function chooseSoftApDevice(device: SoftApDevice): void {
     setSelectedSoftApDevice(device);
-    setSoftApAlias(defaultDeviceAlias(device.ssid, device.displayName));
+    setSoftApAlias(defaultDeviceAlias(device.ssid));
     setPairingPin("");
     setRememberTrust(false);
   }
@@ -731,6 +729,7 @@ export default function OverviewPage() {
             <Button className="settings-button" size="mini" aria-label="关于" onClick={() => setAboutOpen(true)}>
               <AppIcon name="info" tone="content" />
             </Button>
+            <RealtimeAlarmCenter sources={alarmSources} showDeviceName notificationPlacement="before-actions" />
           </View>
         </View>
 
@@ -1060,10 +1059,7 @@ export default function OverviewPage() {
               </View>
             </>
           )}
-          <RealtimeAlarmCenter
-            sources={alarmSources}
-            showDeviceName
-          />
+          <View className="alarm-floating-spacer" aria-hidden />
         </View>
         </View>
       </ScrollView>
@@ -1154,10 +1150,7 @@ export default function OverviewPage() {
               ))}
             </View>
 
-            <ConnectionBody
-              className={`connection-body ${snapshot.connectionKind === "wifi" ? "is-wifi" : "is-bluetooth"}`}
-              scrollY={snapshot.connectionKind === "wifi"}
-            >
+            <ConnectionBody>
               {connectionFlowError && (
                 <View className="connection-alert alert-error">
                   <Text>{connectionFlowError}</Text>
