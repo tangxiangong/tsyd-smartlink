@@ -9,7 +9,7 @@
 
 ## Upgrade notes
 
-- Update MCC and infusion pump firmware together with SmartLink to support the new device information format with separate model and optional factory-number fields.
+- Update CPR machine and infusion pump firmware together with SmartLink to support the new device information format with separate model and optional factory-number fields.
 - Infusion pump firmware must use the 11-byte status format containing battery voltage. The former 10-byte battery-percentage format is not supported.
 - Battery percentage is estimated from voltage and is for reference only.
 
