@@ -418,7 +418,7 @@ fn windows_current_frequency_khz(expected_ssid: &str) -> Result<u32, String> {
         NetworkManagement::WiFi::{
             WLAN_API_VERSION_2_0, WLAN_BSS_LIST, WLAN_CONNECTION_ATTRIBUTES,
             WLAN_INTERFACE_INFO_LIST, WlanCloseHandle, WlanEnumInterfaces, WlanFreeMemory,
-            WlanGetNetworkBssList, WlanOpenHandle, WlanQueryInterface, dot11_BSS_type_any,
+            WlanGetNetworkBssList, WlanOpenHandle, WlanQueryInterface,
             wlan_interface_state_connected, wlan_intf_opcode_current_connection,
         },
     };
@@ -495,16 +495,20 @@ fn windows_current_frequency_khz(expected_ssid: &str) -> Result<u32, String> {
         }
         let current_bssid = association.dot11Bssid;
         let current_ssid = association.dot11Ssid;
+        let current_bss_type = association.dot11BssType;
+        let security_enabled = attributes.wlanSecurityAttributes.bSecurityEnabled;
         drop(attributes_memory);
 
         let mut raw_bss_list = ptr::null_mut::<WLAN_BSS_LIST>();
+        // 指定 SSID 时必须使用实际 BSS 类型和安全状态；any 会返回空列表，
+        // 固定为未加密也会排除当前连接的加密网络。
         let code = unsafe {
             WlanGetNetworkBssList(
                 handle.0,
                 &interface.InterfaceGuid,
                 &current_ssid,
-                dot11_BSS_type_any,
-                0,
+                current_bss_type,
+                security_enabled,
                 ptr::null(),
                 &mut raw_bss_list,
             )
