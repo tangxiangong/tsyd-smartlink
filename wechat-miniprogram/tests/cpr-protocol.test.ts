@@ -106,7 +106,7 @@ test("battery decoder preserves unavailable gauge fields as null", () => {
 });
 
 test("status decoder accepts only firmware-supported facade fault codes", () => {
-  for (const fault of [0x0000, 0x0101, 0x0601]) {
+  for (const fault of [0x0000, 0x0101, 0x0601, 0x010c, 0x010d, 0x010e, 0x010f, 0x0304, 0x0305, 0x0404, 0x0503]) {
     const state = fault === 0 ? 1 : 3;
     const mode = fault === 0 ? 4 : 0;
     assert.equal(
@@ -329,4 +329,20 @@ test("unnumbered HelloAck retains the exact model for every pump variant", () =>
   }
   assert.throws(() => decodeHelloAckPayload([1, 0, 0, 0], 2));
   assert.throws(() => decodeHelloAckPayload([1, 0, 0, 1, 1, 65, 49], 2));
+});
+
+
+test("MCC alarm catalog uses existing status and eight-byte log payloads", () => {
+  const warnings = new Set([0x010d, 0x010e, 0x0304, 0x0404, 0x0503]);
+  for (const code of [0x010c, 0x010d, 0x010e, 0x010f, 0x0304, 0x0305, 0x0404, 0x0503]) {
+    const status = decodeStatusPayload([3, 0, 0, 0, 0, 0, 82, code & 255, code >> 8, 0], "session");
+    const level = warnings.has(code) ? "WARN" : "ERROR";
+    const current = createCprCurrentAlarm(status.faultCode, "12:00:00");
+    const log = decodeLogEventPayload([level === "WARN" ? 1 : 2, code >> 8, code & 255, code >> 8, 0, 0, 0, 0], "session");
+    assert.equal(current?.level, level);
+    assert.equal(log.eventName, current?.event);
+    assert.equal(log.summary, current?.event);
+    assert.equal(log.alarmLifecycle, AlarmLifecycle.Transient);
+  }
+  assert.equal(createCprCurrentAlarm(decodeStatusPayload([0,0,0,0,0,0,82,0,0,0], "session").faultCode, "12:00:01"), null);
 });

@@ -2,13 +2,13 @@ import type { Locale } from "./i18n";
 import type { MachineLog } from "./types";
 
 export const SUPPORTED_CPR_LOG_CODES = [
-  0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109, 0x010a, 0x010b,
-  0x0201, 0x0202, 0x0203,
-  0x0301, 0x0302, 0x0303,
-  0x0401, 0x0402, 0x0403,
-  0x0501, 0x0502,
-  0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x0606, 0x0607, 0x0608, 0x0609, 0x060a,
-  0x0701, 0x0702, 0x0703, 0x0704, 0x0705, 0x0706, 0x0707,
+    0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109, 0x010a, 0x010b, 0x010c, 0x010d, 0x010e, 0x010f,
+    0x0201, 0x0202, 0x0203,
+    0x0301, 0x0302, 0x0303, 0x0304, 0x0305,
+    0x0401, 0x0402, 0x0403, 0x0404,
+    0x0501, 0x0502, 0x0503,
+    0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x0606, 0x0607, 0x0608, 0x0609, 0x060a,
+    0x0701, 0x0702, 0x0703, 0x0704, 0x0705, 0x0706, 0x0707,
 ] as const;
 
 const supportedCprLogCodes = new Set<number>(SUPPORTED_CPR_LOG_CODES);
@@ -39,6 +39,15 @@ function moduleLabel(code: number, locale: Locale): string {
 function eventLabel(code: number, arg0: number, arg1: number, locale: Locale): string {
   const english = locale === "en";
   switch (code) {
+    case 0x010c: return english ? "Position sensor fault" : "位置传感器异常";
+    case 0x010d: return english ? "Position sensor A fault" : "位置传感器 A 异常";
+    case 0x010e: return english ? "Position sensor B fault" : "位置传感器 B 异常";
+    case 0x010f: return english ? "Motor fault" : "电机故障";
+    case 0x0304: return english ? "Low battery warning" : "低电量警告";
+    case 0x0305: return english ? "Battery depleted" : "电池耗尽";
+    case 0x0404: return english ? "EtCO₂ module disconnected" : "呼末 CO₂ 模组未连接";
+    case 0x0503: return english ? "Wireless connection failed" : "无线连接失败";
+
     case 0x0101: return english ? "Compression Hardware Fault" : "按压硬件故障";
     case 0x0102: return english ? "Invalid Compression Parameters" : "按压参数异常";
     case 0x0103: return english ? "Compression Setting Changed" : "按压参数变更";
@@ -267,6 +276,15 @@ function eventSummary(code: number, arg0: number, arg1: number, locale: Locale):
   const fourth = (arg1 >> 8) & 0xff;
 
   switch (code) {
+    case 0x010c: return english ? "Position sensor fault" : "位置传感器异常";
+    case 0x010d: return english ? "Position sensor A fault" : "位置传感器 A 异常";
+    case 0x010e: return english ? "Position sensor B fault" : "位置传感器 B 异常";
+    case 0x010f: return english ? "Motor fault" : "电机故障";
+    case 0x0304: return english ? "Low battery warning" : "低电量警告";
+    case 0x0305: return english ? "Battery depleted" : "电池耗尽";
+    case 0x0404: return english ? "EtCO₂ module disconnected" : "呼末 CO₂ 模组未连接";
+    case 0x0503: return english ? "Wireless connection failed" : "无线连接失败";
+
     case 0x0101: return pressFaultSummary(first, second, third, fourth, english);
     case 0x0102: return english ? `Invalid compression parameters: target depth ${second} mm, actual depth ${third} mm` : `按压参数异常：目标深度 ${second} mm，实际深度 ${third} mm`;
     case 0x0103: return english ? `Compression depth changed from ${second} mm to ${third} mm` : `按压深度已由 ${second} mm 调整为 ${third} mm`;

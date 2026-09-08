@@ -88,10 +88,10 @@ export default function RealtimePage({
       </section>
 
       {realtime.fault && (
-        <section className="liquid-error-banner grid gap-2 rounded-box px-3.5 py-3" role="alert" aria-label={t("realtime.currentFault")}>
+        <section className={`${realtime.headlineStatus === "warn" ? "border border-warning/40 bg-warning/10" : "liquid-error-banner"} grid gap-2 rounded-box px-3.5 py-3`} role="alert" aria-label={t(realtime.headlineStatus === "warn" ? "realtime.warning" : "realtime.currentFault")}>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="badge badge-error badge-sm font-bold">{t("realtime.currentFault")}</span>
-            <strong className="text-sm font-extrabold text-error">{realtime.fault.title}</strong>
+            <span className={`badge ${realtime.headlineStatus === "warn" ? "badge-warning" : "badge-error"} badge-sm font-bold`}>{t(realtime.headlineStatus === "warn" ? "realtime.warning" : "realtime.currentFault")}</span>
+            <strong className={`text-sm font-extrabold ${realtime.headlineStatus === "warn" ? "text-warning" : "text-error"}`}>{realtime.fault.title}</strong>
           </div>
           <p className="m-0 text-sm font-medium leading-relaxed text-base-content/70">{realtime.fault.detail}</p>
         </section>

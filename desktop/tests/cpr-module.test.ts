@@ -5,6 +5,7 @@ import {
   HISTORY_EXPORT_BATCH_SIZE,
   HISTORY_PAGE_SIZE,
   cprDeviceModule,
+  createCprCurrentAlarm,
   historyTargetPage,
   historyTotalPages,
   refreshCprState,
@@ -418,4 +419,15 @@ describe("reduceCprState", () => {
     expect(state.liveLogs[0]?.summary).toBe("主控与从控通信已建立，自检用时 4 ms");
     expect(reduced.summary.alarmCount).toBe(0);
   });
+});
+
+
+test("new MCC status alarms preserve severity and clear on recovery", () => {
+  for (const code of [0x010c,0x010d,0x010e,0x010f,0x0304,0x0305,0x0404,0x0503]) {
+    const alarm = createCprCurrentAlarm(code, "12:00:00", "zh-CN");
+    expect(alarm?.alarmLifecycle).toBe(AlarmLifecycle.Active);
+    expect(alarm?.level).toBe([0x010d,0x010e,0x0304,0x0404,0x0503].includes(code) ? "WARN" : "ERROR");
+    expect(alarm?.event).not.toBe("设备状态数据异常");
+  }
+  expect(createCprCurrentAlarm(0, "12:00:01", "zh-CN")).toBeNull();
 });

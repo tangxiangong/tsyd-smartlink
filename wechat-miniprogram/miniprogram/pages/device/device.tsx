@@ -10,7 +10,7 @@ import {
 import { MetricChart } from "../../components/metric-chart/metric-chart";
 import { RealtimeAlarmCenter } from "../../components/realtime-alarm-center/realtime-alarm-center";
 import { CPR_MODEL_NAME, identifyDevice } from "../../services/device-identification";
-import { createCprCurrentAlarm } from "../../services/cpr-alarm";
+import { cprAlarmLevel, cprAlarmName, createCprCurrentAlarm } from "../../services/cpr-alarm";
 import { InfusionPumpWorkspace } from "./infusion-pump-workspace";
 import type { BatteryDetails, DeviceSession, RunState } from "../../services/types";
 import { disconnectSession, getBatteryDetails } from "../../services/device-controller";
@@ -227,12 +227,13 @@ function MonitorContent({
 }) {
   const status = session.status;
   const sample = session.sample;
+  const warning = cprAlarmLevel(status?.faultCode ?? 0) === "WARN";
   return (
     <>
       <View className={`run-panel surface run-${runState}`}>
         <View className="run-copy">
           <View className="run-badges">
-            <Text className={`badge badge-${statusTone(runState)}`}>{headline(runState)}</Text>
+            <Text className={`badge badge-${warning ? "warning" : statusTone(runState)}`}>{warning ? "设备警告" : headline(runState)}</Text>
             {runState === "running" && <Text className="badge badge-success">CPR 开启</Text>}
           </View>
           <Text className="run-summary">{statusSummary(session)}</Text>
@@ -246,9 +247,9 @@ function MonitorContent({
       </View>
 
       {runState === "fault" && (
-        <View className="fault-panel" role="alert">
+        <View className={`fault-panel${warning ? " warning-panel" : ""}`} role="alert">
           <View className="fault-heading">
-            <Text className="badge badge-error">当前故障</Text>
+            <Text className={`badge badge-${warning ? "warning" : "error"}`}>{warning ? "当前警告" : "当前故障"}</Text>
             <Text className="fault-title">{faultTitle(status?.faultCode ?? 0)}</Text>
           </View>
           <Text className="fault-detail">设备报告运行故障，请检查对应硬件和连接；详细原因可在设备日志中查看。</Text>
@@ -429,9 +430,7 @@ function statusSummary(session: DeviceSession): string {
 }
 
 function faultTitle(code: number): string {
-  if (code === 0x0101) return "按压硬件故障";
-  if (code === 0x0601) return "从控通信离线";
-  return "设备状态数据异常";
+  return cprAlarmName(code);
 }
 
 function shouldShowCprComparison(state?: RunState): boolean {

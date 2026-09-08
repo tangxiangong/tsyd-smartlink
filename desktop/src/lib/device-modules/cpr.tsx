@@ -7,7 +7,7 @@ import BatteryIndicator from "$lib/components/BatteryIndicator";
 import { localizeCprLog } from "$lib/cpr-log-i18n";
 import { useI18n } from "$lib/i18n-react";
 import { buildTelemetryTrendPoint } from "$lib/telemetry";
-import { describeCprFault } from "$lib/cpr-faults";
+import { cprAlarmLevel, describeCprFault } from "$lib/cpr-faults";
 import { CPR_MODEL_NAME } from "$lib/device-identification";
 import { getBleBattery, loadBleHistoryPage, loadBleLogStorage } from "$lib/ble-client";
 import { getWifiBattery, loadWifiHistoryPage, loadWifiLogStorage } from "$lib/wifi-client";
@@ -348,7 +348,7 @@ export function createCprCurrentAlarm(
     id: `cpr-current-alarm-${faultCode}`,
     date: receivedAt.toLocaleDateString("zh-CN"),
     time: lastSync,
-    level: "ERROR",
+    level: cprAlarmLevel(faultCode),
     module: locale === "zh-CN" ? "心肺复苏机" : "CPR Device",
     event: fault.title,
     summary: locale === "zh-CN" ? `当前设备报警：${fault.title}` : `Active device alarm: ${fault.title}`,
@@ -635,8 +635,8 @@ function CprView({
       running: runState === "running",
       mode,
       runtimeSeconds: status?.runtimeSeconds ?? 0,
-      headline: runState === "fault" ? t("realtime.headlineFault") : runState === "paused" ? t("realtime.headlinePaused") : runState === "running" ? t("realtime.headlineRunning") : t("realtime.headlineIdle"),
-      headlineStatus: runState === "fault" ? "error" : runState === "paused" ? "warn" : runState === "running" ? "ok" : "idle",
+      headline: runState === "fault" ? t(cprAlarmLevel(status?.faultCode ?? 0) === "WARN" ? "realtime.warning" : "realtime.headlineFault") : runState === "paused" ? t("realtime.headlinePaused") : runState === "running" ? t("realtime.headlineRunning") : t("realtime.headlineIdle"),
+      headlineStatus: runState === "fault" ? (cprAlarmLevel(status?.faultCode ?? 0) === "WARN" ? "warn" : "error") : runState === "paused" ? "warn" : runState === "running" ? "ok" : "idle",
       summary: runState === "fault"
         ? fault?.title ?? t("realtime.faultUnknown")
         : runState === "paused"

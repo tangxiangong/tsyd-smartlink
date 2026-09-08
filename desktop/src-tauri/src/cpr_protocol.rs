@@ -3,8 +3,8 @@ use serde::Serialize;
 use zeroize::Zeroize;
 
 pub use crate::device_protocol::{
-    MAGIC, MAX_FRAME_LEN, MAX_PAYLOAD_LEN, MIN_FRAME_LEN, VERSION_MAJOR, VERSION_MINOR,
-    crc16_modbus,
+    crc16_modbus, MAGIC, MAX_FRAME_LEN, MAX_PAYLOAD_LEN, MIN_FRAME_LEN, VERSION_MAJOR,
+    VERSION_MINOR,
 };
 
 pub const CPR_PROFILE_ID: u16 = 1;
@@ -54,7 +54,9 @@ const STREAM_SPO2_OFFSET: usize = 10;
 const STREAM_PULSE_RATE_OFFSET: usize = 11;
 const STREAM_FLAGS_OFFSET: usize = 13;
 const OPTIONAL_U16_INVALID: u16 = 0xFFFF;
-const SUPPORTED_STATUS_FAULT_CODES: &[u16] = &[0x0000, 0x0101, 0x0601];
+const SUPPORTED_STATUS_FAULT_CODES: &[u16] = &[
+    0x0000, 0x0101, 0x0601, 0x010c, 0x010d, 0x010e, 0x010f, 0x0304, 0x0305, 0x0404, 0x0503,
+];
 const STREAM_DEPTH_VALID_BIT: u8 = 0;
 const STREAM_RATE_VALID_BIT: u8 = 1;
 const STREAM_TIDAL_VOLUME_VALID_BIT: u8 = 2;
@@ -101,10 +103,10 @@ const STORED_LOG_CODE_OFFSET: usize = 6;
 const STORED_LOG_ARG0_OFFSET: usize = 8;
 const STORED_LOG_ARG1_OFFSET: usize = 10;
 pub(crate) const SUPPORTED_LOG_EVENT_CODES: &[u16] = &[
-    0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109, 0x010A, 0x010B, 0x0201,
-    0x0202, 0x0203, 0x0301, 0x0302, 0x0303, 0x0401, 0x0402, 0x0403, 0x0501, 0x0502, 0x0601, 0x0602,
-    0x0603, 0x0604, 0x0605, 0x0606, 0x0607, 0x0608, 0x0609, 0x060A, 0x0701, 0x0702, 0x0703, 0x0704,
-    0x0705, 0x0706, 0x0707,
+    0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109, 0x010a, 0x010b, 0x010c,
+    0x010d, 0x010e, 0x010f, 0x0201, 0x0202, 0x0203, 0x0301, 0x0302, 0x0303, 0x0304, 0x0305, 0x0401,
+    0x0402, 0x0403, 0x0404, 0x0501, 0x0502, 0x0503, 0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x0606,
+    0x0607, 0x0608, 0x0609, 0x060a, 0x0701, 0x0702, 0x0703, 0x0704, 0x0705, 0x0706, 0x0707,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1086,6 +1088,15 @@ fn log_event_summary(code: u16, arg0: u16, arg1: u16) -> String {
     let fourth = (arg1 >> 8) as u8;
 
     match code {
+        0x010c => "位置传感器异常".into(),
+        0x010d => "位置传感器 A 异常".into(),
+        0x010e => "位置传感器 B 异常".into(),
+        0x010f => "电机故障".into(),
+        0x0304 => "低电量警告".into(),
+        0x0305 => "电池耗尽".into(),
+        0x0404 => "呼末 CO₂ 模组未连接".into(),
+        0x0503 => "无线连接失败".into(),
+
         0x0101 => press_fault_summary(first, second, third, fourth),
         0x0102 => format!(
             "按压参数异常：目标深度 {} mm，实际深度 {} mm",
@@ -1319,6 +1330,15 @@ fn log_module_label(module: u8) -> &'static str {
 
 fn log_event_label(code: u16, arg0: u16, arg1: u16) -> &'static str {
     match code {
+        0x010c => "位置传感器异常",
+        0x010d => "位置传感器 A 异常",
+        0x010e => "位置传感器 B 异常",
+        0x010f => "电机故障",
+        0x0304 => "低电量警告",
+        0x0305 => "电池耗尽",
+        0x0404 => "呼末 CO₂ 模组未连接",
+        0x0503 => "无线连接失败",
+
         0x0101 => "按压硬件故障",
         0x0102 => "按压参数异常",
         0x0103 => "按压参数变更",
@@ -1645,7 +1665,13 @@ mod tests {
 
     #[test]
     fn accepts_only_status_faults_with_facade_adapters() {
-        assert_eq!(SUPPORTED_STATUS_FAULT_CODES, &[0x0000, 0x0101, 0x0601]);
+        assert_eq!(
+            SUPPORTED_STATUS_FAULT_CODES,
+            &[
+                0x0000, 0x0101, 0x0601, 0x010c, 0x010d, 0x010e, 0x010f, 0x0304, 0x0305, 0x0404,
+                0x0503
+            ]
+        );
 
         for &fault_code in SUPPORTED_STATUS_FAULT_CODES {
             let mut payload = [0x01, 0x04, 0x2A, 0x00, 0x00, 0x00, 82, 0, 0, 0];
@@ -1796,10 +1822,11 @@ mod tests {
                     info.product_number(),
                     (!suffix.is_empty()).then(|| format!("{model}{suffix}"))
                 );
-                assert!(
-                    HelloAckPayload::decode(INFUSION_PROFILE_ID, &payload[..payload.len() - 1])
-                        .is_err()
-                );
+                assert!(HelloAckPayload::decode(
+                    INFUSION_PROFILE_ID,
+                    &payload[..payload.len() - 1]
+                )
+                .is_err());
             }
         }
         for invalid in [
@@ -2030,8 +2057,32 @@ mod tests {
     }
 
     #[test]
+    fn mcc_alarm_codes_share_existing_status_and_log_payloads() {
+        for code in [
+            0x010c, 0x010d, 0x010e, 0x010f, 0x0304, 0x0305, 0x0404, 0x0503,
+        ] {
+            let status = [3, 0, 0, 0, 0, 0, 82, code as u8, (code >> 8) as u8, 0];
+            assert_eq!(StatusPayload::decode(&status).unwrap().fault_code, code);
+            let event = [
+                2,
+                (code >> 8) as u8,
+                code as u8,
+                (code >> 8) as u8,
+                0,
+                0,
+                0,
+                0,
+            ];
+            assert_eq!(LogEventPayload::decode(&event).unwrap().code, code);
+        }
+        for opcode in 0x3A..=0x3D {
+            assert!(FrameType::try_from(opcode).is_err());
+        }
+    }
+
+    #[test]
     fn every_supported_event_has_a_human_readable_facade_adapter() {
-        assert_eq!(SUPPORTED_LOG_EVENT_CODES.len(), 39);
+        assert_eq!(SUPPORTED_LOG_EVENT_CODES.len(), 47);
 
         for &code in SUPPORTED_LOG_EVENT_CODES {
             let label = log_event_label(code, 0, 0);

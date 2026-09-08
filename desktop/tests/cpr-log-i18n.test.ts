@@ -8,7 +8,7 @@ import type { MachineLog } from "../src/lib/types";
 
 describe("CPR log localization", () => {
   test("provides a complete English facade for every supported device event", () => {
-    expect(SUPPORTED_CPR_LOG_CODES).toHaveLength(39);
+    expect(SUPPORTED_CPR_LOG_CODES).toHaveLength(47);
 
     for (const code of SUPPORTED_CPR_LOG_CODES) {
       const description = describeCprLog(code, 0x2a01, 0x6404, "en");
@@ -23,7 +23,7 @@ describe("CPR log localization", () => {
       SUPPORTED_CPR_LOG_CODES.filter((code) => (code >> 8) === index + 1).length,
     );
 
-    expect(counts).toEqual([11, 3, 3, 3, 2, 10, 7]);
+    expect(counts).toEqual([15, 3, 5, 4, 3, 10, 7]);
   });
 
   test("renders the carbon dioxide module and events with chemical notation", () => {

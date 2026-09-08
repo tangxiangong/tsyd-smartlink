@@ -1031,3 +1031,9 @@
     animation: none;
   }
 }
+
+.warning-panel {
+  border-color: var(--warning);
+  background: rgba(183, 121, 31, 0.1);
+}
+.warning-panel .fault-title { color: var(--warning); }
