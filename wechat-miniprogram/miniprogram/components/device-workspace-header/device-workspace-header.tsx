@@ -10,6 +10,7 @@ type Props = {
   activeTab: DeviceWorkspaceTab;
   disconnecting: boolean;
   showBattery?: boolean;
+  showLogs?: boolean;
   modelName?: string;
   onSelectTab: (tab: DeviceWorkspaceTab) => void;
   onDisconnect: () => void;
@@ -20,6 +21,7 @@ export function DeviceWorkspaceHeader({
   activeTab,
   disconnecting,
   showBattery = true,
+  showLogs = true,
   modelName,
   onSelectTab,
   onDisconnect,
@@ -59,7 +61,7 @@ export function DeviceWorkspaceHeader({
           ["monitor", "监护"],
           ["device", "设备"],
           ["logs", "日志"],
-        ] as const).map(([tab, label]) => (
+        ] as const).filter(([tab]) => showLogs || tab !== "logs").map(([tab, label]) => (
           <Button
             key={tab}
             className={`workspace-tab ${activeTab === tab ? "workspace-tab-active" : ""}`}

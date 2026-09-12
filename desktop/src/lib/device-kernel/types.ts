@@ -1,3 +1,4 @@
+import type { InjectionPatch } from "$lib/injection-protocol";
 import type { ComponentType } from "react";
 import type { Locale } from "$lib/i18n";
 import type {
@@ -26,6 +27,7 @@ export type DeviceProfile = {
 };
 
 export type DeviceEvent =
+  | { type: "injection"; payload: InjectionPatch; receivedAt: Date }
   | { type: "status"; payload: BleStatusEvent; receivedAt: Date }
   | { type: "sample"; payload: BleStreamSampleEvent; receivedAt: Date }
   | { type: "targets"; payload: BleTargetsEvent; receivedAt: Date }

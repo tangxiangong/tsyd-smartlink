@@ -1,3 +1,4 @@
+import type { InjectionState } from "../protocol/injection-protocol";
 export type ConnectionKind = "wifi" | "bluetooth";
 export type ConnectionState = "disconnected" | "discovering" | "connecting" | "connected" | "failed";
 export type LogLevel = "INFO" | "WARN" | "ERROR" | "DEBUG";
@@ -226,6 +227,7 @@ export interface LogStorageInfo {
 export type LogStorageStatus = "loading" | "ready" | "failed";
 
 export interface DeviceSession {
+  injectionTelemetry?: InjectionState | null;
   profile: DeviceProfile;
   connectionState: ConnectionState;
   status: StatusEvent | null;

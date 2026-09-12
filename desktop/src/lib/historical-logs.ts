@@ -1,3 +1,4 @@
+import { injectionLogModule, injectionLogEvent, injectionLogSummary } from "./injection-log";
 import type { HistoricalLogRecord, HistoryCursor, HistoryFilters, MachineLog } from "./types";
 
 export type MatchingHistoryChunk = {
@@ -27,7 +28,7 @@ function formatStoredDate(dateYyyymmdd: number) {
 }
 
 function formatStoredTime(dateYyyymmdd: number, timestampSec: number, profileId?: number) {
-  if (profileId === 2) {
+  if (profileId === 2 || profileId === 3) {
     // The pump stores seconds within the day, independently of its calendar.
     // An unavailable date must not hide a time that is present in the record.
     if (!Number.isInteger(timestampSec) || timestampSec < 0 || timestampSec >= 24 * 60 * 60) return "--";
@@ -50,10 +51,10 @@ export function historicalLogToMachineLog(log: HistoricalLogRecord, profileId?: 
     date,
     time,
     level: log.level,
-    module: log.module,
-    event: log.eventName,
-    summary: log.summary,
-    integrity: "已校验",
+    module: profileId === 3 ? injectionLogModule(log.code >> 8) : log.module,
+    event: profileId === 3 ? injectionLogEvent(log.code) : log.eventName,
+    summary: profileId === 3 ? injectionLogSummary(log.code, log.arg0, log.arg1) : log.summary,
+    integrity: profileId === 3 ? "需复核" : "已校验",
     source: "stored",
     history: {
       dateYyyymmdd: log.dateYyyymmdd,

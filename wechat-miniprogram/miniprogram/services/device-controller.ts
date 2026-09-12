@@ -1,3 +1,4 @@
+import { injectionModel, INJECTION_PROFILE_ID } from "../protocol/injection-protocol";
 import {
   connectBleDevice,
   connectBleForWifiOnboarding,
@@ -69,7 +70,7 @@ export async function establishBluetoothSession(
     await startBleStream(profile.address);
     const status = await getBleStatus(profile.address);
     addSession(profile, status);
-    void loadBleLogStorage(profile.address)
+    if (profile.profileId !== INJECTION_PROFILE_ID) void loadBleLogStorage(profile.address)
       .then((info) => setSessionLogStorage(profile!.sessionId, "ready", info))
       .catch((error) => {
         console.warn("读取蓝牙日志占用失败", error);
@@ -112,7 +113,7 @@ export async function provisionAndEstablishWifiSession(
       endpoint,
       deviceDisplayName: alias,
       advertisedName: device.advertisedName,
-      profileId: infusionPumpModelName(device.advertisedName) ? 2 : 1,
+      profileId: injectionModel(device.advertisedName) ? INJECTION_PROFILE_ID : infusionPumpModelName(device.advertisedName) ? 2 : 1,
       // The PIN is one shared device credential; the telemetry link re-presents it.
       pairingPin,
       rememberTrust,
@@ -166,7 +167,7 @@ export async function establishWifiEndpointSession(
     }
     if (handoff.rememberTrust) await rememberWifiDevice(profile, handoff);
     addSession(profile, status);
-    void loadWifiLogStorage(profile.address)
+    if (profile.profileId !== INJECTION_PROFILE_ID) void loadWifiLogStorage(profile.address)
       .then((info) => setSessionLogStorage(profile!.sessionId, "ready", info))
       .catch((error) => {
         console.warn("读取 Wi-Fi 日志占用失败", error);

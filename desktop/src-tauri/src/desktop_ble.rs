@@ -417,7 +417,9 @@ fn validate_history_filters(profile_id: u16, filters: &HistoryFiltersDto) -> Res
         return Err("日志级别筛选值无效".to_string());
     }
     let valid_module = |module: u8| {
-        if profile_id == INFUSION_PROFILE_ID {
+        if profile_id == crate::cpr_protocol::INJECTION_PROFILE_ID {
+            (1..=4).contains(&module)
+        } else if profile_id == INFUSION_PROFILE_ID {
             (1..=2).contains(&module)
         } else {
             (1..=7).contains(&module)
@@ -430,7 +432,9 @@ fn validate_history_filters(profile_id: u16, filters: &HistoryFiltersDto) -> Res
         return Err("日志模块筛选值无效".to_string());
     }
     let valid_event = |code: u16| {
-        if profile_id == INFUSION_PROFILE_ID {
+        if profile_id == crate::cpr_protocol::INJECTION_PROFILE_ID {
+            (1..=4).contains(&(code >> 8)) && (1..=16).contains(&(code & 255))
+        } else if profile_id == INFUSION_PROFILE_ID {
             matches!(code, 0x0102 | 0x0105..=0x0107 | 0x0109..=0x010A | 0x0201..=0x0214)
         } else {
             SUPPORTED_LOG_EVENT_CODES.contains(&code)
@@ -1631,6 +1635,14 @@ impl DesktopBleSession {
             .await?;
         let storage = LogStoragePayload::decode(response.payload())
             .map_err(|error| format!("无法解码日志存储响应：{error:?}"))?;
+        if profile_id == crate::cpr_protocol::INJECTION_PROFILE_ID {
+            return Ok(log_storage_dto(
+                storage,
+                LogModuleUsagePayload {
+                    module_records: Vec::new(),
+                },
+            ));
+        }
         let response = self
             .send_frame_with_payload_timeout_and_wait(
                 FrameType::LogModuleUsageRequest,
@@ -2485,7 +2497,10 @@ async fn emit_decoded_frame(
     frame: &CprFrame,
 ) {
     let session_id = format!("ble:{}", peripheral.id());
-    if frame.profile_id() == crate::cpr_protocol::INFUSION_PROFILE_ID {
+    if matches!(
+        frame.profile_id(),
+        crate::cpr_protocol::INFUSION_PROFILE_ID | crate::cpr_protocol::INJECTION_PROFILE_ID
+    ) {
         match frame.frame_type() {
             FrameType::LogEvent => {
                 if let Ok(ack) = CprFrame::new_for_profile(
@@ -2669,7 +2684,10 @@ fn decode_status_snapshot(
     // Profile 2 STATUS is decoded from the transport-neutral `device-frame`
     // event by the infusion module. Treating it as the CPR payload here makes
     // a successful trusted reconnect fail during bootstrap.
-    if response.profile_id() == INFUSION_PROFILE_ID {
+    if matches!(
+        response.profile_id(),
+        INFUSION_PROFILE_ID | crate::cpr_protocol::INJECTION_PROFILE_ID
+    ) {
         return Ok(None);
     }
     let status = StatusPayload::decode(response.payload())
@@ -2975,7 +2993,12 @@ fn next_generation(current: u64) -> u64 {
 
 fn profile_id_for_advertised_name(advertised_name: &str) -> u16 {
     let normalized = advertised_name.trim().to_ascii_uppercase();
-    if normalized.starts_with("TS-1003A") || normalized.starts_with("TS-1003B") {
+    if ["TS-1002A", "TS-1002B", "TS-1002C"]
+        .iter()
+        .any(|prefix| normalized.starts_with(prefix))
+    {
+        crate::cpr_protocol::INJECTION_PROFILE_ID
+    } else if normalized.starts_with("TS-1003A") || normalized.starts_with("TS-1003B") {
         crate::cpr_protocol::INFUSION_PROFILE_ID
     } else {
         CPR_PROFILE_ID

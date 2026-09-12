@@ -1,3 +1,4 @@
+import { createInjectionCurrentAlarm } from "../../services/injection-pump";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Image, Input, ScrollView, Text, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
@@ -138,7 +139,9 @@ export default function OverviewPage() {
       profileId: session.profile.profileId,
       deviceName: session.profile.alias,
       logs: session.liveLogs,
-      currentAlarm: session.profile.profileId === 2
+      currentAlarm: session.profile.profileId === 3
+        ? createInjectionCurrentAlarm(session.injectionTelemetry, session.lastSync)
+        : session.profile.profileId === 2
         ? createInfusionCurrentAlarm(session.infusionTelemetry?.faultCode ?? 0, session.lastSync)
         : session.profile.profileId === 1
           ? createCprCurrentAlarm(session.status?.faultCode ?? 0, session.lastSync)
@@ -146,7 +149,8 @@ export default function OverviewPage() {
     })),
     [snapshot.sessions],
   );
-  const running = online.filter((session) => (
+  const running = online.filter((session) => session.profile.profileId === 3
+    ? session.injectionTelemetry?.status?.state === 1 : (
     session.infusionTelemetry?.runState ?? session.status?.state
   ) === "running").length;
   const alarms = online.filter((session) => getAlarmCount(session) > 0).length;

@@ -1,3 +1,4 @@
+import { decodeInjectionFrame, injectionModel, INJECTION_PROFILE_ID } from "../protocol/injection-protocol";
 import {
   CPR_PROFILE_ID,
   CprFrameStreamDecoder,
@@ -328,6 +329,11 @@ export async function stopBleStream(peripheralId: string): Promise<void> {
 export async function getBleStatus(peripheralId: string) {
   const session = requireSession(peripheralId);
   const frame = await request(session, FrameType.GetStatus, [], [FrameType.Status]);
+  if (session.profileId === INJECTION_PROFILE_ID) {
+    const decoded = decodeInjectionFrame({ profileId: frame.profileId, opcode: frame.frameType, payload: frame.payload });
+    if (decoded?.kind !== "status") throw new Error("设备状态响应格式不正确");
+    return null;
+  }
   return decodeStatusPayload(frame.payload, session.sessionId);
 }
 
@@ -446,6 +452,7 @@ export async function loadBleLogStorage(peripheralId: string): Promise<LogStorag
       LOG_QUERY_TIMEOUT_MS,
     );
     const storage = decodeLogStoragePayload(storageFrame.payload);
+    if (session.profileId === INJECTION_PROFILE_ID) return { ...storage, moduleRecords: [] };
     const usageFrame = await request(
       session,
       FrameType.LogModuleUsageRequest,
@@ -623,7 +630,15 @@ function dispatchFrame(session: BleSession, frame: CprFrame): void {
   }
 
   try {
-    if (frame.profileId === INFUSION_PROFILE_ID) {
+    if (frame.profileId === INJECTION_PROFILE_ID) {
+      const decoded = decodeInjectionFrame({ profileId: frame.profileId, opcode: frame.frameType, payload: frame.payload });
+      if (decoded) emitTransportEvent({ type: "injection", sessionId: session.sessionId, payload: decoded });
+      if (frame.frameType === FrameType.SessionClosing) {
+        const closing = decodeSessionClosing(frame.payload);
+        session.pendingClose = beginTransportClose(closing.message, closing.reason);
+        void enqueueWrite(session, encodeCprFrame(createCprFrame(FrameType.Ack, frame.seq, [], session.profileId))).catch(() => undefined);
+      }
+    } else if (frame.profileId === INFUSION_PROFILE_ID) {
       const decoded = decodeInfusionFrame({
         profileId: frame.profileId,
         opcode: frame.frameType,
@@ -737,6 +752,7 @@ async function request(
 }
 
 function infusionProfileForName(advertisedName: string): number {
+  if (injectionModel(advertisedName)) return INJECTION_PROFILE_ID;
   const normalized = advertisedName.trim().toUpperCase();
   return normalized.startsWith("TS-1003A") || normalized.startsWith("TS-1003B")
     ? INFUSION_PROFILE_ID

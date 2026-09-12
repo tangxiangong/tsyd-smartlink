@@ -1,6 +1,7 @@
+import { injectionModel } from "./injection-protocol";
 import type { Locale } from "./i18n";
 
-export type DeviceType = "cpr" | "infusionPump" | "unknown";
+export type DeviceType = "cpr" | "infusionPump" | "injectionPump" | "unknown";
 
 export type DevicePresentation = {
   type: DeviceType;
@@ -10,6 +11,8 @@ export type DevicePresentation = {
 export const CPR_MODEL_NAME = "TS-3003E";
 export const CPR_PROFILE_ID = 1;
 export const INFUSION_PUMP_PROFILE_ID = 2;
+export const INJECTION_PUMP_PROFILE_ID = 3;
+export const injectionPumpModelName = (name: string): string | null => injectionModel(name)?.model ?? null;
 export const INFUSION_PUMP_MODELS = ["TS-1003AH", "TS-1003BH", "TS-1003A", "TS-1003B"] as const;
 
 export function infusionPumpModelName(advertisedName: string): string | null {
@@ -27,7 +30,7 @@ export function recognizedDeviceModelName(
   ) {
     return CPR_MODEL_NAME;
   }
-  return infusionPumpModelName(advertisedName);
+  return injectionPumpModelName(advertisedName) ?? infusionPumpModelName(advertisedName);
 }
 
 export function identifyDevice(
@@ -35,6 +38,10 @@ export function identifyDevice(
   locale: Locale,
   profileId?: number | null,
 ): DevicePresentation {
+  const model = injectionModel(advertisedName);
+  if (profileId === INJECTION_PUMP_PROFILE_ID || model) {
+    return { type: "injectionPump", displayName: model ? (locale === "zh-CN" ? `${model?.channels ?? ""}通道注射泵` : `${model?.channels ?? ""}-channel Syringe Pump`) : locale === "zh-CN" ? "注射泵" : "Syringe Pump" };
+  }
   if (
     profileId === CPR_PROFILE_ID ||
     advertisedName.trim().toUpperCase().startsWith(CPR_MODEL_NAME)

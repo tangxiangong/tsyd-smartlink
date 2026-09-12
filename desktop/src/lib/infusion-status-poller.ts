@@ -19,7 +19,7 @@ export class InfusionStatusPoller {
   ) {}
 
   register(profile: DeviceProfile, now: number) {
-    if (profile.profileId !== INFUSION_PROFILE_ID) return;
+    if (profile.profileId !== INFUSION_PROFILE_ID && profile.profileId !== 3) return;
     this.sessions.set(profile.sessionId, {
       profile,
       nextPollAt: now + STATUS_INTERVAL_MS,

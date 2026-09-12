@@ -1,3 +1,4 @@
+import { injectionModel } from "../protocol/injection-protocol";
 import { parseSoftApIdentity } from "./softap-identity";
 import { infusionPumpModelName } from "./device-identification";
 import {
@@ -53,7 +54,7 @@ export async function startSoftApOnboarding(
     endpoint,
     deviceDisplayName: identity.displayName,
     advertisedName: identity.displayName,
-    profileId: infusionPumpModelName(identity.displayName) ? 2 : 1,
+    profileId: injectionModel(identity.displayName) ? 3 : infusionPumpModelName(identity.displayName) ? 2 : 1,
     targetSsid,
     pairingPin,
     rememberTrust,

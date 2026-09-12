@@ -1,3 +1,4 @@
+import { emptyInjectionState, reduceInjection } from "../protocol/injection-protocol";
 import type {
   AppSnapshot,
   BleDevice,
@@ -104,6 +105,7 @@ export function addSession(profile: DeviceProfile, status: StatusEvent | null = 
     lastSync: status ? nowTime() : "--",
     lastSampleAtMs: null,
     lastPulseOxSampleAtMs: null,
+    injectionTelemetry: profile.profileId === 3 ? emptyInjectionState() : null,
     infusionTelemetry: profile.profileId === 2 ? emptyInfusionTelemetry(status) : null,
     infusionGeneration: null,
     infusionTextAssemblies: {},
@@ -169,6 +171,7 @@ export function getAlarmCount(session: DeviceSession): number {
   const logCount = session.liveLogs.filter((log) => log.level === "WARN" || log.level === "ERROR").length;
   const runState = session.infusionTelemetry?.runState ?? session.status?.state;
   const faultCode = session.infusionTelemetry?.faultCode ?? session.status?.faultCode ?? 0;
+  if (session.profile.profileId === 3) return session.injectionTelemetry?.channels.filter((channel) => (channel.live?.alarm ?? 0) !== 0).length ?? 0;
   if (session.profile.profileId === 2) {
     return runState === "fault" || faultCode !== 0 ? 1 : 0;
   }
@@ -191,6 +194,15 @@ function handleTransportEvent(event: TransportEvent): void {
   else if (event.type === "sample") reduceSample(event.payload);
   else if (event.type === "targets") reduceTargets(event.payload);
   else if (event.type === "log") reduceLog(event.payload);
+  else if (event.type === "injection") {
+    snapshot.sessions = snapshot.sessions.map((session) => session.profile.sessionId !== event.sessionId ? session : {
+      ...session,
+      injectionTelemetry: reduceInjection(session.injectionTelemetry ?? emptyInjectionState(), event.payload),
+      lastSync: nowTime(),
+      lastSampleAtMs: event.payload.kind === "live" ? Date.now() : session.lastSampleAtMs,
+    });
+    notify();
+  }
   else if (event.type === "infusion") reduceInfusion(event.sessionId, event.payload);
 }
 
@@ -572,7 +584,7 @@ export function historicalLogToMachineLog(log: HistoricalLogRecord): MachineLog 
     module: log.module,
     event: log.eventName,
     summary: log.summary,
-    integrity: "已校验",
+    integrity: log.profileId === 3 ? "需复核" : "已校验",
     source: "stored",
     history: {
       dateYyyymmdd: log.dateYyyymmdd,
@@ -641,7 +653,7 @@ function storedDate(value: number): string {
 
 function storedTime(dateValue: number, timestamp: number, profileId?: number): string {
   if (timestamp < 0 || !Number.isFinite(timestamp)) return "--";
-  if (profileId === 2) {
+  if (profileId === 2 || profileId === 3) {
     if (!Number.isInteger(timestamp) || timestamp > 86_399) return "--";
     const seconds = Math.trunc(timestamp);
     const hours = Math.floor(seconds / 3_600);

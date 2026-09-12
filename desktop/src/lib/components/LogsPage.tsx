@@ -1,3 +1,4 @@
+import { INJECTION_LOG_CODES, INJECTION_LOG_MODULES, injectionLogEvent } from "$lib/injection-log";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { listen } from "@tauri-apps/api/event";
@@ -64,6 +65,7 @@ type Props = {
   showHeading?: boolean;
   showStorage?: boolean;
   showFilters?: boolean;
+  exportOnly?: boolean;
   active?: boolean;
   exportAvailable?: boolean;
   exportContext?: LogExportContext;
@@ -90,6 +92,7 @@ export default function LogsPage({
   showHeading = true,
   showStorage = true,
   showFilters = true,
+  exportOnly = false,
   active = true,
   exportAvailable = true,
   exportContext,
@@ -127,12 +130,13 @@ export default function LogsPage({
     setExportOverlayHost(document.getElementById("global-export-overlays"));
   }, []);
 
+  const injectionProfile = exportContext?.profileId === 3;
   const infusionProfile = exportContext?.profileId === 2;
   const moduleOptions = useMemo(
-    () => infusionProfile
+    () => injectionProfile ? INJECTION_LOG_MODULES.map((name, i) => [String(i + 1), name] as const) : infusionProfile
       ? [["1", "输液操作"], ["2", "输液报警"]] as const
       : Array.from({ length: 7 }, (_, index) => [String(index + 1), logModuleLabel(index + 1, locale)] as const),
-    [infusionProfile, locale],
+    [injectionProfile, infusionProfile, locale],
   );
   const currentExportDeviceKey = useMemo(
     () => exportContext ? logExportDeviceKey(exportContext) : null,
@@ -141,29 +145,29 @@ export default function LogsPage({
   const hasResumableExport = exportCheckpoint !== null;
   const exportLocked = isExporting || hasResumableExport;
   const eventOptions = useMemo(() => {
-    const catalog = infusionProfile
+    const catalog = injectionProfile ? INJECTION_LOG_CODES : infusionProfile
       ? SUPPORTED_INFUSION_STORED_LOG_CODES
       : SUPPORTED_CPR_LOG_CODES;
     return catalog
       .filter((code) => moduleFilter === "all" || (code >> 8) === Number(moduleFilter))
       .map((code) => [
         String(code),
-        infusionProfile
+        injectionProfile ? injectionLogEvent(code) : infusionProfile
           ? (code >> 8) === 1
             ? INFUSION_STORED_ACTION_NAMES[code & 0xff]
             : infusionAlarmName(code & 0xff)
           : describeCprLog(code, 0, 0, locale).event,
       ] as const);
-  }, [infusionProfile, locale, moduleFilter]);
+  }, [injectionProfile, infusionProfile, locale, moduleFilter]);
   const normalizedQuery = query.trim().toLowerCase();
-  const historyFilters = useMemo<HistoryFilters>(() => ({
+  const historyFilters = useMemo<HistoryFilters>(() => exportOnly ? { query: "", startDate: "", endDate: "", level: "all" } : ({
     query: normalizedQuery,
     startDate,
     endDate,
     level: levelFilter,
     moduleId: moduleFilter === "all" ? undefined : Number(moduleFilter),
     eventCode: eventFilter === "all" ? undefined : Number(eventFilter),
-  }), [normalizedQuery, startDate, endDate, levelFilter, moduleFilter, eventFilter]);
+  }), [exportOnly, normalizedQuery, startDate, endDate, levelFilter, moduleFilter, eventFilter]);
   const activeFilterCount = [
     normalizedQuery,
     startDate,
@@ -203,10 +207,10 @@ export default function LogsPage({
   );
 
   useEffect(() => {
-    if (!remoteHistory || !active || exportLocked) return;
+    if (exportOnly || !remoteHistory || !active || exportLocked) return;
     const timer = window.setTimeout(() => void remoteQueryRef.current?.(historyFilters, "reset"), 250);
     return () => window.clearTimeout(timer);
-  }, [historyFilters, locale, active, exportLocked, Boolean(remoteHistory)]);
+  }, [historyFilters, locale, active, exportLocked, exportOnly, Boolean(remoteHistory)]);
 
   const historyQueryText = remoteHistory
     ? t("logs.historyPageQuerying", {
@@ -706,7 +710,7 @@ export default function LogsPage({
         />
       )}
 
-      {showFilters && (
+      {showFilters && !exportOnly && (
       <section className={`grid gap-3 p-3.5 sm:p-4 ${softSurface}`} aria-label={t("logs.filters")}>
         <div className={`flex min-h-8 items-center justify-between gap-3 ${filtersOpen ? "border-b border-base-300/70 pb-3" : ""}`}>
           <button
@@ -855,7 +859,7 @@ export default function LogsPage({
 
       <div ref={listStartRef} className="liquid-surface flex flex-wrap items-center justify-between gap-3 rounded-box border border-base-300 px-3.5 py-2.5">
         <span className="text-xs font-semibold text-base-content/60">
-          {remoteHistory
+          {exportOnly ? t("logs.recordCount", { count: storage?.totalRecords ?? "--" }) : remoteHistory
             ? remoteHistory.totalRecords === null
               ? t("logs.remotePageRecordCount", { page: remoteHistory.page, count: filteredLogs.length })
               : remoteHistory.totalRecords === 0
@@ -876,7 +880,7 @@ export default function LogsPage({
               })}
         </span>
         <div className="flex flex-wrap items-center gap-2">
-          {remoteHistory && onRefreshHistory && (
+          {!exportOnly && remoteHistory && onRefreshHistory && (
             <LogRefreshButton
               loading={remoteHistory.loading}
               disabled={exportLocked || remoteHistory.loading || remoteHistory.counting}
@@ -892,11 +896,12 @@ export default function LogsPage({
             onClick={() => setExportFormatOpen(true)}
           >
             {isExporting && <span className="loading loading-spinner loading-sm" />}
-            <IconLabel icon="file-down" label={exportLocked ? t("logs.exportingAction") : t("logs.exportAction")} />
+            <IconLabel icon="file-down" label={exportLocked ? t("logs.exportingAction") : exportOnly ? (locale === "zh-CN" ? "全量导出" : "Export all") : t("logs.exportAction")} />
           </button>
         </div>
       </div>
 
+      {!exportOnly && <>
       {remoteHistory?.error && (
         <div className="liquid-error-banner alert text-sm text-error">
           {userFacingErrorText(locale, remoteHistory.error, "logHistory")}
@@ -1061,6 +1066,8 @@ export default function LogsPage({
           </div>
         </nav>
       )}
+
+      </>}
 
       {exportOverlayHost && showExportNotice && (exportProgress || exportError) && createPortal(
         exportMinimized ? (

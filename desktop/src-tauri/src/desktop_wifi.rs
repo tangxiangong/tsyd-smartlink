@@ -290,7 +290,9 @@ fn validate_history_filters(profile_id: u16, filters: &HistoryFiltersDto) -> Res
         return Err("日志级别筛选值无效".to_string());
     }
     let valid_module = |module: u8| {
-        if profile_id == INFUSION_PROFILE_ID {
+        if profile_id == crate::cpr_protocol::INJECTION_PROFILE_ID {
+            (1..=4).contains(&module)
+        } else if profile_id == INFUSION_PROFILE_ID {
             (1..=2).contains(&module)
         } else {
             (1..=7).contains(&module)
@@ -303,7 +305,9 @@ fn validate_history_filters(profile_id: u16, filters: &HistoryFiltersDto) -> Res
         return Err("日志模块筛选值无效".to_string());
     }
     let valid_event = |code: u16| {
-        if profile_id == INFUSION_PROFILE_ID {
+        if profile_id == crate::cpr_protocol::INJECTION_PROFILE_ID {
+            (1..=4).contains(&(code >> 8)) && (1..=16).contains(&(code & 255))
+        } else if profile_id == INFUSION_PROFILE_ID {
             matches!(code, 0x0102 | 0x0105..=0x0107 | 0x0109..=0x010A | 0x0201..=0x0214)
         } else {
             SUPPORTED_LOG_EVENT_CODES.contains(&code)
@@ -677,7 +681,9 @@ impl DesktopWifiSession {
         let profile_id = request.profile_id.unwrap_or(CPR_PROFILE_ID);
         if !matches!(
             profile_id,
-            CPR_PROFILE_ID | crate::cpr_protocol::INFUSION_PROFILE_ID
+            CPR_PROFILE_ID
+                | crate::cpr_protocol::INFUSION_PROFILE_ID
+                | crate::cpr_protocol::INJECTION_PROFILE_ID
         ) {
             return Err("设备协议类型无效".to_string());
         }
@@ -1251,6 +1257,14 @@ impl DesktopWifiSession {
             .await?;
         let storage = LogStoragePayload::decode(response.payload())
             .map_err(|_| "设备日志存储响应格式不正确".to_string())?;
+        if profile_id == crate::cpr_protocol::INJECTION_PROFILE_ID {
+            return Ok(log_storage_dto(
+                storage,
+                LogModuleUsagePayload {
+                    module_records: Vec::new(),
+                },
+            ));
+        }
         let response = self
             .request_with_timeout(
                 FrameType::LogModuleUsageRequest,
@@ -1663,7 +1677,11 @@ async fn probe_lan_device_with_connect(
     let result = probe_device_identity(
         &mut stream,
         &addr.to_string(),
-        &[CPR_PROFILE_ID, INFUSION_PROFILE_ID],
+        &[
+            CPR_PROFILE_ID,
+            INFUSION_PROFILE_ID,
+            crate::cpr_protocol::INJECTION_PROFILE_ID,
+        ],
     )
     .await;
     // 只逐项记录端口已连接的地址；空地址的失败由扫描汇总，避免刷屏。
@@ -2254,7 +2272,10 @@ async fn emit_decoded_frame(
     frame: &CprFrame,
     pulse_ox_trace: &mut PulseOxSampleTrace,
 ) {
-    if frame.profile_id() == crate::cpr_protocol::INFUSION_PROFILE_ID {
+    if matches!(
+        frame.profile_id(),
+        crate::cpr_protocol::INFUSION_PROFILE_ID | crate::cpr_protocol::INJECTION_PROFILE_ID
+    ) {
         match frame.frame_type() {
             FrameType::LogEvent => {
                 if let Ok(ack) = CprFrame::new_for_profile(
@@ -2486,7 +2507,10 @@ fn decode_status_snapshot(
 ) -> Result<Option<TelemetryStatusEvent>, String> {
     // Profile 2 STATUS is forwarded as `device-frame` and decoded by the
     // infusion module. It is not the CPR status schema used by this DTO.
-    if response.profile_id() == INFUSION_PROFILE_ID {
+    if matches!(
+        response.profile_id(),
+        INFUSION_PROFILE_ID | crate::cpr_protocol::INJECTION_PROFILE_ID
+    ) {
         return Ok(None);
     }
     let status = StatusPayload::decode(response.payload())

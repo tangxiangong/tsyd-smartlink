@@ -1,3 +1,5 @@
+import { INJECTION_LOG_CODES, injectionLogModule, injectionLogEvent } from "../../protocol/injection-log";
+import { injectionModel } from "../../protocol/injection-protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Input, Picker, ScrollView, Text, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
@@ -156,7 +158,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
   const storageTotalRecordsRef = useRef<number | null>(storageSession?.logStorage?.totalRecords ?? null);
   storageTotalRecordsRef.current = storageSession?.logStorage?.totalRecords ?? null;
   const exportLocked = !["idle", "finished", "failed"].includes(exportTask.status);
-  const headerModelName = storageSession?.profile.profileId === 2
+  const headerModelName = storageSession?.profile.profileId === 3 ? injectionModel(storageSession.profile.advertisedName)?.model : storageSession?.profile.profileId === 2
     ? infusionPumpDisplayModel(
         storageSession.profile.productNumber,
         storageSession.profile.advertisedName,
@@ -185,14 +187,15 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
   }, []);
 
   const profileId = historyProfile?.profileId ?? requiredProfileId ?? 1;
-  const supportedLogCodes = useMemo(() => profileId === 2
+  const exportOnly = profileId === 3;
+  const supportedLogCodes = useMemo(() => profileId === 3 ? INJECTION_LOG_CODES : profileId === 2
     ? SUPPORTED_INFUSION_STORED_LOG_CODES
     : SUPPORTED_CPR_LOG_CODES, [profileId]);
   const moduleOptions = useMemo(() => [
     { value: "all", label: "全部模块" },
-    ...Array.from({ length: profileId === 2 ? 2 : 7 }, (_, index) => ({
+    ...Array.from({ length: profileId === 3 ? 4 : profileId === 2 ? 2 : 7 }, (_, index) => ({
       value: String(index + 1),
-      label: profileId === 2
+      label: profileId === 3 ? injectionLogModule(index + 1) : profileId === 2
         ? infusionStoredLogModuleLabel(index + 1)
         : logModuleLabel(index + 1),
     })),
@@ -205,7 +208,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
         .filter((code) => module === "all" || (code >> 8) === Number(module))
         .map((code) => ({
           value: String(code),
-          label: profileId === 2 ? infusionStoredLogEventName(code) : logEventLabel(code),
+          label: profileId === 3 ? injectionLogEvent(code) : profileId === 2 ? infusionStoredLogEventName(code) : logEventLabel(code),
         })),
     ],
     [module, profileId, supportedLogCodes],
@@ -349,10 +352,10 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
       setHistoryError("");
       return;
     }
-    if (exportLocked) return;
+    if (exportOnly || exportLocked) return;
     const timer = setTimeout(() => void queryHistory("reset"), 250);
     return () => clearTimeout(timer);
-  }, [historyProfileKey, queryHistory, exportLocked]);
+  }, [historyProfileKey, queryHistory, exportLocked, exportOnly]);
 
   // Incoming history can shrink the filtered set under the current page.
   useEffect(() => {
@@ -415,7 +418,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
     if (exportLocked || historyCountLoading) return;
     let format: LogExportFormat | null;
     try {
-      format = await chooseExportFormat();
+      format = await chooseExportFormat(exportOnly);
     } catch (error) {
       await Taro.showToast({ title: userFacingErrorText(error, "logExport"), icon: "none" });
       return;
@@ -429,7 +432,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
         setHistoryLoading(false);
         await logExportTask.start(
           profile,
-          historyFilters,
+          exportOnly ? { query: "", startDate: "", endDate: "", level: "all" } : historyFilters,
           format,
           storageSession?.logStorage?.totalRecords ?? 0,
         );
@@ -512,7 +515,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
               : "请选择一台设备查看日志占用"}
         />
 
-        <View className={`log-filters surface ${filtersOpen ? "filters-open" : ""}`}>
+        {!exportOnly && <View className={`log-filters surface ${filtersOpen ? "filters-open" : ""}`}>
           <View className="filter-panel-heading">
             <Button className="filter-panel-toggle" aria-label={filtersOpen ? "收起日志筛选" : "展开日志筛选"} aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>
             <View className="filter-panel-title">
@@ -589,9 +592,11 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
           )}
         </View>
 
+        }
+
         <View id="logs-list-start" className="log-list-toolbar surface">
           <Text className="log-count">
-            {historyProfile
+            {exportOnly ? `共 ${storageSession.logStorage?.totalRecords ?? "--"} 条设备记录` : historyProfile
               ? historyTotalRecordCount === null
                 ? storageSession.logStorageStatus === "failed" && !historyFiltersActive(historyFilters)
                   ? `第 ${historyPage} 页 · 当前 ${visible.length} 条（总条数读取失败）`
@@ -605,16 +610,17 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
               ? "0 条机器记录"
               : `第 ${logPage.startIndex}–${logPage.endIndex} 条，共 ${logPage.totalItems} 条`}
           </Text>
-          <LogRefreshButton
+          {!exportOnly && <LogRefreshButton
             loading={refreshingLogs}
             disabled={!historyProfile || historyLoading || refreshingLogs || exportLocked}
             onClick={() => void refreshDeviceLogs()}
-          />
+          />}
           <Button className="export-button" size="mini" disabled={historyLoading || historyCountLoading || exportLocked} onClick={() => void exportLogs()}>
-            <IconLabel icon="file-down" label={exportLocked ? `导出中 ${exportTask.matched} 条` : "导出"} tone="on-primary" />
+            <IconLabel icon="file-down" label={exportLocked ? `导出中 ${exportTask.matched} 条` : exportOnly ? "全量导出" : "导出"} tone="on-primary" />
           </Button>
         </View>
 
+        {!exportOnly && <>
         {historyError && (
           <View className="logs-query-error surface" role="alert">
             <Text>{historyError}</Text>
@@ -715,6 +721,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
             </View>
           </View>
         )}
+        </>}
         </>
         )}
         {storageSession && (
@@ -730,10 +737,10 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
   );
 }
 
-async function chooseExportFormat(): Promise<LogExportFormat | null> {
+async function chooseExportFormat(exportOnly = false): Promise<LogExportFormat | null> {
   try {
     const result = await Taro.showActionSheet({
-      alertText: "选择导出格式（导出当前筛选条件下的日志）",
+      alertText: exportOnly ? "选择导出格式（导出全部日志）" : "选择导出格式（导出当前筛选条件下的日志）",
       itemList: ["CSV（逗号分隔）", "TXT（纯文本）", "XLSX（Excel）"],
     });
     return (["csv", "txt", "xlsx"] as const)[result.tapIndex] ?? null;

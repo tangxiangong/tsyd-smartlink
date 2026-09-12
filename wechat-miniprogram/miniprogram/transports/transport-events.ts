@@ -1,7 +1,9 @@
+import type { InjectionPatch } from "../protocol/injection-protocol";
 import type { LogEvent, StatusEvent, StreamSampleEvent, TargetsEvent } from "../services/types";
 import type { InfusionTelemetryPatch } from "../protocol/infusion-protocol";
 
 export type TransportEvent =
+  | { type: "injection"; sessionId: string; payload: InjectionPatch }
   | { type: "status"; payload: StatusEvent }
   | { type: "sample"; payload: StreamSampleEvent }
   | { type: "targets"; payload: TargetsEvent }

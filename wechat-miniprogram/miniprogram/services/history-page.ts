@@ -1,3 +1,4 @@
+import { INJECTION_LOG_CODES } from "../protocol/injection-log";
 import {
   SUPPORTED_CPR_LOG_CODES,
   INFUSION_PROFILE_ID,
@@ -155,11 +156,11 @@ function validateHistoryFilters(filters: HistoryFilters, profileId: number): voi
   if (filters.startDate && filters.endDate && filters.startDate > filters.endDate) {
     throw new Error("日志开始日期不能晚于结束日期");
   }
-  const maxModule = profileId === INFUSION_PROFILE_ID ? 2 : 7;
+  const maxModule = profileId === 3 ? 4 : profileId === INFUSION_PROFILE_ID ? 2 : 7;
   if (filters.moduleId !== undefined && (filters.moduleId < 1 || filters.moduleId > maxModule)) {
     throw new Error("日志模块筛选无效");
   }
-  const supportedCodes: readonly number[] = profileId === INFUSION_PROFILE_ID
+  const supportedCodes: readonly number[] = profileId === 3 ? INJECTION_LOG_CODES : profileId === INFUSION_PROFILE_ID
     ? SUPPORTED_INFUSION_STORED_LOG_CODES
     : SUPPORTED_CPR_LOG_CODES;
   if (

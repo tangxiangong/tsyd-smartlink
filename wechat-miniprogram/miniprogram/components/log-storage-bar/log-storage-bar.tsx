@@ -98,7 +98,7 @@ export function LogStorageBar({
       {head}
 
       <View className="storage-bar">
-        {usage.usedBytes > 0 && (
+        {profileId !== 3 && usage.usedBytes > 0 && (
           <View
             className="storage-seg storage-total-used"
             style={{ width: `${usage.usedRatio * 100}%` }}
@@ -112,7 +112,7 @@ export function LogStorageBar({
         <View className="storage-watermark" style={{ left: `${USAGE_WATERMARK_RATIO * 100}%` }} />
       </View>
 
-      {usage.usedBytes > 0 && (
+      {profileId !== 3 && usage.usedBytes > 0 && (
         <>
           <Text className="storage-composition-title">占用构成</Text>
           <View className="storage-bar-composition">
@@ -136,9 +136,9 @@ export function LogStorageBar({
         </>
       )}
 
-      {detail && <Text className="storage-detail">{detail}</Text>}
+      {profileId !== 3 && detail && <Text className="storage-detail">{detail}</Text>}
 
-      <View className="storage-legend">
+      {profileId !== 3 && <View className="storage-legend">
           {usage.segments.map((segment) => (
             <View
               key={segment.colorIndex}
@@ -148,7 +148,7 @@ export function LogStorageBar({
               <Text>{segmentLabel(segment.colorIndex, profileId)}</Text>
             </View>
           ))}
-      </View>
+      </View>}
     </View>
   );
 }

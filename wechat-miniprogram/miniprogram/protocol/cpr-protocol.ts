@@ -1,3 +1,4 @@
+import { INJECTION_LOG_CODES, injectionLogModule, injectionLogEvent, injectionLogSummary } from "./injection-log";
 import {
   DeviceFrameStreamDecoder,
   DeviceProtocolError,
@@ -31,6 +32,7 @@ import {
 
 export const CPR_PROFILE_ID = 1;
 export const INFUSION_PROFILE_ID = 2;
+export const INJECTION_PROFILE_ID = 3;
 
 const HELLO_ACK_MODEL_MAX_LEN = 16;
 const HELLO_ACK_SERIAL_SUFFIX_LEN = 8;
@@ -184,7 +186,7 @@ export function createCprFrame(
   profileId = CPR_PROFILE_ID,
 ): CprFrame {
   if (payload.length > MAX_DEVICE_PAYLOAD_LEN) throw new CprProtocolError("payload-too-long");
-  if (profileId !== CPR_PROFILE_ID && profileId !== INFUSION_PROFILE_ID) {
+  if (profileId !== CPR_PROFILE_ID && profileId !== INFUSION_PROFILE_ID && profileId !== INJECTION_PROFILE_ID) {
     throw new CprProtocolError("bad-profile");
   }
   return {
@@ -204,7 +206,7 @@ export function encodeCprFrame(frame: CprFrame): Uint8Array {
 export function decodeCprFrame(input: ArrayLike<number>): CprFrame {
   try {
     const frame = decodeDeviceFrame(input);
-    if (frame.profileId !== CPR_PROFILE_ID && frame.profileId !== INFUSION_PROFILE_ID) throw new CprProtocolError("bad-profile");
+    if (frame.profileId !== CPR_PROFILE_ID && frame.profileId !== INFUSION_PROFILE_ID && frame.profileId !== INJECTION_PROFILE_ID) throw new CprProtocolError("bad-profile");
     if (!frameTypes.has(frame.opcode)) throw new CprProtocolError("unknown-frame-type");
     return createCprFrame(frame.opcode as FrameType, frame.seq, frame.payload, frame.profileId);
   } catch (error) {
@@ -223,7 +225,7 @@ export class CprFrameStreamDecoder {
     return this.generic.push(chunk).map((result) => {
       if (result instanceof Error) return result;
       if ((this.expectedProfileId !== undefined && result.profileId !== this.expectedProfileId)
-        || (result.profileId !== CPR_PROFILE_ID && result.profileId !== INFUSION_PROFILE_ID)) {
+        || (result.profileId !== CPR_PROFILE_ID && result.profileId !== INFUSION_PROFILE_ID && result.profileId !== INJECTION_PROFILE_ID)) {
         return new CprProtocolError("bad-profile");
       }
       if (!frameTypes.has(result.opcode)) return new CprProtocolError("unknown-frame-type");
@@ -455,18 +457,20 @@ export function decodeStoredLogPayload(
   const arg0 = readU16Le(bytes, 8);
   const arg1 = readU16Le(bytes, 10);
   const infusionProfile = profileId === INFUSION_PROFILE_ID;
+  const injectionProfile = profileId === INJECTION_PROFILE_ID;
+  if (injectionProfile && (arg0 > 2 || arg1 > 7 || readU32Le(bytes, 0) >= 86400)) invalid();
   return {
     profileId,
     dateYyyymmdd,
     recordIndex,
     timestampSec: readU32Le(bytes, 0),
     level: decodeLogLevel(bytes[4]),
-    module: infusionProfile ? infusionStoredLogModuleLabel(module) : logModuleLabel(module),
-    eventName: infusionProfile ? infusionStoredLogEventName(code) : logEventLabel(code),
+    module: injectionProfile ? injectionLogModule(module) : infusionProfile ? infusionStoredLogModuleLabel(module) : logModuleLabel(module),
+    eventName: injectionProfile ? injectionLogEvent(code) : infusionProfile ? infusionStoredLogEventName(code) : logEventLabel(code),
     code,
     arg0,
     arg1,
-    summary: infusionProfile ? infusionStoredLogSummary(code, arg0, arg1) : logEventSummary(code, arg0, arg1),
+    summary: injectionProfile ? injectionLogSummary(code, arg0, arg1) : infusionProfile ? infusionStoredLogSummary(code, arg0, arg1) : logEventSummary(code, arg0, arg1),
   };
 }
 
@@ -489,10 +493,10 @@ export function decodeWifiAuthResult(payload: ArrayLike<number>): void {
 }
 
 function validateLogCatalogEntry(module: number, code: number, profileId: number): void {
-  const supportedCodes = profileId === INFUSION_PROFILE_ID
+  const supportedCodes = profileId === INJECTION_PROFILE_ID ? INJECTION_LOG_CODES : profileId === INFUSION_PROFILE_ID
     ? SUPPORTED_INFUSION_STORED_LOG_CODES
     : SUPPORTED_CPR_LOG_CODES;
-  const maxModule = profileId === INFUSION_PROFILE_ID ? 2 : 7;
+  const maxModule = profileId === INJECTION_PROFILE_ID ? 4 : profileId === INFUSION_PROFILE_ID ? 2 : 7;
   if (
     module < 1
     || module > maxModule

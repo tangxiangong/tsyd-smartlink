@@ -842,7 +842,12 @@ pub fn parse_softap_product_suffix(ssid: &str) -> Option<&str> {
 
 fn profile_id_for_device_name(name: &str) -> u16 {
     let normalized = name.trim().to_ascii_uppercase();
-    if normalized.starts_with("TS-1003A") || normalized.starts_with("TS-1003B") {
+    if ["TS-1002A", "TS-1002B", "TS-1002C"]
+        .iter()
+        .any(|prefix| normalized.starts_with(prefix))
+    {
+        crate::cpr_protocol::INJECTION_PROFILE_ID
+    } else if normalized.starts_with("TS-1003A") || normalized.starts_with("TS-1003B") {
         crate::cpr_protocol::INFUSION_PROFILE_ID
     } else {
         crate::cpr_protocol::CPR_PROFILE_ID
@@ -1409,5 +1414,22 @@ mod tests {
             CprFrame::new(FrameType::SetupAuthChallenge, begin.seq(), &challenge).unwrap(),
         )
         .await;
+    }
+}
+
+#[cfg(test)]
+mod injection_profile_tests {
+    #[test]
+    fn all_syringe_models_use_the_injection_profile() {
+        for name in [
+            "TS-1002AH12345678",
+            "TS-1002BH12345678",
+            "TS-1002CH12345678-SETUP",
+        ] {
+            assert_eq!(
+                super::profile_id_for_device_name(name),
+                crate::cpr_protocol::INJECTION_PROFILE_ID
+            );
+        }
     }
 }

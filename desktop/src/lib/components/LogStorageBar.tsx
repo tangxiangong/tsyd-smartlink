@@ -104,7 +104,7 @@ export default function LogStorageBar({ storage, status = "ready", error = null,
       {usage ? (
         <>
           <div className="storage-bar" role="img" aria-label={summary ?? t("logs.storageTitle")}>
-            {usage.usedBytes > 0 && (
+            {profileId !== 3 && usage.usedBytes > 0 && (
               <div
                 className="storage-seg storage-total-used"
                 style={{ width: `${usage.usedRatio * 100}%` }}
@@ -129,7 +129,7 @@ export default function LogStorageBar({ storage, status = "ready", error = null,
             />
           </div>
 
-          {usage.usedBytes > 0 && (
+          {profileId !== 3 && usage.usedBytes > 0 && (
             <>
               <span className="text-xs text-base-content/50">{t("logs.storageComposition")}</span>
               <div
@@ -167,7 +167,7 @@ export default function LogStorageBar({ storage, status = "ready", error = null,
             </>
           )}
 
-          <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1.5 p-0">
+          {profileId !== 3 && <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1.5 p-0">
             {usage.segments.map((segment) => (
               <li
                 key={segment.colorIndex}
@@ -181,7 +181,7 @@ export default function LogStorageBar({ storage, status = "ready", error = null,
                 <span>{segmentLabel(segment.colorIndex)}</span>
               </li>
             ))}
-          </ul>
+          </ul>}
         </>
       ) : (
         // 失败态不能用 shimmer，否则看起来像还在读取。

@@ -1,3 +1,4 @@
+import { injectionModel, INJECTION_PROFILE_ID } from "../protocol/injection-protocol";
 import {
   CPR_PROFILE_ID,
   INFUSION_PROFILE_ID,
@@ -175,7 +176,7 @@ export async function provisionWifiOverSoftAp(
     session: null,
     result: null,
     sessionId: null,
-    profileId: infusionPumpModelName(request.deviceDisplayName) ? INFUSION_PROFILE_ID : CPR_PROFILE_ID,
+    profileId: injectionModel(request.deviceDisplayName) ? INJECTION_PROFILE_ID : infusionPumpModelName(request.deviceDisplayName) ? INFUSION_PROFILE_ID : CPR_PROFILE_ID,
     transport: {
       createTcpSocket:
         request.transport?.createTcpSocket ??

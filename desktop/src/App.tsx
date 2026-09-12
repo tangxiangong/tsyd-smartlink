@@ -1,3 +1,5 @@
+import { decodeInjectionFrame } from "$lib/injection-protocol";
+import { injectionPumpModelName } from "$lib/device-identification";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import DeviceWorkspace from "$lib/components/DeviceWorkspace";
@@ -400,6 +402,13 @@ export default function App() {
       try {
         const listeners = await Promise.all([
           listen<DeviceFrameEvent>("device-frame", ({ payload }) => {
+            const injection = decodeInjectionFrame(payload);
+            if (injection) {
+              const receivedAt = new Date();
+              const routed = dispatch(payload.sessionId, { type: "injection", payload: injection, receivedAt });
+              if (routed && payload.opcode === INFUSION_STREAM_SAMPLE_OPCODE)
+                wifiStreamHealthRef.current.observeSample(payload.sessionId, receivedAt.getTime());
+            }
             const decoded = decodeInfusionFrame(payload);
             if (decoded) {
               const receivedAt = new Date();
@@ -936,7 +945,7 @@ export default function App() {
         },
         pairingPin,
         rememberTrust,
-        profileId: infusionPumpModelName(result.advertisedName) ? 2 : 1,
+        profileId: injectionPumpModelName(result.advertisedName) ? 3 : infusionPumpModelName(result.advertisedName) ? 2 : 1,
       },
     );
   }

@@ -1,9 +1,10 @@
+import { injectionModel } from "../protocol/injection-protocol";
 /**
  * Names a device from what it advertises, so every list titles the same device
  * the same way. Ported from desktop `src/lib/device-identification.ts`; the mini
  * program is zh-CN only, so the locale argument has no counterpart here.
  */
-export type DeviceType = "cpr" | "infusionPump" | "unknown";
+export type DeviceType = "cpr" | "infusionPump" | "injectionPump" | "unknown";
 
 export interface DevicePresentation {
   type: DeviceType;
@@ -13,6 +14,8 @@ export interface DevicePresentation {
 export const CPR_MODEL_NAME = "TS-3003E";
 export const CPR_PROFILE_ID = 1;
 export const INFUSION_PUMP_PROFILE_ID = 2;
+export const INJECTION_PUMP_PROFILE_ID = 3;
+export const injectionPumpModelName = (name: string): string | null => injectionModel(name)?.model ?? null;
 export const INFUSION_PUMP_MODELS = ["TS-1003AH", "TS-1003BH", "TS-1003A", "TS-1003B"] as const;
 
 export function infusionPumpModelName(advertisedName: string): string | null {
@@ -33,6 +36,10 @@ export function identifyDevice(
   advertisedName: string,
   profileId?: number | null,
 ): DevicePresentation {
+  const model = injectionModel(advertisedName);
+  if (profileId === INJECTION_PUMP_PROFILE_ID || model) {
+    return { type: "injectionPump", displayName: model ? (`${model?.channels ?? ""}通道注射泵`) : "注射泵" };
+  }
   if (
     profileId === CPR_PROFILE_ID ||
     advertisedName.trim().toUpperCase().startsWith(CPR_MODEL_NAME)
@@ -66,12 +73,12 @@ export function canonicalDeviceName(
   profileId?: number | null,
 ): string {
   if (profileId === CPR_PROFILE_ID) return CPR_MODEL_NAME;
-  return infusionPumpModelName(advertisedName) ?? advertisedName.trim();
+  return injectionPumpModelName(advertisedName) ?? infusionPumpModelName(advertisedName) ?? advertisedName.trim();
 }
 
 /** The list icon that goes with a device type. */
 export function deviceTypeIcon(type: DeviceType): "cpr-device" | "infusion-pump" | "devices" {
   if (type === "cpr") return "cpr-device";
-  if (type === "infusionPump") return "infusion-pump";
+  if (type === "infusionPump" || type === "injectionPump") return "infusion-pump";
   return "devices";
 }

@@ -1,3 +1,4 @@
+import { INJECTION_PROFILE_ID } from "../protocol/injection-protocol";
 import {
   CPR_PROFILE_ID,
   INFUSION_PROFILE_ID,
@@ -235,7 +236,7 @@ export async function probeLanDevice(
     socket.onMessage((message) => {
       for (const decoded of parser.push(message)) {
         if (decoded instanceof Error) return finish(null);
-        if (decoded.profileId !== CPR_PROFILE_ID && decoded.profileId !== INFUSION_PROFILE_ID) continue;
+        if (decoded.profileId !== CPR_PROFILE_ID && decoded.profileId !== INFUSION_PROFILE_ID && decoded.profileId !== INJECTION_PROFILE_ID) continue;
         if (decoded.opcode !== FrameType.HelloAck) continue;
         try {
           const info = decodeHelloAckPayload(decoded.payload, decoded.profileId);
@@ -306,7 +307,7 @@ function normalizeIdentity(value: string): string {
 }
 
 function helloDatagram(): ArrayBuffer {
-  const envelopes = [CPR_PROFILE_ID, INFUSION_PROFILE_ID].map((profileId) => {
+  const envelopes = [CPR_PROFILE_ID, INFUSION_PROFILE_ID, INJECTION_PROFILE_ID].map((profileId) => {
     const frame = createCprFrame(FrameType.Hello as FrameTypeValue, 1, [], profileId);
     const raw = encodeDeviceFrame(
       createDeviceFrame(profileId, frame.frameType, frame.seq, frame.payload),

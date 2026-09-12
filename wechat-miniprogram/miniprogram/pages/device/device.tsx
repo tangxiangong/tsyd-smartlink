@@ -1,3 +1,4 @@
+import { InjectionPumpWorkspace } from "./injection-pump-workspace";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Button, ScrollView, Text, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
@@ -42,6 +43,8 @@ export default function DevicePage() {
         <View className="screen-scroll-content">
         {!session ? (
           <EmptyWorkspace />
+        ) : deviceType === "injectionPump" ? (
+          <InjectionPumpWorkspace key={session.profile.sessionId} session={session} />
         ) : deviceType === "infusionPump" ? (
           <InfusionPumpWorkspace key={session.profile.sessionId} session={session} />
         ) : deviceType === "cpr" ? (

@@ -3,12 +3,13 @@ use serde::Serialize;
 use zeroize::Zeroize;
 
 pub use crate::device_protocol::{
-    crc16_modbus, MAGIC, MAX_FRAME_LEN, MAX_PAYLOAD_LEN, MIN_FRAME_LEN, VERSION_MAJOR,
-    VERSION_MINOR,
+    MAGIC, MAX_FRAME_LEN, MAX_PAYLOAD_LEN, MIN_FRAME_LEN, VERSION_MAJOR, VERSION_MINOR,
+    crc16_modbus,
 };
 
 pub const CPR_PROFILE_ID: u16 = 1;
 pub const INFUSION_PROFILE_ID: u16 = 2;
+pub const INJECTION_PROFILE_ID: u16 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -283,7 +284,10 @@ impl CprFrame {
         seq: u8,
         payload: &[u8],
     ) -> Result<Self, ProtocolError> {
-        if !matches!(profile_id, CPR_PROFILE_ID | INFUSION_PROFILE_ID) {
+        if !matches!(
+            profile_id,
+            CPR_PROFILE_ID | INFUSION_PROFILE_ID | INJECTION_PROFILE_ID
+        ) {
             return Err(ProtocolError::BadProfile);
         }
         if payload.len() > MAX_PAYLOAD_LEN {
@@ -340,7 +344,10 @@ impl TryFrom<&DeviceFrame> for CprFrame {
     type Error = ProtocolError;
 
     fn try_from(frame: &DeviceFrame) -> Result<Self, Self::Error> {
-        if !matches!(frame.profile_id(), CPR_PROFILE_ID | INFUSION_PROFILE_ID) {
+        if !matches!(
+            frame.profile_id(),
+            CPR_PROFILE_ID | INFUSION_PROFILE_ID | INJECTION_PROFILE_ID
+        ) {
             return Err(ProtocolError::BadProfile);
         }
         Ok(Self {
@@ -939,7 +946,13 @@ impl StoredLogPayload {
         }
         let module = payload[STORED_LOG_MODULE_OFFSET];
         let code = read_u16_le(payload, STORED_LOG_CODE_OFFSET);
-        let supported = if profile_id == INFUSION_PROFILE_ID {
+        let supported = if profile_id == INJECTION_PROFILE_ID {
+            (1..=4).contains(&module)
+                && (1..=16).contains(&(code & 255))
+                && read_u16_le(payload, 8) <= 2
+                && read_u16_le(payload, 10) <= 7
+                && read_u32_le(payload, 0) < 86400
+        } else if profile_id == INFUSION_PROFILE_ID {
             matches!(code, 0x0102 | 0x0105..=0x0107 | 0x0109..=0x010A | 0x0201..=0x0214)
                 && matches!(module, 1 | 2)
         } else {
@@ -972,7 +985,12 @@ impl StoredLogPayload {
     }
 
     pub fn module_label_for_profile(&self, profile_id: u16) -> &'static str {
-        if profile_id == INFUSION_PROFILE_ID {
+        if profile_id == INJECTION_PROFILE_ID {
+            ["通道 A", "通道 B", "通道 C", "系统"]
+                .get(usize::from(self.module.saturating_sub(1)))
+                .copied()
+                .unwrap_or("--")
+        } else if profile_id == INFUSION_PROFILE_ID {
             match self.module {
                 1 => "输液操作",
                 2 => "输液报警",
@@ -984,7 +1002,29 @@ impl StoredLogPayload {
     }
 
     pub fn event_label_for_profile(&self, profile_id: u16) -> &'static str {
-        if profile_id == INFUSION_PROFILE_ID {
+        if profile_id == INJECTION_PROFILE_ID {
+            [
+                "开机",
+                "关机",
+                "开始注射",
+                "暂停注射",
+                "修改参数",
+                "电池电量低",
+                "电池耗尽",
+                "恢复出厂设置",
+                "开始快排（暂停）",
+                "停止快排（暂停）",
+                "开始快排（注射中）",
+                "停止快排（注射中）",
+                "阶段更新",
+                "开始自动 Bolus",
+                "停止自动 Bolus",
+                "注射完成",
+            ]
+            .get(usize::from((self.code & 255).saturating_sub(1)))
+            .copied()
+            .unwrap_or("--")
+        } else if profile_id == INFUSION_PROFILE_ID {
             infusion_log_event_label(self.code)
         } else {
             self.event_label()
@@ -992,7 +1032,31 @@ impl StoredLogPayload {
     }
 
     pub fn summary_for_profile(&self, profile_id: u16) -> String {
-        if profile_id == INFUSION_PROFILE_ID {
+        if profile_id == INJECTION_PROFILE_ID {
+            let trigger = ["自动", "手动", "报警触发"]
+                .get(usize::from(self.arg0))
+                .copied()
+                .unwrap_or("--");
+            let mode = [
+                "常规",
+                "微量",
+                "时间",
+                "药物库",
+                "体重",
+                "编程",
+                "间断",
+                "新生儿",
+            ]
+            .get(usize::from(self.arg1))
+            .copied()
+            .unwrap_or("--");
+            format!(
+                "{}；{}；{}模式",
+                self.event_label_for_profile(profile_id),
+                trigger,
+                mode
+            )
+        } else if profile_id == INFUSION_PROFILE_ID {
             infusion_log_event_summary(self.code, self.arg0, self.arg1)
         } else {
             self.summary()
@@ -1491,6 +1555,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn injection_history_has_a_separate_catalog() {
+        let payload = [192, 168, 0, 0, 0, 3, 3, 3, 1, 0, 4, 0];
+        let log = StoredLogPayload::decode_for_profile(INJECTION_PROFILE_ID, &payload).unwrap();
+        assert_eq!(log.timestamp_sec, 43200);
+        assert_eq!(log.module_label_for_profile(INJECTION_PROFILE_ID), "通道 C");
+        assert_eq!(
+            log.event_label_for_profile(INJECTION_PROFILE_ID),
+            "开始注射"
+        );
+        for (offset, value) in [(5, 5), (6, 17), (8, 3), (10, 8)] {
+            let mut invalid = payload;
+            invalid[offset] = value;
+            assert!(StoredLogPayload::decode_for_profile(INJECTION_PROFILE_ID, &invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn injection_profile_round_trips_three_channel_sample() {
+        let mut payload = [0u8; 32];
+        payload[..4].copy_from_slice(&[1, 0, 2, 7]);
+        let frame =
+            CprFrame::new_for_profile(INJECTION_PROFILE_ID, FrameType::StreamSample, 9, &payload)
+                .unwrap();
+        assert_eq!(decode_frame(&frame.encode()).unwrap(), frame);
+    }
+
+    #[test]
     fn hello_frame_is_valid_and_short() {
         let frame = CprFrame::new(FrameType::Hello, 7, &[]).unwrap();
         let encoded = frame.encode();
@@ -1822,11 +1913,10 @@ mod tests {
                     info.product_number(),
                     (!suffix.is_empty()).then(|| format!("{model}{suffix}"))
                 );
-                assert!(HelloAckPayload::decode(
-                    INFUSION_PROFILE_ID,
-                    &payload[..payload.len() - 1]
-                )
-                .is_err());
+                assert!(
+                    HelloAckPayload::decode(INFUSION_PROFILE_ID, &payload[..payload.len() - 1])
+                        .is_err()
+                );
             }
         }
         for invalid in [

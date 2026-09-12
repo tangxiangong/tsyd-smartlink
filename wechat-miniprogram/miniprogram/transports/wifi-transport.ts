@@ -1,3 +1,4 @@
+import { decodeInjectionFrame, INJECTION_PROFILE_ID } from "../protocol/injection-protocol";
 import Taro from "@tarojs/taro";
 import {
   CPR_PROFILE_ID,
@@ -104,7 +105,7 @@ async function connectWifiDeviceNow(
   profileId: number,
 ): Promise<DeviceProfile> {
   if (!host || port < 1 || port > 65_535) throw new Error("Wi-Fi 地址无效");
-  if (profileId !== CPR_PROFILE_ID && profileId !== INFUSION_PROFILE_ID) throw new Error("设备协议类型无效");
+  if (profileId !== CPR_PROFILE_ID && profileId !== INFUSION_PROFILE_ID && profileId !== INJECTION_PROFILE_ID) throw new Error("设备协议类型无效");
   if (!/^[0-9]{6}$/.test(pairingPin)) throw new Error("Wi-Fi 配对码格式不正确");
   const endpoint = `${host}:${port}`;
   await disconnectWifiDeviceNow(endpoint).catch(() => undefined);
@@ -205,6 +206,11 @@ export async function stopWifiStream(endpoint: string): Promise<void> {
 export async function getWifiStatus(endpoint: string) {
   const session = requireSession(endpoint);
   const frame = await request(session, FrameType.GetStatus, [], [FrameType.Status]);
+  if (session.profileId === INJECTION_PROFILE_ID) {
+    const decoded = decodeInjectionFrame({ profileId: frame.profileId, opcode: frame.frameType, payload: frame.payload });
+    if (decoded?.kind !== "status") throw new Error("设备状态响应格式不正确");
+    return null;
+  }
   return decodeStatusPayload(frame.payload, session.sessionId);
 }
 
@@ -289,6 +295,7 @@ export async function loadWifiLogStorage(endpoint: string): Promise<LogStorageIn
       LOG_QUERY_TIMEOUT_MS,
     );
     const storage = decodeLogStoragePayload(storageFrame.payload);
+    if (session.profileId === INJECTION_PROFILE_ID) return { ...storage, moduleRecords: [] };
     const usageFrame = await request(
       session,
       FrameType.LogModuleUsageRequest,
@@ -357,7 +364,15 @@ function dispatchFrame(session: WifiSession, generic: DeviceFrame): void {
   }
 
   try {
-    if (frame.profileId === INFUSION_PROFILE_ID) {
+    if (frame.profileId === INJECTION_PROFILE_ID) {
+      const decoded = decodeInjectionFrame({ profileId: frame.profileId, opcode: frame.frameType, payload: frame.payload });
+      if (decoded) emitTransportEvent({ type: "injection", sessionId: session.sessionId, payload: decoded });
+      if (frame.frameType === FrameType.SessionClosing) {
+        const closing = decodeSessionClosing(frame.payload);
+        session.pendingClose = beginTransportClose(closing.message, closing.reason);
+        writeFrame(session, createCprFrame(FrameType.Ack, frame.seq, [], session.profileId));
+      }
+    } else if (frame.profileId === INFUSION_PROFILE_ID) {
       const decoded = decodeInfusionFrame(generic);
       if (decoded) emitTransportEvent({ type: "infusion", sessionId: session.sessionId, payload: decoded });
       const log = decodeInfusionLogFrame(generic, session.sessionId);
