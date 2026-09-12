@@ -113,3 +113,28 @@ test("a newer history request cancels stale work", async () => {
     /新的请求取消/,
   );
 });
+
+test("injection pages preserve physical order and their snapshot across RTC rollback and appends", async () => {
+  const dates = [20260912, 20260910, 20260912, 0, 20260911];
+  const requested: number[] = [];
+  const source = {
+    isCurrent: () => true,
+    requestDay: async (index: number) => ({ totalDays: 1, valid: index === 0, dateYyyymmdd: 0, recordCount: dates.length }),
+    requestRecord: async (stream: number, index: number) => {
+      assert.equal(stream, 0);
+      requested.push(index);
+      return { ...record(dates[index], index, 0x0103), profileId: 3 };
+    },
+  };
+  const request = { requestId: 100, profileId: 3, cursor: null, filters: noFilters, pageSize: 2, scanSize: 2 };
+  const first = await loadDeviceHistoryPage(request, source);
+  assert.deepEqual(first.records.map((r) => r.dateYyyymmdd), [20260912, 20260910]);
+  assert.deepEqual(requested, [0, 1]);
+  dates.push(20260913);
+  const second = await loadDeviceHistoryPage({ ...request, cursor: first.nextCursor }, source);
+  const last = await loadDeviceHistoryPage({ ...request, cursor: second.nextCursor }, source);
+  assert.deepEqual(requested, [0, 1, 2, 3, 4]);
+  assert.deepEqual(second.records.map((r) => r.dateYyyymmdd), [20260912, 0]);
+  assert.equal(last.records[0].dateYyyymmdd, 20260911);
+  assert.equal(last.nextCursor, null);
+});

@@ -2,6 +2,7 @@ import { INJECTION_LOG_CODES } from "../protocol/injection-log";
 import {
   SUPPORTED_CPR_LOG_CODES,
   INFUSION_PROFILE_ID,
+  INJECTION_PROFILE_ID,
   type LogDayPayload,
 } from "../protocol/cpr-protocol";
 import { SUPPORTED_INFUSION_STORED_LOG_CODES } from "../protocol/infusion-protocol";
@@ -98,7 +99,8 @@ export async function loadDeviceHistoryPage(
 
     while (cursor.recordOffset < snapshotRecordCount) {
       ensureCurrent(source);
-      const recordIndex = snapshotRecordCount - 1 - cursor.recordOffset;
+      const recordIndex = request.profileId === INJECTION_PROFILE_ID
+        ? cursor.recordOffset : snapshotRecordCount - 1 - cursor.recordOffset;
       const record = await source.requestRecord(day.dateYyyymmdd, recordIndex);
       ensureCurrent(source);
       cursor.recordOffset += 1;

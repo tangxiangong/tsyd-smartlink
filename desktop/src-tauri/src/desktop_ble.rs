@@ -1425,7 +1425,9 @@ impl DesktopBleSession {
                 break;
             }
 
-            for record_index in (0..day.record_count).rev() {
+            for offset in 0..day.record_count {
+                let record_index =
+                    crate::cpr_protocol::stored_log_index(profile_id, day.record_count, offset);
                 if logs.len() >= limit {
                     break;
                 }
@@ -1540,7 +1542,11 @@ impl DesktopBleSession {
                 if !self.history_request_is_current(request.request_id) {
                     return Err("日志查询已被新的请求取消".to_string());
                 }
-                let record_index = snapshot_record_count - 1 - cursor.record_offset;
+                let record_index = crate::cpr_protocol::stored_log_index(
+                    profile_id,
+                    snapshot_record_count,
+                    cursor.record_offset,
+                );
                 let mut payload = [0u8; 8];
                 payload[..4].copy_from_slice(&day.date_yyyymmdd.to_le_bytes());
                 payload[4..].copy_from_slice(&record_index.to_le_bytes());
@@ -2748,7 +2754,7 @@ fn historical_log(
     log: StoredLogPayload,
 ) -> HistoricalLogDto {
     HistoricalLogDto {
-        date_yyyymmdd,
+        date_yyyymmdd: log.date_yyyymmdd.unwrap_or(date_yyyymmdd),
         record_index,
         timestamp_sec: log.timestamp_sec,
         level: log.level.as_str(),

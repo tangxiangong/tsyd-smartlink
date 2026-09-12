@@ -63,6 +63,7 @@ import {
 } from "../../transports/wifi-transport";
 import type {
   DeviceProfile,
+  DeviceSession,
   HistoryCursor,
   HistoryFilters,
   LogLevel,
@@ -87,7 +88,7 @@ const levelOptions: Array<{ value: LevelFilter; label: string }> = [
   { value: "DEBUG", label: "调试" },
 ];
 
-export default function LogsPage({ requiredProfileId }: { requiredProfileId?: number } = {}) {
+export default function LogsPage({ requiredProfileId, previewSession }: { requiredProfileId?: number; previewSession?: DeviceSession } = {}) {
   const snapshot = useAppStore();
   const [query, setQuery] = useState("");
   const [startDate, setStartDate] = useState("");
@@ -117,24 +118,27 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
   const historyGeneration = useRef(0);
 
   const storageSession = useMemo(() => {
+    if (previewSession) return previewSession;
     const matching = requiredProfileId === undefined
       ? snapshot.sessions
       : snapshot.sessions.filter((item) => item.profile.profileId === requiredProfileId);
     return matching.find(
       (item) => item.profile.sessionId === snapshot.activeSessionId,
     ) ?? matching[0] ?? null;
-  }, [requiredProfileId, snapshot.activeSessionId, snapshot.sessions]);
+  }, [previewSession, requiredProfileId, snapshot.activeSessionId, snapshot.sessions]);
 
   useEffect(() => {
-    if (storageSession && snapshot.activeSessionId !== storageSession.profile.sessionId) {
+    if (!previewSession && storageSession && snapshot.activeSessionId !== storageSession.profile.sessionId) {
       setActiveSession(storageSession.profile.sessionId);
     }
-  }, [snapshot.activeSessionId, storageSession]);
+  }, [previewSession, snapshot.activeSessionId, storageSession]);
   const localLogs = useMemo(
-    () => storageSession
-      ? getSessionLogs(storageSession)
-        .sort((left, right) => `${right.date} ${right.time}`.localeCompare(`${left.date} ${left.time}`))
-      : [],
+    () => {
+      if (!storageSession) return [];
+      const logs = getSessionLogs(storageSession);
+      return storageSession.profile.profileId === 3 ? logs
+        : logs.sort((left, right) => `${right.date} ${right.time}`.localeCompare(`${left.date} ${left.time}`));
+    },
     [storageSession],
   );
   const currentAlarm = useMemo(
@@ -149,7 +153,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
     [storageSession],
   );
   const [storageError, setStorageError] = useState<string | null>(null);
-  const historyProfile = storageSession?.profile ?? null;
+  const historyProfile = previewSession ? null : storageSession?.profile ?? null;
   const historyProfileKey = historyProfile
     ? `${historyProfile.transport}:${historyProfile.address}`
     : "";
@@ -171,6 +175,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
   useEffect(() => logExportTask.subscribe(setExportTask), []);
 
   const refreshLogStorage = useCallback(async (profile: DeviceProfile) => {
+    if (previewSession) return previewSession.logStorage;
     setSessionLogStorage(profile.sessionId, "loading");
     setStorageError(null);
     try {
@@ -184,10 +189,10 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
       setSessionLogStorage(profile.sessionId, "failed");
       return null;
     }
-  }, []);
+  }, [previewSession]);
 
-  const profileId = historyProfile?.profileId ?? requiredProfileId ?? 1;
-  const exportOnly = profileId === 3;
+  const profileId = storageSession?.profile.profileId ?? requiredProfileId ?? 1;
+  const exportOnly = false;
   const supportedLogCodes = useMemo(() => profileId === 3 ? INJECTION_LOG_CODES : profileId === 2
     ? SUPPORTED_INFUSION_STORED_LOG_CODES
     : SUPPORTED_CPR_LOG_CODES, [profileId]);
@@ -397,7 +402,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
 
   function selectWorkspaceTab(tab: DeviceWorkspaceTab): void {
     if (tab === "logs") return;
-    void Taro.redirectTo({ url: `/pages/device/device?tab=${tab}` });
+    void Taro.redirectTo({ url: `/pages/device/device?tab=${tab}${previewSession ? "&injectionPreview=1" : ""}` });
   }
 
   async function handleDisconnect(): Promise<void> {
@@ -405,7 +410,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
     setDisconnecting(true);
     setDisconnectError("");
     try {
-      await disconnectSession(storageSession.profile);
+      if (!previewSession) await disconnectSession(storageSession.profile);
       await Taro.redirectTo({ url: "/pages/overview/overview" });
     } catch (error) {
       setDisconnectError(userFacingErrorText(error, "deviceDisconnect"));
@@ -441,10 +446,10 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
 
       const filePath = logExportFilePath("设备日志", format);
       const exportContext = {
-        deviceAlias: "",
+        deviceAlias: previewSession?.profile.alias ?? "",
         productNumber: null,
         advertisedName: "",
-        profileId: null,
+        profileId: previewSession?.profile.profileId ?? null,
         transport: null,
         address: "",
         firmware: "",
@@ -493,6 +498,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
         <DeviceWorkspaceHeader
           session={storageSession}
           activeTab="logs"
+          showBattery={storageSession.profile.profileId !== 3}
           disconnecting={disconnecting}
           modelName={headerModelName}
           onSelectTab={selectWorkspaceTab}
@@ -515,7 +521,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
               : "请选择一台设备查看日志占用"}
         />
 
-        {!exportOnly && <View className={`log-filters surface ${filtersOpen ? "filters-open" : ""}`}>
+        {!exportOnly && profileId !== 3 && <View className={`log-filters surface ${filtersOpen ? "filters-open" : ""}`}>
           <View className="filter-panel-heading">
             <Button className="filter-panel-toggle" aria-label={filtersOpen ? "收起日志筛选" : "展开日志筛选"} aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>
             <View className="filter-panel-title">

@@ -450,7 +450,7 @@ export function decodeStoredLogPayload(
   recordIndex: number,
   profileId = CPR_PROFILE_ID,
 ): HistoricalLogRecord {
-  const bytes = exactBytes(payload, 12);
+  const bytes = exactBytes(payload, profileId === INJECTION_PROFILE_ID ? 16 : 12);
   const module = bytes[5];
   const code = readU16Le(bytes, 6);
   validateLogCatalogEntry(module, code, profileId);
@@ -461,7 +461,7 @@ export function decodeStoredLogPayload(
   if (injectionProfile && (arg0 > 2 || arg1 > 7 || readU32Le(bytes, 0) >= 86400)) invalid();
   return {
     profileId,
-    dateYyyymmdd,
+    dateYyyymmdd: injectionProfile ? readU32Le(bytes, 12) : dateYyyymmdd,
     recordIndex,
     timestampSec: readU32Le(bytes, 0),
     level: decodeLogLevel(bytes[4]),

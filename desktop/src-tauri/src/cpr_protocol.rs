@@ -925,8 +925,19 @@ impl StoredLogLevel {
     }
 }
 
+/// Profile 3 reads physical storage from first to last, independently of RTC dates.
+pub fn stored_log_index(profile_id: u16, record_count: u32, offset: u32) -> u32 {
+    if profile_id == INJECTION_PROFILE_ID {
+        offset
+    } else {
+        record_count - 1 - offset
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StoredLogPayload {
+    /// Profile 3 carries the physical record date; other profiles use the day envelope.
+    pub date_yyyymmdd: Option<u32>,
     pub timestamp_sec: u32,
     pub level: StoredLogLevel,
     pub module: u8,
@@ -941,7 +952,12 @@ impl StoredLogPayload {
     }
 
     pub fn decode_for_profile(profile_id: u16, payload: &[u8]) -> Result<Self, ProtocolError> {
-        if payload.len() != STORED_LOG_PAYLOAD_LEN {
+        let expected_len = if profile_id == INJECTION_PROFILE_ID {
+            16
+        } else {
+            STORED_LOG_PAYLOAD_LEN
+        };
+        if payload.len() != expected_len {
             return Err(ProtocolError::InvalidPayload);
         }
         let module = payload[STORED_LOG_MODULE_OFFSET];
@@ -963,6 +979,7 @@ impl StoredLogPayload {
         }
 
         Ok(Self {
+            date_yyyymmdd: (profile_id == INJECTION_PROFILE_ID).then(|| read_u32_le(payload, 12)),
             timestamp_sec: read_u32_le(payload, STORED_LOG_TIMESTAMP_OFFSET),
             level: StoredLogLevel::try_from(payload[STORED_LOG_LEVEL_OFFSET])?,
             module,
@@ -1555,10 +1572,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn injection_pages_follow_storage_offsets_even_across_rtc_rollback() {
+        let dates = [20260912, 20260910, 20260912, 0];
+        let indices: Vec<_> = (0..4)
+            .map(|offset| stored_log_index(INJECTION_PROFILE_ID, 4, offset))
+            .collect();
+        assert_eq!(indices, [0, 1, 2, 3]);
+        assert_eq!(
+            indices
+                .iter()
+                .map(|&i| dates[i as usize])
+                .collect::<Vec<_>>(),
+            dates
+        );
+        assert_eq!(stored_log_index(INJECTION_PROFILE_ID, 40000, 39999), 39999);
+        assert_eq!(stored_log_index(INFUSION_PROFILE_ID, 4, 0), 3);
+    }
+
+    #[test]
     fn injection_history_has_a_separate_catalog() {
-        let payload = [192, 168, 0, 0, 0, 3, 3, 3, 1, 0, 4, 0];
+        let payload = [192, 168, 0, 0, 0, 3, 3, 3, 1, 0, 4, 0, 47, 40, 53, 1];
         let log = StoredLogPayload::decode_for_profile(INJECTION_PROFILE_ID, &payload).unwrap();
         assert_eq!(log.timestamp_sec, 43200);
+        assert_eq!(log.date_yyyymmdd, Some(20260911));
+        assert!(
+            StoredLogPayload::decode_for_profile(INJECTION_PROFILE_ID, &payload[..12]).is_err()
+        );
+        assert!(StoredLogPayload::decode_for_profile(INFUSION_PROFILE_ID, &payload).is_err());
         assert_eq!(log.module_label_for_profile(INJECTION_PROFILE_ID), "通道 C");
         assert_eq!(
             log.event_label_for_profile(INJECTION_PROFILE_ID),

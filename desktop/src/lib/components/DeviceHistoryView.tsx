@@ -34,9 +34,9 @@ function historyTargetPage(
 }
 
 
-export default function DeviceHistoryView({ profile, active, connected }: { profile: DeviceProfile; active: boolean; connected: boolean }) {
+export default function DeviceHistoryView({ profile, active, connected, previewData }: { profile: DeviceProfile; active: boolean; connected: boolean; previewData?: { logs: MachineLog[]; storage: LogStorageInfo } }) {
   const { locale } = useI18n();
-  const isLocalSession = false;
+  const isLocalSession = previewData !== undefined;
   const connectionState = connected ? "connected" : "disconnected";
   const [logStorageOverride, setLogStorageOverride] = useState<LogStorageInfo | null>(null);
   const [logStorageStatusOverride, setLogStorageStatusOverride] = useState<LogStorageStatus | null>(null);
@@ -199,11 +199,10 @@ export default function DeviceHistoryView({ profile, active, connected }: { prof
 
 
 return (        <LogsPage
-          exportOnly
           active={active && connectionState === "connected"}
-          exportAvailable={connectionState === "connected" && !isLocalSession}
-          logs={historyLogs}
-          showStorage={!isLocalSession}
+          exportAvailable={connectionState === "connected"}
+          logs={previewData?.logs ?? historyLogs}
+          showStorage
           showFilters={false}
           exportContext={{
             deviceAlias: profile.alias,
@@ -215,8 +214,8 @@ return (        <LogsPage
             firmware: profile.firmware,
             protocolVersion: profile.protocolVersion,
           }}
-          storage={logStorageOverride}
-          storageStatus={logStorageStatusOverride ?? "loading"}
+          storage={previewData?.storage ?? logStorageOverride}
+          storageStatus={previewData ? "ready" : logStorageStatusOverride ?? "loading"}
           storageError={logStorageError}
           onRefreshStorage={() => void refreshLogStorage()}
           onRefreshHistory={isLocalSession ? undefined : refreshLogs}

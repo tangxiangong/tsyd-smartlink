@@ -727,6 +727,7 @@ export default function OverviewPage() {
             <Text className="overview-title">设备</Text>
           </View>
           <View className="overview-actions">
+            <Button className="injection-preview-entry" size="mini" onClick={() => void Taro.navigateTo({ url: "/pages/device/device?injectionPreview=1" })}>注射泵测试</Button>
             <Button className="add-button" size="mini" onClick={openConnection}>
               <IconLabel icon="plus" label="添加" tone="on-primary" />
             </Button>
