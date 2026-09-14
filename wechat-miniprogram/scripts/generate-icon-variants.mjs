@@ -17,6 +17,7 @@ const names = [
   "file-down",
   "info",
   "infusion-pump",
+  "injection-pump",
   "language",
   "moon",
   "plus",

@@ -15,7 +15,9 @@ export default function DeviceTypeIcon({
       name={
         type === "cpr"
           ? "cpr-device"
-          : (type === "infusionPump" || type === "injectionPump")
+          : type === "injectionPump"
+            ? "injection-pump"
+          : type === "infusionPump"
             ? "infusion-pump"
             : "device"
       }

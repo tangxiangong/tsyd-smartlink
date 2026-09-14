@@ -77,8 +77,9 @@ export function canonicalDeviceName(
 }
 
 /** The list icon that goes with a device type. */
-export function deviceTypeIcon(type: DeviceType): "cpr-device" | "infusion-pump" | "devices" {
+export function deviceTypeIcon(type: DeviceType): "cpr-device" | "infusion-pump" | "injection-pump" | "devices" {
   if (type === "cpr") return "cpr-device";
-  if (type === "infusionPump" || type === "injectionPump") return "infusion-pump";
+  if (type === "injectionPump") return "injection-pump";
+  if (type === "infusionPump") return "infusion-pump";
   return "devices";
 }

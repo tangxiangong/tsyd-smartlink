@@ -15,6 +15,7 @@ export type AppIconName =
   | "file-down"
   | "info"
   | "infusion-pump"
+  | "injection-pump"
   | "language"
   | "moon"
   | "plus"
