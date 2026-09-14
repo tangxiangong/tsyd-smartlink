@@ -99,15 +99,16 @@ function ChannelCard({ channel, index, en, online }: { channel?: InjectionChanne
           <div className="infusion-set-brand"><span>{en ? "Syringe" : "注射器"}</span><strong>{metrics.available ? channel?.brand || "--" : "--"} · {read(live?.syringeSize, "mL")}</strong><span>{!metrics.available ? "" : metrics.installed ? (en ? "Installed" : "已安装") : (en ? "Not installed" : "未安装")}</span></div>
           <div className="infusion-live-side is-left"><div className="infusion-live-readout is-flow-rate"><span>{en ? "Flow rate" : "注射速度"}</span><strong>{read(live?.rate)}<em>mL/h</em></strong></div></div>
           <div className={`injection-syringe-stage ${!metrics.installed ? "is-unavailable" : ""}`} role="img" aria-label={en ? "Syringe delivery progress" : "注射器注射进度示意"}>
-            <svg className="injection-syringe-svg" viewBox="0 0 440 160" aria-hidden="true">
+            <svg className="injection-syringe-svg" viewBox="-154 0 594 160" aria-hidden="true">
               <path className="injection-tube-back" d="M374 73 H392 Q414 73 408 100 T435 132" />
               <path className="injection-tube-outline" d="M374 73 H392 Q414 73 408 100 T435 132" />
               {metrics.running && <path className="injection-flow-dashes" d="M374 73 H392 Q414 73 408 100 T435 132" />}
               <rect className="injection-svg-body" x="110" y="42" width="242" height="62" rx="5" />
               {metrics.fillFraction != null && <rect className="injection-svg-liquid" x={piston} y="44" width={Math.max(0, 350 - piston)} height="58" rx="2" />}
               <g className="injection-svg-plunger" style={{ transform: `translateX(${piston - 112}px)` }}>
-                <rect className="injection-svg-rod" x="12" y="68" width="104" height="10" rx="2" />
-                <rect className="injection-svg-thumb" x="5" y="46" width="12" height="54" rx="3" />
+                {/* The rigid rod spans the full stroke; its thumb pad stays left of the barrel flange. */}
+                <rect className="injection-svg-rod" x="-140" y="68" width="256" height="10" rx="2" />
+                <rect className="injection-svg-thumb" x="-147" y="46" width="12" height="54" rx="3" />
                 <rect className="injection-svg-seal" x="112" y="44" width="7" height="58" rx="2" />
               </g>
               <path className="injection-svg-highlight" d="M125 95 H339" />
