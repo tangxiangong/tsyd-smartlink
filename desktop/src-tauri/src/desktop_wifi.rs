@@ -1721,7 +1721,7 @@ async fn probe_device_identity(
     /*
      * 同一台 2939 TCP server 只有一条当前 seed。若 profile 1 探测无响应后先
      * 断开再为 profile 2 重连，第二次 connect 会与设备侧 seed 回收/对账竞争。
-     * 和小程序保持一致：在同一 TCP 会话内连续发送两个 HELLO，设备只应答自己
+     * 和小程序保持一致：在同一 TCP 会话内连续发送各 profile 的 HELLO，设备只应答自己
      * 的 profile。
      */
     let mut parser = WifiEnvelopeParser::new();
@@ -2820,13 +2820,14 @@ mod tests {
     }
 
     #[test]
-    fn lan_probe_tries_both_profiles_on_one_tcp_connection() {
+    fn lan_probe_tries_all_profiles_on_one_tcp_connection() {
         tauri::async_runtime::block_on(async {
             let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
             let addr = listener.local_addr().unwrap();
             let server = tokio::spawn(async move {
                 let (mut socket, _) = listener.accept().await.unwrap();
-                let mut probes = [0u8; 60];
+                // 每轮包含三个 profile 的 Hello（各 30 字节），应答前必须完整读完。
+                let mut probes = [0u8; 90];
                 socket.read_exact(&mut probes).await.unwrap();
 
                 let mut parser = crate::wifi_envelope::WifiEnvelopeParser::new();
@@ -2839,7 +2840,7 @@ mod tests {
                         frame.profile_id()
                     })
                     .collect::<Vec<_>>();
-                assert_eq!(profiles, vec![1, 2]);
+                assert_eq!(profiles, vec![1, 2, 3]);
 
                 let mut payload = vec![0, 1, 0, 8, 8];
                 payload.extend_from_slice(b"TS-1003A20260001");
@@ -2879,7 +2880,8 @@ mod tests {
                 let (first, _) = listener.accept().await.unwrap();
                 drop(first);
                 let (mut socket, _) = listener.accept().await.unwrap();
-                let mut probes = [0u8; 60];
+                // 每轮包含三个 profile 的 Hello（各 30 字节），应答前必须完整读完。
+                let mut probes = [0u8; 90];
                 socket.read_exact(&mut probes).await.unwrap();
                 let response = CprFrame::new_for_profile(
                     INFUSION_PROFILE_ID,
@@ -2911,7 +2913,8 @@ mod tests {
             let addr = listener.local_addr().unwrap();
             let server = tokio::spawn(async move {
                 let (mut socket, _) = listener.accept().await.unwrap();
-                let mut probes = [0u8; 60];
+                // 每轮包含三个 profile 的 Hello（各 30 字节），应答前必须完整读完。
+                let mut probes = [0u8; 90];
                 socket.read_exact(&mut probes).await.unwrap();
                 let response = CprFrame::new_for_profile(
                     INFUSION_PROFILE_ID,
@@ -2953,7 +2956,8 @@ mod tests {
             let addr = listener.local_addr().unwrap();
             let server = tokio::spawn(async move {
                 let (mut socket, _) = listener.accept().await.unwrap();
-                let mut probes = [0u8; 60];
+                // 每轮包含三个 profile 的 Hello（各 30 字节），应答前必须完整读完。
+                let mut probes = [0u8; 90];
                 // 模拟模组已接受 TCP，但固件尚未登记 seed，首轮 Hello 丢失。
                 socket.read_exact(&mut probes).await.unwrap();
                 socket.read_exact(&mut probes).await.unwrap();
