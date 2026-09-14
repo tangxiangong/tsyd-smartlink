@@ -1,4 +1,4 @@
-import { decodeInjectionFrame, injectionModel, INJECTION_PROFILE_ID } from "../protocol/injection-protocol";
+import { decodeInjectionLogFrame, decodeInjectionFrame, injectionModel, INJECTION_PROFILE_ID } from "../protocol/injection-protocol";
 import {
   CPR_PROFILE_ID,
   CprFrameStreamDecoder,
@@ -634,6 +634,9 @@ function dispatchFrame(session: BleSession, frame: CprFrame): void {
     if (frame.profileId === INJECTION_PROFILE_ID) {
       const decoded = decodeInjectionFrame({ profileId: frame.profileId, opcode: frame.frameType, payload: frame.payload });
       if (decoded) emitTransportEvent({ type: "injection", sessionId: session.sessionId, payload: decoded });
+      const log = decodeInjectionLogFrame({ profileId: frame.profileId, opcode: frame.frameType, payload: frame.payload }, session.sessionId);
+      if (log) emitTransportEvent({ type: "log", payload: log });
+      if (frame.frameType === FrameType.LogEvent) { void enqueueWrite(session, encodeCprFrame(createCprFrame(FrameType.LogAck, frame.seq, [], session.profileId))).catch(() => undefined); }
       if (frame.frameType === FrameType.SessionClosing) {
         const closing = decodeSessionClosing(frame.payload);
         session.pendingClose = beginTransportClose(closing.message, closing.reason);

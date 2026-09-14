@@ -352,7 +352,7 @@ test("infusion workspace keeps desktop boundaries while using Skyline-safe mobil
   assert.match(alarms, /3_000/);
   assert.match(alarms, /clearAllAlarms/);
   assert.match(alarms, /entry\.lifecycle === AlarmLifecycle\.Transient/);
-  assert.match(alarms, /source\.currentAlarm\?\.alarmLifecycle === AlarmLifecycle\.Active/);
+  assert.match(alarms, /alarm\.alarmLifecycle === AlarmLifecycle\.Active/);
   assert.match(alarms, /alarm\.alarmLifecycle === AlarmLifecycle\.Transient/);
   assert.doesNotMatch(alarms, /persistent/);
   const overview = readFileSync("miniprogram/pages/overview/overview.tsx", "utf8");

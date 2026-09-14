@@ -66,6 +66,7 @@ export type DeviceModuleUpdate = {
 export type DeviceAlarmSnapshot = {
   logs: MachineLog[];
   currentAlarm: MachineLog | null;
+  currentAlarms?: readonly MachineLog[];
 };
 
 /**

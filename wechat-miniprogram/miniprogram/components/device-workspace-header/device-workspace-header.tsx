@@ -1,3 +1,4 @@
+import { injectionBatteryPercent } from "../../protocol/injection-protocol";
 import { Button, Text, View } from "@tarojs/components";
 import type { BatteryChargeState, DeviceSession } from "../../services/types";
 import { AppIcon } from "../app-icon/app-icon";
@@ -37,8 +38,8 @@ export function DeviceWorkspaceHeader({
         <View className="workspace-tools">
           {showBattery && (
             <Battery
-              percent={status?.batteryPercent ?? null}
-              chargeState={status?.chargeState ?? null}
+              percent={session.profile.profileId === 3 ? injectionBatteryPercent(session.injectionTelemetry) : status?.batteryPercent ?? null}
+              chargeState={session.profile.profileId === 3 ? (["notCharging", "charging", "complete"] as const)[session.injectionTelemetry?.status?.chargeState ?? -1] ?? null : status?.chargeState ?? null}
             />
           )}
           <Button

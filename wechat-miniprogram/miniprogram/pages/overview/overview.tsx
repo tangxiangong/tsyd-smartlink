@@ -1,4 +1,4 @@
-import { createInjectionCurrentAlarm } from "../../services/injection-pump";
+import { createInjectionCurrentAlarm, createInjectionCurrentAlarms } from "../../services/injection-pump";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Image, Input, ScrollView, Text, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
@@ -139,6 +139,7 @@ export default function OverviewPage() {
       profileId: session.profile.profileId,
       deviceName: session.profile.alias,
       logs: session.liveLogs,
+      currentAlarms: session.profile.profileId === 3 ? createInjectionCurrentAlarms(session.injectionTelemetry, session.lastSync) : undefined,
       currentAlarm: session.profile.profileId === 3
         ? createInjectionCurrentAlarm(session.injectionTelemetry, session.lastSync)
         : session.profile.profileId === 2

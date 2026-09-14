@@ -1,3 +1,5 @@
+import { RealtimeAlarmCenter } from "../../components/realtime-alarm-center/realtime-alarm-center";
+import { createInjectionCurrentAlarms } from "../../services/injection-pump";
 import { useEffect, useState } from "react";
 import { Button, Picker, Slider, Text, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
@@ -20,7 +22,7 @@ export function InjectionPumpWorkspace({ session }: { session: DeviceSession }) 
   const isPreview = session.profile.sessionId === INJECTION_PREVIEW_ID;
   const preview = useInjectionPreview(isPreview);
   const state = isPreview ? preview.state : session.injectionTelemetry;
-  const displaySession = isPreview ? { ...session, profile: { ...session.profile, alias: `${preview.count}通道注射泵`, advertisedName: preview.model, productNumber: preview.model } } : session;
+  const displaySession = isPreview ? { ...session, injectionTelemetry: state, profile: { ...session.profile, alias: `${preview.count}通道注射泵`, advertisedName: preview.model, productNumber: preview.model } } : session;
   const model = injectionModel(displaySession.profile.productNumber ?? displaySession.profile.advertisedName);
   useEffect(() => {
     if (isPreview) return;
@@ -47,12 +49,12 @@ export function InjectionPumpWorkspace({ session }: { session: DeviceSession }) 
   }
   const mismatch = model && state?.status && model.channels !== state.status.channelCount;
   return <View className="workspace injection-workspace">
-    <DeviceWorkspaceHeader session={displaySession} activeTab={tab} modelName={model?.model} disconnecting={disconnecting} showBattery={false} onSelectTab={(next) => { if (next === "logs") void Taro.redirectTo({ url: `/pages/injection-logs/injection-logs${isPreview ? "?injectionPreview=1" : ""}` }); else setTab(next); }} onDisconnect={() => void disconnect()} />
+    <DeviceWorkspaceHeader session={displaySession} activeTab={tab} modelName={model?.model} disconnecting={disconnecting} onSelectTab={(next) => { if (next === "logs") void Taro.redirectTo({ url: `/pages/injection-logs/injection-logs${isPreview ? "?injectionPreview=1" : ""}` }); else setTab(next); }} onDisconnect={() => void disconnect()} />
     {error && <View className="disconnect-error" role="alert">{error}</View>}
-    <View className="surface injection-power"><Text>电池 {value(state?.status?.batteryMv == null ? null : state.status.batteryMv / 1000, "V")}</Text><Text>{state?.status?.chargeState === 1 ? "充电中" : state?.status?.chargeState === 2 ? "已充满" : ""}</Text></View>
     {tab === "device" ? <View className="surface injection-info">{[["型号", model?.model], ["设备编号", displaySession.profile.productNumber], ["固件版本", session.profile.firmware], ["协议版本", session.profile.protocolVersion], ["连接方式", session.profile.transport === "wifi" ? "Wi-Fi" : "蓝牙"]].map(([label, reading]) => <View className="injection-info-row" key={String(label)}><Text>{label}</Text><Text>{reading ?? "--"}</Text></View>)}</View>
       : !model || mismatch ? <View className="surface injection-info" role="alert">型号与通道信息不匹配，无法显示监护数据。</View>
       : Array.from({ length: model.channels }, (_, index) => <Channel key={index} index={index} channel={state?.channels[index]} en={false} online={session.connectionState === "connected"} />)}
+    <RealtimeAlarmCenter sources={[{ id: session.profile.sessionId, profileId: 3, deviceName: session.profile.alias, logs: session.liveLogs, currentAlarms: createInjectionCurrentAlarms(state, session.lastSync) }]} />
     {isPreview && tab === "monitor" && <InjectionPreviewControls preview={preview} en={false} />}
   </View>;
 }

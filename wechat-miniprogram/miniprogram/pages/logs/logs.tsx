@@ -1,3 +1,4 @@
+import { createInjectionCurrentAlarms } from "../../services/injection-pump";
 import { INJECTION_LOG_CODES, injectionLogModule, injectionLogEvent } from "../../protocol/injection-log";
 import { injectionModel } from "../../protocol/injection-protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -498,7 +499,6 @@ export default function LogsPage({ requiredProfileId, previewSession }: { requir
         <DeviceWorkspaceHeader
           session={storageSession}
           activeTab="logs"
-          showBattery={storageSession.profile.profileId !== 3}
           disconnecting={disconnecting}
           modelName={headerModelName}
           onSelectTab={selectWorkspaceTab}
@@ -732,6 +732,7 @@ export default function LogsPage({ requiredProfileId, previewSession }: { requir
         )}
         {storageSession && (
           <RealtimeAlarmCenter
+            currentAlarms={storageSession.profile.profileId === 3 ? createInjectionCurrentAlarms(storageSession.injectionTelemetry, storageSession.lastSync) : undefined}
             profileId={storageSession.profile.profileId}
             logs={storageSession.liveLogs}
             currentAlarm={currentAlarm}

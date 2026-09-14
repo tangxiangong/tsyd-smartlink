@@ -523,7 +523,7 @@ describe("infusion-pump UI boundaries", () => {
     expect(overview).toContain('sources={props.alarmSources} showDeviceName notificationPlacement="before-actions"');
     expect(overview).toContain("online.filter((session) => session.summary.alarmCount > 0).length");
     expect(alarms).toContain("sources, showDeviceName = false");
-    expect(alarms).toContain("source.currentAlarm?.alarmLifecycle === AlarmLifecycle.Active");
+    expect(alarms).toContain("alarm.alarmLifecycle === AlarmLifecycle.Active");
     expect(alarms).toContain("alarm.alarmLifecycle === AlarmLifecycle.Transient");
     expect(alarms).toContain("entry.lifecycle === AlarmLifecycle.Transient");
     expect(alarms).not.toContain("persistent");

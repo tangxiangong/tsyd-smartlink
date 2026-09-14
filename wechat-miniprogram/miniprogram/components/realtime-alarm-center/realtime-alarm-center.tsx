@@ -10,6 +10,7 @@ export type RealtimeAlarmSource = {
   deviceName: string;
   logs: readonly MachineLog[];
   currentAlarm?: MachineLog | null;
+  currentAlarms?: readonly MachineLog[];
 };
 
 type SharedProps = {
@@ -28,6 +29,7 @@ type SingleSourceProps = SharedProps & {
   sources?: never;
   logs?: readonly MachineLog[];
   currentAlarm?: MachineLog | null;
+  currentAlarms?: readonly MachineLog[];
   profileId: number;
 };
 
@@ -50,6 +52,7 @@ export function RealtimeAlarmCenter(props: Props) {
         deviceName: "",
         logs: props.logs ?? EMPTY_ALARM_LOGS,
         currentAlarm: props.currentAlarm ?? null,
+        currentAlarms: props.currentAlarms,
       }];
   const [seenAlarmKeys, setSeenAlarmKeys] = useState<string[]>(() =>
     alarmSources.flatMap((source) => source.logs
@@ -80,16 +83,12 @@ export function RealtimeAlarmCenter(props: Props) {
     [alarmSources, clearedAlarmKeys],
   );
   const currentAlarms = useMemo(
-    () => alarmSources.flatMap((source) => source.currentAlarm?.alarmLifecycle === AlarmLifecycle.Active
-      ? [{
-          key: `${source.id}:${source.currentAlarm.id}`,
-          profileId: source.profileId,
-          sourceId: source.id,
-          alarm: source.currentAlarm,
-          deviceName: source.deviceName,
-          lifecycle: AlarmLifecycle.Active,
-        }]
-      : []),
+    () => alarmSources.flatMap((source) => (source.currentAlarms ?? (source.currentAlarm ? [source.currentAlarm] : []))
+      .filter((alarm) => alarm.alarmLifecycle === AlarmLifecycle.Active)
+      .map((alarm) => ({
+        key: `${source.id}:${alarm.id}`, profileId: source.profileId, sourceId: source.id,
+        alarm, deviceName: source.deviceName, lifecycle: AlarmLifecycle.Active,
+      }))),
     [alarmSources],
   );
   const timedActiveAlarms = activeAlarmKeys

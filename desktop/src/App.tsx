@@ -1,6 +1,6 @@
 import { InjectionPumpView } from "$lib/device-modules/injection-pump";
 import { INJECTION_PREVIEW_PROFILE } from "$lib/injection-preview";
-import { decodeInjectionFrame } from "$lib/injection-protocol";
+import { decodeInjectionFrame, decodeInjectionLogFrame } from "$lib/injection-protocol";
 import { injectionPumpModelName } from "$lib/device-identification";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
@@ -425,7 +425,7 @@ export default function App() {
                 wifiStreamHealthRef.current.observeSample(payload.sessionId, receivedAt.getTime());
               }
             }
-            const log = decodeInfusionLogFrame(payload);
+            const log = decodeInjectionLogFrame(payload, payload.sessionId) ?? decodeInfusionLogFrame(payload);
             if (log) dispatch(payload.sessionId, { type: "log", payload: log, receivedAt: new Date() });
           }),
           listenBleStatus((payload) => {

@@ -11,6 +11,7 @@ export type RealtimeAlarmSource = {
   deviceName: string;
   logs: readonly MachineLog[];
   currentAlarm?: MachineLog | null;
+  currentAlarms?: readonly MachineLog[];
 };
 
 type Props = {
@@ -62,16 +63,12 @@ export default function RealtimeAlarmCenter({ sources, showDeviceName = false, n
     });
   }, [clearedAlarmKeys, sources]);
   const currentAlarms = useMemo(
-    () => sources.flatMap((source) => source.currentAlarm?.alarmLifecycle === AlarmLifecycle.Active
-      ? [{
-          key: `${source.id}:${source.currentAlarm.id}`,
-          profileId: source.profileId,
-          sourceId: source.id,
-          alarm: source.currentAlarm,
-          deviceName: source.deviceName,
-          lifecycle: AlarmLifecycle.Active,
-        }]
-      : []),
+    () => sources.flatMap((source) => (source.currentAlarms ?? (source.currentAlarm ? [source.currentAlarm] : []))
+      .filter((alarm) => alarm.alarmLifecycle === AlarmLifecycle.Active)
+      .map((alarm) => ({
+        key: `${source.id}:${alarm.id}`, profileId: source.profileId, sourceId: source.id,
+        alarm, deviceName: source.deviceName, lifecycle: AlarmLifecycle.Active,
+      }))),
     [sources],
   );
   const warningAlarmCount = alarmHistory.filter((entry) => entry.alarm.level === "WARN").length;

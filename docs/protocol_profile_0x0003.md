@@ -42,3 +42,24 @@ Clients snapshot the total count when starting a query/export, request indices
 0 through snapshotCount-1, and preserve that order in lists and exports. New
 records appear on refresh. Pagination and resumable export keep the absolute
 record offset; they must not sort dates or reverse the physical indices.
+
+## Realtime alarms and battery display
+
+Profile 3 reuses the 8-byte `LOG_EVENT` (`0x30`) and same-sequence `LOG_ACK`
+(`0x31`). Module is 1; code is `0x0300 + zero_based_channel * 32 + alarm_id`.
+Channels are 0–2; alarm IDs are 1–29 and 31 (0 and 30 are reserved). IDs 1–8
+use WARN (1), IDs 9–29 and 31 use ERROR (2). Both argument fields are zero.
+This realtime alarm catalog is distinct from the stored-operation catalog.
+
+The wireless task observes each connected channel's alarm bitmap. Newly observed
+alarms are sent immediately; active high-priority alarms repeat every 10 seconds,
+low-priority alarms every 30 seconds. Clearing an alarm or disconnecting its
+channel stops reminders. Local buzzer volume and mute do not affect this timing.
+The SDK owns authenticated-session delivery, acknowledgment and retransmission.
+Clients preserve events in session history and suppress transient notifications
+when the same device/channel/code is already displayed as an active alarm.
+
+The existing 11-byte STATUS still carries battery millivolts and charge state.
+Both clients compute percentage using the same three-cell battery curve as
+Profile 2 (`estimateInfusionBatteryPercent`). Zero, missing and `0xFFFF` voltages
+remain unknown; charging does not override the voltage-based percentage.

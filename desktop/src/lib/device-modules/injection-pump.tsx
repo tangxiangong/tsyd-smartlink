@@ -1,3 +1,4 @@
+import BatteryIndicator from "$lib/components/BatteryIndicator";
 import { injectionVisualization } from "$lib/injection-visualization";
 import { INJECTION_PREVIEW_ID, INJECTION_PREVIEW_STORAGE, createInjectionPreviewLogs, useInjectionPreview } from "$lib/injection-preview";
 import "./injection-pump.css";
@@ -8,18 +9,18 @@ import type { DeviceModule, DeviceModuleViewProps, DeviceModuleUpdate } from "$l
 import DeviceVersionInfo from "$lib/components/DeviceVersionInfo";
 import { useI18n } from "$lib/i18n-react";
 import { AlarmLifecycle, type MachineLog } from "$lib/types";
-import { emptyInjectionState, reduceInjection, injectionModel, injectionAlarmName, injectionValue as value, injectionDuration as duration, INJECTION_MODE_NAMES, INJECTION_MODE_NAMES_EN, INJECTION_DOSE_UNITS, INJECTION_CONCENTRATION_UNITS, type InjectionState, type InjectionChannel } from "$lib/injection-protocol";
+import { injectionBatteryPercent, emptyInjectionState, reduceInjection, injectionModel, injectionAlarmName, injectionValue as value, injectionDuration as duration, INJECTION_MODE_NAMES, INJECTION_MODE_NAMES_EN, INJECTION_DOSE_UNITS, INJECTION_CONCENTRATION_UNITS, type InjectionState, type InjectionChannel } from "$lib/injection-protocol";
 
 function update(state: InjectionState): DeviceModuleUpdate {
   const run = state.status?.state;
-  return { state, summary: { runState: run === 1 ? "running" : run === 2 ? "paused" : run === 0 ? "idle" : "unknown", batteryPercent: null, alarmCount: state.channels.filter((channel) => (channel.live?.alarm ?? 0) !== 0).length, lastSync: state.lastSync } };
+  return { state, summary: { runState: run === 1 ? "running" : run === 2 ? "paused" : run === 0 ? "idle" : "unknown", batteryPercent: injectionBatteryPercent(state), alarmCount: state.channels.filter((channel) => (channel.live?.alarm ?? 0) !== 0).length, lastSync: state.lastSync } };
 }
 function alarms(state: InjectionState, english: boolean): MachineLog[] {
   return state.channels.flatMap((channel, index) => {
     const id = channel.live?.alarm ?? 0;
     if (!id) return [];
     const event = `${String.fromCharCode(65 + index)} · ${injectionAlarmName(id, english)}`;
-    return [{ id: `injection-${index}-${id}`, date: new Date().toLocaleDateString(), time: state.lastSync, level: id >= 9 ? "ERROR" as const : "WARN" as const, module: english ? "Syringe pump" : "注射泵", event, summary: event, integrity: "需复核" as const, source: "realtime" as const, alarmLifecycle: AlarmLifecycle.Active }];
+    return [{ id: `injection-${index}-${id}`, date: new Date().toLocaleDateString(), time: state.lastSync, level: id >= 9 ? "ERROR" as const : "WARN" as const, module: english ? "Syringe pump" : "注射泵", event, summary: event, integrity: "需复核" as const, source: "realtime" as const, alarmLifecycle: AlarmLifecycle.Active, deviceEvent: { code: 0x0300 + index * 32 + id, arg0: 0, arg1: 0 } }];
   });
 }
 export function InjectionPumpView({ profile, state: raw, onDisconnect, disconnecting, connectionState }: DeviceModuleViewProps) {
@@ -43,7 +44,10 @@ export function InjectionPumpView({ profile, state: raw, onDisconnect, disconnec
           </div>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-3">
-          <span className="text-sm font-semibold tabular-nums">{value(state.status?.batteryMv == null ? null : state.status.batteryMv / 1000, "V")}{state.status?.chargeState === 1 ? (en ? " · Charging" : " · 充电中") : state.status?.chargeState === 2 ? (en ? " · Charged" : " · 已充满") : ""}</span>
+          <BatteryIndicator
+            percent={injectionBatteryPercent(state)}
+            chargeState={(["notCharging", "charging", "complete"] as const)[state.status?.chargeState ?? -1] ?? null}
+          />
           <div role="tablist" className="liquid-tab-switcher flex flex-wrap rounded-xl p-1" aria-label={en ? "Device pages" : "设备页面"}>
             {(["monitor", "device", "logs"] as const).map((item) => (
               <button key={item} role="tab" className={`liquid-tab-button min-h-10 rounded-lg px-4 text-sm font-bold ${tab === item ? "liquid-tab-button-active text-primary" : "text-base-content/55 hover:text-base-content"}`} aria-selected={tab === item} onClick={() => setTab(item)}>
@@ -156,8 +160,19 @@ export const injectionPumpDeviceModule: DeviceModule = {
   matches: (profile) => profile.profileId === 3,
   displayName: (profile, locale) => { const channels = injectionModel(profile.advertisedName)?.channels; return locale === "zh-CN" ? `${channels ?? ""}通道注射泵` : `${channels ?? ""}-channel Syringe Pump`; },
   createInitialState: () => update(emptyInjectionState()),
-  reduce: (state, event) => update(event.type === "injection" ? reduceInjection(state as InjectionState, event.payload, event.receivedAt.getTime()) : state as InjectionState),
-  logs: () => [],
-  alarms: (state, locale) => { const active = alarms(state as InjectionState, locale !== "zh-CN"); return { logs: [], currentAlarm: active.find((alarm) => alarm.level === "ERROR") ?? active[0] ?? null }; },
+  reduce: (raw, event) => {
+    const state = raw as InjectionState & { logs?: MachineLog[] };
+    if (event.type === "log") {
+      const log = event.payload;
+      return update({ ...state, logs: [{ id: `injection-log-${event.receivedAt.getTime()}-${log.code}`,
+        date: event.receivedAt.toLocaleDateString("zh-CN"), time: event.receivedAt.toLocaleTimeString("zh-CN"),
+        level: log.level, module: log.module, event: log.eventName, summary: log.summary,
+        integrity: "需复核", source: "realtime", alarmLifecycle: log.alarmLifecycle,
+        deviceEvent: { code: log.code, arg0: log.arg0, arg1: log.arg1 } }, ...(state.logs ?? [])].slice(0, 200) } as InjectionState & { logs: MachineLog[] });
+    }
+    return update(event.type === "injection" ? reduceInjection(state, event.payload, event.receivedAt.getTime()) : state);
+  },
+  logs: (state) => (state as InjectionState & { logs?: MachineLog[] }).logs ?? [],
+  alarms: (state, locale) => { const active = alarms(state as InjectionState, locale !== "zh-CN"); return { logs: (state as InjectionState & { logs?: MachineLog[] }).logs ?? [], currentAlarms: active, currentAlarm: active.find((alarm) => alarm.level === "ERROR") ?? active[0] ?? null }; },
   View: InjectionPumpView,
 };

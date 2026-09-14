@@ -1,3 +1,5 @@
+import { estimateInfusionBatteryPercent } from "./infusion-battery";
+import { AlarmLifecycle } from "../services/types";
 /** Profile 0x0003: TS-1002 A/B/C syringe pumps. All multibyte fields are LE. */
 export const INJECTION_PROFILE_ID = 3;
 export const INJECTION_MODE_NAMES = ["常规模式", "微量模式", "时间模式", "药物库模式", "体重模式", "编程模式", "间断模式", "新生儿模式"] as const;
@@ -98,3 +100,22 @@ export function injectionDuration(value: number | null | undefined): string { re
 export const INJECTION_CONCENTRATION_UNITS = ["ng/ml", "ug/ml", "mg/ml", "g/ml", "ml/ml", "U/ml", "kU/ml", "nmol/ml", "mol/ml", "kmol/ml", "ng", "ug", "mg", "g", "ml", "U", "kU", "nmol", "mol", "kmol"] as const;
 
 export const INJECTION_DOSE_UNITS = ["g/kg/min", "g/min", "g/kg/h", "g/kg/24h", "g/h", "g/24h", "ug/kg/min", "ug/min", "ug/kg/h", "ug/kg/24h", "ug/h", "ug/24h", "mg/kg/min", "mg/min", "mg/kg/h", "mg/kg/24h", "mg/h", "mg/24h", "ng/kg/min", "ng/min", "ng/kg/h", "ng/kg/24h", "ng/h", "ng/24h", "U/kg/min", "U/min", "U/kg/h", "U/kg/24h", "U/h", "U/24h", "kU/kg/min", "kU/min", "kU/kg/h", "kU/kg/24h", "kU/h", "kU/24h", "ml/h", "nmol/kg/min", "nmol/min", "nmol/kg/h", "nmol/kg/24h", "nmol/h", "nmol/24h", "mol/kg/min", "mol/min", "mol/kg/h", "mol/kg/24h", "mol/h", "mol/24h", "kmol/kg/min", "kmol/min", "kmol/kg/h", "kmol/kg/24h", "kmol/h", "kmol/24h"] as const;
+
+export function injectionBatteryPercent(state: InjectionState | null | undefined): number | null {
+  return estimateInfusionBatteryPercent(state?.status?.batteryMv ?? 0);
+}
+
+/** Existing LOG_EVENT envelope: module 1, channel encoded in the alarm code. */
+export function decodeInjectionLogFrame(frame: { profileId: number; opcode: number; payload: ArrayLike<number> }, sessionId: string) {
+  if (frame.profileId !== INJECTION_PROFILE_ID || frame.opcode !== 0x30) return null;
+  const p = Array.from(frame.payload);
+  if (p.length !== 8 || p.some((b) => !Number.isInteger(b) || b < 0 || b > 255) || p[1] !== 1) return null;
+  const code = u16(p, 2), offset = code - 0x0300;
+  const channel = Math.floor(offset / 32), alarm = offset % 32;
+  if (channel < 0 || channel > 2 || alarm <= 0 || !validAlarm(alarm)
+      || p[0] !== (alarm >= 9 ? 2 : 1) || u16(p, 4) !== 0 || u16(p, 6) !== 0) return null;
+  const eventName = `通道 ${String.fromCharCode(65 + channel)}：${injectionAlarmName(alarm)}`;
+  return { sessionId, level: alarm >= 9 ? "ERROR" as const : "WARN" as const,
+    module: "注射泵", eventName, code, arg0: 0, arg1: 0,
+    summary: `设备报警：${eventName}`, alarmLifecycle: AlarmLifecycle.Transient as const };
+}
