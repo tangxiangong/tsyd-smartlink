@@ -47,3 +47,10 @@
 .injection-test-progress > span { display: flex; justify-content: space-between; align-items: center; }
 .injection-test-progress strong { color: var(--color-primary); font-variant-numeric: tabular-nums; }
 .injection-test-progress input { width: 100%; height: 20px; accent-color: var(--color-primary); cursor: pointer; }
+
+/* Center both readouts in equal-width columns around the syringe. */
+.injection-live-stage .infusion-live-side.is-left,
+.injection-live-stage .infusion-live-side.is-right { justify-items: center; }
+.injection-live-stage .infusion-live-readout.is-flow-rate { justify-self: center; text-align: center; }
+.injection-live-stage .infusion-pressure-readout { width: auto; text-align: center; }
+.injection-live-stage .pressure-display { justify-content: center; }

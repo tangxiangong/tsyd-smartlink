@@ -257,7 +257,7 @@ function ValueReadout({ label, value, unit, align = "left" }: { label: string; v
   );
 }
 
-function PressureBar({ telemetry, standby }: { telemetry: InfusionPumpTelemetry; standby: boolean }) {
+export function PressureBar({ telemetry, standby }: { telemetry: Pick<InfusionPumpTelemetry, "pressureKpa" | "pressureScaleMaxKpa">; standby: boolean }) {
   const pressure = telemetry.pressureKpa;
   const hasPressure = pressure !== null && telemetry.pressureScaleMaxKpa > 0;
   const percentage = pressure === null || telemetry.pressureScaleMaxKpa <= 0

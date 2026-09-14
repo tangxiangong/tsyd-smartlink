@@ -16,40 +16,77 @@
 .injection-unit { margin-left: 12rpx; font-size: 26rpx; color: var(--inj-muted); }
 .injection-channel .injection-strong {  }
 .injection-syringe { height: 200rpx; position: relative; width: 100%; color: var(--inj-primary); }
-.injection-barrel { position: absolute; top: 50rpx; left: 24%; width: 57%; height: 100rpx; border: 4rpx solid var(--inj-primary); border-radius: 10rpx 16rpx 16rpx 10rpx; overflow: hidden; background: var(--inj-surface); }
+.injection-barrel { position: absolute; top: 50rpx; left: 46%; width: 35%; height: 100rpx; border: 4rpx solid var(--inj-primary); border-radius: 10rpx 16rpx 16rpx 10rpx; overflow: hidden; background: var(--inj-surface); }
 .injection-liquid { position: absolute; top: 4rpx; right: 4rpx; bottom: 4rpx; left: 16%; background: var(--inj-tint); border-radius: 4rpx; }
 .injection-ticks { position: absolute; top: 0; left: 20%; width: 73%; height: 32rpx; display: flex; justify-content: space-between; }
 .injection-ticks > view { height: 16rpx; width: 2rpx; background: var(--inj-primary); opacity: .6; }
 .injection-ticks > .is-major { height: 32rpx; width: 4rpx; }
-.injection-plunger { position: absolute; top: 56rpx; left: 2%; height: 88rpx; width: 25%; transition: left 1s linear; }
+.injection-plunger { position: absolute; top: 56rpx; left: 2%; height: 88rpx; width: 44%; transition: left 1s linear; }
 .injection-thumb { position: absolute; left: 0; top: 0; width: 14rpx; height: 88rpx; border: 4rpx solid var(--inj-primary); border-radius: 8rpx; background: var(--inj-surface); }
 .injection-rod { position: absolute; left: 14rpx; top: 34rpx; width: 100%; height: 20rpx; border-top: 4rpx solid var(--inj-primary); border-bottom: 4rpx solid var(--inj-primary); background: var(--inj-surface); }
-.injection-flange { position: absolute; top: 34rpx; left: 23%; width: 10rpx; height: 132rpx; border: 4rpx solid var(--inj-primary); background: var(--inj-surface); border-radius: 6rpx; z-index: 2; }
+.injection-flange { position: absolute; top: 34rpx; left: 45%; width: 10rpx; height: 132rpx; border: 4rpx solid var(--inj-primary); background: var(--inj-surface); border-radius: 6rpx; z-index: 2; }
 .injection-stopper { position: absolute; top: 2rpx; bottom: 2rpx; left: 13%; width: 12rpx; background: var(--inj-primary); border-radius: 4rpx; transition: left 1s linear; }
-.injection-nozzle { position: absolute; top: 82rpx; left: 81%; width: 5%; height: 36rpx; border: 4rpx solid var(--inj-primary); border-radius: 0 8rpx 8rpx 0; background: var(--inj-surface); }
-.injection-tube { position: absolute; left: 86%; top: 90rpx; width: 14%; height: 20rpx; border-top: 4rpx solid var(--inj-primary); border-bottom: 4rpx solid var(--inj-primary); overflow: hidden; }
-.injection-flow { width: 20rpx; height: 6rpx; margin-top: 2rpx; border-radius: 6rpx; background: var(--inj-primary); animation: injection-flow 1.5s linear infinite; animation-duration: inherit; animation-play-state: paused; opacity: 0; }
-.injection-tube { animation-duration: inherit; }
+/* Center the stepped connector on the barrel and curve the tube downward. */
+.injection-nozzle { position: absolute; box-sizing: border-box; top: 82rpx; left: 81%; width: 5%; height: 36rpx; border: 4rpx solid var(--inj-primary); background: var(--inj-surface); z-index: 1; }
+.injection-nozzle::after { content: ""; position: absolute; box-sizing: border-box; left: 100%; top: 50%; transform: translateY(-50%); width: 16rpx; height: 16rpx; border: 3rpx solid var(--inj-primary); background: var(--inj-surface); }
+.injection-tube { position: absolute; left: calc(86% + 12rpx); top: 98rpx; width: 56rpx; height: 76rpx; animation-duration: inherit; }
+.injection-tube::before, .injection-tube::after { content: ""; position: absolute; box-sizing: border-box; border-color: var(--inj-primary); border-style: solid; opacity: .45; }
+.injection-tube::before { left: 0; top: 0; width: 32rpx; height: 40rpx; border-width: 4rpx 4rpx 0 0; border-top-right-radius: 24rpx; }
+.injection-tube::after { left: 28rpx; top: 40rpx; width: 28rpx; height: 36rpx; border-width: 0 0 4rpx 4rpx; border-bottom-left-radius: 28rpx; }
+.injection-flow { position: absolute; left: 0; top: 0; width: 6rpx; height: 6rpx; border-radius: 50%; background: var(--inj-primary); animation: injection-flow 1.5s linear infinite; animation-duration: inherit; animation-play-state: paused; opacity: 0; }
 .injection-monitor.is-running .injection-flow { animation-play-state: running; }
 .injection-monitor.is-running .injection-flow { opacity: 1; }
 .injection-monitor.is-empty .injection-liquid { opacity: 0; }
 .injection-monitor.is-empty .injection-syringe { color: var(--inj-muted); opacity: .55; }
-.injection-pressure { margin-top: 44rpx; padding-top: 36rpx; border-top: 2rpx solid var(--inj-border); }
+.injection-pressure { width: 50%; min-width: 0; }
 .injection-pressure-heading { font-size: 24rpx; color: var(--inj-muted); flex-wrap: wrap; }
 .injection-pressure-heading .injection-strong { color: var(--inj-text); font-size: 28rpx; }
 .injection-pressure-track { margin-top: 20rpx; height: 12rpx; border-radius: 12rpx; background: var(--inj-border); overflow: hidden; }
 .injection-pressure-fill { height: 100%; background: var(--inj-primary); border-radius: 12rpx; transition: width .3s ease; }
 .injection-pressure-fill.is-high { background: var(--inj-error); }
-.injection-mode-details { display: flex; flex-wrap: wrap; gap: 36rpx 24rpx; padding-top: 44rpx; }
-.injection-mode-details > view { width: calc(50% - 12rpx); min-width: 0; }
-.injection-mode-details .injection-strong { display: block; margin-top: 10rpx; font-size: 30rpx; word-break: break-all; }
+.injection-mode-details { display: flex; flex-direction: row; flex-wrap: nowrap; gap: 16rpx; padding-top: 20rpx; }
+.injection-mode-detail { flex: 1; width: 0; min-width: 0; }
+.injection-mode-detail, .injection-stage { box-sizing: border-box; padding: 20rpx 14rpx; border: 2rpx solid var(--inj-border); border-radius: 20rpx; background: var(--inj-surface); color: var(--inj-text); font-size: 26rpx; line-height: 1.5; }
+.injection-mode-detail .injection-label, .injection-stage-name { color: var(--inj-primary); font-size: 24rpx; line-height: 1.5; font-weight: 700; }
+.injection-mode-details .injection-strong { display: block; margin-top: 12rpx; font-size: 26rpx; line-height: 1.5; font-weight: 650; color: var(--inj-text); word-break: break-word; }
 .injection-alarm { margin-bottom: 32rpx; padding: 24rpx; color: var(--inj-error); border: 2rpx solid var(--inj-error); border-radius: 20rpx; font-weight: 650; font-size: 28rpx; }
 .injection-stages { margin-top: 48rpx; }
 .injection-stage-list { display: flex; gap: 16rpx; margin-top: 24rpx; flex-wrap: wrap; }
-.injection-stage { flex: 1; min-width: 160rpx; padding: 20rpx; display: flex; flex-direction: column; gap: 12rpx; border: 2rpx solid var(--inj-border); border-radius: 20rpx; font-size: 24rpx; }
+.injection-stage { flex: 1; min-width: 160rpx; display: flex; flex-direction: column; gap: 12rpx; }
+.injection-stage .injection-strong { font-size: 26rpx; font-weight: 650; }
 .injection-stage.is-current { border-color: var(--inj-primary); background: var(--inj-tint); }
-.injection-stage-name { color: var(--inj-primary); font-weight: 700; }
-@keyframes injection-flow { from { transform: translateX(-24rpx); } to { transform: translateX(120rpx); } }
+
+/* Sample the two tube centerline arcs; transform-only motion also works in Skyline. */
+@keyframes injection-flow {
+  0.000% { transform: translate(-3.000rpx, -1.000rpx); }
+  7.453% { transform: translate(5.000rpx, -1.000rpx); }
+  10.133% { transform: translate(7.872rpx, -0.812rpx); }
+  12.814% { transform: translate(10.694rpx, -0.250rpx); }
+  15.495% { transform: translate(13.419rpx, 0.675rpx); }
+  18.176% { transform: translate(16.000rpx, 1.947rpx); }
+  20.857% { transform: translate(18.393rpx, 3.546rpx); }
+  23.538% { transform: translate(20.556rpx, 5.444rpx); }
+  26.219% { transform: translate(22.454rpx, 7.607rpx); }
+  28.899% { transform: translate(24.053rpx, 10.000rpx); }
+  31.580% { transform: translate(25.325rpx, 12.581rpx); }
+  34.261% { transform: translate(26.250rpx, 15.306rpx); }
+  36.942% { transform: translate(26.812rpx, 18.128rpx); }
+  39.623% { transform: translate(27.000rpx, 21.000rpx); }
+  54.528% { transform: translate(27.000rpx, 37.000rpx); }
+  61.981% { transform: translate(27.000rpx, 45.000rpx); }
+  65.149% { transform: translate(27.222rpx, 48.394rpx); }
+  68.317% { transform: translate(27.886rpx, 51.729rpx); }
+  71.486% { transform: translate(28.979rpx, 54.950rpx); }
+  74.654% { transform: translate(30.483rpx, 58.000rpx); }
+  77.822% { transform: translate(32.373rpx, 60.828rpx); }
+  80.990% { transform: translate(34.615rpx, 63.385rpx); }
+  84.159% { transform: translate(37.172rpx, 65.627rpx); }
+  87.327% { transform: translate(40.000rpx, 67.517rpx); }
+  90.495% { transform: translate(43.050rpx, 69.021rpx); }
+  93.663% { transform: translate(46.271rpx, 70.114rpx); }
+  96.832% { transform: translate(49.606rpx, 70.778rpx); }
+  100.000% { transform: translate(53.000rpx, 71.000rpx); }
+}
 @media (prefers-reduced-motion: reduce) { .injection-syringe * { animation: none !important; } .injection-pressure-fill { transition: none; } }
 
 
@@ -61,7 +98,7 @@
 .injection-channel .infusion-mode-title { font-size: 30rpx; }
 .injection-monitor { position: relative; margin-top: 0; padding: 20rpx 22rpx 22rpx; background: linear-gradient(180deg, rgba(21,128,61,.06), var(--base-100)); }
 .injection-syringe { height: 200rpx; margin-top: 16rpx; }
-.injection-installed { color: var(--muted); font-size: 24rpx; }
+.injection-installed { display: block; margin-top: 8rpx; text-align: right; color: var(--muted); font-size: 24rpx; }
 .injection-mode-details { padding: 20rpx 0; }
 .injection-test-float { position: fixed; bottom: calc(32rpx + env(safe-area-inset-bottom)); left: 24rpx; z-index: 55; }
 .injection-test-toggle { min-height: 80rpx; padding: 12rpx 24rpx; border-radius: 16rpx; margin: 0; font-size: 26rpx; line-height: 56rpx; color: var(--base-100); background: var(--base-content); }
@@ -77,3 +114,16 @@
 .injection-test-options > button.is-selected { background: var(--primary); color: var(--base-100); }
 .injection-test-options.is-modes { flex-wrap: wrap; }
 .injection-test-options.is-modes > button { flex: 0 0 calc(25% - 6rpx); }
+
+.injection-drug-name { display: block; position: relative; margin-top: 12rpx; color: var(--inj-primary); font-size: 26rpx; font-weight: 700; line-height: 1.5; text-align: center; word-break: break-all; }
+
+.injection-pressure .infusion-pressure { width: 100%; padding: 0; flex: none; }
+
+.injection-primary-values { gap: 0; padding: 0; }
+.injection-primary-values .injection-rate, .injection-primary-values .injection-pressure { box-sizing: border-box; width: 50%; flex: 0 0 50%; min-width: 0; padding: 0 8rpx; }
+
+.injection-primary-values .pressure-scale { width: 70%; flex: none; }
+
+.injection-primary-values .injection-rate { align-items: center; text-align: center; }
+.injection-primary-values .infusion-pressure { align-items: center; text-align: center; }
+.injection-primary-values .pressure-labels { width: 100%; }

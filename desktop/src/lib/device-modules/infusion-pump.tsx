@@ -981,7 +981,7 @@ function InfusionAnimation({
   );
 }
 
-function PressureIndicator({
+export function PressureIndicator({
   value,
   max,
   showData,

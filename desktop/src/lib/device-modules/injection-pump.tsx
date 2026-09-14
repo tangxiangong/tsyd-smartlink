@@ -1,3 +1,4 @@
+import { PressureIndicator } from "./infusion-pump";
 import BatteryIndicator from "$lib/components/BatteryIndicator";
 import { injectionVisualization } from "$lib/injection-visualization";
 import { INJECTION_PREVIEW_ID, INJECTION_PREVIEW_STORAGE, createInjectionPreviewLogs, useInjectionPreview } from "$lib/injection-preview";
@@ -74,6 +75,8 @@ export function InjectionPumpView({ profile, state: raw, onDisconnect, disconnec
 function ChannelCard({ channel, index, en, online }: { channel?: InjectionChannel; index: number; en: boolean; online: boolean }) {
   const live = channel?.live, mode = channel?.mode;
   const metrics = injectionVisualization(channel, online);
+  const totalVolume = metrics.available && live?.infused != null && live.vtbi != null ? live.infused + live.vtbi : null;
+  const completionPercentage = totalVolume != null && totalVolume > 0 && live?.infused != null ? Math.max(0, Math.min(100, live.infused / totalVolume * 100)) : null;
   const read = (reading: number | null | undefined, unit = "") => value(metrics.available ? reading : null, unit);
   const time = (reading: number | null | undefined) => duration(metrics.available ? reading : null);
   const stateLabel = !online ? (en ? "Disconnected" : "连接已断开") : !live ? (en ? "Waiting for data" : "等待数据") : !live.connected ? (en ? "Channel unavailable" : "通道未连接") : live.mode === 6 && live.state === 1 && live.rate === 0 ? (en ? "Waiting interval" : "等待给药") : (en ? ["Idle", "Running", "Paused"] : ["待机", "运行中", "暂停"])[live.state];
@@ -95,7 +98,7 @@ function ChannelCard({ channel, index, en, online }: { channel?: InjectionChanne
     </div>
     {!!alarm && <div className="alert alert-error mt-3" role="alert">{injectionAlarmName(alarm, en)}</div>}
     <div className={`infusion-animation-card injection-animation-card ${alarm ? "has-alarm" : ""}`}>
-      <div className={`infusion-animation injection-animation ${metrics.running ? "is-running" : "is-stopped"}`} style={{ "--infusion-progress": `${(1 - (metrics.fillFraction ?? 1)) * 100}%`, "--injection-flow-period": `${metrics.flowPeriod}s` } as CSSProperties}>
+      <div className={`infusion-animation injection-animation ${metrics.running ? "is-running" : "is-stopped"}`} style={{ "--infusion-progress": `${completionPercentage ?? 0}%`, "--injection-flow-period": `${metrics.flowPeriod}s` } as CSSProperties}>
         <div className="infusion-live-stage injection-live-stage">
           <div className="infusion-countdown" role="timer" aria-live="off"><span>{en ? "Remaining time" : "剩余时间"}</span><strong>{time(live?.remaining)}</strong></div>
           <div className="infusion-set-brand"><span>{en ? "Syringe" : "注射器"}</span><strong>{metrics.available ? channel?.brand || "--" : "--"} · {read(live?.syringeSize, "mL")}</strong><span>{!metrics.available ? "" : metrics.installed ? (en ? "Installed" : "已安装") : (en ? "Not installed" : "未安装")}</span></div>
@@ -120,11 +123,12 @@ function ChannelCard({ channel, index, en, online }: { channel?: InjectionChanne
             </svg>
             {live?.mode === 3 && <strong className="injection-drug-label">{metrics.available ? channel?.drug || "--" : "--"}</strong>}
           </div>
-          <div className="infusion-live-side is-right"><div className="infusion-live-readout injection-pressure-readout"><span>{en ? "Pressure" : "压力"}</span><strong>{read(live?.pressure)}<em>kPa</em></strong><span>{en ? "Limit" : "阻塞阈值"} {read(live?.pressureLimit, "kPa")}</span><div className="injection-pressure-track"><div style={{ width: `${metrics.pressurePercent ?? 0}%` }} /></div></div></div>
+          <div className="infusion-live-side is-right"><PressureIndicator value={live?.pressure ?? null} max={live?.pressureLimit ?? 0} showData={metrics.available} /></div>
         </div>
         <div className="infusion-volume-progress">
-          <div className="infusion-volume-readouts"><div><span>{en ? "Infused" : "累计量"}</span><strong>{read(live?.infused)} <em>mL</em></strong></div><div><span>{en ? "VTBI" : "待入量"}</span><strong>{read(live?.vtbi)} <em>mL</em></strong></div></div>
+          <div className="infusion-volume-readouts"><div><span>{en ? "Infused" : "累计量"}</span><strong>{read(live?.infused)} <em>mL</em></strong></div><div><span>{en ? "Preset volume" : "预置量"}</span><strong>{read(totalVolume)} <em>mL</em></strong></div></div>
           <span className="infusion-volume-track" aria-hidden="true"><span /></span>
+          <div className="flex justify-between gap-3 text-[0.68rem] font-bold text-base-content/50"><span>{completionPercentage == null ? "--" : `${completionPercentage.toFixed(2)}%`}</span><span>{en ? "Remaining" : "剩余"} {read(live?.vtbi, "mL")}</span></div>
         </div>
         {details.length > 0 && <div className="infusion-detail-grid">{details.filter(([label]) => label !== (en ? "Drug" : "药物")).map(([label, reading]) => <div className="infusion-detail-item" key={label}><span>{label}</span><strong>{reading}</strong></div>)}</div>}
         {metrics.available && live?.mode === 5 && <div className="infusion-program-timeline"><header className="flex items-center justify-between gap-3"><h3 className="m-0 text-sm font-extrabold">{en ? "Program stages" : "编程阶段"}</h3><span className="badge badge-primary badge-soft">{mode?.stage == null ? "--" : mode.stage + 1} / {mode?.stageCount ?? "--"}</span></header><div className="injection-program-stages">{channel?.stages.slice(0, mode?.stageCount ?? 0).map((stage, i) => <div className={`injection-program-stage ${mode?.stage === i ? "is-current" : ""}`} key={i}><span>{en ? "Stage" : "阶段"} {i + 1}{mode?.stage === i ? (en ? " · Current" : " · 当前") : stage?.enabled === false ? (en ? " · Disabled" : " · 未启用") : ""}</span><strong>{read(stage?.volume, "mL")}</strong><span>{time(stage?.seconds)}</span><span>{read(stage?.rate, "mL/h")}</span></div>)}</div></div>}
