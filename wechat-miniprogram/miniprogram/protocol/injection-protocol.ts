@@ -2,8 +2,17 @@ import { estimateInfusionBatteryPercent } from "./infusion-battery";
 import { AlarmLifecycle } from "../services/types";
 /** Profile 0x0003: TS-1002 A/B/C syringe pumps. All multibyte fields are LE. */
 export const INJECTION_PROFILE_ID = 3;
-export const INJECTION_MODE_NAMES = ["常规模式", "微量模式", "时间模式", "药物库模式", "体重模式", "编程模式", "间断模式", "新生儿模式"] as const;
-export const INJECTION_MODE_NAMES_EN = ["Normal", "Micro", "Time", "Drug library", "Weight", "Program", "Intermittent", "Neonatal"] as const;
+export const INJECTION_MODE_NAMES = ["速度模式", "微量模式", "时间模式", "药物模式", "体重模式", "编程模式", "间断给药", "新生儿模式"] as const;
+export const INJECTION_MODE_NAMES_EN = ["Normal Mode", "Micro Mode", "Time Mode", "Drug Mode", "Weight Mode", "Program Mode", "Intermittent", "Newborn mode"] as const;
+const INJECTION_SYRINGE_SIZES = [1, 2, 5, 10, 20, 30, 50] as const;
+const INJECTION_NORMAL_RATE_LIMITS = [50, 100, 250, 500, 1000, 1500, 2500] as const;
+const INJECTION_MICRO_RATE_LIMITS = [2, 4, 10, 20, 40, 60, 100] as const;
+const INJECTION_NEWBORN_RATE_LIMITS = [1, 2, 5, 10, 20, 30, 50] as const;
+export function injectionRateLimit(mode: number, syringeSize: number | null | undefined): number | null {
+  const index = INJECTION_SYRINGE_SIZES.indexOf(syringeSize as typeof INJECTION_SYRINGE_SIZES[number]);
+  if (index < 0) return null;
+  return (mode === 1 ? INJECTION_MICRO_RATE_LIMITS : mode === 7 ? INJECTION_NEWBORN_RATE_LIMITS : INJECTION_NORMAL_RATE_LIMITS)[index];
+}
 const ALARMS = ["", "电池欠压", "市电掉电", "压力预报警", "暂停超时", "输液完成预报警", "校准完成", "压力跌落", "药物将尽", "开门", "电池损坏", "电池耗尽", "供电异常", "上游管路堵塞", "下游管路堵塞", "上端压力传感器错误", "下端压力传感器错误", "电机错误", "管路有气泡", "注射完毕 KVO", "药物已尽", "注射器爪夹错误", "顶点错误", "压杆错误", "参数错误", "注射器未校准", "滑块锁紧错误", "注射器未安装", "拉开推把失败", "注射器尺寸错误", "", "内部通信错误"];
 const ALARMS_EN = ["", "Low battery", "AC disconnected", "Pressure pre-alarm", "Pause timeout", "Infusion completion pre-alarm", "Calibration complete", "Pressure dropped", "Syringe nearly empty", "Door open", "Battery failure", "Battery depleted", "Power fault", "Upstream occlusion", "Downstream occlusion", "Upstream pressure sensor fault", "Downstream pressure sensor fault", "Motor fault", "Air in line", "Infusion complete / KVO", "Syringe empty", "Syringe clamp fault", "Plunger contact fault", "Pressure bar fault", "Parameter fault", "Syringe not calibrated", "Slider lock fault", "Syringe not installed", "Plunger retraction failed", "Syringe size fault", "", "Internal communication fault"];
 export function injectionAlarmName(id: number, english = false): string { return (english ? ALARMS_EN : ALARMS)[id] || (english ? "Unknown alarm" : "未知报警"); }
@@ -12,8 +21,8 @@ export function injectionModel(name: string): { model: string; channels: 1 | 2 |
   return match ? { model: `TS-1002${match[1]}${match[2] ?? ""}`, channels: ({ A: 1, B: 2, C: 3 } as const)[match[1] as "A" | "B" | "C"] } : null;
 }
 export type InjectionStatus = { state: number; channelCount: number; runtimeSeconds: number; batteryMv: number | null; faultCode: number; chargeState: number };
-export type InjectionLive = { connected: boolean; installed: boolean; activated: boolean; mode: number; state: number; special: number; alarm: number; rate: number | null; vtbi: number | null; infused: number | null; remaining: number | null; pressure: number | null; pressureLimit: number | null; syringeSize: number | null; doseUnit: number; concentrationUnit: number };
-export type InjectionMode = { alarmMask: number; dose: number | null; concentration: number | null; weight: number | null; interval: number | null; intervalVolume: number | null; stage: number | null; stageCount: number; doseUnit: number; concentrationUnit: number };
+export type InjectionLive = { connected: boolean; installed: boolean; activated: boolean; mode: number; state: number; special: number; alarm: number; rate: number | null; vtbi: number | null; infused: number | null; remaining: number | null; pressure: number | null; pressureLimit: number | null; syringeSize: number | null; doseUnit: number | null; concentrationUnit: number | null };
+export type InjectionMode = { alarmMask: number; dose: number | null; concentration: number | null; weight: number | null; interval: number | null; intervalVolume: number | null; stage: number | null; stageCount: number; doseUnit: number | null; concentrationUnit: number | null };
 export type InjectionStage = { index: number; enabled: boolean; seconds: number | null; volume: number | null; rate: number | null };
 export type InjectionPatch =
   | { kind: "status"; status: InjectionStatus }
@@ -25,6 +34,7 @@ const u16 = (p: number[], i: number) => p[i] | p[i + 1] << 8;
 const u32 = (p: number[], i: number) => (p[i] | p[i + 1] << 8 | p[i + 2] << 16 | p[i + 3] << 24) >>> 0;
 const n16 = (p: number[], i: number, scale = 1) => u16(p, i) === 0xffff ? null : u16(p, i) / scale;
 const n32 = (p: number[], i: number, scale = 1) => u32(p, i) === 0xffffffff ? null : u32(p, i) / scale;
+const unit = (value: number, count: number) => value === 0xff ? null : value < count ? value : undefined;
 const validAlarm = (id: number) => id >= 0 && id <= 31 && id !== 30;
 export function decodeInjectionFrame(frame: { profileId: number; opcode: number; payload: ArrayLike<number> }): InjectionPatch | null {
   if (frame.profileId !== INJECTION_PROFILE_ID) return null;
@@ -39,14 +49,16 @@ export function decodeInjectionFrame(frame: { profileId: number; opcode: number;
   if (frame.opcode !== 0x20 || p.length < 4 || p.length > 32 || p[0] !== 1 || p[2] > 2) return null;
   const header = { channel: p[2], generation: p[3] };
   if (p[1] === 0) {
-    if (p.length !== 32 || (p[4] & ~7) !== 0 || p[5] > 7 || (p[6] & ~15) !== 0 || (p[6] & 3) > 2 || !validAlarm(p[7]) || p[30] >= 55 || p[31] >= 20) return null;
+    const doseUnit = unit(p[30], 55), concentrationUnit = unit(p[31], 20);
+    if (p.length !== 32 || (p[4] & ~7) !== 0 || p[5] > 7 || (p[6] & ~15) !== 0 || (p[6] & 3) > 2 || !validAlarm(p[7]) || doseUnit === undefined || concentrationUnit === undefined) return null;
     const size = n16(p, 28);
     if (size !== null && ![1, 2, 5, 10, 20, 30, 50].includes(size)) return null;
-    return { kind: "live", ...header, live: { connected: Boolean(p[4] & 1), installed: Boolean(p[4] & 2), activated: Boolean(p[4] & 4), mode: p[5], state: p[6] & 3, special: p[6] >>> 2, alarm: p[7], rate: n32(p, 8, 100), vtbi: n32(p, 12, 100), infused: n32(p, 16, 100), remaining: n32(p, 20), pressure: n16(p, 24, 10), pressureLimit: n16(p, 26, 10), syringeSize: size, doseUnit: p[30], concentrationUnit: p[31] } };
+    return { kind: "live", ...header, live: { connected: Boolean(p[4] & 1), installed: Boolean(p[4] & 2), activated: Boolean(p[4] & 4), mode: p[5], state: p[6] & 3, special: p[6] >>> 2, alarm: p[7], rate: n32(p, 8, 100), vtbi: n32(p, 12, 100), infused: n32(p, 16, 100), remaining: n32(p, 20), pressure: n16(p, 24, 10), pressureLimit: n16(p, 26, 10), syringeSize: size, doseUnit, concentrationUnit } };
   }
   if (p[1] === 1) {
-    if (p.length !== 32 || p[29] > 12 || (p[28] !== 255 && p[28] >= 12) || p[30] >= 55 || p[31] >= 20 || (u32(p, 4) & 0x40000001) !== 0) return null;
-    return { kind: "mode", ...header, mode: { alarmMask: u32(p, 4), dose: n32(p, 8, 100), concentration: n32(p, 12, 100), weight: n32(p, 16, 100), interval: n32(p, 20), intervalVolume: n32(p, 24, 100), stage: p[28] === 255 ? null : p[28], stageCount: p[29], doseUnit: p[30], concentrationUnit: p[31] } };
+    const doseUnit = unit(p[30], 55), concentrationUnit = unit(p[31], 20);
+    if (p.length !== 32 || p[29] > 12 || (p[28] !== 255 && p[28] >= 12) || doseUnit === undefined || concentrationUnit === undefined || (u32(p, 4) & 0x40000001) !== 0) return null;
+    return { kind: "mode", ...header, mode: { alarmMask: u32(p, 4), dose: n32(p, 8, 100), concentration: n32(p, 12, 100), weight: n32(p, 16, 100), interval: n32(p, 20), intervalVolume: n32(p, 24, 100), stage: p[28] === 255 ? null : p[28], stageCount: p[29], doseUnit, concentrationUnit } };
   }
   if (p[1] === 2) {
     if (p.length < 7 || p[4] > 1 || p[5] > 75 || p[6] > p[5] || p[6] + p.length - 7 > p[5]) return null;
@@ -97,7 +109,7 @@ export function reduceInjection(state: InjectionState, patch: InjectionPatch, no
 export function injectionValue(value: number | null | undefined, unit = ""): string { return value == null ? "--" : `${Number(value.toFixed(2))}${unit ? ` ${unit}` : ""}`; }
 export function injectionDuration(value: number | null | undefined): string { return value == null ? "--" : `${Math.floor(value / 3600).toString().padStart(2, "0")}:${Math.floor(value % 3600 / 60).toString().padStart(2, "0")}:${Math.floor(value % 60).toString().padStart(2, "0")}`; }
 
-export const INJECTION_CONCENTRATION_UNITS = ["ng/ml", "ug/ml", "mg/ml", "g/ml", "ml/ml", "U/ml", "kU/ml", "nmol/ml", "mol/ml", "kmol/ml", "ng", "ug", "mg", "g", "ml", "U", "kU", "nmol", "mol", "kmol"] as const;
+export const INJECTION_CONCENTRATION_UNITS = ["ng/mL", "ug/mL", "mg/mL", "g/mL", "mL/mL", "U/mL", "kU/mL", "nmol/mL", "mol/mL", "kmol/mL", "ng", "ug", "mg", "g", "mL", "U", "kU", "nmol", "mol", "kmol"] as const;
 
 export const INJECTION_DOSE_UNITS = ["g/kg/min", "g/min", "g/kg/h", "g/kg/24h", "g/h", "g/24h", "ug/kg/min", "ug/min", "ug/kg/h", "ug/kg/24h", "ug/h", "ug/24h", "mg/kg/min", "mg/min", "mg/kg/h", "mg/kg/24h", "mg/h", "mg/24h", "ng/kg/min", "ng/min", "ng/kg/h", "ng/kg/24h", "ng/h", "ng/24h", "U/kg/min", "U/min", "U/kg/h", "U/kg/24h", "U/h", "U/24h", "kU/kg/min", "kU/min", "kU/kg/h", "kU/kg/24h", "kU/h", "kU/24h", "ml/h", "nmol/kg/min", "nmol/min", "nmol/kg/h", "nmol/kg/24h", "nmol/h", "nmol/24h", "mol/kg/min", "mol/min", "mol/kg/h", "mol/kg/24h", "mol/h", "mol/24h", "kmol/kg/min", "kmol/min", "kmol/kg/h", "kmol/kg/24h", "kmol/h", "kmol/24h"] as const;
 

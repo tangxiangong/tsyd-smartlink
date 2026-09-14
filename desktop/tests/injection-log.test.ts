@@ -8,5 +8,5 @@ test("injection history keeps local clock and unverified legacy storage",()=>{
 });
 test("injection catalog covers all 16 events on four sources",()=>{
  assert.equal(new Set(INJECTION_LOG_CODES).size,64);
- assert.equal(injectionLogSummary(0x0410,0,0),"注射完成；自动；常规模式");
+ assert.equal(injectionLogSummary(0x0410,0,0),"注射完成；自动；速度模式");
 });

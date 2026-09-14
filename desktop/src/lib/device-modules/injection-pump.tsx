@@ -9,7 +9,7 @@ import type { DeviceModule, DeviceModuleViewProps, DeviceModuleUpdate } from "$l
 import DeviceVersionInfo from "$lib/components/DeviceVersionInfo";
 import { useI18n } from "$lib/i18n-react";
 import { AlarmLifecycle, type MachineLog } from "$lib/types";
-import { injectionBatteryPercent, emptyInjectionState, reduceInjection, injectionModel, injectionAlarmName, injectionValue as value, injectionDuration as duration, INJECTION_MODE_NAMES, INJECTION_MODE_NAMES_EN, INJECTION_DOSE_UNITS, INJECTION_CONCENTRATION_UNITS, type InjectionState, type InjectionChannel } from "$lib/injection-protocol";
+import { injectionBatteryPercent, emptyInjectionState, reduceInjection, injectionModel, injectionAlarmName, injectionRateLimit, injectionValue as value, injectionDuration as duration, INJECTION_MODE_NAMES, INJECTION_MODE_NAMES_EN, INJECTION_DOSE_UNITS, INJECTION_CONCENTRATION_UNITS, type InjectionState, type InjectionChannel } from "$lib/injection-protocol";
 
 function update(state: InjectionState): DeviceModuleUpdate {
   const run = state.status?.state;
@@ -76,9 +76,11 @@ function ChannelCard({ channel, index, en, online }: { channel?: InjectionChanne
   const metrics = injectionVisualization(channel, online);
   const read = (reading: number | null | undefined, unit = "") => value(metrics.available ? reading : null, unit);
   const time = (reading: number | null | undefined) => duration(metrics.available ? reading : null);
-  const stateLabel = !online ? (en ? "Disconnected" : "连接已断开") : !live ? (en ? "Waiting for data" : "等待数据") : !live.connected ? (en ? "Channel unavailable" : "通道未连接") : (en ? ["Idle", "Running", "Paused"] : ["待机", "运行中", "暂停"])[live.state];
+  const stateLabel = !online ? (en ? "Disconnected" : "连接已断开") : !live ? (en ? "Waiting for data" : "等待数据") : !live.connected ? (en ? "Channel unavailable" : "通道未连接") : live.mode === 6 && live.state === 1 && live.rate === 0 ? (en ? "Waiting interval" : "等待给药") : (en ? ["Idle", "Running", "Paused"] : ["待机", "运行中", "暂停"])[live.state];
   const special = metrics.available && live?.special ? ["", "KVO", "Bolus", en ? "Prime" : "快排"][live.special] : "";
+  const rateLabel = live?.special === 1 ? (en ? "KVO rate" : "KVO 速度") : live?.special === 2 ? (en ? "Bolus rate" : "Bolus 速度") : live?.special === 3 ? (en ? "Prime rate" : "快排速度") : live?.mode === 2 ? (en ? "Calculated rate" : "计算速度") : (en ? "Flow rate" : "注射速度");
   const details: string[][] = [];
+  if (live?.mode === 1 || live?.mode === 7) details.push([en ? "Rate limit" : "速度上限", read(injectionRateLimit(live.mode, live.syringeSize), "mL/h")]);
   if (live?.mode === 3 || live?.mode === 4) details.push([en ? "Dose rate" : "剂量速度", read(mode?.dose, INJECTION_DOSE_UNITS[mode?.doseUnit ?? -1])], [en ? "Concentration" : "浓度", read(mode?.concentration, INJECTION_CONCENTRATION_UNITS[mode?.concentrationUnit ?? -1])], [en ? "Weight" : "体重", read(mode?.weight, "kg")]);
   if (live?.mode === 3) details.push([en ? "Drug" : "药物", metrics.available ? channel?.drug || "--" : "--"]);
   if (live?.mode === 6) details.push([en ? "Interval" : "间隔时间", time(mode?.interval)], [en ? "Dose volume" : "每次给药量", read(mode?.intervalVolume, "mL")]);
@@ -97,7 +99,7 @@ function ChannelCard({ channel, index, en, online }: { channel?: InjectionChanne
         <div className="infusion-live-stage injection-live-stage">
           <div className="infusion-countdown" role="timer" aria-live="off"><span>{en ? "Remaining time" : "剩余时间"}</span><strong>{time(live?.remaining)}</strong></div>
           <div className="infusion-set-brand"><span>{en ? "Syringe" : "注射器"}</span><strong>{metrics.available ? channel?.brand || "--" : "--"} · {read(live?.syringeSize, "mL")}</strong><span>{!metrics.available ? "" : metrics.installed ? (en ? "Installed" : "已安装") : (en ? "Not installed" : "未安装")}</span></div>
-          <div className="infusion-live-side is-left"><div className="infusion-live-readout is-flow-rate"><span>{en ? "Flow rate" : "注射速度"}</span><strong>{read(live?.rate)}<em>mL/h</em></strong></div></div>
+          <div className="infusion-live-side is-left"><div className="infusion-live-readout is-flow-rate"><span>{rateLabel}</span><strong>{read(live?.rate)}<em>mL/h</em></strong></div></div>
           <div className={`injection-syringe-stage ${!metrics.installed ? "is-unavailable" : ""}`} role="img" aria-label={en ? "Syringe delivery progress" : "注射器注射进度示意"}>
             <svg className="injection-syringe-svg" viewBox="-154 0 594 160" aria-hidden="true">
               <path className="injection-tube-back" d="M374 73 H392 Q414 73 408 100 T435 132" />
@@ -134,10 +136,12 @@ function ChannelCard({ channel, index, en, online }: { channel?: InjectionChanne
 function InjectionPreviewControls({ preview, en }: { preview: ReturnType<typeof useInjectionPreview>; en: boolean }) {
   const [open, setOpen] = useState(false);
   const live = preview.state.channels[preview.channel].live!;
-  const progress = Math.round(Math.min(100, (live.infused ?? 0) / (live.vtbi || 1) * 100));
+  const previewVolume = 40;
+  const progress = Math.round(Math.max(0, Math.min(100, (1 - (live.vtbi ?? previewVolume) / previewVolume) * 100)));
   const selectProgress = (percent: number) => preview.patch({
-    infused: (live.vtbi ?? 40) * percent / 100,
-    remaining: live.rate ? Math.round((live.vtbi ?? 40) * (1 - percent / 100) / live.rate * 3600) : null,
+    vtbi: previewVolume * (1 - percent / 100),
+    infused: 10 + previewVolume * percent / 100,
+    remaining: live.rate ? Math.round(previewVolume * (1 - percent / 100) / live.rate * 3600) : null,
     state: percent === 100 ? 0 : live.state,
   });
   return <div className="injection-test-float">
@@ -147,9 +151,9 @@ function InjectionPreviewControls({ preview, en }: { preview: ReturnType<typeof 
         <label><span>{en ? "Model" : "型号"}</span><select value={preview.count} onChange={(event) => preview.setCount(Number(event.target.value))}>{[1, 2, 3].map((count) => <option key={count} value={count}>{`TS-1002${["A", "B", "C"][count - 1]}H`}</option>)}</select></label>
         <label><span>{en ? "Channel" : "通道"}</span><select value={preview.channel} onChange={(event) => preview.setChannel(Number(event.target.value))}>{Array.from({ length: preview.count }, (_, index) => <option key={index} value={index}>{en ? "Channel" : "通道"} {String.fromCharCode(65 + index)}</option>)}</select></label>
       </div>
-      <div className="injection-test-group"><span>{en ? "Mode" : "注射模式"}</span><div className="injection-test-options is-modes">{(en ? INJECTION_MODE_NAMES_EN : INJECTION_MODE_NAMES).map((label, mode) => <button type="button" key={mode} aria-pressed={live.mode === mode} onClick={() => preview.patch({ mode })}>{label.replace("模式", "")}</button>)}</div></div>
+      <div className="injection-test-group"><span>{en ? "Mode" : "注射模式"}</span><div className="injection-test-options is-modes">{(en ? INJECTION_MODE_NAMES_EN : INJECTION_MODE_NAMES).map((label, mode) => <button type="button" key={mode} aria-pressed={live.mode === mode} onClick={() => preview.patch({ mode })}>{label}</button>)}</div></div>
       <div className="injection-test-group"><span>{en ? "Run state" : "运行状态"}</span><div className="injection-test-options">{(en ? ["Idle", "Running", "Paused"] : ["待机", "运行中", "暂停"]).map((label, state) => <button type="button" key={state} aria-pressed={live.state === state} onClick={() => preview.patch({ state })}>{label}</button>)}</div></div>
-      <div className="injection-test-group"><span>{en ? "Special state" : "特殊状态"}</span><div className="injection-test-options">{(en ? ["None", "KVO", "Bolus", "Prime"] : ["无", "KVO", "Bolus", "快排"]).map((label, special) => <button type="button" key={special} aria-pressed={live.special === special} onClick={() => preview.patch({ special })}>{label}</button>)}</div></div>
+      <div className="injection-test-group"><span>{en ? "Special state" : "特殊状态"}</span><div className="injection-test-options">{(en ? ["None", "KVO", "Bolus", "Prime"] : ["无", "KVO", "Bolus", "快排"]).map((label, special) => <button type="button" key={special} disabled={special === 2 && (live.mode === 5 || live.mode === 6)} aria-pressed={live.special === special} onClick={() => preview.patch({ special })}>{label}</button>)}</div></div>
       <label className="injection-test-progress"><span>{en ? "Delivery progress" : "注射进度"}<strong>{progress}%</strong></span><input type="range" min="0" max="100" step="1" value={progress} onChange={(event) => selectProgress(Number(event.target.value))} /></label>
     </div>}
     <button type="button" className="btn btn-neutral btn-sm min-h-10 gap-2 font-bold shadow-lg" aria-expanded={open} onClick={() => setOpen(!open)}><AppIcon name="sliders" className="size-4" />{en ? "Mode switch" : "模式切换"}</button>

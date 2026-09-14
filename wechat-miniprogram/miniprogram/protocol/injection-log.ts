@@ -3,4 +3,4 @@ export const INJECTION_LOG_MODULES = ["通道 A", "通道 B", "通道 C", "系�
 export const INJECTION_LOG_CODES = Array.from({length:4},(_,channel)=>Array.from({length:16},(_,event)=>((channel+1)<<8)|(event+1))).flat();
 export const injectionLogModule = (module:number) => INJECTION_LOG_MODULES[module-1] ?? "未知通道";
 export const injectionLogEvent = (code:number) => INJECTION_LOG_EVENTS[(code & 255)-1] ?? "未知事件";
-export const injectionLogSummary = (code:number, trigger:number, mode:number) => `${injectionLogEvent(code)}；${["自动", "手动", "报警触发"][trigger] ?? "未知原因"}；${["常规", "微量", "时间", "药物库", "体重", "编程", "间断", "新生儿"][mode] ?? "未知"}模式`;
+export const injectionLogSummary = (code:number, trigger:number, mode:number) => `${injectionLogEvent(code)}；${["自动", "手动", "报警触发"][trigger] ?? "未知原因"}；${["速度模式", "微量模式", "时间模式", "药物模式", "体重模式", "编程模式", "间断给药", "新生儿模式"][mode] ?? "未知模式"}`;

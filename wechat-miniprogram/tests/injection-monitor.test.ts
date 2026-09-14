@@ -17,8 +17,8 @@ describe("injection monitor activity", () => {
     const first = createInjectionPreview();
     const start = injectionVisualization(first.channels[0], true).fillFraction!;
     const next = injectionVisualization(advanceInjectionPreview(first, 3600).channels[0], true).fillFraction!;
-    assert.equal(start, 0.75);
-    assert.equal(next, 0.125);
+    assert.equal(start, 0.8);
+    assert.equal(next, 0.3);
     assert.equal(injectionVisualization(advanceInjectionPreview(first, 100000).channels[0], true).fillFraction, 0);
     assert.equal(injectionVisualization(first.channels[0], false).fillFraction, null);
   });
@@ -42,6 +42,12 @@ describe("isolated preview state", () => {
     for (let special = 0; special < 4; special++) {
       assert.equal(patchInjectionPreview(initial, 0, { special }).channels[0].live?.special, special);
     }
+    assert.equal(patchInjectionPreview(initial, 0, { special: 1 }).channels[0].live?.rate, 1);
+    assert.equal(patchInjectionPreview(initial, 0, { special: 2 }).channels[0].live?.rate, 2500);
+    assert.equal(patchInjectionPreview(initial, 0, { special: 3 }).channels[0].live?.rate, 600);
+    assert.equal(patchInjectionPreview(initial, 0, { mode: 5, special: 2 }).channels[0].live?.special, 0);
+    assert.equal(patchInjectionPreview(initial, 0, { mode: 1, special: 2 }).channels[0].live?.rate, 100);
+    assert.equal(patchInjectionPreview(initial, 0, { mode: 7, special: 2 }).channels[0].live?.rate, 50);
     assert.equal(initial.channels[1].live?.mode, 3);
   });
   test("pause freezes progress and completion never overruns", () => {
@@ -51,7 +57,8 @@ describe("isolated preview state", () => {
     const running = advanceInjectionPreview(initial, 3600);
     assert.equal(running.channels[0].live?.infused, 35);
     const done = advanceInjectionPreview(initial, 100000);
-    assert.equal(done.channels[0].live?.infused, 40);
+    assert.equal(done.channels[0].live?.infused, 50);
+    assert.equal(done.channels[0].live?.vtbi, 0);
     assert.equal(done.channels[0].live?.remaining, 0);
     assert.equal(done.channels[0].live?.state, 0);
     assert.equal(advanceInjectionPreview(initial, -1), initial);

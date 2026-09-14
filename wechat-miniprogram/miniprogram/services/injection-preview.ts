@@ -1,6 +1,6 @@
 import type { MachineLog, LogStorageInfo, DeviceSession } from "./types";
 import { useEffect, useState } from "react";
-import { emptyInjectionChannel, type InjectionState, type InjectionChannel, type InjectionLive } from "../protocol/injection-protocol";
+import { emptyInjectionChannel, injectionRateLimit, type InjectionState, type InjectionChannel, type InjectionLive } from "../protocol/injection-protocol";
 
 export const INJECTION_PREVIEW_ID = "local:injection-pump";
 export const INJECTION_PREVIEW_PROFILE = {
@@ -8,7 +8,15 @@ export const INJECTION_PREVIEW_PROFILE = {
   transport: "bluetooth" as const, alias: "3通道注射泵", advertisedName: "TS-1002CH",
   productNumber: "TS-1002CH", profileId: 3, firmware: "1.0.0", protocolVersion: "1.0",
 };
-const MODE_RATES = [25, 0.5, 10, 6, 12, 20, 30, 1];
+const DEFAULT_RATE = 100;
+const KVO_RATE = 1;
+const BOLUS_RATE = 2500;
+const PRIME_RATE = 600;
+function previewRate(mode: number, special: number, syringeSize: number | null, currentRate = DEFAULT_RATE) {
+  const limit = injectionRateLimit(mode, syringeSize) ?? BOLUS_RATE;
+  const requested = special === 1 ? KVO_RATE : special === 2 ? BOLUS_RATE : special === 3 ? PRIME_RATE : currentRate;
+  return Math.min(requested, limit);
+}
 export function createInjectionPreview(): InjectionState {
   return {
     status: { state: 1, channelCount: 3, runtimeSeconds: 600, batteryMv: 12100, faultCode: 0, chargeState: 1 },
@@ -17,7 +25,7 @@ export function createInjectionPreview(): InjectionState {
       ...emptyInjectionChannel(), generation: 1, brand: "通盛易达", drug: "示例药物",
       live: { connected: true, installed: true, activated: true, mode: index === 1 ? 3 : index === 2 ? 5 : 0,
         state: 1, special: 0, alarm: 0, rate: index === 1 ? 6 : index === 2 ? 20 : 25,
-        vtbi: 40, infused: 10, remaining: index === 1 ? 18000 : index === 2 ? 5400 : 4320,
+        vtbi: 40, infused: 10, remaining: index === 1 ? 24000 : index === 2 ? 7200 : 5760,
         pressure: 12 + index * 7, pressureLimit: 80, syringeSize: 50, doseUnit: 6, concentrationUnit: 2 },
       mode: { alarmMask: 0, dose: 2, concentration: 1, weight: 60, interval: 600, intervalVolume: 5,
         stage: 1, stageCount: 3, doseUnit: 6, concentrationUnit: 2 },
@@ -33,9 +41,12 @@ export function advanceInjectionPreview(state: InjectionState, seconds: number):
       const live = channel.live;
       if (index >= (state.status?.channelCount ?? 0) || !live?.connected || !live.installed || live.state !== 1 || !live.rate || live.remaining == null) return channel;
       const elapsed = Math.min(seconds, live.remaining);
-      const remaining = Math.max(0, live.remaining - elapsed);
-      return { ...channel, live: { ...live, infused: (live.infused ?? 0) + live.rate * elapsed / 3600,
-        remaining, state: remaining === 0 ? 0 : live.state } };
+      const remainingByTime = Math.max(0, live.remaining - elapsed);
+      const delivered = Math.min(live.vtbi ?? Number.POSITIVE_INFINITY, live.rate * elapsed / 3600);
+      const vtbi = live.vtbi == null ? null : Math.max(0, live.vtbi - delivered);
+      const remaining = vtbi === 0 ? 0 : remainingByTime;
+      return { ...channel, live: { ...live, vtbi, infused: (live.infused ?? 0) + delivered,
+        remaining, state: remaining === 0 || vtbi === 0 ? 0 : live.state } };
     }),
   };
 }
@@ -45,9 +56,10 @@ export function patchInjectionPreview(state: InjectionState, index: number, patc
     if (i !== index || !channel.live) return channel;
     const live = { ...channel.live, ...patch };
     if (patch.mode != null || patch.special != null) {
-      live.rate = [0, 1, 120, 300][live.special] || MODE_RATES[live.mode];
-      live.remaining = live.rate! > 0 ? Math.round(30 / live.rate! * 3600) : null;
-      live.infused = 10;
+      if (live.special === 2 && (live.mode === 5 || live.mode === 6)) live.special = 0;
+      const currentRate = patch.special === 0 ? DEFAULT_RATE : channel.live.special === 0 ? channel.live.rate ?? DEFAULT_RATE : DEFAULT_RATE;
+      live.rate = previewRate(live.mode, live.special, live.syringeSize, currentRate);
+      live.remaining = live.rate > 0 && live.vtbi != null ? Math.round(live.vtbi / live.rate * 3600) : null;
     }
     return { ...channel, live };
   }) };

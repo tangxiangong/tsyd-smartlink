@@ -1,6 +1,6 @@
 import type { InjectionChannel } from "../protocol/injection-protocol";
 
-/** Relative delivery progress illustration; never a measured syringe fill level. */
+/** Remaining programmed volume relative to the installed syringe capacity. */
 export function injectionVisualization(channel: InjectionChannel | undefined, online: boolean) {
   const live = channel?.live;
   const available = online && !!live?.connected;
@@ -10,9 +10,9 @@ export function injectionVisualization(channel: InjectionChannel | undefined, on
   const limit = available ? live?.pressureLimit : null;
   return {
     available, installed, running,
-    // These are visual proportions only. Keep all reported measurements unchanged.
-    fillFraction: installed && live?.vtbi != null && live.vtbi > 0 && live.infused != null
-      ? 1 - Math.max(0, Math.min(1, live.infused / live.vtbi)) : null,
+    // This is an illustration based on telemetry, not a physical plunger measurement.
+    fillFraction: installed && live?.vtbi != null && live.syringeSize != null && live.syringeSize > 0
+      ? Math.max(0, Math.min(1, live.vtbi / live.syringeSize)) : null,
     flowPeriod: running ? Math.max(0.5, Math.min(3, 12 / Math.sqrt(live.rate!))) : 3,
     pressurePercent: pressure != null && limit != null && limit > 0
       ? Math.max(0, Math.min(100, pressure / limit * 100)) : null,

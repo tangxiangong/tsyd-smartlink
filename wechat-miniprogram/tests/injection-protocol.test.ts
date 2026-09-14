@@ -6,9 +6,16 @@ const expect = (actual: unknown) => ({
   toEqual: (expected: unknown) => assert.deepEqual(actual, expected),
   toMatchObject: (expected: Record<string, unknown>) => { for (const [key, value] of Object.entries(expected)) assert.deepEqual((actual as Record<string, unknown>)[key], value); },
 });
-import { injectionModel, decodeInjectionFrame as decode, emptyInjectionState, reduceInjection } from "../miniprogram/protocol/injection-protocol";
+import { INJECTION_MODE_NAMES, injectionModel, injectionRateLimit, decodeInjectionFrame as decode, emptyInjectionState, reduceInjection } from "../miniprogram/protocol/injection-protocol";
 const frame = (payload: number[], opcode = 0x20) => ({profileId:3,opcode,payload});
-const live = (channel=0, generation=1) => [1,0,channel,generation,7,0,1,0,0xd2,4,0,0,0xff,0xff,0xff,0xff,100,0,0,0,60,0,0,0,120,0,244,1,50,0,0,0];
+const live = (channel=0, generation=1) => [1,0,channel,generation,7,0,1,0,0xd2,4,0,0,0xff,0xff,0xff,0xff,100,0,0,0,60,0,0,0,120,0,244,1,50,0,255,255];
+test("mode names and syringe-dependent limits match firmware",()=>{
+ expect(INJECTION_MODE_NAMES).toEqual(["速度模式","微量模式","时间模式","药物模式","体重模式","编程模式","间断给药","新生儿模式"]);
+ expect([1,2,5,10,20,30,50].map(size=>injectionRateLimit(0,size))).toEqual([50,100,250,500,1000,1500,2500]);
+ expect([1,2,5,10,20,30,50].map(size=>injectionRateLimit(1,size))).toEqual([2,4,10,20,40,60,100]);
+ expect([1,2,5,10,20,30,50].map(size=>injectionRateLimit(7,size))).toEqual([1,2,5,10,20,30,50]);
+ expect(injectionRateLimit(0,null)).toBeNull();
+});
 test("A/B/C identity is independent of the current three-channel firmware",()=>{
  for(const [letter,count] of [["A",1],["B",2],["C",3]] as const) for(const suffix of ["","H","H12345678","H12345678-SETUP"]) expect(injectionModel(`TS-1002${letter}${suffix}`)?.channels).toBe(count);
  for(const name of ["TS-1002D","TS-1002CHjunk","TS-1003A","TS-1002A123"]) expect(injectionModel(name)).toBeNull();
@@ -16,7 +23,7 @@ test("A/B/C identity is independent of the current three-channel firmware",()=>{
 test("firmware live golden vector preserves scales and unknown VTBI",()=>{
  const patch=decode(frame(live()));expect(patch?.kind).toBe("live");
  if(patch?.kind!=="live") throw Error();
- expect(patch.live).toMatchObject({rate:12.34,vtbi:null,infused:1,remaining:60,pressure:12,pressureLimit:50,syringeSize:50,connected:true});
+ expect(patch.live).toMatchObject({rate:12.34,vtbi:null,infused:1,remaining:60,pressure:12,pressureLimit:50,syringeSize:50,connected:true,doseUnit:null,concentrationUnit:null});
 });
 test("status and all channel frames reject malformed fields",()=>{
  expect(decode(frame([1,3,1,0,0,0,0,0,14,3,1],4))?.kind).toBe("status");

@@ -16,8 +16,8 @@ describe("injection monitor activity", () => {
     const first = createInjectionPreview();
     const start = injectionVisualization(first.channels[0], true).fillFraction!;
     const next = injectionVisualization(advanceInjectionPreview(first, 3600).channels[0], true).fillFraction!;
-    expect(start).toBe(0.75);
-    expect(next).toBe(0.125);
+    expect(start).toBe(0.8);
+    expect(next).toBe(0.3);
     expect(injectionVisualization(advanceInjectionPreview(first, 100000).channels[0], true).fillFraction).toBe(0);
     expect(injectionVisualization(first.channels[0], false).fillFraction).toBeNull();
   });
@@ -41,6 +41,12 @@ describe("isolated preview state", () => {
     for (let special = 0; special < 4; special++) {
       expect(patchInjectionPreview(initial, 0, { special }).channels[0].live?.special).toBe(special);
     }
+    expect(patchInjectionPreview(initial, 0, { special: 1 }).channels[0].live?.rate).toBe(1);
+    expect(patchInjectionPreview(initial, 0, { special: 2 }).channels[0].live?.rate).toBe(2500);
+    expect(patchInjectionPreview(initial, 0, { special: 3 }).channels[0].live?.rate).toBe(600);
+    expect(patchInjectionPreview(initial, 0, { mode: 5, special: 2 }).channels[0].live?.special).toBe(0);
+    expect(patchInjectionPreview(initial, 0, { mode: 1, special: 2 }).channels[0].live?.rate).toBe(100);
+    expect(patchInjectionPreview(initial, 0, { mode: 7, special: 2 }).channels[0].live?.rate).toBe(50);
     expect(initial.channels[1].live?.mode).toBe(3);
   });
   test("pause freezes progress and completion never overruns", () => {
@@ -50,7 +56,8 @@ describe("isolated preview state", () => {
     const running = advanceInjectionPreview(initial, 3600);
     expect(running.channels[0].live?.infused).toBe(35);
     const done = advanceInjectionPreview(initial, 100000);
-    expect(done.channels[0].live?.infused).toBe(40);
+    expect(done.channels[0].live?.infused).toBe(50);
+    expect(done.channels[0].live?.vtbi).toBe(0);
     expect(done.channels[0].live?.remaining).toBe(0);
     expect(done.channels[0].live?.state).toBe(0);
     expect(advanceInjectionPreview(initial, -1)).toBe(initial);
