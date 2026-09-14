@@ -363,6 +363,7 @@ export function describeCprLog(code: number, arg0: number, arg1: number, locale:
 }
 
 export function localizeCprLog(log: MachineLog, locale: Locale): MachineLog {
+  if (log.source === "stored" || log.history) return log;
   if (!log.deviceEvent) return log;
   if (!supportedCprLogCodes.has(log.deviceEvent.code)) return log;
   return {

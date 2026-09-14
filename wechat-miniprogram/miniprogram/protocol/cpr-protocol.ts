@@ -450,12 +450,15 @@ export function decodeStoredLogPayload(
   recordIndex: number,
   profileId = CPR_PROFILE_ID,
 ): HistoricalLogRecord {
-  const bytes = exactBytes(payload, profileId === INJECTION_PROFILE_ID ? 16 : 12);
+  const bytes = exactBytes(payload, profileId === CPR_PROFILE_ID ? 31 : profileId === INJECTION_PROFILE_ID ? 16 : 12);
   const module = bytes[5];
   const code = readU16Le(bytes, 6);
   validateLogCatalogEntry(module, code, profileId);
-  const arg0 = readU16Le(bytes, 8);
-  const arg1 = readU16Le(bytes, 10);
+  const arg0 = readU16Le(bytes, profileId === CPR_PROFILE_ID ? 11 : 8);
+  const arg1 = readU16Le(bytes, profileId === CPR_PROFILE_ID ? 13 : 10);
+  if (profileId === CPR_PROFILE_ID && (bytes[10] > 20 || code === 0x0104)) invalid();
+  if (profileId === CPR_PROFILE_ID &&
+      !mccHistoryDetailsValid(code, readU16Le(bytes, 8), bytes.slice(11, 11 + bytes[10]))) invalid();
   const infusionProfile = profileId === INFUSION_PROFILE_ID;
   const injectionProfile = profileId === INJECTION_PROFILE_ID;
   if (injectionProfile && (arg0 > 2 || arg1 > 7 || readU32Le(bytes, 0) >= 86400)) invalid();
@@ -466,12 +469,80 @@ export function decodeStoredLogPayload(
     timestampSec: readU32Le(bytes, 0),
     level: decodeLogLevel(bytes[4]),
     module: injectionProfile ? injectionLogModule(module) : infusionProfile ? infusionStoredLogModuleLabel(module) : logModuleLabel(module),
-    eventName: injectionProfile ? injectionLogEvent(code) : infusionProfile ? infusionStoredLogEventName(code) : logEventLabel(code),
+    eventName: injectionProfile ? injectionLogEvent(code) : infusionProfile ? infusionStoredLogEventName(code) : mccHistorySummary(code, readU16Le(bytes, 8), bytes.slice(11, 11 + bytes[10])).split(" ")[0],
     code,
     arg0,
     arg1,
-    summary: injectionProfile ? injectionLogSummary(code, arg0, arg1) : infusionProfile ? infusionStoredLogSummary(code, arg0, arg1) : logEventSummary(code, arg0, arg1),
+    summary: injectionProfile ? injectionLogSummary(code, arg0, arg1) : infusionProfile ? infusionStoredLogSummary(code, arg0, arg1) : mccHistorySummary(code, readU16Le(bytes, 8), bytes.slice(11, 11 + bytes[10])),
   };
+}
+
+
+function mccHistoryDetailsValid(code: number, flags: number, p: Uint8Array): boolean {
+  if (flags & 0x8000) return p.length === 12 && [0x0101,0x0105,0x0106,0x0107].includes(code);
+  switch (code) {
+    case 0x0104: case 0x0105: return false;
+    case 0x0103: case 0x0301: return p.length === 8;
+    case 0x0203: case 0x0501: return p.length === 10;
+    case 0x0303: return p.length === 8 && p[6] <= 2;
+    case 0x0606: return p.length === 8 && p[0] === 2 && p[1] >= 1 && p[1] <= 8;
+    case 0x060a: return p.length === 4;
+    case 0x0703: return p.length === 6;
+    case 0x0704: case 0x0705: case 0x0609: return p.length === 1;
+    default: return true;
+  }
+}
+
+export function mccHistorySummary(code: number, flags: number, p: Uint8Array): string {
+  const mode = (v: number) => ["15:2","30:2","50:2","CCV","连续按压","未知模式","儿童"][v] ?? "未知模式";
+  const fault = (v: number) => ["按压故障停机","传感器故障","传感器失联","下压深度异常","下压无进展","回弹超时","归位命令超时","归位传感器故障","归位运动超时","停止超时","启动命令超时","连续无效按压","电机失联","启动位置不满足","电机反向异常","运动安全越界"][v] ?? "按压故障停机";
+  if ((flags & 0x8000) && p.length === 12) {
+    const seconds = readU32Le(p, 6);
+    const duration = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(v => String(v).padStart(2,"0")).join(":");
+    if (code === 0x0101) return fault(readU16Le(p,10)) + " " + duration;
+    if (code === 0x0106) return "通气中止 " + duration;
+    if (code !== 0x0105 && code !== 0x0107) invalid();
+    return (code === 0x0105 ? "按压启动" : "按压停止") + " " + mode(p[0]) + " " +
+      readU16Le(p,2) + " " + (p[1]/10).toFixed(1) + " " + readU16Le(p,4) +
+      (code === 0x0107 ? " " + duration : "");
+  }
+  if (code === 0x0606 && p.length === 8 && p[0] === 2) {
+    const before = readU16Le(p,2), after = readU16Le(p,4);
+    if (p[1] === 1) return "模式修改 " + mode(before) + "->" + mode(after);
+    if (p[1] === 3) return "深度修改 " + (before/10).toFixed(1) + "->" + (after/10).toFixed(1);
+    if (p[1] === 7) return "恢复出厂设置完成";
+    if (p[1] === 8) return "时间修改";
+    const name: Record<number,string> = {2:"频率修改",4:"潮气量修改",5:"音量修改",6:"亮度修改"};
+    return name[p[1]] ? name[p[1]] + " " + before + "->" + after : "记录损坏";
+  }
+  if (code === 0x060a && p.length >= 4) return (["外设","RTC","日志Flash","操作屏","按压电机","通气风扇","气道阀","光耦A","光耦B","LED板A","LED板B","电量计","从控板","CO2","Wi-Fi","蓝牙","PO50B","蜂鸣器","手柄","开关键","ADC监测"][p[0]] ?? "外设") + (["状态未知","初始化完成","已连接","连接中断","已开启","已关闭","已连接","已断开","已启动","已停止","故障","恢复连接"][p[1]] ?? "状态未知");
+  if (code === 0x0501 && p.length === 10) return (["无线","Wi-Fi","蓝牙","PO50B"][p[0]] ?? "无线") + (p[3] ? "已连接" : p[2] ? "已断开" : "已关闭");
+  if (code === 0x0203 && p.length === 10) return "通气完成 " + readU16Le(p,0) + " " + readU16Le(p,2) + " " + readU16Le(p,8);
+  if (code === 0x0103 && p.length === 8) return "按压参数 " + (p[3] | (p[5] << 8)) + " " + (p[1]/10).toFixed(1);
+  if (code === 0x0101 && p.length === 8) return (p[0] === 255 ? "启动被拒绝 " : "") + fault(readU16Le(p,6));
+  if (code === 0x0301 && p.length === 8) return "电量不足 " + p[1];
+  if (code === 0x0303 && p.length === 8) return (["停止充电","开始充电","充电完成"][p[6]] ?? "记录损坏") + (p[7] & 1 ? " " + p[1] : "");
+  if (code === 0x0701 && p.length) return p[0] ? "手柄已插入" : "手柄已拔出";
+  if (code === 0x0702 && p.length) return p[0] ? "手柄供电开启" : "手柄供电关闭";
+  if (code === 0x0703 && p.length === 6) return "手柄参数 " + mode(p[0]) + " " + readU16Le(p,4) + " " + (p[1]/10).toFixed(1) + " " + readU16Le(p,2);
+  if ((code === 0x0704 || code === 0x0705) && p.length === 1) return (code === 0x0704 ? "手柄启动" : "手柄停止") + (p[0] === 0 ? "请求已受理" : "请求被拒绝");
+  if (code === 0x0609 && p.length === 1) return p[0] === 1 ? "用户关机" : "关机取消";
+  if (code === 0x0602) return "设备开机";
+  if (code === 0x0601) return "开机初始化完成";
+  if (code === 0x0109) return "按压头归位完成";
+  if (code === 0x0603) {
+    const reasons: Record<number, string> = {
+      0xe001: "系统异常处理故障", 0xe101: "处理器不可屏蔽中断",
+      0xe102: "处理器硬故障", 0xe103: "处理器内存故障",
+      0xe104: "处理器总线故障", 0xe105: "处理器用法故障",
+      0xe201: "任务栈溢出", 0xe202: "系统内存不足",
+      0xe203: "系统配置故障", 0xe204: "任务看门狗超时",
+    };
+    const devices = ["系统硬件故障", "按压电机自检故障", "光耦传感器自检故障", "LED板自检故障", "通气风扇自检故障", "从控板通信自检故障"];
+    return reasons[p.length >= 2 ? readU16Le(p, 0) : 0]
+      ?? devices[p.length >= 3 ? p[2] : 0] ?? "系统硬件故障";
+  }
+  return logEventLabel(code);
 }
 
 export function decodeAuthResult(payload: ArrayLike<number>): void {

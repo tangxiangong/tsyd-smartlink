@@ -936,6 +936,9 @@ pub fn stored_log_index(profile_id: u16, record_count: u32, offset: u32) -> u32 
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StoredLogPayload {
+    pub flags: u16,
+    pub data_len: u8,
+    pub data: [u8; 20],
     /// Profile 3 carries the physical record date; other profiles use the day envelope.
     pub date_yyyymmdd: Option<u32>,
     pub timestamp_sec: u32,
@@ -954,6 +957,8 @@ impl StoredLogPayload {
     pub fn decode_for_profile(profile_id: u16, payload: &[u8]) -> Result<Self, ProtocolError> {
         let expected_len = if profile_id == INJECTION_PROFILE_ID {
             16
+        } else if profile_id == CPR_PROFILE_ID {
+            31
         } else {
             STORED_LOG_PAYLOAD_LEN
         };
@@ -978,14 +983,45 @@ impl StoredLogPayload {
             return Err(ProtocolError::InvalidPayload);
         }
 
+        let mut data = [0u8; 20];
+        let (flags, data_len) = if profile_id == CPR_PROFILE_ID {
+            if payload[10] > 20 || code == 0x0104 {
+                return Err(ProtocolError::InvalidPayload);
+            }
+            data.copy_from_slice(&payload[11..31]);
+            let flags = read_u16_le(payload, 8);
+            if !mcc_history_details_valid(code, flags, &data[..usize::from(payload[10])]) {
+                return Err(ProtocolError::InvalidPayload);
+            }
+            (flags, payload[10])
+        } else {
+            (0, 0)
+        };
         Ok(Self {
+            flags,
+            data_len,
+            data,
             date_yyyymmdd: (profile_id == INJECTION_PROFILE_ID).then(|| read_u32_le(payload, 12)),
             timestamp_sec: read_u32_le(payload, STORED_LOG_TIMESTAMP_OFFSET),
             level: StoredLogLevel::try_from(payload[STORED_LOG_LEVEL_OFFSET])?,
             module,
             code,
-            arg0: read_u16_le(payload, STORED_LOG_ARG0_OFFSET),
-            arg1: read_u16_le(payload, STORED_LOG_ARG1_OFFSET),
+            arg0: read_u16_le(
+                payload,
+                if profile_id == CPR_PROFILE_ID {
+                    11
+                } else {
+                    STORED_LOG_ARG0_OFFSET
+                },
+            ),
+            arg1: read_u16_le(
+                payload,
+                if profile_id == CPR_PROFILE_ID {
+                    13
+                } else {
+                    STORED_LOG_ARG1_OFFSET
+                },
+            ),
         })
     }
 
@@ -998,7 +1034,11 @@ impl StoredLogPayload {
     }
 
     pub fn summary(&self) -> String {
-        log_event_summary(self.code, self.arg0, self.arg1)
+        mcc_history_summary(
+            self.code,
+            self.flags,
+            &self.data[..usize::from(self.data_len)],
+        )
     }
 
     pub fn module_label_for_profile(&self, profile_id: u16) -> &'static str {
@@ -1162,6 +1202,256 @@ fn infusion_log_event_summary(code: u16, arg0: u16, arg1: u16) -> String {
     }
 }
 
+fn mcc_history_details_valid(code: u16, flags: u16, p: &[u8]) -> bool {
+    if flags & 0x8000 != 0 {
+        return p.len() == 12 && matches!(code, 0x0101 | 0x0105..=0x0107);
+    }
+    match code {
+        0x0104 | 0x0105 => false,
+        0x0103 | 0x0301 => p.len() == 8,
+        0x0203 | 0x0501 => p.len() == 10,
+        0x0303 => p.len() == 8 && p[6] <= 2,
+        0x0606 => p.len() == 8 && p[0] == 2 && (1..=8).contains(&p[1]),
+        0x060a => p.len() == 4,
+        0x0703 => p.len() == 6,
+        0x0704 | 0x0705 | 0x0609 => p.len() == 1,
+        _ => true,
+    }
+}
+
+fn mcc_history_summary(code: u16, flags: u16, p: &[u8]) -> String {
+    let modes = [
+        "15:2",
+        "30:2",
+        "50:2",
+        "CCV",
+        "连续按压",
+        "未知模式",
+        "儿童",
+    ];
+    let faults = [
+        "按压故障停机",
+        "传感器故障",
+        "传感器失联",
+        "下压深度异常",
+        "下压无进展",
+        "回弹超时",
+        "归位命令超时",
+        "归位传感器故障",
+        "归位运动超时",
+        "停止超时",
+        "启动命令超时",
+        "连续无效按压",
+        "电机失联",
+        "启动位置不满足",
+        "电机反向异常",
+        "运动安全越界",
+    ];
+    let mode = |v: u8| *modes.get(usize::from(v)).unwrap_or(&"未知模式");
+    let fault = |v: u16| *faults.get(usize::from(v)).unwrap_or(&"按压故障停机");
+    if flags & 0x8000 != 0 && p.len() == 12 {
+        let seconds = read_u32_le(p, 6);
+        let duration = format!(
+            "{:02}:{:02}:{:02}",
+            seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60
+        );
+        return match code {
+            0x0101 => format!("{} {}", fault(read_u16_le(p, 10)), duration),
+            0x0106 => format!("通气中止 {duration}"),
+            0x0105 | 0x0107 => {
+                let event = if code == 0x0105 {
+                    "按压启动"
+                } else {
+                    "按压停止"
+                };
+                let mut text = format!(
+                    "{} {} {} {}.{} {}",
+                    event,
+                    mode(p[0]),
+                    read_u16_le(p, 2),
+                    p[1] / 10,
+                    p[1] % 10,
+                    read_u16_le(p, 4)
+                );
+                if code == 0x0107 {
+                    text.push(' ');
+                    text.push_str(&duration);
+                }
+                text
+            }
+            _ => "记录损坏".into(),
+        };
+    }
+    match code {
+        0x0606 if p.len() == 8 && p[0] == 2 => {
+            let before = read_u16_le(p, 2);
+            let after = read_u16_le(p, 4);
+            match p[1] {
+                1 => format!("模式修改 {}->{}", mode(before as u8), mode(after as u8)),
+                3 => format!(
+                    "深度修改 {}.{}->{}.{}",
+                    before / 10,
+                    before % 10,
+                    after / 10,
+                    after % 10
+                ),
+                2 | 4 | 5 | 6 => {
+                    let name = match p[1] {
+                        2 => "频率修改",
+                        4 => "潮气量修改",
+                        5 => "音量修改",
+                        _ => "亮度修改",
+                    };
+                    format!("{name} {before}->{after}")
+                }
+                7 => "恢复出厂设置完成".into(),
+                8 => "时间修改".into(),
+                _ => "记录损坏".into(),
+            }
+        }
+        0x060a if p.len() >= 4 => {
+            let names = [
+                "外设",
+                "RTC",
+                "日志Flash",
+                "操作屏",
+                "按压电机",
+                "通气风扇",
+                "气道阀",
+                "光耦A",
+                "光耦B",
+                "LED板A",
+                "LED板B",
+                "电量计",
+                "从控板",
+                "CO2",
+                "Wi-Fi",
+                "蓝牙",
+                "PO50B",
+                "蜂鸣器",
+                "手柄",
+                "开关键",
+                "ADC监测",
+            ];
+            let states = [
+                "状态未知",
+                "初始化完成",
+                "已连接",
+                "连接中断",
+                "已开启",
+                "已关闭",
+                "已连接",
+                "已断开",
+                "已启动",
+                "已停止",
+                "故障",
+                "恢复连接",
+            ];
+            format!(
+                "{}{}",
+                names.get(usize::from(p[0])).unwrap_or(&"外设"),
+                states.get(usize::from(p[1])).unwrap_or(&"状态未知")
+            )
+        }
+        0x0501 if p.len() == 10 => {
+            let names = ["无线", "Wi-Fi", "蓝牙", "PO50B"];
+            format!(
+                "{}{}",
+                names.get(usize::from(p[0])).unwrap_or(&"无线"),
+                if p[3] != 0 {
+                    "已连接"
+                } else if p[2] != 0 {
+                    "已断开"
+                } else {
+                    "已关闭"
+                }
+            )
+        }
+        0x0203 if p.len() == 10 => format!(
+            "通气完成 {} {} {}",
+            read_u16_le(p, 0),
+            read_u16_le(p, 2),
+            read_u16_le(p, 8)
+        ),
+        0x0103 if p.len() == 8 => format!(
+            "按压参数 {} {}.{}",
+            u16::from(p[3]) | (u16::from(p[5]) << 8),
+            p[1] / 10,
+            p[1] % 10
+        ),
+        0x0101 if p.len() == 8 => format!(
+            "{}{}",
+            if p[0] == 255 { "启动被拒绝 " } else { "" },
+            fault(read_u16_le(p, 6))
+        ),
+        0x0301 if p.len() == 8 => format!("电量不足 {}", p[1]),
+        0x0303 if p.len() == 8 => {
+            let name = match p[6] {
+                0 => "停止充电",
+                1 => "开始充电",
+                2 => "充电完成",
+                _ => return "记录损坏".into(),
+            };
+            if p[7] & 1 != 0 {
+                format!("{} {}", name, p[1])
+            } else {
+                name.into()
+            }
+        }
+        0x0701 if !p.is_empty() => if p[0] != 0 {
+            "手柄已插入"
+        } else {
+            "手柄已拔出"
+        }
+        .into(),
+        0x0702 if !p.is_empty() => if p[0] != 0 {
+            "手柄供电开启"
+        } else {
+            "手柄供电关闭"
+        }
+        .into(),
+        0x0703 if p.len() == 6 => format!(
+            "手柄参数 {} {} {}.{} {}",
+            mode(p[0]),
+            read_u16_le(p, 4),
+            p[1] / 10,
+            p[1] % 10,
+            read_u16_le(p, 2)
+        ),
+        0x0704 | 0x0705 if p.len() == 1 => format!(
+            "{}{}",
+            if code == 0x0704 {
+                "手柄启动"
+            } else {
+                "手柄停止"
+            },
+            if p[0] == 0 {
+                "请求已受理"
+            } else {
+                "请求被拒绝"
+            }
+        ),
+        0x0609 if p.len() == 1 => if p[0] == 1 {
+            "用户关机"
+        } else {
+            "关机取消"
+        }
+        .into(),
+        0x0602 => "设备开机".into(),
+        0x0601 => "开机初始化完成".into(),
+        0x0109 => "按压头归位完成".into(),
+        0x0603 => log_event_label(
+            code,
+            if p.len() >= 2 { read_u16_le(p, 0) } else { 0 },
+            if p.len() >= 3 { u16::from(p[2]) } else { 0 },
+        )
+        .into(),
+        _ => log_event_label(code, 0, 0).into(),
+    }
+}
+
 fn log_event_summary(code: u16, arg0: u16, arg1: u16) -> String {
     let first = (arg0 & 0x00FF) as u8;
     let second = (arg0 >> 8) as u8;
@@ -1316,7 +1606,7 @@ fn wireless_state_summary(arg0: u16, arg1: u16) -> String {
     let actual = arg1 & 0x00FF != 0;
     let connected = arg1 & 0xFF00 != 0;
     let label = match transport {
-        1 => "WiFi",
+        1 => "Wi-Fi",
         2 => "桌面蓝牙",
         3 => "PO50B血氧仪",
         _ => "无线外设",
@@ -1352,7 +1642,7 @@ fn peripheral_state_summary(arg0: u16, arg1: u16) -> String {
         11 => "电池电量计",
         12 => "从控板",
         13 => "二氧化碳传感器",
-        14 => "WiFi",
+        14 => "Wi-Fi",
         15 => "桌面蓝牙",
         16 => "PO50B血氧仪",
         17 => "蜂鸣器",
@@ -2097,8 +2387,71 @@ mod tests {
     }
 
     #[test]
+    fn mcc_history_preserves_start_stop_and_fault_snapshots() {
+        let mut payload = [0u8; 31];
+        payload[5] = 1;
+        payload[6] = 5;
+        payload[7] = 1;
+        payload[9] = 0x80;
+        payload[10] = 12;
+        payload[11..23].copy_from_slice(&[4, 35, 110, 0, 244, 1, 83, 1, 0, 0, 0, 0]);
+        let log = StoredLogPayload::decode(&payload).unwrap();
+        assert_eq!(log.summary(), "按压启动 连续按压 110 3.5 500");
+        payload[6] = 7;
+        assert_eq!(
+            StoredLogPayload::decode(&payload).unwrap().summary(),
+            "按压停止 连续按压 110 3.5 500 00:05:39"
+        );
+        payload[6] = 1;
+        payload[21] = 12;
+        assert_eq!(
+            StoredLogPayload::decode(&payload).unwrap().summary(),
+            "电机失联 00:05:39"
+        );
+        payload[10] = 11;
+        assert!(StoredLogPayload::decode(&payload).is_err());
+        assert!(StoredLogPayload::decode(&payload[..12]).is_err());
+    }
+
+    #[test]
+    fn mcc_history_rejects_missing_typed_details() {
+        for (code, length) in [
+            (0x0105u16, 12),
+            (0x0103, 8),
+            (0x0203, 10),
+            (0x0301, 8),
+            (0x0303, 8),
+            (0x0501, 10),
+            (0x0606, 8),
+            (0x060a, 4),
+            (0x0703, 6),
+            (0x0704, 1),
+            (0x0705, 1),
+            (0x0609, 1),
+        ] {
+            for len in 0..length {
+                let mut payload = [0u8; 31];
+                payload[5] = (code >> 8) as u8;
+                payload[6..8].copy_from_slice(&code.to_le_bytes());
+                payload[10] = len;
+                assert!(
+                    StoredLogPayload::decode(&payload).is_err(),
+                    "{code:x} len={len}"
+                );
+            }
+        }
+        let mut start = [0u8; 31];
+        start[5..11].copy_from_slice(&[1, 5, 1, 0, 0, 12]);
+        assert!(
+            StoredLogPayload::decode(&start).is_err(),
+            "start requires a run snapshot flag"
+        );
+    }
+
+    #[test]
     fn decodes_stored_log_payload_with_info_level() {
-        let payload = [0x80, 0x4F, 0x78, 0x6A, 0, 6, 0x02, 0x06, 1, 0, 2, 0];
+        let mut payload = [0u8; 31];
+        payload[..8].copy_from_slice(&[0x80, 0x4F, 0x78, 0x6A, 0, 6, 0x02, 0x06]);
         let log = StoredLogPayload::decode(&payload).unwrap();
 
         assert_eq!(log.level, StoredLogLevel::Info);

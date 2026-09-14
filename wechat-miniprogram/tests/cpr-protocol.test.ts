@@ -230,7 +230,7 @@ test("history payloads decode current desktop layout", () => {
     recordCount: 42,
   });
   const stored = decodeStoredLogPayload(
-    [0x80, 0x4f, 0x78, 0x6a, 0, 6, 0x02, 0x06, 1, 0, 2, 0],
+    [0x80, 0x4f, 0x78, 0x6a, 0, 6, 0x02, 0x06, ...Array(23).fill(0)],
     date,
     0,
   );
@@ -238,11 +238,11 @@ test("history payloads decode current desktop layout", () => {
   assert.equal(stored.code, 0x0602);
 
   const fanState = decodeStoredLogPayload(
-    [0x81, 0x4f, 0x78, 0x6a, 0, 6, 0x0a, 0x06, 0x05, 0x04, 0xa4, 0x01],
+    [0x81, 0x4f, 0x78, 0x6a, 0, 6, 0x0a, 0x06, 0, 0, 4, 0x05, 0x04, 0xa4, 0x01, ...Array(16).fill(0)],
     date,
     1,
   );
-  assert.equal(fanState.eventName, "外设状态");
+  assert.equal(fanState.eventName, "通气风扇已开启");
   assert.equal(fanState.summary, "通气风扇已开启");
 });
 
@@ -345,4 +345,34 @@ test("MCC alarm catalog uses existing status and eight-byte log payloads", () =>
     assert.equal(log.alarmLifecycle, AlarmLifecycle.Transient);
   }
   assert.equal(createCprCurrentAlarm(decodeStatusPayload([0,0,0,0,0,0,82,0,0,0], "session").faultCode, "12:00:01"), null);
+});
+
+test("MCC history rejects missing typed details", () => {
+  for (const [code, length] of [
+    [0x0105,12], [0x0103,8], [0x0203,10], [0x0301,8],
+    [0x0303,8], [0x0501,10], [0x0606,8], [0x060a,4],
+    [0x0703,6], [0x0704,1], [0x0705,1], [0x0609,1],
+  ]) {
+    for (let len = 0; len < length; len++) {
+      const p = new Uint8Array(31);
+      p.set([code >> 8, code & 255, code >> 8, 0, 0, len], 5);
+      assert.throws(() => decodeStoredLogPayload(p,20260914,0), code.toString(16) + " len=" + len);
+    }
+  }
+  const start = new Uint8Array(31);
+  start.set([1,5,1,0,0,12],5);
+  assert.throws(() => decodeStoredLogPayload(start,20260914,0));
+});
+
+test("MCC history uses complete snapshots and rejects the retired layout", () => {
+  const p = new Uint8Array(31);
+  p.set([0,0,0,0,0,1,5,1,0,128,12,4,35,110,0,244,1,83,1,0,0,0,0]);
+  assert.equal(decodeStoredLogPayload(p,20260914,0).summary,"按压启动 连续按压 110 3.5 500");
+  p[6]=7;
+  assert.equal(decodeStoredLogPayload(p,20260914,1).summary,"按压停止 连续按压 110 3.5 500 00:05:39");
+  p[6]=1; p[21]=12;
+  assert.equal(decodeStoredLogPayload(p,20260914,2).summary,"电机失联 00:05:39");
+  p[10]=11;
+  assert.throws(() => decodeStoredLogPayload(p,20260914,3));
+  assert.throws(() => decodeStoredLogPayload(p.slice(0,12),20260914,3));
 });
