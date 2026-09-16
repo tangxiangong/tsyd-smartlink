@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   canonicalDeviceName,
+  injectionPumpModelName,
   defaultDeviceAlias,
   identifyDevice,
   recognizedDeviceModelName,
@@ -111,4 +112,20 @@ describe("rssiSignal", () => {
     expect(rssiSignal(-80)).toBe("medium");
     expect(rssiSignal(-81)).toBe("weak");
   });
+});
+
+test("injection name boundaries match Rust BLE and SoftAP profile selection", () => {
+  for (const base of ["TS-1002A", "TS-1002B", "TS-1002C"]) {
+    for (const heated of ["", "H"]) {
+      for (const suffix of ["", "12345678"]) {
+        for (const setup of ["", "-SETUP"]) {
+          const name = `  ${base}${heated}${suffix}${setup}  `.toLowerCase();
+          expect(injectionPumpModelName(name)).toBe(`${base}${heated}`);
+        }
+      }
+    }
+  }
+  for (const name of ["TS-1002CHjunk", "TS-1002C123", "TS-1002AH123456789", "TS-1002D"]) {
+    expect(injectionPumpModelName(name)).toBeNull();
+  }
 });

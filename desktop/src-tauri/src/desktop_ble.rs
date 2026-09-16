@@ -3006,17 +3006,7 @@ fn next_generation(current: u64) -> u64 {
 }
 
 fn profile_id_for_advertised_name(advertised_name: &str) -> u16 {
-    let normalized = advertised_name.trim().to_ascii_uppercase();
-    if ["TS-1002A", "TS-1002B", "TS-1002C"]
-        .iter()
-        .any(|prefix| normalized.starts_with(prefix))
-    {
-        crate::cpr_protocol::INJECTION_PROFILE_ID
-    } else if normalized.starts_with("TS-1003A") || normalized.starts_with("TS-1003B") {
-        crate::cpr_protocol::INFUSION_PROFILE_ID
-    } else {
-        CPR_PROFILE_ID
-    }
+    crate::device_protocol::profile_id_for_device_name(advertised_name)
 }
 
 #[cfg(test)]

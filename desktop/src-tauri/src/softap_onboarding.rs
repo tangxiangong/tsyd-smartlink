@@ -279,6 +279,10 @@ pub async fn run_softap_onboarding(
     })?;
     onboarding_state.ensure_current(generation)?;
 
+    // Association can finish several seconds before DHCP replaces the old address.
+    // Do not send authentication over the previous network's route to the AP.
+    wait_for_softap_control_interface(onboarding_state, generation).await?;
+
     let (mut session, device_session_id) = prepare_softap_provision_transaction(
         onboarding_state,
         generation,
@@ -427,6 +431,66 @@ pub async fn run_softap_onboarding(
         source_peripheral_id: None,
         network_recovery,
     })
+}
+
+fn softap_control_interface_ready(interface: &network_interfaces::Ipv4Interface) -> bool {
+    let address = interface.address.octets();
+    network_interfaces::supports_directed_broadcast(interface)
+        && interface.prefix_length == 24
+        && address[..3] == [192, 168, 240]
+        && (2..=254).contains(&address[3])
+}
+
+async fn wait_for_softap_control_interface(
+    state: &WifiOnboardingState,
+    generation: u64,
+) -> Result<(), WifiOnboardingErrorDto> {
+    let started = std::time::Instant::now();
+    let deadline = started + SOFTAP_TCP_WAIT;
+    loop {
+        state.ensure_current(generation)?;
+        let interfaces = tokio::task::spawn_blocking(network_interfaces::enumerate_ipv4_interfaces)
+            .await
+            .map_err(|_| WifiOnboardingErrorDto::internal())?
+            .map_err(|_| {
+                WifiOnboardingErrorDto::new(
+                    WifiOnboardingErrorCode::InterfaceUnavailable,
+                    Some(WifiOnboardingErrorField::Interface),
+                    true,
+                )
+            })?;
+        state.ensure_current(generation)?;
+        if let Some(interface) = interfaces
+            .iter()
+            .find(|item| softap_control_interface_ready(item))
+        {
+            crate::diagnostic_log::event(
+                "INFO",
+                "softap.control_interface.ready",
+                &format!(
+                    "generation={generation} interface={} address={} elapsed_ms={}",
+                    interface.name,
+                    interface.address,
+                    started.elapsed().as_millis()
+                ),
+            );
+            return Ok(());
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            crate::diagnostic_log::event(
+                "ERROR",
+                "softap.control_interface.timeout",
+                &format!("generation={generation} interfaces={interfaces:?}"),
+            );
+            return Err(WifiOnboardingErrorDto::new(
+                WifiOnboardingErrorCode::TimedOut,
+                Some(WifiOnboardingErrorField::Interface),
+                true,
+            ));
+        }
+        tokio::time::sleep(SOFTAP_RESULT_INTERFACE_POLL.min(remaining)).await;
+    }
 }
 
 async fn wait_for_result_discovery_interfaces(
@@ -841,17 +905,7 @@ pub fn parse_softap_product_suffix(ssid: &str) -> Option<&str> {
 }
 
 fn profile_id_for_device_name(name: &str) -> u16 {
-    let normalized = name.trim().to_ascii_uppercase();
-    if ["TS-1002A", "TS-1002B", "TS-1002C"]
-        .iter()
-        .any(|prefix| normalized.starts_with(prefix))
-    {
-        crate::cpr_protocol::INJECTION_PROFILE_ID
-    } else if normalized.starts_with("TS-1003A") || normalized.starts_with("TS-1003B") {
-        crate::cpr_protocol::INFUSION_PROFILE_ID
-    } else {
-        crate::cpr_protocol::CPR_PROFILE_ID
-    }
+    crate::device_protocol::profile_id_for_device_name(name)
 }
 
 fn normalize_softaps(
@@ -1097,6 +1151,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn softap_control_waits_for_dhcp_instead_of_using_old_lan_address() {
+        use std::net::Ipv4Addr;
+        for (name, address, prefix) in [
+            ("en0", Ipv4Addr::new(192, 168, 1, 109), 24),
+            ("en0", Ipv4Addr::new(192, 168, 1, 109), 16),
+            ("en0", Ipv4Addr::new(169, 254, 1, 2), 16),
+            ("utun6", Ipv4Addr::new(192, 168, 240, 2), 24),
+            ("en0", Ipv4Addr::new(192, 168, 240, 1), 24),
+            ("en0", Ipv4Addr::new(192, 168, 240, 255), 24),
+        ] {
+            assert!(!softap_control_interface_ready(&test_interface(
+                name, address, prefix
+            )));
+        }
+        assert!(softap_control_interface_ready(&test_interface(
+            "en0",
+            Ipv4Addr::new(192, 168, 240, 2),
+            24,
+        )));
+    }
+
     async fn read_test_frame(stream: &mut tokio::net::TcpStream) -> crate::cpr_protocol::CprFrame {
         use tokio::io::AsyncReadExt as _;
 
@@ -1272,146 +1348,183 @@ mod tests {
 
     #[test]
     fn softap_session_reconnects_after_first_tcp_peer_returns_eof() {
-        tauri::async_runtime::block_on(async {
-            use crate::cpr_protocol::{CprFrame, FrameType};
+        for profile_id in [1, 2, 3] {
+            tauri::async_runtime::block_on(async {
+                use crate::cpr_protocol::{CprFrame, FrameType};
 
-            let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+                let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+                    .await
+                    .unwrap();
+                let port = listener.local_addr().unwrap().port();
+                let server = tauri::async_runtime::spawn(async move {
+                    let (first, _) = listener.accept().await.unwrap();
+                    drop(first);
+
+                    let (mut second, _) = listener.accept().await.unwrap();
+                    let auth = read_test_frame(&mut second).await;
+                    assert_eq!(auth.profile_id(), profile_id);
+                    assert_eq!(auth.frame_type(), FrameType::AuthRequest);
+                    write_test_frame(
+                        &mut second,
+                        CprFrame::new_for_profile(
+                            profile_id,
+                            FrameType::AuthResult,
+                            auth.seq(),
+                            &[0],
+                        )
+                        .unwrap(),
+                    )
+                    .await;
+
+                    let begin = read_test_frame(&mut second).await;
+                    assert_eq!(begin.profile_id(), profile_id);
+                    assert_eq!(begin.frame_type(), FrameType::SetupAuthBegin);
+                    let mut challenge = [0u8; 26];
+                    challenge[..4].copy_from_slice(&0x1234_5678_u32.to_le_bytes());
+                    challenge[4..20].fill(0xA5);
+                    challenge[20..26].copy_from_slice(&[0x02, 0x11, 0x22, 0x33, 0x44, 0x55]);
+                    write_test_frame(
+                        &mut second,
+                        CprFrame::new_for_profile(
+                            profile_id,
+                            FrameType::SetupAuthChallenge,
+                            begin.seq(),
+                            &challenge,
+                        )
+                        .unwrap(),
+                    )
+                    .await;
+                });
+
+                let state = WifiOnboardingState::default();
+                state.prepare(7, WifiOnboardingMethod::Softap).unwrap();
+                let (_session, session_id) = connect_and_authenticate_softap_at(
+                    SoftApControlEndpoint {
+                        host: std::net::Ipv4Addr::LOCALHOST,
+                        port,
+                        total_wait: Duration::from_secs(3),
+                        seed_settle: Duration::from_millis(10),
+                    },
+                    &state,
+                    7,
+                    "123456",
+                    profile_id,
+                )
                 .await
                 .unwrap();
-            let port = listener.local_addr().unwrap().port();
-            let server = tauri::async_runtime::spawn(async move {
-                let (first, _) = listener.accept().await.unwrap();
-                drop(first);
 
-                let (mut second, _) = listener.accept().await.unwrap();
-                let auth = read_test_frame(&mut second).await;
-                assert_eq!(auth.frame_type(), FrameType::AuthRequest);
-                write_test_frame(
-                    &mut second,
-                    CprFrame::new(FrameType::AuthResult, auth.seq(), &[0]).unwrap(),
-                )
-                .await;
-
-                let begin = read_test_frame(&mut second).await;
-                assert_eq!(begin.frame_type(), FrameType::SetupAuthBegin);
-                let mut challenge = [0u8; 26];
-                challenge[..4].copy_from_slice(&0x1234_5678_u32.to_le_bytes());
-                challenge[4..20].fill(0xA5);
-                challenge[20..26].copy_from_slice(&[0x02, 0x11, 0x22, 0x33, 0x44, 0x55]);
-                write_test_frame(
-                    &mut second,
-                    CprFrame::new(FrameType::SetupAuthChallenge, begin.seq(), &challenge).unwrap(),
-                )
-                .await;
+                assert_eq!(session_id, 0x1234_5678);
+                server.await.unwrap();
             });
-
-            let state = WifiOnboardingState::default();
-            state.prepare(7, WifiOnboardingMethod::Softap).unwrap();
-            let (_session, session_id) = connect_and_authenticate_softap_at(
-                SoftApControlEndpoint {
-                    host: std::net::Ipv4Addr::LOCALHOST,
-                    port,
-                    total_wait: Duration::from_secs(3),
-                    seed_settle: Duration::from_millis(10),
-                },
-                &state,
-                7,
-                "123456",
-                crate::cpr_protocol::CPR_PROFILE_ID,
-            )
-            .await
-            .unwrap();
-
-            assert_eq!(session_id, 0x1234_5678);
-            server.await.unwrap();
-        });
+        }
     }
 
     #[test]
     fn softap_transaction_reconnects_and_replays_credentials_after_upload_timeout() {
-        tauri::async_runtime::block_on(async {
-            use crate::cpr_protocol::{CprFrame, FrameType};
+        for profile_id in [1, 2, 3] {
+            tauri::async_runtime::block_on(async {
+                use crate::cpr_protocol::{CprFrame, FrameType};
 
-            let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+                let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+                    .await
+                    .unwrap();
+                let port = listener.local_addr().unwrap().port();
+                let server = tauri::async_runtime::spawn(async move {
+                    let (mut first, _) = listener.accept().await.unwrap();
+                    respond_to_test_authentication(&mut first, 0x1234_5678, profile_id).await;
+                    let lost_begin = read_test_frame(&mut first).await;
+                    assert_eq!(lost_begin.profile_id(), profile_id);
+                    assert_eq!(lost_begin.frame_type(), FrameType::WifiProvisionBegin);
+                    /* SoftAP 直接响应超时为 3 秒；保持首连接略长于该窗口。 */
+                    tokio::time::sleep(Duration::from_millis(3_100)).await;
+                    drop(first);
+
+                    let (mut second, _) = listener.accept().await.unwrap();
+                    respond_to_test_authentication(&mut second, 0x1234_5678, profile_id).await;
+                    let begin = read_test_frame(&mut second).await;
+                    assert_eq!(begin.profile_id(), profile_id);
+                    assert_eq!(begin.frame_type(), FrameType::WifiProvisionBegin);
+                    write_test_frame(
+                        &mut second,
+                        CprFrame::new_for_profile(profile_id, FrameType::Ack, begin.seq(), &[])
+                            .unwrap(),
+                    )
+                    .await;
+                    let chunk = read_test_frame(&mut second).await;
+                    assert_eq!(chunk.profile_id(), profile_id);
+                    assert_eq!(chunk.frame_type(), FrameType::WifiProvisionChunk);
+                    write_test_frame(
+                        &mut second,
+                        CprFrame::new_for_profile(profile_id, FrameType::Ack, chunk.seq(), &[])
+                            .unwrap(),
+                    )
+                    .await;
+                    let commit = read_test_frame(&mut second).await;
+                    assert_eq!(commit.profile_id(), profile_id);
+                    assert_eq!(commit.frame_type(), FrameType::WifiProvisionCommit);
+                    write_test_frame(
+                        &mut second,
+                        CprFrame::new_for_profile(profile_id, FrameType::Ack, commit.seq(), &[])
+                            .unwrap(),
+                    )
+                    .await;
+                });
+
+                let state = WifiOnboardingState::default();
+                state.prepare(9, WifiOnboardingMethod::Softap).unwrap();
+                let (session, session_id) = prepare_softap_provision_transaction_at(
+                    SoftApControlEndpoint {
+                        host: std::net::Ipv4Addr::LOCALHOST,
+                        port,
+                        total_wait: Duration::from_secs(8),
+                        seed_settle: Duration::from_millis(10),
+                    },
+                    &state,
+                    9,
+                    "123456",
+                    "iPhone",
+                    "password",
+                    profile_id,
+                )
                 .await
                 .unwrap();
-            let port = listener.local_addr().unwrap().port();
-            let server = tauri::async_runtime::spawn(async move {
-                let (mut first, _) = listener.accept().await.unwrap();
-                respond_to_test_authentication(&mut first, 0x1234_5678).await;
-                let lost_begin = read_test_frame(&mut first).await;
-                assert_eq!(lost_begin.frame_type(), FrameType::WifiProvisionBegin);
-                /* SoftAP 直接响应超时为 3 秒；保持首连接略长于该窗口。 */
-                tokio::time::sleep(Duration::from_millis(3_100)).await;
-                drop(first);
 
-                let (mut second, _) = listener.accept().await.unwrap();
-                respond_to_test_authentication(&mut second, 0x1234_5678).await;
-                let begin = read_test_frame(&mut second).await;
-                assert_eq!(begin.frame_type(), FrameType::WifiProvisionBegin);
-                write_test_frame(
-                    &mut second,
-                    CprFrame::new(FrameType::Ack, begin.seq(), &[]).unwrap(),
-                )
-                .await;
-                let chunk = read_test_frame(&mut second).await;
-                assert_eq!(chunk.frame_type(), FrameType::WifiProvisionChunk);
-                write_test_frame(
-                    &mut second,
-                    CprFrame::new(FrameType::Ack, chunk.seq(), &[]).unwrap(),
-                )
-                .await;
-                let commit = read_test_frame(&mut second).await;
-                assert_eq!(commit.frame_type(), FrameType::WifiProvisionCommit);
-                write_test_frame(
-                    &mut second,
-                    CprFrame::new(FrameType::Ack, commit.seq(), &[]).unwrap(),
-                )
-                .await;
+                assert_eq!(session_id, 0x1234_5678);
+                drop(session);
+                server.await.unwrap();
             });
-
-            let state = WifiOnboardingState::default();
-            state.prepare(9, WifiOnboardingMethod::Softap).unwrap();
-            let (session, session_id) = prepare_softap_provision_transaction_at(
-                SoftApControlEndpoint {
-                    host: std::net::Ipv4Addr::LOCALHOST,
-                    port,
-                    total_wait: Duration::from_secs(8),
-                    seed_settle: Duration::from_millis(10),
-                },
-                &state,
-                9,
-                "123456",
-                "iPhone",
-                "password",
-                crate::cpr_protocol::CPR_PROFILE_ID,
-            )
-            .await
-            .unwrap();
-
-            assert_eq!(session_id, 0x1234_5678);
-            drop(session);
-            server.await.unwrap();
-        });
+        }
     }
 
-    async fn respond_to_test_authentication(stream: &mut tokio::net::TcpStream, session_id: u32) {
+    async fn respond_to_test_authentication(
+        stream: &mut tokio::net::TcpStream,
+        session_id: u32,
+        profile_id: u16,
+    ) {
         use crate::cpr_protocol::{CprFrame, FrameType};
 
         let auth = read_test_frame(stream).await;
+        assert_eq!(auth.profile_id(), profile_id);
         assert_eq!(auth.frame_type(), FrameType::AuthRequest);
         write_test_frame(
             stream,
-            CprFrame::new(FrameType::AuthResult, auth.seq(), &[0]).unwrap(),
+            CprFrame::new_for_profile(profile_id, FrameType::AuthResult, auth.seq(), &[0]).unwrap(),
         )
         .await;
         let begin = read_test_frame(stream).await;
+        assert_eq!(begin.profile_id(), profile_id);
         assert_eq!(begin.frame_type(), FrameType::SetupAuthBegin);
         let mut challenge = [0u8; 26];
         challenge[..4].copy_from_slice(&session_id.to_le_bytes());
         write_test_frame(
             stream,
-            CprFrame::new(FrameType::SetupAuthChallenge, begin.seq(), &challenge).unwrap(),
+            CprFrame::new_for_profile(
+                profile_id,
+                FrameType::SetupAuthChallenge,
+                begin.seq(),
+                &challenge,
+            )
+            .unwrap(),
         )
         .await;
     }

@@ -257,6 +257,9 @@ fn validate_pairing_pin(pairing_pin: &str) -> Result<(), String> {
 }
 
 fn validate_record(record: &TrustedWifiDeviceRecord) -> Result<(), String> {
+    if !matches!(record.profile_id, Some(1..=3)) {
+        return Err("WiFi 设备缺少有效的协议类型，请重新选择设备".to_string());
+    }
     if record.device_id.trim().is_empty()
         || record.advertised_name.trim().is_empty()
         || record.alias.trim().is_empty()
@@ -322,6 +325,19 @@ mod tests {
             last_connected_at: "2026-08-15T15:30:00.000Z".to_string(),
             trusted: true,
         }
+    }
+
+    #[test]
+    fn upsert_rejects_missing_or_invalid_profile_without_writing() {
+        let (dir, store) = test_store("invalid-profile");
+        for profile_id in [None, Some(0), Some(4)] {
+            let mut device = record("TS-1002CH", "192.168.1.44:18080");
+            device.product_number = None;
+            device.profile_id = profile_id;
+            assert!(store.upsert(device).unwrap_err().contains("协议类型"));
+            assert!(!store.path.exists());
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

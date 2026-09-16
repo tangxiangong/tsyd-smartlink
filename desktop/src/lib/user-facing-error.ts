@@ -50,8 +50,8 @@ function knownActionableErrorKey(
   if (/(?:被其他|另一个).*(?:占用|连接)|(?:device|connection).*(?:busy|in use)/i.test(raw)) {
     return "error.deviceBusy";
   }
-  if (/(?:访客网络|AP\/?客户端隔离|client isolation|guest network)/i.test(raw)) {
-    return "error.wifiIsolation";
+  if (/(?:无法连接设备上报的 Wi-Fi 地址|访客网络|AP\/?客户端隔离|client isolation|guest network|No route to host|HostUnreachable|NetworkUnreachable)/i.test(raw)) {
+    return "error.wifiUnreachable";
   }
   if (/(?:磁盘空间不足|no space left|disk full)/i.test(raw) && context === "logExport") {
     return "error.exportDiskFull";

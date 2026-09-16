@@ -872,78 +872,93 @@ mod tests {
 
     #[test]
     fn udp_discovery_authenticates_and_acknowledges_the_matching_session() {
-        tauri::async_runtime::block_on(async {
-            let server = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-            let port = server.local_addr().unwrap().port();
-            let device = tauri::async_runtime::spawn(async move {
-                let mut bytes = [0u8; 1024];
+        for profile_id in [1, 2, 3] {
+            tauri::async_runtime::block_on(async {
+                let server = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+                let port = server.local_addr().unwrap().port();
+                let device = tauri::async_runtime::spawn(async move {
+                    let mut bytes = [0u8; 1024];
 
-                let (length, peer) = server.recv_from(&mut bytes).await.unwrap();
-                let auth = decode_udp_frame(&bytes[..length]).await;
-                assert_eq!(auth.frame_type(), FrameType::AuthRequest);
-                send_udp_frame(
-                    &server,
-                    peer,
-                    CprFrame::new(FrameType::AuthResult, auth.seq(), &[0]).unwrap(),
-                )
-                .await;
-
-                let (length, peer) = server.recv_from(&mut bytes).await.unwrap();
-                let begin = decode_udp_frame(&bytes[..length]).await;
-                assert_eq!(begin.frame_type(), FrameType::SetupAuthBegin);
-                let mut challenge = [0u8; 26];
-                challenge[..4].copy_from_slice(&0x1234_5678_u32.to_le_bytes());
-                send_udp_frame(
-                    &server,
-                    peer,
-                    CprFrame::new(FrameType::SetupAuthChallenge, begin.seq(), &challenge).unwrap(),
-                )
-                .await;
-
-                let (length, peer) = server.recv_from(&mut bytes).await.unwrap();
-                let commit = decode_udp_frame(&bytes[..length]).await;
-                assert_eq!(commit.frame_type(), FrameType::WifiProvisionCommit);
-                send_udp_frame(
-                    &server,
-                    peer,
-                    CprFrame::new(
-                        FrameType::WifiProvisionResult,
-                        commit.seq(),
-                        &[0, 0, 0, 192, 168, 1, 8, 0xA0, 0x46],
+                    let (length, peer) = server.recv_from(&mut bytes).await.unwrap();
+                    let auth = decode_udp_frame(&bytes[..length]).await;
+                    assert_eq!(auth.profile_id(), profile_id);
+                    assert_eq!(auth.frame_type(), FrameType::AuthRequest);
+                    send_udp_frame(
+                        &server,
+                        peer,
+                        CprFrame::new_for_profile(
+                            profile_id,
+                            FrameType::AuthResult,
+                            auth.seq(),
+                            &[0],
+                        )
+                        .unwrap(),
                     )
-                    .unwrap(),
-                )
-                .await;
+                    .await;
 
-                let (length, _) = server.recv_from(&mut bytes).await.unwrap();
-                let ack = decode_udp_frame(&bytes[..length]).await;
-                assert_eq!(ack.frame_type(), FrameType::WifiProvisionAck);
-                assert_eq!(ack.payload(), &0x1234_5678_u32.to_le_bytes());
+                    let (length, peer) = server.recv_from(&mut bytes).await.unwrap();
+                    let begin = decode_udp_frame(&bytes[..length]).await;
+                    assert_eq!(begin.profile_id(), profile_id);
+                    assert_eq!(begin.frame_type(), FrameType::SetupAuthBegin);
+                    let mut challenge = [0u8; 26];
+                    challenge[..4].copy_from_slice(&0x1234_5678_u32.to_le_bytes());
+                    send_udp_frame(
+                        &server,
+                        peer,
+                        CprFrame::new_for_profile(
+                            profile_id,
+                            FrameType::SetupAuthChallenge,
+                            begin.seq(),
+                            &challenge,
+                        )
+                        .unwrap(),
+                    )
+                    .await;
+
+                    let (length, peer) = server.recv_from(&mut bytes).await.unwrap();
+                    let commit = decode_udp_frame(&bytes[..length]).await;
+                    assert_eq!(commit.profile_id(), profile_id);
+                    assert_eq!(commit.frame_type(), FrameType::WifiProvisionCommit);
+                    send_udp_frame(
+                        &server,
+                        peer,
+                        CprFrame::new_for_profile(
+                            profile_id,
+                            FrameType::WifiProvisionResult,
+                            commit.seq(),
+                            &[0, 0, 0, 192, 168, 1, 8, 0xA0, 0x46],
+                        )
+                        .unwrap(),
+                    )
+                    .await;
+
+                    let (length, _) = server.recv_from(&mut bytes).await.unwrap();
+                    let ack = decode_udp_frame(&bytes[..length]).await;
+                    assert_eq!(ack.profile_id(), profile_id);
+                    assert_eq!(ack.frame_type(), FrameType::WifiProvisionAck);
+                    assert_eq!(ack.payload(), &0x1234_5678_u32.to_le_bytes());
+                });
+
+                let state = WifiOnboardingState::default();
+                state
+                    .prepare(10, crate::wifi_onboarding::WifiOnboardingMethod::Softap)
+                    .unwrap();
+                let mut session = SoftApUdpSession::bind([Ipv4Addr::LOCALHOST], port, profile_id)
+                    .await
+                    .unwrap();
+                let session_id = session
+                    .begin_authenticated_session(&state, 10, "123456", Duration::from_secs(2))
+                    .await
+                    .unwrap();
+                assert_eq!(session_id, 0x1234_5678);
+                let endpoint = session
+                    .wait_wifi_provision_result(&state, 10, session_id, Duration::from_secs(2))
+                    .await
+                    .unwrap();
+                assert_eq!(endpoint.host, "192.168.1.8");
+                assert_eq!(endpoint.port, 18_080);
+                device.await.unwrap();
             });
-
-            let state = WifiOnboardingState::default();
-            state
-                .prepare(10, crate::wifi_onboarding::WifiOnboardingMethod::Softap)
-                .unwrap();
-            let mut session = SoftApUdpSession::bind(
-                [Ipv4Addr::LOCALHOST],
-                port,
-                crate::cpr_protocol::CPR_PROFILE_ID,
-            )
-            .await
-            .unwrap();
-            let session_id = session
-                .begin_authenticated_session(&state, 10, "123456", Duration::from_secs(2))
-                .await
-                .unwrap();
-            assert_eq!(session_id, 0x1234_5678);
-            let endpoint = session
-                .wait_wifi_provision_result(&state, 10, session_id, Duration::from_secs(2))
-                .await
-                .unwrap();
-            assert_eq!(endpoint.host, "192.168.1.8");
-            assert_eq!(endpoint.port, 18_080);
-            device.await.unwrap();
-        });
+        }
     }
 }

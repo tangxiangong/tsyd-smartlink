@@ -62,14 +62,14 @@ describe("user-facing error facade", () => {
     expect(visible).toBe("SmartLink 没有蓝牙访问权限，请在系统设置中允许后重试。");
   });
 
-  test("keeps router client isolation distinct from an offline device", () => {
+  test("does not diagnose router isolation from a legacy unreachable error", () => {
     const visible = userFacingErrorText(
       "zh-CN",
       "电脑无法访问设备，请关闭路由器的访客网络或 AP/客户端隔离",
       "wifiConnect",
     );
 
-    expect(visible).toBe("电脑无法访问设备，请关闭路由器的访客网络或 AP/客户端隔离。");
+    expect(visible).toBe("电脑无法连接设备上报的 Wi-Fi 地址，请确认设备当前的 IP 地址和联网状态。");
   });
 
   test("keeps raw details available for diagnostic logging only", () => {
