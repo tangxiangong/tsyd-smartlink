@@ -79,6 +79,9 @@ interface WifiSession {
 const sessions = new Map<string, WifiSession>();
 let lifecycleQueue: Promise<void> = Promise.resolve();
 const RESPONSE_TIMEOUT_MS = 1_500;
+const HELLO_RESPONSE_TIMEOUT_MS = 700;
+const HELLO_ATTEMPTS = 3;
+class WifiResponseTimeoutError extends Error {}
 /**
  * 日志查询要走固件的 Task_Log 委托并扫 LittleFS 目录，固件自己按
  * `WDG_LOG_QUERY_GRACE_MS`（3 s）放宽看门狗，因此这类请求不能用通用超时，
@@ -147,7 +150,7 @@ async function connectWifiDeviceNow(
       bindSocketToWifi(socket);
       socket.connect({ address: host, port, timeout: 3_000 });
     });
-    const hello = await request(session, FrameType.Hello, [], [FrameType.HelloAck]);
+    const hello = await requestHello(session);
     const info = decodeHelloAckPayload(hello.payload, hello.profileId);
     // The device gates every telemetry session on the shared device PIN, so
     // authenticate before the caller starts a stream. Desktop: desktop_wifi.rs.
@@ -444,14 +447,27 @@ async function command(session: WifiSession, type: FrameTypeValue): Promise<void
   if (response.frameType === FrameType.Nack) throw new Error("设备拒绝 Wi-Fi 命令");
 }
 
+// TCP can connect before firmware registers SocketSeed. Retry only the
+// idempotent Hello on the same socket/sequence; preserve the parser's half-frame.
+async function requestHello(session: WifiSession): Promise<CprFrame> {
+  const seq = nextSeq(session);
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await request(session, FrameType.Hello, [], [FrameType.HelloAck], HELLO_RESPONSE_TIMEOUT_MS, seq);
+    } catch (error) {
+      if (!(error instanceof WifiResponseTimeoutError) || attempt + 1 >= HELLO_ATTEMPTS) throw error;
+    }
+  }
+}
+
 async function request(
   session: WifiSession,
   type: FrameTypeValue,
   payload: ArrayLike<number>,
   expected: readonly FrameTypeValue[],
   timeoutMs = RESPONSE_TIMEOUT_MS,
+  seq = nextSeq(session),
 ): Promise<CprFrame> {
-  const seq = nextSeq(session);
   traceLogRequest("Wi-Fi", session.profileId, type, seq, payload, expected);
   return requestAfterWriteStarts(
     async (onStart) => {
@@ -489,7 +505,7 @@ function waitForResponse(
       reject,
       timer: setTimeout(() => {
         session.pending = session.pending.filter((item) => item !== pending);
-        reject(new Error("等待 Wi-Fi 响应超时"));
+        reject(new WifiResponseTimeoutError("等待 Wi-Fi 响应超时"));
       }, timeoutMs),
     };
     session.pending.push(pending);
