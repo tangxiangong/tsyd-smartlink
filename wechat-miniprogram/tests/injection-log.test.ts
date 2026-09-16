@@ -3,6 +3,24 @@ import assert from "node:assert/strict";
 import { decodeStoredLogPayload } from "../miniprogram/protocol/cpr-protocol";
 import { historicalLogToMachineLog } from "../miniprogram/state/app-store";
 import { INJECTION_LOG_CODES } from "../miniprogram/protocol/injection-log";
+import { historyRecordMatchesFilters } from "../miniprogram/services/history-page";
+test("unknown RTC golden frame preserves the event and displays placeholders", () => {
+ const payload = [255,255,255,255,0,3,3,3,1,0,4,0,0,0,0,0];
+ const record = decodeStoredLogPayload(payload,0,0,3);
+ const log = historicalLogToMachineLog(record);
+ assert.equal(log.date,"--"); assert.equal(log.time,"--");
+ assert.equal(log.event,"开始注射"); assert.equal(log.module,"通道 C");
+ assert.equal(historyRecordMatchesFilters(record,{query:"06:28:15",startDate:"",endDate:"",level:"all"}),false);
+ const unknownDate = { ...record, timestampSec: 43200 };
+ assert.equal(historyRecordMatchesFilters(unknownDate,{query:"--",startDate:"",endDate:"",level:"all"}),true);
+ assert.equal(historyRecordMatchesFilters(unknownDate,{query:"0000-00-00",startDate:"",endDate:"",level:"all"}),false);
+ for (const time of [0,86399,86400,0xfffffffe]) {
+  const candidate = [...payload];
+  for(let i=0;i<4;i++) candidate[i]=(time >>> (i*8)) & 255;
+  if(time<86400) assert.equal(decodeStoredLogPayload(candidate,0,0,3).timestampSec,time);
+  else assert.throws(()=>decodeStoredLogPayload(candidate,0,0,3));
+ }
+});
 test("injection history golden frame preserves channel, local clock, trigger and mode",()=>{
  const r=decodeStoredLogPayload([192,168,0,0,0,3,3,3,1,0,4,0,47,40,53,1],20260911,1,3);
  assert.equal(r.dateYyyymmdd,20260911);assert.equal(r.module,"通道 C");assert.equal(r.eventName,"开始注射");assert.equal(r.summary,"开始注射；手动；体重模式");

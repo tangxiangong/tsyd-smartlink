@@ -26,7 +26,7 @@ are rejected. The response is **16 bytes for Profile 3**:
 
 | Offset | Size | Value |
 | --- | --- | --- |
-| 0 | 4 | Local seconds since midnight |
+| 0 | 4 | Local seconds since midnight; 0xFFFFFFFF means invalid/missing RTC time |
 | 4 | 1 | Level |
 | 5 | 1 | Channel 1–3 or system 4 |
 | 6 | 2 | Event code |
@@ -35,6 +35,9 @@ are rejected. The response is **16 bytes for Profile 3**:
 | 12 | 4 | Record date, YYYYMMDD; 0 means invalid/missing RTC date |
 
 Profiles 1 and 2 retain their existing 12-byte record format and date paging.
+Invalid RTC date/time fields do not invalidate the event. Clients display these
+unknown fields as `--`, preserving valid dates or times independently. Other
+event, channel, trigger and mode validation remains unchanged.
 The updated Profile 3 firmware and clients must be deployed together; old
 12-byte Profile 3 records are rejected rather than assigned an invented date.
 

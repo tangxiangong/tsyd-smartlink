@@ -23,6 +23,18 @@ const storedLog: MachineLog = {
 };
 
 describe("stored history keyword filtering", () => {
+  test("keeps injection events visible with unknown RTC fields", () => {
+    const record = {
+      dateYyyymmdd: 0, recordIndex: 0, timestampSec: 0xffffffff,
+      level: "INFO" as const, module: "通道 C", eventName: "开始注射",
+      code: 0x0303, arg0: 1, arg1: 4, summary: "开始注射；手动；体重模式",
+    };
+    expect(historicalLogToMachineLog(record, 3)).toMatchObject({
+      date: "--", time: "--", event: "开始注射", module: "通道 C",
+    });
+    expect(historicalLogToMachineLog({ ...record, dateYyyymmdd: 20260911 }, 3).date).toBe("2026-09-11");
+    expect(historicalLogToMachineLog({ ...record, timestampSec: 0 }, 3).time).toBe("00:00:00");
+  });
   test("formats the date and time shown in the log list", () => {
     expect(formatLogTimestamp(storedLog)).toBe("2026-08-22 10:00:00");
     expect(formatLogTimestamp({ date: "--", time: "10:00:00" })).toBe("10:00:00");

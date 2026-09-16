@@ -215,11 +215,13 @@ function validIsoDate(value: string): boolean {
 }
 
 function yyyymmddToIso(value: number): string {
+  if (value === 0) return "--";
   const text = String(value).padStart(8, "0");
   return `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}`;
 }
 
 function secondsToTime(value: number): string {
+  if (value === 0xffffffff) return "--";
   const hours = Math.floor(value / 3_600) % 24;
   const minutes = Math.floor(value / 60) % 60;
   const seconds = value % 60;

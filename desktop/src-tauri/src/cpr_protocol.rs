@@ -972,7 +972,7 @@ impl StoredLogPayload {
                 && (1..=16).contains(&(code & 255))
                 && read_u16_le(payload, 8) <= 2
                 && read_u16_le(payload, 10) <= 7
-                && read_u32_le(payload, 0) < 86400
+                && (read_u32_le(payload, 0) < 86400 || read_u32_le(payload, 0) == u32::MAX)
         } else if profile_id == INFUSION_PROFILE_ID {
             matches!(code, 0x0102 | 0x0105..=0x0107 | 0x0109..=0x010A | 0x0201..=0x0214)
                 && matches!(module, 1 | 2)
@@ -1898,6 +1898,25 @@ mod tests {
             let mut invalid = payload;
             invalid[offset] = value;
             assert!(StoredLogPayload::decode_for_profile(INJECTION_PROFILE_ID, &invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn injection_history_accepts_unknown_time_but_rejects_other_out_of_range_times() {
+        let mut payload = [255, 255, 255, 255, 0, 3, 3, 3, 1, 0, 4, 0, 0, 0, 0, 0];
+        let log = StoredLogPayload::decode_for_profile(INJECTION_PROFILE_ID, &payload).unwrap();
+        assert_eq!(log.timestamp_sec, u32::MAX);
+        assert_eq!(log.date_yyyymmdd, Some(0));
+        assert_eq!(
+            log.event_label_for_profile(INJECTION_PROFILE_ID),
+            "开始注射"
+        );
+        for time in [0_u32, 86399, 86400, u32::MAX - 1] {
+            payload[..4].copy_from_slice(&time.to_le_bytes());
+            assert_eq!(
+                StoredLogPayload::decode_for_profile(INJECTION_PROFILE_ID, &payload).is_ok(),
+                time < 86400
+            );
         }
     }
 

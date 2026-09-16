@@ -461,7 +461,8 @@ export function decodeStoredLogPayload(
       !mccHistoryDetailsValid(code, readU16Le(bytes, 8), bytes.slice(11, 11 + bytes[10]))) invalid();
   const infusionProfile = profileId === INFUSION_PROFILE_ID;
   const injectionProfile = profileId === INJECTION_PROFILE_ID;
-  if (injectionProfile && (arg0 > 2 || arg1 > 7 || readU32Le(bytes, 0) >= 86400)) invalid();
+  const timestampSec = readU32Le(bytes, 0);
+  if (injectionProfile && (arg0 > 2 || arg1 > 7 || (timestampSec >= 86400 && timestampSec !== 0xffffffff))) invalid();
   return {
     profileId,
     dateYyyymmdd: injectionProfile ? readU32Le(bytes, 12) : dateYyyymmdd,
