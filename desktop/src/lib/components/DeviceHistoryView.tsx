@@ -34,9 +34,8 @@ function historyTargetPage(
 }
 
 
-export default function DeviceHistoryView({ profile, active, connected, previewData }: { profile: DeviceProfile; active: boolean; connected: boolean; previewData?: { logs: MachineLog[]; storage: LogStorageInfo } }) {
+export default function DeviceHistoryView({ profile, active, connected }: { profile: DeviceProfile; active: boolean; connected: boolean }) {
   const { locale } = useI18n();
-  const isLocalSession = previewData !== undefined;
   const connectionState = connected ? "connected" : "disconnected";
   const [logStorageOverride, setLogStorageOverride] = useState<LogStorageInfo | null>(null);
   const [logStorageStatusOverride, setLogStorageStatusOverride] = useState<LogStorageStatus | null>(null);
@@ -74,7 +73,6 @@ export default function DeviceHistoryView({ profile, active, connected, previewD
     filters: HistoryFilters,
     action: "reset" | "next" | "previous" | number,
   ) => {
-    if (isLocalSession) return;
     const targetPage = historyTargetPage(action, historyPage, historyTotalPageCount);
     if (action === "next" && historyNextCursor) historyCursors.current[targetPage - 1] = historyNextCursor;
     if (action === "reset") historyCursors.current = [null];
@@ -140,7 +138,7 @@ export default function DeviceHistoryView({ profile, active, connected, previewD
         setHistoryCountLoading(false);
       }
     }
-  }, [historyNextCursor, historyPage, historyTotalPageCount, isLocalSession, loadHistoryChunk, locale, storedLogCount]);
+  }, [historyNextCursor, historyPage, historyTotalPageCount, loadHistoryChunk, locale, storedLogCount]);
 
   const loadHistoryExportPage = useCallback(async (
     filters: HistoryFilters,
@@ -162,7 +160,6 @@ export default function DeviceHistoryView({ profile, active, connected, previewD
   }, [profile.address, profile.transport]);
 
   const refreshLogStorage = useCallback(async () => {
-    if (isLocalSession) return;
     const generation = ++logStorageGeneration.current;
     setLogStorageStatusOverride("loading");
     setLogStorageError(null);
@@ -181,27 +178,27 @@ export default function DeviceHistoryView({ profile, active, connected, previewD
       setLogStorageStatusOverride("failed");
       return null;
     }
-  }, [isLocalSession, locale, profile.address, profile.transport]);
+  }, [locale, profile.address, profile.transport]);
 
   const refreshLogs = useCallback(async (filters: HistoryFilters) => {
     await queryHistory(filters, "reset");
   }, [queryHistory]);
 
   useEffect(() => {
-    if (!active || isLocalSession || connectionState !== "connected") return;
+    if (!active || connectionState !== "connected") return;
     void refreshLogStorage().then((info) => {
       if (info) {
         setHistoryTotalRecordCount(info.totalRecords);
         setHistoryTotalPageCount(historyTotalPages(info.totalRecords));
       }
     });
-  }, [active, connectionState, isLocalSession, refreshLogStorage]);
+  }, [active, connectionState, refreshLogStorage]);
 
 
 return (        <LogsPage
           active={active && connectionState === "connected"}
           exportAvailable={connectionState === "connected"}
-          logs={previewData?.logs ?? historyLogs}
+          logs={historyLogs}
           showStorage
           showFilters={false}
           exportContext={{
@@ -214,12 +211,12 @@ return (        <LogsPage
             firmware: profile.firmware,
             protocolVersion: profile.protocolVersion,
           }}
-          storage={previewData?.storage ?? logStorageOverride}
-          storageStatus={previewData ? "ready" : logStorageStatusOverride ?? "loading"}
+          storage={logStorageOverride}
+          storageStatus={logStorageStatusOverride ?? "loading"}
           storageError={logStorageError}
           onRefreshStorage={() => void refreshLogStorage()}
-          onRefreshHistory={isLocalSession ? undefined : refreshLogs}
-          remoteHistory={isLocalSession ? undefined : {
+          onRefreshHistory={refreshLogs}
+          remoteHistory={{
             page: historyPage,
             queryingPage: historyQueryingPage,
             totalPages: historyTotalPageCount,

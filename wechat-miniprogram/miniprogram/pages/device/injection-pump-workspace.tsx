@@ -2,7 +2,7 @@ import { PressureBar } from "./infusion-pump-workspace";
 import { RealtimeAlarmCenter } from "../../components/realtime-alarm-center/realtime-alarm-center";
 import { createInjectionCurrentAlarms } from "../../services/injection-pump";
 import { useEffect, useState } from "react";
-import { Button, Picker, Slider, Text, View } from "@tarojs/components";
+import { Text, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
 import { DeviceWorkspaceHeader, type DeviceWorkspaceTab } from "../../components/device-workspace-header/device-workspace-header";
 import { disconnectSession } from "../../services/device-controller";
@@ -12,7 +12,6 @@ import { getWifiStatus } from "../../transports/wifi-transport";
 import type { DeviceSession } from "../../services/types";
 import { injectionModel, injectionAlarmName, injectionRateLimit, injectionValue as value, injectionDuration as duration, INJECTION_MODE_NAMES, INJECTION_MODE_NAMES_EN, INJECTION_DOSE_UNITS, INJECTION_CONCENTRATION_UNITS, type InjectionChannel } from "../../protocol/injection-protocol";
 import { injectionVisualization } from "../../services/injection-visualization";
-import { INJECTION_PREVIEW_ID, useInjectionPreview } from "../../services/injection-preview";
 import "./infusion-pump-workspace.css";
 import "./injection-pump-workspace.css";
 
@@ -20,13 +19,9 @@ export function InjectionPumpWorkspace({ session }: { session: DeviceSession }) 
   const [tab, setTab] = useState<DeviceWorkspaceTab>(Taro.getCurrentInstance().router?.params.tab === "device" ? "device" : "monitor");
   const [disconnecting, setDisconnecting] = useState(false);
   const [error, setError] = useState("");
-  const isPreview = session.profile.sessionId === INJECTION_PREVIEW_ID;
-  const preview = useInjectionPreview(isPreview);
-  const state = isPreview ? preview.state : session.injectionTelemetry;
-  const displaySession = isPreview ? { ...session, injectionTelemetry: state, profile: { ...session.profile, alias: `${preview.count}通道注射泵`, advertisedName: preview.model, productNumber: preview.model } } : session;
-  const model = injectionModel(displaySession.profile.productNumber ?? displaySession.profile.advertisedName);
+  const state = session.injectionTelemetry;
+  const model = injectionModel(session.profile.productNumber ?? session.profile.advertisedName);
   useEffect(() => {
-    if (isPreview) return;
     let active = true, pending = false;
     const poll = async () => {
       if (!active || pending) return;
@@ -40,23 +35,22 @@ export function InjectionPumpWorkspace({ session }: { session: DeviceSession }) 
     void poll();
     const timer = setInterval(() => void poll(), 5000);
     return () => { active = false; clearInterval(timer); };
-  }, [isPreview, session.profile.sessionId, session.profile.address, session.profile.transport]);
+  }, [session.profile.sessionId, session.profile.address, session.profile.transport]);
   async function disconnect() {
     if (disconnecting) return;
     setDisconnecting(true); setError("");
-    try { if (!isPreview) await disconnectSession(session.profile); await Taro.redirectTo({ url: "/pages/overview/overview" }); }
+    try { await disconnectSession(session.profile); await Taro.redirectTo({ url: "/pages/overview/overview" }); }
     catch (cause) { setError(userFacingErrorText(cause, "deviceDisconnect")); }
     finally { setDisconnecting(false); }
   }
   const mismatch = model && state?.status && model.channels !== state.status.channelCount;
   return <View className="workspace injection-workspace">
-    <DeviceWorkspaceHeader session={displaySession} activeTab={tab} modelName={model?.model} disconnecting={disconnecting} onSelectTab={(next) => { if (next === "logs") void Taro.redirectTo({ url: `/pages/injection-logs/injection-logs${isPreview ? "?injectionPreview=1" : ""}` }); else setTab(next); }} onDisconnect={() => void disconnect()} />
+    <DeviceWorkspaceHeader session={session} activeTab={tab} modelName={model?.model} disconnecting={disconnecting} onSelectTab={(next) => { if (next === "logs") void Taro.redirectTo({ url: "/pages/injection-logs/injection-logs" }); else setTab(next); }} onDisconnect={() => void disconnect()} />
     {error && <View className="disconnect-error" role="alert">{error}</View>}
-    {tab === "device" ? <View className="surface injection-info">{[["型号", model?.model], ["设备编号", displaySession.profile.productNumber], ["固件版本", session.profile.firmware], ["协议版本", session.profile.protocolVersion], ["连接方式", session.profile.transport === "wifi" ? "Wi-Fi" : "蓝牙"]].map(([label, reading]) => <View className="injection-info-row" key={String(label)}><Text>{label}</Text><Text>{reading ?? "--"}</Text></View>)}</View>
+    {tab === "device" ? <View className="surface injection-info">{[["型号", model?.model], ["设备编号", session.profile.productNumber], ["固件版本", session.profile.firmware], ["协议版本", session.profile.protocolVersion], ["连接方式", session.profile.transport === "wifi" ? "Wi-Fi" : "蓝牙"]].map(([label, reading]) => <View className="injection-info-row" key={String(label)}><Text>{label}</Text><Text>{reading ?? "--"}</Text></View>)}</View>
       : !model || mismatch ? <View className="surface injection-info" role="alert">型号与通道信息不匹配，无法显示监护数据。</View>
       : Array.from({ length: model.channels }, (_, index) => <Channel key={index} index={index} channel={state?.channels[index]} en={false} online={session.connectionState === "connected"} />)}
     <RealtimeAlarmCenter sources={[{ id: session.profile.sessionId, profileId: 3, deviceName: session.profile.alias, logs: session.liveLogs, currentAlarms: createInjectionCurrentAlarms(state, session.lastSync) }]} />
-    {isPreview && tab === "monitor" && <InjectionPreviewControls preview={preview} en={false} />}
   </View>;
 }
 function Channel({ channel, index, en, online }: { channel?: InjectionChannel; index: number; en: boolean; online: boolean }) {
@@ -94,23 +88,5 @@ function Channel({ channel, index, en, online }: { channel?: InjectionChannel; i
     </View>
     {details.length > 0 && <View className="injection-mode-details">{details.filter(([label]) => label !== (en ? "Drug" : "药物")).map(([label, reading]) => <View key={label} className="injection-mode-detail"><Text className="injection-label">{label}</Text><Text className="injection-strong">{reading}</Text></View>)}</View>}
     {metrics.available && live?.mode === 5 && <View className="injection-stages"><Text className="injection-subtitle">{en ? "Program stages" : "编程阶段"} {mode?.stage == null ? "--" : mode.stage + 1} / {mode?.stageCount ?? "--"}</Text><View className="injection-stage-list">{channel?.stages.slice(0, mode?.stageCount ?? 0).map((stage, i) => <View className={`injection-stage ${mode?.stage === i ? "is-current" : ""}`} key={i}><Text className="injection-stage-name">{en ? "Stage" : "阶段"} {i + 1}{mode?.stage === i ? (en ? " · Current" : " · 当前") : stage?.enabled === false ? (en ? " · Disabled" : " · 未启用") : ""}</Text><Text className="injection-strong">{read(stage?.volume, "mL")}</Text><Text>{time(stage?.seconds)}</Text><Text>{read(stage?.rate, "mL/h")}</Text></View>)}</View></View>}
-  </View>;
-}
-
-function InjectionPreviewControls({ preview }: { preview: ReturnType<typeof useInjectionPreview>; en: boolean }) {
-  const [open, setOpen] = useState(false);
-  const live = preview.state.channels[preview.channel].live!;
-  const previewVolume = 40;
-  const progress = Math.round(Math.max(0, Math.min(100, (1 - (live.vtbi ?? previewVolume) / previewVolume) * 100)));
-  return <View className="injection-test-float">
-    {open && <View className="injection-test-panel">
-      <View className="injection-test-heading"><Text>模式切换</Text><Button className="injection-test-close" onClick={() => setOpen(false)}>收起</Button></View>
-      <View className="injection-test-target"><View><Text className="injection-test-label">型号</Text><Picker mode="selector" range={["TS-1002AH", "TS-1002BH", "TS-1002CH"]} value={preview.count - 1} onChange={(event) => preview.setCount(Number(event.detail.value) + 1)}><View className="injection-test-select"><Text>{preview.model}</Text></View></Picker></View><View><Text className="injection-test-label">通道</Text><Picker mode="selector" range={["通道 A", "通道 B", "通道 C"].slice(0, preview.count)} value={preview.channel} onChange={(event) => preview.setChannel(Number(event.detail.value))}><View className="injection-test-select"><Text>通道 {String.fromCharCode(65 + preview.channel)}</Text></View></Picker></View></View>
-      <View><Text className="injection-test-label">注射模式</Text><View className="injection-test-options is-modes">{INJECTION_MODE_NAMES.map((label, mode) => <Button className={live.mode === mode ? "is-selected" : ""} key={mode} onClick={() => preview.patch({ mode })}>{label}</Button>)}</View></View>
-      <View><Text className="injection-test-label">运行状态</Text><View className="injection-test-options">{["待机", "运行中", "暂停"].map((label, state) => <Button className={live.state === state ? "is-selected" : ""} key={state} onClick={() => preview.patch({ state })}>{label}</Button>)}</View></View>
-      <View><Text className="injection-test-label">特殊状态</Text><View className="injection-test-options">{["无", "KVO", "Bolus", "快排"].map((label, special) => <Button className={live.special === special ? "is-selected" : ""} disabled={special === 2 && (live.mode === 5 || live.mode === 6)} key={special} onClick={() => preview.patch({ special })}>{label}</Button>)}</View></View>
-      <View><View className="injection-test-heading"><Text className="injection-test-label">注射进度</Text><Text>{progress}%</Text></View><Slider min={0} max={100} step={1} value={progress} blockSize={20} onChange={(event) => { const fraction = event.detail.value / 100; preview.patch({ vtbi: previewVolume * (1 - fraction), infused: 10 + previewVolume * fraction, remaining: live.rate ? Math.round(previewVolume * (1 - fraction) / live.rate * 3600) : null, state: fraction === 1 ? 0 : live.state }); }} /></View>
-    </View>}
-    <Button className="injection-test-toggle" onClick={() => setOpen(!open)}>模式切换</Button>
   </View>;
 }

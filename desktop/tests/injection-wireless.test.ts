@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { decodeInjectionLogFrame, injectionBatteryPercent, emptyInjectionState } from "../src/lib/injection-protocol";
+import { decodeInjectionLogFrame, injectionBatteryPercent, emptyInjectionState, type InjectionLive } from "../src/lib/injection-protocol";
 const frame = (channel = 0, alarm = 14) => ({ profileId: 3, opcode: 0x30, payload: [alarm >= 9 ? 2 : 1, 1, (channel * 32 + alarm), 3, 0, 0, 0, 0] });
 describe("injection wireless events and 3S battery", () => {
   test("preserves channel identity and alarm priority", () => {
@@ -28,12 +28,20 @@ describe("injection wireless events and 3S battery", () => {
 
 import { injectionPumpDeviceModule as device } from "../src/lib/device-modules/injection-pump";
 import { selectActiveAlarms, type AlarmEntry } from "../src/lib/components/alarm-aggregation";
-import { createInjectionPreview } from "../src/lib/injection-preview";
+function createAlarmState() {
+  const state = emptyInjectionState();
+  state.status = { state: 0, channelCount: 3, runtimeSeconds: 0, batteryMv: 12000, faultCode: 0, chargeState: 0 };
+  const live = (alarm: number): InjectionLive => ({
+    connected: true, installed: true, activated: true, mode: 0, state: 1, special: 0, alarm,
+    rate: 100, vtbi: 40, infused: 10, remaining: 1800, pressure: null, pressureLimit: null,
+    syringeSize: 50, doseUnit: null, concentrationUnit: null,
+  });
+  state.channels[0]!.live = live(14);
+  state.channels[1]!.live = live(14);
+  return state;
+}
 test("events survive telemetry updates and active channel alarms suppress duplicate reminders", () => {
-  const state = createInjectionPreview();
-  state.status!.batteryMv = 12000;
-  state.channels[0].live!.alarm = 14;
-  state.channels[1].live!.alarm = 14;
+  const state = createAlarmState();
   const log = decodeInjectionLogFrame(frame(1), "test")!;
   let update = device.reduce(state, { type: "log", payload: log, receivedAt: new Date(1000) });
   update = device.reduce(update.state, { type: "injection", payload: { kind: "status", status: state.status! }, receivedAt: new Date(2000) });

@@ -64,7 +64,6 @@ import {
 } from "../../transports/wifi-transport";
 import type {
   DeviceProfile,
-  DeviceSession,
   HistoryCursor,
   HistoryFilters,
   LogLevel,
@@ -89,7 +88,7 @@ const levelOptions: Array<{ value: LevelFilter; label: string }> = [
   { value: "DEBUG", label: "调试" },
 ];
 
-export default function LogsPage({ requiredProfileId, previewSession }: { requiredProfileId?: number; previewSession?: DeviceSession } = {}) {
+export default function LogsPage({ requiredProfileId }: { requiredProfileId?: number } = {}) {
   const snapshot = useAppStore();
   const [query, setQuery] = useState("");
   const [startDate, setStartDate] = useState("");
@@ -119,20 +118,19 @@ export default function LogsPage({ requiredProfileId, previewSession }: { requir
   const historyGeneration = useRef(0);
 
   const storageSession = useMemo(() => {
-    if (previewSession) return previewSession;
     const matching = requiredProfileId === undefined
       ? snapshot.sessions
       : snapshot.sessions.filter((item) => item.profile.profileId === requiredProfileId);
     return matching.find(
       (item) => item.profile.sessionId === snapshot.activeSessionId,
     ) ?? matching[0] ?? null;
-  }, [previewSession, requiredProfileId, snapshot.activeSessionId, snapshot.sessions]);
+  }, [requiredProfileId, snapshot.activeSessionId, snapshot.sessions]);
 
   useEffect(() => {
-    if (!previewSession && storageSession && snapshot.activeSessionId !== storageSession.profile.sessionId) {
+    if (storageSession && snapshot.activeSessionId !== storageSession.profile.sessionId) {
       setActiveSession(storageSession.profile.sessionId);
     }
-  }, [previewSession, snapshot.activeSessionId, storageSession]);
+  }, [snapshot.activeSessionId, storageSession]);
   const localLogs = useMemo(
     () => {
       if (!storageSession) return [];
@@ -154,7 +152,7 @@ export default function LogsPage({ requiredProfileId, previewSession }: { requir
     [storageSession],
   );
   const [storageError, setStorageError] = useState<string | null>(null);
-  const historyProfile = previewSession ? null : storageSession?.profile ?? null;
+  const historyProfile = storageSession?.profile ?? null;
   const historyProfileKey = historyProfile
     ? `${historyProfile.transport}:${historyProfile.address}`
     : "";
@@ -176,7 +174,6 @@ export default function LogsPage({ requiredProfileId, previewSession }: { requir
   useEffect(() => logExportTask.subscribe(setExportTask), []);
 
   const refreshLogStorage = useCallback(async (profile: DeviceProfile) => {
-    if (previewSession) return previewSession.logStorage;
     setSessionLogStorage(profile.sessionId, "loading");
     setStorageError(null);
     try {
@@ -190,7 +187,7 @@ export default function LogsPage({ requiredProfileId, previewSession }: { requir
       setSessionLogStorage(profile.sessionId, "failed");
       return null;
     }
-  }, [previewSession]);
+  }, []);
 
   const profileId = storageSession?.profile.profileId ?? requiredProfileId ?? 1;
   const exportOnly = false;
@@ -403,7 +400,7 @@ export default function LogsPage({ requiredProfileId, previewSession }: { requir
 
   function selectWorkspaceTab(tab: DeviceWorkspaceTab): void {
     if (tab === "logs") return;
-    void Taro.redirectTo({ url: `/pages/device/device?tab=${tab}${previewSession ? "&injectionPreview=1" : ""}` });
+    void Taro.redirectTo({ url: `/pages/device/device?tab=${tab}` });
   }
 
   async function handleDisconnect(): Promise<void> {
@@ -411,7 +408,7 @@ export default function LogsPage({ requiredProfileId, previewSession }: { requir
     setDisconnecting(true);
     setDisconnectError("");
     try {
-      if (!previewSession) await disconnectSession(storageSession.profile);
+      await disconnectSession(storageSession.profile);
       await Taro.redirectTo({ url: "/pages/overview/overview" });
     } catch (error) {
       setDisconnectError(userFacingErrorText(error, "deviceDisconnect"));
@@ -447,10 +444,10 @@ export default function LogsPage({ requiredProfileId, previewSession }: { requir
 
       const filePath = logExportFilePath("设备日志", format);
       const exportContext = {
-        deviceAlias: previewSession?.profile.alias ?? "",
+        deviceAlias: "",
         productNumber: null,
         advertisedName: "",
-        profileId: previewSession?.profile.profileId ?? null,
+        profileId: null,
         transport: null,
         address: "",
         firmware: "",

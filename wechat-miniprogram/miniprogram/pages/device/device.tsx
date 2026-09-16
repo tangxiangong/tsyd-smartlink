@@ -1,4 +1,3 @@
-import { INJECTION_PREVIEW_PROFILE } from "../../services/injection-preview";
 import { InjectionPumpWorkspace } from "./injection-pump-workspace";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Button, ScrollView, Text, View } from "@tarojs/components";
@@ -23,20 +22,16 @@ import "./device.css";
 
 export default function DevicePage() {
   const snapshot = useAppStore();
-  const isInjectionPreview = Taro.getCurrentInstance().router?.params.injectionPreview === "1";
-  const previewSession = useMemo<DeviceSession>(() => ({
-    profile: INJECTION_PREVIEW_PROFILE, connectionState: "connected", status: null, sample: null, targets: null, points: [], liveLogs: [], storedLogs: [], logStorage: null, logStorageStatus: "ready", lastSync: "--", lastSampleAtMs: null, lastPulseOxSampleAtMs: null,
-  }), []);
   const session =
     snapshot.sessions.find((item) => item.profile.sessionId === snapshot.activeSessionId) ??
     snapshot.sessions[0] ??
     null;
 
   useEffect(() => {
-    if (!isInjectionPreview && session && snapshot.activeSessionId !== session.profile.sessionId) {
+    if (session && snapshot.activeSessionId !== session.profile.sessionId) {
       setActiveSession(session.profile.sessionId);
     }
-  }, [isInjectionPreview, session, snapshot.activeSessionId]);
+  }, [session, snapshot.activeSessionId]);
 
   const deviceType = session
     ? identifyDevice(session.profile.advertisedName, session.profile.profileId).type
@@ -46,7 +41,7 @@ export default function DevicePage() {
     <AppChrome page="device">
       <ScrollView className="screen-scroll device-scroll" scrollY>
         <View className="screen-scroll-content">
-        {isInjectionPreview ? <InjectionPumpWorkspace session={previewSession} /> : !session ? (
+        {!session ? (
           <EmptyWorkspace />
         ) : deviceType === "injectionPump" ? (
           <InjectionPumpWorkspace key={session.profile.sessionId} session={session} />

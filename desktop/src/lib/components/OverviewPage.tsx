@@ -28,7 +28,6 @@ import SignalIndicator from "./SignalIndicator";
 import RealtimeAlarmCenter, { type RealtimeAlarmSource } from "./RealtimeAlarmCenter";
 
 type Props = {
-  onOpenInjectionPreview?: () => void;
   alarmSources: readonly RealtimeAlarmSource[];
   sessions: DeviceSession[];
   trustedDevices: TrustedBleDevice[];
@@ -189,7 +188,6 @@ export default function OverviewPage(props: Props) {
       <header className="flex min-h-12 flex-wrap items-center justify-between gap-4">
         <h1 className="m-0 text-2xl font-extrabold tracking-[-0.03em]">{t("nav.connectShort")}</h1>
         <div className="relative flex flex-wrap items-center justify-end gap-2">
-          {props.onOpenInjectionPreview && <button className="btn btn-ghost border border-base-300 font-bold text-base-content" type="button" onClick={props.onOpenInjectionPreview}>{locale === "zh-CN" ? "注射泵测试" : "Test syringe pump"}</button>}
           <button className="btn btn-primary gap-2 font-bold" type="button" onClick={openConnectionPage}>
             <AppIcon name="plus" className="size-4" />
             {t("overview.add")}

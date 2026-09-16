@@ -1,6 +1,6 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { decodeInjectionLogFrame, injectionBatteryPercent, emptyInjectionState } from "../miniprogram/protocol/injection-protocol";
+import { decodeInjectionLogFrame, injectionBatteryPercent, emptyInjectionState, type InjectionLive } from "../miniprogram/protocol/injection-protocol";
 const frame = (channel = 0, alarm = 14) => ({ profileId: 3, opcode: 0x30, payload: [alarm >= 9 ? 2 : 1, 1, (channel * 32 + alarm), 3, 0, 0, 0, 0] });
 describe("injection wireless events and 3S battery", () => {
   test("preserves channel identity and alarm priority", () => {
@@ -28,11 +28,20 @@ describe("injection wireless events and 3S battery", () => {
 });
 
 import { createInjectionCurrentAlarms } from "../miniprogram/services/injection-pump";
-import { createInjectionPreview } from "../miniprogram/services/injection-preview";
+function createAlarmState() {
+  const state = emptyInjectionState();
+  state.status = { state: 0, channelCount: 3, runtimeSeconds: 0, batteryMv: 12000, faultCode: 0, chargeState: 0 };
+  const live = (alarm: number): InjectionLive => ({
+    connected: true, installed: true, activated: true, mode: 0, state: 1, special: 0, alarm,
+    rate: 100, vtbi: 40, infused: 10, remaining: 1800, pressure: null, pressureLimit: null,
+    syringeSize: 50, doseUnit: null, concentrationUnit: null,
+  });
+  state.channels[0]!.live = live(14);
+  state.channels[1]!.live = live(14);
+  return state;
+}
 test("active alarms retain distinct channel codes matching pushed events", () => {
-  const state = createInjectionPreview();
-  state.channels[0].live!.alarm = 14;
-  state.channels[1].live!.alarm = 14;
+  const state = createAlarmState();
   const alarms = createInjectionCurrentAlarms(state, "12:00:00");
   assert.deepEqual(alarms.map((alarm) => alarm.deviceEvent?.code), [0x30e, 0x32e]);
   assert.equal(alarms[1].deviceEvent?.code, decodeInjectionLogFrame(frame(1), "test")?.code);

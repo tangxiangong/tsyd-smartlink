@@ -2011,7 +2011,3 @@
     animation-duration: 1.6s;
   }
 }
-
-
-.injection-preview-entry { min-height: 64rpx; margin: 0; padding: 8rpx 16rpx; border: 1rpx solid var(--base-300); border-radius: 999rpx; background: var(--base-100); color: var(--base-content); font-size: 24rpx; line-height: 48rpx; }
-.injection-preview-entry { width: 176rpx; min-width: 176rpx; max-width: 176rpx; height: 72rpx; min-height: 72rpx; flex: 0 0 176rpx; display: flex; align-items: center; justify-content: center; padding: 0 12rpx; white-space: nowrap; }

@@ -30,24 +30,6 @@
 @media (max-width: 1100px) { .injection-live-stage { grid-template-columns: 8rem minmax(16rem, 22rem) 8rem; column-gap: .6rem; } }
 @media (prefers-reduced-motion: reduce) { .injection-flow-dashes { animation: none; } .injection-svg-plunger, .injection-svg-liquid, .injection-animation .infusion-volume-track > span { transition: none; } }
 
-.injection-test-float { position: fixed; bottom: 20px; left: 88px; z-index: 55; }
-.injection-test-panel { position: absolute; bottom: calc(100% + 10px); left: 0; display: grid; gap: 14px; width: 340px; padding: 16px; border: 1px solid var(--color-base-300); border-radius: 16px; color: var(--color-base-content); background: var(--color-base-100); box-shadow: 0 12px 36px #0003; }
-.injection-test-heading { display: flex; justify-content: space-between; align-items: center; font-size: 14px; }
-.injection-test-heading .btn { min-height: 28px; height: 28px; padding: 4px; }
-.injection-test-target { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.injection-test-target label, .injection-test-group, .injection-test-progress { display: grid; gap: 7px; min-width: 0; }
-.injection-test-target label > span, .injection-test-group > span, .injection-test-progress > span { font-size: 12px; font-weight: 650; color: color-mix(in srgb, var(--color-base-content) 65%, transparent); }
-.injection-test-target select { width: 100%; height: 36px; padding: 0 10px; border: 1px solid var(--color-base-300); border-radius: 8px; background: var(--color-base-200); color: var(--color-base-content); font-size: 13px; }
-.injection-test-options { display: flex; gap: 5px; }
-.injection-test-options.is-modes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.injection-test-options button { flex: 1; min-width: 0; min-height: 34px; padding: 6px 3px; border: 1px solid var(--color-base-300); border-radius: 7px; font-size: 12px; font-weight: 650; background: var(--color-base-100); color: var(--color-base-content); cursor: pointer; }
-.injection-test-options button[aria-pressed="true"] { color: var(--color-primary-content); background: var(--color-primary); border-color: var(--color-primary); }
-.injection-test-options button:hover { border-color: var(--color-primary); }
-.injection-test-options button:focus-visible, .injection-test-target select:focus-visible, .injection-test-progress input:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
-.injection-test-progress > span { display: flex; justify-content: space-between; align-items: center; }
-.injection-test-progress strong { color: var(--color-primary); font-variant-numeric: tabular-nums; }
-.injection-test-progress input { width: 100%; height: 20px; accent-color: var(--color-primary); cursor: pointer; }
-
 /* Center both readouts in equal-width columns around the syringe. */
 .injection-live-stage .infusion-live-side.is-left,
 .injection-live-stage .infusion-live-side.is-right { justify-items: center; }

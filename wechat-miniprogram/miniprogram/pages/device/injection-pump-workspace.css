@@ -100,21 +100,6 @@
 .injection-syringe { height: 200rpx; margin-top: 16rpx; }
 .injection-installed { display: block; margin-top: 8rpx; text-align: right; color: var(--muted); font-size: 24rpx; }
 .injection-mode-details { padding: 20rpx 0; }
-.injection-test-float { position: fixed; bottom: calc(32rpx + env(safe-area-inset-bottom)); left: 24rpx; z-index: 55; }
-.injection-test-toggle { min-height: 80rpx; padding: 12rpx 24rpx; border-radius: 16rpx; margin: 0; font-size: 26rpx; line-height: 56rpx; color: var(--base-100); background: var(--base-content); }
-.injection-test-panel { position: absolute; bottom: 96rpx; left: 0; width: 650rpx; box-sizing: border-box; max-height: 70vh; overflow-y: auto; display: flex; flex-direction: column; gap: 16rpx; padding: 24rpx; background: var(--base-100); border: 1rpx solid var(--base-300); border-radius: 24rpx; box-shadow: 0 12rpx 36rpx #0003; color: var(--base-content); font-size: 24rpx; }
-.injection-test-heading { display: flex; align-items: center; justify-content: space-between; gap: 20rpx; font-weight: 700; }
-.injection-test-close { font-size: 24rpx; padding: 4rpx 16rpx; line-height: 48rpx; min-height: 56rpx; background: var(--base-200); color: var(--base-content); margin: 0; }
-.injection-test-target { display: flex; gap: 16rpx; }
-.injection-test-target > view { flex: 1; min-width: 0; }
-.injection-test-label { display: block; margin-bottom: 10rpx; color: var(--muted); font-size: 24rpx; }
-.injection-test-select { min-height: 72rpx; padding: 14rpx 16rpx; border: 1rpx solid var(--base-300); border-radius: 12rpx; background: var(--base-200); box-sizing: border-box; }
-.injection-test-options { display: flex; gap: 8rpx; }
-.injection-test-options > button { flex: 1; min-width: 0; min-height: 72rpx; padding: 8rpx 4rpx; margin: 0; line-height: 52rpx; border: 1rpx solid var(--base-300); border-radius: 12rpx; font-size: 24rpx; background: var(--base-100); color: var(--base-content); }
-.injection-test-options > button.is-selected { background: var(--primary); color: var(--base-100); }
-.injection-test-options.is-modes { flex-wrap: wrap; }
-.injection-test-options.is-modes > button { flex: 0 0 calc(25% - 6rpx); }
-
 .injection-drug-name { display: block; position: relative; margin-top: 12rpx; color: var(--inj-primary); font-size: 26rpx; font-weight: 700; line-height: 1.5; text-align: center; word-break: break-all; }
 
 .injection-pressure .infusion-pressure { width: 100%; padding: 0; flex: none; }

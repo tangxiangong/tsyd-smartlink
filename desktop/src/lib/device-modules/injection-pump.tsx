@@ -1,11 +1,10 @@
 import { PressureIndicator } from "./infusion-pump";
 import BatteryIndicator from "$lib/components/BatteryIndicator";
 import { injectionVisualization } from "$lib/injection-visualization";
-import { INJECTION_PREVIEW_ID, INJECTION_PREVIEW_STORAGE, createInjectionPreviewLogs, useInjectionPreview } from "$lib/injection-preview";
 import "./injection-pump.css";
 import AppIcon from "$lib/components/AppIcon";
 import DeviceHistoryView from "$lib/components/DeviceHistoryView";
-import { useMemo, useState, type CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 import type { DeviceModule, DeviceModuleViewProps, DeviceModuleUpdate } from "$lib/device-kernel";
 import DeviceVersionInfo from "$lib/components/DeviceVersionInfo";
 import { useI18n } from "$lib/i18n-react";
@@ -25,22 +24,18 @@ function alarms(state: InjectionState, english: boolean): MachineLog[] {
   });
 }
 export function InjectionPumpView({ profile, state: raw, onDisconnect, disconnecting, connectionState }: DeviceModuleViewProps) {
-  const isPreview = profile.sessionId === INJECTION_PREVIEW_ID;
-  const preview = useInjectionPreview(isPreview);
-  const previewLogs = useMemo(() => ({ logs: createInjectionPreviewLogs(), storage: INJECTION_PREVIEW_STORAGE }), []);
-  const state = isPreview ? preview.state : raw as InjectionState;
+  const state = raw as InjectionState;
   const { locale, t } = useI18n();
   const en = locale !== "zh-CN";
   const [tab, setTab] = useState<"monitor" | "device" | "logs">("monitor");
-  const model = injectionModel(isPreview ? preview.model : profile.productNumber ?? profile.advertisedName);
-  const displayProfile = isPreview ? { ...profile, advertisedName: preview.model, productNumber: preview.model } : profile;
+  const model = injectionModel(profile.productNumber ?? profile.advertisedName);
   const mismatch = model && state.status && model.channels !== state.status.channelCount;
   return <div className="injection-workspace liquid-device-workspace grid gap-4 sm:gap-5">
     <header className="liquid-workspace-header liquid-surface overflow-hidden rounded-box border border-base-300 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-5">
         <div className="min-w-0">
           <div className="flex min-w-0 items-center gap-2">
-            <h1 className="m-0 truncate text-2xl font-extrabold tracking-[-0.025em] text-primary sm:text-3xl">{isPreview ? (en ? `${preview.count}-channel Syringe Pump` : `${preview.count}通道注射泵`) : profile.alias}</h1>
+            <h1 className="m-0 truncate text-2xl font-extrabold tracking-[-0.025em] text-primary sm:text-3xl">{profile.alias}</h1>
             <span className="badge badge-info badge-soft badge-sm font-bold">{model?.model ?? profile.advertisedName}</span>
           </div>
         </div>
@@ -63,13 +58,12 @@ export function InjectionPumpView({ profile, state: raw, onDisconnect, disconnec
         </div>
       </div>
     </header>
-    {tab === "logs" ? null : tab === "device" ? <div className="liquid-detail-panel liquid-surface overflow-hidden rounded-box border border-base-300 shadow-sm"><DeviceVersionInfo profile={displayProfile} modelName={model?.model} /></div>
+    {tab === "logs" ? null : tab === "device" ? <div className="liquid-detail-panel liquid-surface overflow-hidden rounded-box border border-base-300 shadow-sm"><DeviceVersionInfo profile={profile} modelName={model?.model} /></div>
       : !model || mismatch ? <div role="alert" className="alert alert-warning">{en ? "Model and channel information could not be verified." : "型号与通道信息不匹配，无法显示监护数据。"}</div>
       : <div className={`injection-channel-grid is-${model.channels}`}>
         {state.channels.slice(0, model.channels).map((channel, index) => <ChannelCard key={index} channel={channel} index={index} en={en} online={connectionState === "connected"} />)}
       </div>}
-    {isPreview && tab === "monitor" && <InjectionPreviewControls preview={preview} en={en} />}
-    <div className={tab === "logs" ? "" : "hidden"}><DeviceHistoryView profile={displayProfile} active={tab === "logs" && connectionState === "connected"} connected={connectionState === "connected"} previewData={isPreview ? previewLogs : undefined} /></div>
+    <div className={tab === "logs" ? "" : "hidden"}><DeviceHistoryView profile={profile} active={tab === "logs" && connectionState === "connected"} connected={connectionState === "connected"} /></div>
   </div>;
 }
 function ChannelCard({ channel, index, en, online }: { channel?: InjectionChannel; index: number; en: boolean; online: boolean }) {
@@ -137,32 +131,6 @@ function ChannelCard({ channel, index, en, online }: { channel?: InjectionChanne
   </section>;
 }
 
-function InjectionPreviewControls({ preview, en }: { preview: ReturnType<typeof useInjectionPreview>; en: boolean }) {
-  const [open, setOpen] = useState(false);
-  const live = preview.state.channels[preview.channel].live!;
-  const previewVolume = 40;
-  const progress = Math.round(Math.max(0, Math.min(100, (1 - (live.vtbi ?? previewVolume) / previewVolume) * 100)));
-  const selectProgress = (percent: number) => preview.patch({
-    vtbi: previewVolume * (1 - percent / 100),
-    infused: 10 + previewVolume * percent / 100,
-    remaining: live.rate ? Math.round(previewVolume * (1 - percent / 100) / live.rate * 3600) : null,
-    state: percent === 100 ? 0 : live.state,
-  });
-  return <div className="injection-test-float">
-    {open && <div className="injection-test-panel" role="region" aria-label={en ? "Mode switch" : "模式切换"}>
-      <div className="injection-test-heading"><strong>{en ? "Mode switch" : "模式切换"}</strong><button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpen(false)} aria-label={en ? "Collapse" : "收起浮窗"}><AppIcon name="close" className="size-4" /></button></div>
-      <div className="injection-test-target">
-        <label><span>{en ? "Model" : "型号"}</span><select value={preview.count} onChange={(event) => preview.setCount(Number(event.target.value))}>{[1, 2, 3].map((count) => <option key={count} value={count}>{`TS-1002${["A", "B", "C"][count - 1]}H`}</option>)}</select></label>
-        <label><span>{en ? "Channel" : "通道"}</span><select value={preview.channel} onChange={(event) => preview.setChannel(Number(event.target.value))}>{Array.from({ length: preview.count }, (_, index) => <option key={index} value={index}>{en ? "Channel" : "通道"} {String.fromCharCode(65 + index)}</option>)}</select></label>
-      </div>
-      <div className="injection-test-group"><span>{en ? "Mode" : "注射模式"}</span><div className="injection-test-options is-modes">{(en ? INJECTION_MODE_NAMES_EN : INJECTION_MODE_NAMES).map((label, mode) => <button type="button" key={mode} aria-pressed={live.mode === mode} onClick={() => preview.patch({ mode })}>{label}</button>)}</div></div>
-      <div className="injection-test-group"><span>{en ? "Run state" : "运行状态"}</span><div className="injection-test-options">{(en ? ["Idle", "Running", "Paused"] : ["待机", "运行中", "暂停"]).map((label, state) => <button type="button" key={state} aria-pressed={live.state === state} onClick={() => preview.patch({ state })}>{label}</button>)}</div></div>
-      <div className="injection-test-group"><span>{en ? "Special state" : "特殊状态"}</span><div className="injection-test-options">{(en ? ["None", "KVO", "Bolus", "Prime"] : ["无", "KVO", "Bolus", "快排"]).map((label, special) => <button type="button" key={special} disabled={special === 2 && (live.mode === 5 || live.mode === 6)} aria-pressed={live.special === special} onClick={() => preview.patch({ special })}>{label}</button>)}</div></div>
-      <label className="injection-test-progress"><span>{en ? "Delivery progress" : "注射进度"}<strong>{progress}%</strong></span><input type="range" min="0" max="100" step="1" value={progress} onChange={(event) => selectProgress(Number(event.target.value))} /></label>
-    </div>}
-    <button type="button" className="btn btn-neutral btn-sm min-h-10 gap-2 font-bold shadow-lg" aria-expanded={open} onClick={() => setOpen(!open)}><AppIcon name="sliders" className="size-4" />{en ? "Mode switch" : "模式切换"}</button>
-  </div>;
-}
 
 export const injectionPumpDeviceModule: DeviceModule = {
   id: "tsyd-injection-pump",

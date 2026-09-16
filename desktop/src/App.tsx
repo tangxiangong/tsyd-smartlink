@@ -1,5 +1,3 @@
-import { InjectionPumpView } from "$lib/device-modules/injection-pump";
-import { INJECTION_PREVIEW_PROFILE } from "$lib/injection-preview";
 import { decodeInjectionFrame, decodeInjectionLogFrame } from "$lib/injection-protocol";
 import { injectionPumpModelName } from "$lib/device-identification";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -126,7 +124,6 @@ function createBootstrappedSession(
 
 export default function App() {
   const { locale, t } = useI18n();
-  const [injectionPreview, setInjectionPreview] = useState(false);
   const [activePage, setActivePage] = useState<PageKey>("overview");
   const [themeMode, setThemeMode] = useState<ThemeMode>("system");
   const [systemPrefersDark, setSystemPrefersDark] = useState(false);
@@ -595,12 +592,10 @@ export default function App() {
   }, []);
 
   function navigate(page: PageKey) {
-    setInjectionPreview(false);
     setActivePage(page);
   }
 
   function openSession(sessionId: string) {
-    setInjectionPreview(false);
     activeSessionIdRef.current = sessionId;
     setActiveSessionId(sessionId);
     setActivePage("device");
@@ -1254,10 +1249,9 @@ export default function App() {
               {sessionNotice}
             </div>
           )}
-          {!injectionPreview && activePage === "overview" && (
+          {activePage === "overview" && (
             <div className="page-enter mx-auto w-full max-w-7xl">
               <OverviewPage
-                onOpenInjectionPreview={() => setInjectionPreview(true)}
                 alarmSources={alarmSources}
                 sessions={visibleSessions}
                 trustedDevices={trustedDevices}
@@ -1287,11 +1281,10 @@ export default function App() {
               />
             </div>
           )}
-          {injectionPreview && <div className="page-enter mx-auto w-full max-w-7xl"><InjectionPumpView profile={INJECTION_PREVIEW_PROFILE} state={null} connectionState="connected" disconnecting={false} onDisconnect={() => setInjectionPreview(false)} /></div>}
           {sessions.map((session) => (
             <div
               key={session.profile.sessionId}
-              className={!injectionPreview && activePage === "device" && activeSessionId === session.profile.sessionId
+              className={activePage === "device" && activeSessionId === session.profile.sessionId
                 ? "page-enter mx-auto w-full max-w-7xl"
                 : "hidden"}
             >
