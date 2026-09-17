@@ -125,14 +125,6 @@ pub struct BleWifiNetworkDto {
     pub security: u8,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BleWifiProvisionRequest {
-    pub peripheral_id: String,
-    pub ssid: String,
-    pub password: String,
-}
-
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct BleWifiProvisionResultDto {
@@ -628,13 +620,20 @@ impl DesktopBleState {
         session.wifi_scan().await
     }
 
-    async fn wifi_provision(
+    pub(crate) async fn wifi_provision_current(
         &self,
-        request: BleWifiProvisionRequest,
-    ) -> Result<BleWifiProvisionResultDto, String> {
-        self.wifi_provision_credentials(&request.peripheral_id, &request.ssid, &request.password)
+        app: &AppHandle,
+        peripheral_id: &str,
+    ) -> Result<BleWifiProvisionResultDto, BleWifiProvisionError> {
+        let credentials = host_wifi::current_wifi_credentials(app)
             .await
-            .map_err(|error| error.to_string())
+            .map_err(BleWifiProvisionError::HostCredentials)?;
+        self.wifi_provision_credentials(
+            peripheral_id,
+            &credentials.ssid,
+            credentials.password.as_str(),
+        )
+        .await
     }
 
     async fn wifi_provision_credentials(
@@ -651,22 +650,6 @@ impl DesktopBleState {
             .cloned()
             .ok_or_else(|| BleWifiProvisionError::Transport("蓝牙设备会话不存在".to_string()))?;
         session.wifi_provision(ssid, password).await
-    }
-
-    pub(crate) async fn wifi_provision_current(
-        &self,
-        app: &AppHandle,
-        peripheral_id: &str,
-    ) -> Result<BleWifiProvisionResultDto, BleWifiProvisionError> {
-        let credentials = host_wifi::current_wifi_credentials(app)
-            .await
-            .map_err(BleWifiProvisionError::HostCredentials)?;
-        self.wifi_provision_credentials(
-            peripheral_id,
-            &credentials.ssid,
-            credentials.password.as_str(),
-        )
-        .await
     }
 }
 
@@ -2222,26 +2205,6 @@ pub async fn ble_wifi_scan(
     request: BleSessionRequest,
 ) -> Result<Vec<BleWifiNetworkDto>, String> {
     state.wifi_scan(&request.peripheral_id).await
-}
-
-#[tauri::command]
-pub async fn ble_wifi_provision(
-    state: State<'_, DesktopBleState>,
-    request: BleWifiProvisionRequest,
-) -> Result<BleWifiProvisionResultDto, String> {
-    state.wifi_provision(request).await
-}
-
-#[tauri::command]
-pub async fn ble_wifi_provision_current(
-    app: AppHandle,
-    state: State<'_, DesktopBleState>,
-    request: BleSessionRequest,
-) -> Result<BleWifiProvisionResultDto, String> {
-    state
-        .wifi_provision_current(&app, &request.peripheral_id)
-        .await
-        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]

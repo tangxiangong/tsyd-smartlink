@@ -89,11 +89,6 @@ export interface BleWifiNetwork {
   security: number;
 }
 
-export interface BleWifiProvisionResult {
-  host: string;
-  port: number;
-}
-
 export interface CurrentWifiNetwork {
   ssid: string;
 }

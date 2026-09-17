@@ -10,7 +10,6 @@ import type {
   BleStreamSampleEvent,
   BleTargetsEvent,
   BleWifiNetwork,
-  BleWifiProvisionResult,
   CurrentWifiNetwork,
   HistoricalLogRecord,
   HistoryCursor,
@@ -75,26 +74,8 @@ export function scanWifiOverBle(peripheralId: string): Promise<BleWifiNetwork[]>
   return invoke<BleWifiNetwork[]>("ble_wifi_scan", { request: { peripheralId } });
 }
 
-export function provisionWifiOverBle(
-  peripheralId: string,
-  ssid: string,
-  password: string,
-): Promise<BleWifiProvisionResult> {
-  return invoke<BleWifiProvisionResult>("ble_wifi_provision", {
-    request: { peripheralId, ssid, password },
-  });
-}
-
 export function getCurrentWifiNetwork(): Promise<CurrentWifiNetwork> {
   return invoke<CurrentWifiNetwork>("current_wifi_network");
-}
-
-export function provisionCurrentWifiOverBle(
-  peripheralId: string,
-): Promise<BleWifiProvisionResult> {
-  return invoke<BleWifiProvisionResult>("ble_wifi_provision_current", {
-    request: { peripheralId },
-  });
 }
 
 export type BleTelemetrySessionDeps = {
