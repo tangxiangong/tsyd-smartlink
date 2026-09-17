@@ -1515,12 +1515,20 @@
   line-height: 88rpx;
 }
 
+/* Desktop liquid-scan-pending light-theme colors, resolved to RGBA for Skyline. */
 .scan-button.is-scanning,
 .scan-button.is-scanning[disabled] {
   opacity: 1 !important;
-  background: var(--primary) !important;
+  border: 2rpx solid rgba(66, 157, 153, 0.9428);
+  background:
+    linear-gradient(136deg, rgba(255, 255, 255, 0.34), transparent 44%),
+    radial-gradient(circle at 84% 4%, rgba(255, 255, 255, 0.18), transparent 56%),
+    rgba(14, 130, 125, 0.88) !important;
   color: #fff !important;
-  box-shadow: none;
+  box-shadow:
+    inset 0 2rpx 0 rgba(255, 255, 255, 0.46),
+    inset 0 -2rpx 0 rgba(0, 0, 0, 0.14),
+    0 22rpx 48rpx -30rpx rgba(14, 120, 116, 0.6472);
 }
 
 .scan-button.is-scanning text,

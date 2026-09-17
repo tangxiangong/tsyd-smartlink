@@ -199,7 +199,7 @@ test("overview uses semantic signal and complete trust and pairing actions", () 
   assert.match(css, /\.device-option\s*\{[^}]*width:\s*100%/s);
   assert.match(css, /\.device-option-select\s*\{[^}]*width:\s*0;[^}]*flex:\s*1/s);
   assert.match(css, /\.device-option-badges \.badge\s*\{[^}]*white-space:\s*nowrap/s);
-  assert.match(css, /\.scan-button\.is-scanning[^{]*\{[^}]*opacity:\s*1 !important;[^}]*background:\s*var\(--primary\) !important;[^}]*color:\s*#fff !important/s);
+  assert.match(css, /\.scan-button\.is-scanning[^{]*\{[^}]*opacity:\s*1 !important;[^}]*background:\s*linear-gradient\(136deg,[^;]*rgba\(14, 130, 125, 0\.88\) !important;[^}]*color:\s*#fff !important/s);
 
   // Keep a full 88rpx touch target while the visible button layers stay close
   // to desktop sizing instead of filling half of a mobile card.
