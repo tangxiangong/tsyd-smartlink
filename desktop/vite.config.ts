@@ -22,6 +22,19 @@ export default defineConfig(async () => ({
     // Tauri's frontendDist points at ../build; keep emitting there.
     outDir: "build",
     emptyOutDir: true,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              // Keep React and its scheduler together as a shared runtime.
+              name: "react-vendor",
+              test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+            },
+          ],
+        },
+      },
+    },
   },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
