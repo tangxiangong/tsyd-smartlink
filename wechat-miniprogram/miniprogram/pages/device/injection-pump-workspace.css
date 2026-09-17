@@ -3,7 +3,6 @@
 .injection-power, .injection-info-row { display: flex; align-items: center; justify-content: space-between; gap: 20rpx; }
 .injection-info-row { padding: 18rpx 0; flex-wrap: wrap; }
 
-.injection-channel.has-alarm { border-color: var(--inj-error); }
 .injection-channel-heading, .injection-mode-heading, .injection-headline, .injection-syringe-meta, .injection-pressure-heading { display: flex; align-items: center; justify-content: space-between; gap: 24rpx; }
 .injection-channel-heading { margin-bottom: calc(32rpx + env(safe-area-inset-bottom)); flex-wrap: wrap; }
 .injection-title { margin: 0; font-size: 44rpx; font-weight: 800; }
@@ -49,7 +48,6 @@
 .injection-mode-detail, .injection-stage { box-sizing: border-box; padding: 20rpx 14rpx; border: 2rpx solid var(--inj-border); border-radius: 20rpx; background: var(--inj-surface); color: var(--inj-text); font-size: 26rpx; line-height: 1.5; }
 .injection-mode-detail .injection-label, .injection-stage-name { color: var(--inj-primary); font-size: 24rpx; line-height: 1.5; font-weight: 700; }
 .injection-mode-details .injection-strong { display: block; margin-top: 12rpx; font-size: 26rpx; line-height: 1.5; font-weight: 650; color: var(--inj-text); word-break: break-word; }
-.injection-alarm { margin-bottom: 32rpx; padding: 24rpx; color: var(--inj-error); border: 2rpx solid var(--inj-error); border-radius: 20rpx; font-weight: 650; font-size: 28rpx; }
 .injection-stages { margin-top: 48rpx; }
 .injection-stage-list { display: flex; gap: 16rpx; margin-top: 24rpx; flex-wrap: wrap; }
 .injection-stage { flex: 1; min-width: 160rpx; display: flex; flex-direction: column; gap: 12rpx; }

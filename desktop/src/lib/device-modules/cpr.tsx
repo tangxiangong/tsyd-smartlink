@@ -1,28 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import RealtimePage from "$lib/components/RealtimePage";
-import LogsPage from "$lib/components/LogsPage";
+import DeviceHistoryView from "$lib/components/DeviceHistoryView";
 import DevicePage from "$lib/components/DevicePage";
-import AppIcon from "$lib/components/AppIcon";
-import BatteryIndicator from "$lib/components/BatteryIndicator";
+import DeviceWorkspaceHeader from "$lib/components/DeviceWorkspaceHeader";
 import { localizeCprLog } from "$lib/cpr-log-i18n";
 import { useI18n } from "$lib/i18n-react";
 import { buildTelemetryTrendPoint } from "$lib/telemetry";
 import { cprAlarmLevel, describeCprFault } from "$lib/cpr-faults";
 import { CPR_MODEL_NAME } from "$lib/device-identification";
-import { getBleBattery, loadBleHistoryPage, loadBleLogStorage } from "$lib/ble-client";
-import { getWifiBattery, loadWifiHistoryPage, loadWifiLogStorage } from "$lib/wifi-client";
-import {
-  countMatchingHistoryRecords,
-  historicalLogToMachineLog,
-  historyFiltersActive,
-  loadMatchingHistoryPage,
-  machineLogMatchesKeyword,
-} from "$lib/historical-logs";
+import { getBleBattery } from "$lib/ble-client";
+import { getWifiBattery } from "$lib/wifi-client";
 import { recordUiErrorDiagnosticEvent } from "$lib/tauri-commands";
 import { userFacingErrorText } from "$lib/user-facing-error";
 import { translate, type Locale } from "$lib/i18n";
 import { AlarmLifecycle } from "$lib/types";
-import type { BatteryDetails, BleStatusEvent, HistoryCursor, HistoryFilters, HistoryPage, LogStorageInfo, MachineLog, RealtimeMetric, RealtimeState, TrendPoint } from "$lib/types";
+import type { BatteryDetails, BleStatusEvent, LogStorageInfo, MachineLog, RealtimeMetric, RealtimeState, TrendPoint } from "$lib/types";
 import type { DeviceEvent, DeviceModule, DeviceModuleUpdate, DeviceModuleViewProps, DeviceSummary, LogStorageStatus } from "$lib/device-kernel/types";
 
 type CprModuleState = {
@@ -41,19 +33,7 @@ type CprModuleState = {
 
 export const CPR_WIFI_SAMPLE_STALE_AFTER_MS = 2_000;
 export const CPR_WIFI_PULSE_OX_STALE_AFTER_MS = 10_000;
-export const HISTORY_PAGE_SIZE = 10;
-export const HISTORY_EXPORT_BATCH_SIZE = 50;
-let nextHistoryRequestId = 1;
-
-function allocateHistoryRequestId() {
-  const requestId = nextHistoryRequestId;
-  nextHistoryRequestId += 1;
-  return requestId;
-}
-
-export function historyTotalPages(totalRecords: number | null | undefined) {
-  return Math.max(1, Math.ceil(Math.max(0, totalRecords ?? 0) / HISTORY_PAGE_SIZE));
-}
+export { HISTORY_PAGE_SIZE, HISTORY_EXPORT_BATCH_SIZE, historyTotalPages, historyTargetPage } from "$lib/components/DeviceHistoryView";
 
 function pad(value: number) {
   return String(value).padStart(2, "0");
@@ -373,21 +353,6 @@ export function shouldShowCprMode(state: BleStatusEvent["state"] | null | undefi
   return state === "running" || state === "paused";
 }
 
-export function historyTargetPage(
-  action: "reset" | "next" | "previous" | number,
-  currentPage: number,
-  totalPages: number | null,
-) {
-  const requestedPage = typeof action === "number"
-    ? action
-    : action === "next"
-      ? currentPage + 1
-      : action === "previous"
-        ? currentPage - 1
-        : 1;
-  return Math.max(1, totalPages == null ? requestedPage : Math.min(requestedPage, totalPages));
-}
-
 function CprView({
   profile,
   connectionState,
@@ -401,24 +366,8 @@ function CprView({
   const [batteryLoading, setBatteryLoading] = useState(false);
   const [batteryError, setBatteryError] = useState<string | null>(null);
   const batteryRequestGeneration = useRef(0);
-  // 手动刷新的结果覆盖内核里连接时拉到的那份；两者都为空时回落到内核状态。
-  const [logStorageOverride, setLogStorageOverride] = useState<LogStorageInfo | null>(null);
-  const [logStorageStatusOverride, setLogStorageStatusOverride] = useState<LogStorageStatus | null>(null);
-  const [logStorageError, setLogStorageError] = useState<string | null>(null);
-  const logStorageGeneration = useRef(0);
-  const [historyLogs, setHistoryLogs] = useState<MachineLog[]>([]);
-  const [historyPage, setHistoryPage] = useState(1);
-  const [historyQueryingPage, setHistoryQueryingPage] = useState(1);
-  const [historyNextCursor, setHistoryNextCursor] = useState<HistoryCursor | null>(null);
-  const [historyTotalPageCount, setHistoryTotalPageCount] = useState<number | null>(1);
-  const [historyTotalRecordCount, setHistoryTotalRecordCount] = useState<number | null>(null);
-  const [historyCountLoading, setHistoryCountLoading] = useState(false);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [historyError, setHistoryError] = useState<string | null>(null);
-  const historyCursors = useRef<Array<HistoryCursor | null>>([null]);
-  const historyGeneration = useRef(0);
   const state = isCprState(rawState) ? rawState : initialState();
-  const storedLogCount = (logStorageOverride ?? state.logStorage)?.totalRecords ?? null;
+
 
   const loadBattery = useCallback(async () => {
     const generation = ++batteryRequestGeneration.current;
@@ -439,161 +388,6 @@ function CprView({
       if (batteryRequestGeneration.current === generation) setBatteryLoading(false);
     }
   }, [locale, profile.address, profile.transport]);
-
-  const loadHistoryChunk = useCallback(async (
-    filters: HistoryFilters,
-    cursor: HistoryCursor | null,
-    pageSize: number,
-  ) => {
-    const requestId = allocateHistoryRequestId();
-    const deviceFilters = { ...filters, query: "" };
-    const result: HistoryPage = profile.transport === "bluetooth"
-      ? await loadBleHistoryPage(
-          profile.address, requestId, cursor, deviceFilters, pageSize, HISTORY_EXPORT_BATCH_SIZE,
-        )
-      : await loadWifiHistoryPage(
-          profile.address, requestId, cursor, deviceFilters, pageSize, HISTORY_EXPORT_BATCH_SIZE,
-        );
-    const logs = result.records
-      .map(historicalLogToMachineLog)
-      .map((log) => localizeCprLog(log, locale))
-      .filter((log) => machineLogMatchesKeyword(log, filters.query));
-    return { logs, nextCursor: result.nextCursor };
-  }, [locale, profile.address, profile.transport]);
-
-  const queryHistory = useCallback(async (
-    filters: HistoryFilters,
-    action: "reset" | "next" | "previous" | number,
-  ) => {
-    const targetPage = historyTargetPage(action, historyPage, historyTotalPageCount);
-    if (action === "next" && historyNextCursor) historyCursors.current[targetPage - 1] = historyNextCursor;
-    if (action === "reset") historyCursors.current = [null];
-    const generation = ++historyGeneration.current;
-    setHistoryQueryingPage(targetPage);
-    setHistoryLoading(true);
-    setHistoryError(null);
-    if (action === "reset") {
-      setHistoryLogs([]);
-      setHistoryNextCursor(null);
-      setHistoryPage(1);
-      setHistoryCountLoading(false);
-      setHistoryTotalRecordCount(historyFiltersActive(filters) ? null : storedLogCount);
-      setHistoryTotalPageCount(historyFiltersActive(filters) ? null : historyTotalPages(storedLogCount));
-    }
-    try {
-      let cursor = historyCursors.current[targetPage - 1];
-      if (cursor === undefined) {
-        let cachedPageIndex = historyCursors.current.length - 1;
-        let walkingCursor = historyCursors.current[cachedPageIndex] ?? null;
-        while (cachedPageIndex < targetPage - 1) {
-          // Page 1 legitimately starts with a null cursor. A null cursor after
-          // any loaded page means the device has no further history.
-          if (cachedPageIndex > 0 && walkingCursor === null) break;
-          const skipped = await loadMatchingHistoryPage(
-            walkingCursor,
-            HISTORY_PAGE_SIZE,
-            (chunkCursor, remaining) => loadHistoryChunk(filters, chunkCursor, remaining),
-          );
-          if (historyGeneration.current !== generation) return;
-          cachedPageIndex += 1;
-          walkingCursor = skipped.nextCursor;
-          historyCursors.current[cachedPageIndex] = walkingCursor;
-        }
-        cursor = historyCursors.current[targetPage - 1];
-      }
-      if (cursor === undefined) throw new Error("History page cursor unavailable");
-      // 一个可见页面应包含最多 10 条匹配记录，而不是固定扫描 10 条原始记录。
-      const result = await loadMatchingHistoryPage(
-        cursor,
-        HISTORY_PAGE_SIZE,
-        (chunkCursor, remaining) => loadHistoryChunk(filters, chunkCursor, remaining),
-      );
-      if (historyGeneration.current !== generation) return;
-      cursor = result.nextCursor;
-      historyCursors.current[targetPage] = cursor;
-      setHistoryLogs(result.logs);
-      setHistoryNextCursor(cursor);
-      setHistoryPage(targetPage);
-      setHistoryLoading(false);
-
-      if (action === "reset" && historyFiltersActive(filters)) {
-        setHistoryCountLoading(true);
-        const matchingRecords = await countMatchingHistoryRecords(
-          (chunkCursor) => loadHistoryChunk(filters, chunkCursor, HISTORY_EXPORT_BATCH_SIZE),
-        );
-        if (historyGeneration.current !== generation) return;
-        setHistoryTotalRecordCount(matchingRecords);
-        setHistoryTotalPageCount(historyTotalPages(matchingRecords));
-        setHistoryCountLoading(false);
-      }
-    } catch (error) {
-      if (historyGeneration.current === generation) {
-        void recordUiErrorDiagnosticEvent("logHistory", error);
-        setHistoryError(userFacingErrorText(locale, error, "logHistory"));
-      }
-    } finally {
-      if (historyGeneration.current === generation) {
-        setHistoryLoading(false);
-        setHistoryCountLoading(false);
-      }
-    }
-  }, [historyNextCursor, historyPage, historyTotalPageCount, loadHistoryChunk, storedLogCount]);
-
-  const loadHistoryExportPage = useCallback(async (
-    filters: HistoryFilters,
-    cursor: HistoryCursor | null,
-    exportLocale: Locale,
-  ) => {
-    const requestId = allocateHistoryRequestId();
-    historyGeneration.current += 1;
-    setHistoryLoading(false);
-    setHistoryError(null);
-    const deviceFilters = { ...filters, query: "" };
-    const result: HistoryPage = profile.transport === "bluetooth"
-      ? await loadBleHistoryPage(
-          profile.address, requestId, cursor, deviceFilters,
-          HISTORY_EXPORT_BATCH_SIZE, HISTORY_EXPORT_BATCH_SIZE,
-        )
-      : await loadWifiHistoryPage(
-          profile.address, requestId, cursor, deviceFilters,
-          HISTORY_EXPORT_BATCH_SIZE, HISTORY_EXPORT_BATCH_SIZE,
-        );
-    const logs = result.records
-      .map(historicalLogToMachineLog)
-      .map((log) => localizeCprLog(log, exportLocale))
-      .filter((log) => machineLogMatchesKeyword(log, filters.query));
-    return { logs, nextCursor: result.nextCursor, scannedRecords: result.scannedRecords };
-  }, [profile.address, profile.transport]);
-
-  const refreshLogStorage = useCallback(async () => {
-    const generation = ++logStorageGeneration.current;
-    setLogStorageStatusOverride("loading");
-    setLogStorageError(null);
-    try {
-      const info = profile.transport === "bluetooth"
-        ? await loadBleLogStorage(profile.address)
-        : await loadWifiLogStorage(profile.address);
-      if (logStorageGeneration.current !== generation) return;
-      setLogStorageOverride(info);
-      setLogStorageStatusOverride("ready");
-      return info;
-    } catch (error) {
-      if (logStorageGeneration.current !== generation) return;
-      void recordUiErrorDiagnosticEvent("logStorage", error);
-      setLogStorageError(userFacingErrorText(locale, error, "logStorage"));
-      setLogStorageStatusOverride("failed");
-      return null;
-    }
-  }, [locale, profile.address, profile.transport]);
-
-  const refreshLogs = useCallback(async (filters: HistoryFilters) => {
-    const info = await refreshLogStorage();
-    await queryHistory(filters, "reset");
-    if (info && !historyFiltersActive(filters)) {
-      setHistoryTotalRecordCount(info.totalRecords);
-      setHistoryTotalPageCount(historyTotalPages(info.totalRecords));
-    }
-  }, [queryHistory, refreshLogStorage]);
 
   useEffect(() => {
     if (activeTab !== "device") return;
@@ -659,75 +453,12 @@ function CprView({
 
   return (
     <div className="liquid-device-workspace grid gap-4 sm:gap-5">
-      <header className="liquid-workspace-header liquid-surface overflow-hidden rounded-box border border-base-300 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-5">
-          <div className="min-w-0">
-            <div className="flex min-w-0 items-center gap-2">
-              <h1 className="m-0 truncate text-2xl font-extrabold tracking-[-0.025em] text-primary sm:text-3xl">
-                {profile.alias}
-              </h1>
-              <span className="badge badge-info badge-soft badge-sm font-bold">
-                {CPR_MODEL_NAME}
-              </span>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center justify-end gap-3">
-            <BatteryIndicator
-              percent={state.status?.batteryPercent ?? null}
-              chargeState={state.status?.chargeState ?? null}
-            />
-            <div role="tablist" className="liquid-tab-switcher grid min-w-[21rem] grid-cols-3 rounded-xl p-1">
-              <button
-                role="tab"
-                className={`liquid-tab-button min-h-10 rounded-lg px-4 text-sm font-bold ${
-                  activeTab === "monitor"
-                    ? "liquid-tab-button-active text-primary"
-                    : "text-base-content/55 hover:text-base-content"
-                }`}
-                aria-selected={activeTab === "monitor"}
-                onClick={() => setActiveTab("monitor")}
-              >
-                {t("device.monitorTab")}
-              </button>
-              <button
-                role="tab"
-                className={`liquid-tab-button min-h-10 rounded-lg px-4 text-sm font-bold ${
-                  activeTab === "device"
-                    ? "liquid-tab-button-active text-primary"
-                    : "text-base-content/55 hover:text-base-content"
-                }`}
-                aria-selected={activeTab === "device"}
-                onClick={() => setActiveTab("device")}
-              >
-                {t("device.deviceTab")}
-              </button>
-              <button
-                role="tab"
-                className={`liquid-tab-button min-h-10 rounded-lg px-4 text-sm font-bold ${
-                  activeTab === "logs"
-                    ? "liquid-tab-button-active text-primary"
-                    : "text-base-content/55 hover:text-base-content"
-                }`}
-                aria-selected={activeTab === "logs"}
-                onClick={() => setActiveTab("logs")}
-              >
-                {t("device.logsTab")}
-              </button>
-            </div>
-            <button
-              className="btn btn-ghost min-h-10 gap-2 px-3 font-bold text-error hover:bg-error/10"
-              type="button"
-              disabled={disconnecting}
-              onClick={onDisconnect}
-            >
-              {disconnecting
-                ? <span className="loading loading-spinner loading-sm" />
-                : <AppIcon name="disconnect" className="size-5" />}
-              <span>{t(disconnecting ? "device.disconnecting" : "device.disconnect")}</span>
-            </button>
-          </div>
-        </div>
-      </header>
+      <DeviceWorkspaceHeader
+        alias={profile.alias} modelName={CPR_MODEL_NAME}
+        batteryPercent={state.status?.batteryPercent ?? null} chargeState={state.status?.chargeState ?? null}
+        activeTab={activeTab} onSelectTab={setActiveTab}
+        disconnecting={disconnecting} onDisconnect={onDisconnect}
+      />
       <div className={activeTab === "monitor" ? "" : "hidden"} aria-hidden={activeTab !== "monitor"}>
         <RealtimePage
           realtime={realtime}
@@ -749,38 +480,12 @@ function CprView({
         />
       )}
       <div className={activeTab === "logs" ? "" : "hidden"} aria-hidden={activeTab !== "logs"}>
-        <LogsPage
-          active={activeTab === "logs" && connectionState === "connected"}
-          exportAvailable={connectionState === "connected"}
-          logs={historyLogs.map((log) => localizeCprLog(log, locale))}
-          exportContext={{
-            deviceAlias: profile.alias,
-            productNumber: profile.productNumber,
-            advertisedName: profile.advertisedName,
-            profileId: profile.profileId,
-            transport: profile.transport,
-            address: profile.address,
-            firmware: profile.firmware,
-            protocolVersion: profile.protocolVersion,
-          }}
-          storage={logStorageOverride ?? state.logStorage}
-          storageStatus={logStorageStatusOverride ?? state.logStorageStatus}
-          storageError={logStorageError}
-          onRefreshStorage={() => void refreshLogStorage()}
-          onRefreshHistory={refreshLogs}
-          remoteHistory={{
-            page: historyPage,
-            queryingPage: historyQueryingPage,
-            totalPages: historyTotalPageCount,
-            totalRecords: historyTotalRecordCount,
-            counting: historyCountLoading,
-            hasPrevious: historyPage > 1,
-            hasNext: historyNextCursor !== null,
-            loading: historyLoading,
-            error: historyError,
-            onQuery: queryHistory,
-            loadExportPage: loadHistoryExportPage,
-          }}
+        <DeviceHistoryView
+          profile={profile}
+          active={activeTab === "logs"}
+          connected={connectionState === "connected"}
+          initialStorage={state.logStorage}
+          initialStorageStatus={state.logStorageStatus}
         />
       </div>
     </div>

@@ -167,11 +167,19 @@ export function getSessionLogs(session: DeviceSession): MachineLog[] {
     .slice(0, 200);
 }
 
+export function getSessionRunState(session: DeviceSession) {
+  if (session.profile.profileId === 3) {
+    const state = session.injectionTelemetry?.status?.state;
+    return state === 0 ? "idle" : state === 1 ? "running" : state === 2 ? "paused" : undefined;
+  }
+  return session.infusionTelemetry?.runState ?? session.status?.state;
+}
+
 export function getAlarmCount(session: DeviceSession): number {
   const logCount = session.liveLogs.filter((log) => log.level === "WARN" || log.level === "ERROR").length;
   const runState = session.infusionTelemetry?.runState ?? session.status?.state;
   const faultCode = session.infusionTelemetry?.faultCode ?? session.status?.faultCode ?? 0;
-  if (session.profile.profileId === 3) return session.injectionTelemetry?.channels.filter((channel) => (channel.live?.alarm ?? 0) !== 0).length ?? 0;
+  if (session.profile.profileId === 3) return session.injectionTelemetry?.channels.filter((channel) => channel.live?.connected && (channel.live.alarm ?? 0) !== 0).length ?? 0;
   if (session.profile.profileId === 2) {
     return runState === "fault" || faultCode !== 0 ? 1 : 0;
   }

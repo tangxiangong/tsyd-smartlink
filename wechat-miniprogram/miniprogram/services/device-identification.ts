@@ -38,7 +38,7 @@ export function identifyDevice(
 ): DevicePresentation {
   const model = injectionModel(advertisedName);
   if (profileId === INJECTION_PUMP_PROFILE_ID || model) {
-    return { type: "injectionPump", displayName: model ? (`${model?.channels ?? ""}通道注射泵`) : "注射泵" };
+    return { type: "injectionPump", displayName: "微量注射泵" };
   }
   if (
     profileId === CPR_PROFILE_ID ||

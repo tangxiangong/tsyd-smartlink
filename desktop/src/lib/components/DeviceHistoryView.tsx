@@ -1,3 +1,4 @@
+import { localizeCprLog } from "$lib/cpr-log-i18n";
 import type { DeviceProfile } from "$lib/device-kernel/types";
 import { useCallback, useEffect, useRef, useState } from "react";
 import LogsPage from "$lib/components/LogsPage";
@@ -10,19 +11,19 @@ import { loadWifiHistoryPage, loadWifiLogStorage } from "$lib/wifi-client";
 import { countMatchingHistoryRecords, historicalLogToMachineLog, historyFiltersActive, loadMatchingHistoryPage, machineLogMatchesKeyword } from "$lib/historical-logs";
 import { recordUiErrorDiagnosticEvent } from "$lib/tauri-commands";
 import { userFacingErrorText } from "$lib/user-facing-error";
-const HISTORY_PAGE_SIZE = 10;
-const HISTORY_EXPORT_BATCH_SIZE = 50;
+export const HISTORY_PAGE_SIZE = 10;
+export const HISTORY_EXPORT_BATCH_SIZE = 50;
 let nextHistoryRequestId = 1;
 
 function allocateHistoryRequestId() {
   return nextHistoryRequestId++;
 }
 
-function historyTotalPages(totalRecords: number | null | undefined) {
+export function historyTotalPages(totalRecords: number | null | undefined) {
   return Math.max(1, Math.ceil(Math.max(0, totalRecords ?? 0) / HISTORY_PAGE_SIZE));
 }
 
-function historyTargetPage(
+export function historyTargetPage(
   action: "reset" | "next" | "previous" | number,
   currentPage: number,
   totalPages: number | null,
@@ -34,7 +35,17 @@ function historyTargetPage(
 }
 
 
-export default function DeviceHistoryView({ profile, active, connected }: { profile: DeviceProfile; active: boolean; connected: boolean }) {
+type Props = {
+  profile: DeviceProfile;
+  active: boolean;
+  connected: boolean;
+  initialStorage?: LogStorageInfo | null;
+  initialStorageStatus?: LogStorageStatus;
+  localLogs?: MachineLog[];
+};
+
+export default function DeviceHistoryView({ profile, active, connected, initialStorage = null, initialStorageStatus = "loading", localLogs }: Props) {
+  const isLocalSession = localLogs !== undefined;
   const { locale } = useI18n();
   const connectionState = connected ? "connected" : "disconnected";
   const [logStorageOverride, setLogStorageOverride] = useState<LogStorageInfo | null>(null);
@@ -52,7 +63,11 @@ export default function DeviceHistoryView({ profile, active, connected }: { prof
   const [historyError, setHistoryError] = useState<string | null>(null);
   const historyCursors = useRef<Array<HistoryCursor | null>>([null]);
   const historyGeneration = useRef(0);
-  const storedLogCount = logStorageOverride?.totalRecords ?? null;
+  useEffect(() => () => {
+    historyGeneration.current += 1;
+    logStorageGeneration.current += 1;
+  }, [profile.sessionId]);
+  const storedLogCount = (logStorageOverride ?? initialStorage)?.totalRecords ?? null;
   const loadHistoryChunk = useCallback(async (
     filters: HistoryFilters,
     cursor: HistoryCursor | null,
@@ -65,14 +80,16 @@ export default function DeviceHistoryView({ profile, active, connected }: { prof
       : await loadWifiHistoryPage(profile.address, requestId, cursor, deviceFilters, pageSize, HISTORY_EXPORT_BATCH_SIZE);
     const logs = result.records
       .map((record) => historicalLogToMachineLog(record, profile.profileId))
+      .map((log) => profile.profileId === 1 ? localizeCprLog(log, locale) : log)
       .filter((log) => machineLogMatchesKeyword(log, filters.query));
     return { logs, nextCursor: result.nextCursor };
-  }, [profile.address, profile.transport]);
+  }, [locale, profile.profileId, profile.address, profile.transport]);
 
   const queryHistory = useCallback(async (
     filters: HistoryFilters,
     action: "reset" | "next" | "previous" | number,
   ) => {
+    if (isLocalSession || !connected) return;
     const targetPage = historyTargetPage(action, historyPage, historyTotalPageCount);
     if (action === "next" && historyNextCursor) historyCursors.current[targetPage - 1] = historyNextCursor;
     if (action === "reset") historyCursors.current = [null];
@@ -88,6 +105,10 @@ export default function DeviceHistoryView({ profile, active, connected }: { prof
       setHistoryTotalRecordCount(historyFiltersActive(filters) ? null : storedLogCount);
       setHistoryTotalPageCount(historyFiltersActive(filters) ? null : historyTotalPages(storedLogCount));
     }
+    const loadCurrentChunk = (cursor: HistoryCursor | null, pageSize: number) => {
+      if (historyGeneration.current !== generation) throw new Error("History query superseded");
+      return loadHistoryChunk(filters, cursor, pageSize);
+    };
     try {
       let cursor = historyCursors.current[targetPage - 1];
       if (cursor === undefined) {
@@ -98,7 +119,7 @@ export default function DeviceHistoryView({ profile, active, connected }: { prof
           const skipped = await loadMatchingHistoryPage(
             walkingCursor,
             HISTORY_PAGE_SIZE,
-            (chunkCursor, remaining) => loadHistoryChunk(filters, chunkCursor, remaining),
+            (chunkCursor, remaining) => loadCurrentChunk(chunkCursor, remaining),
           );
           if (historyGeneration.current !== generation) return;
           cachedPageIndex += 1;
@@ -107,21 +128,22 @@ export default function DeviceHistoryView({ profile, active, connected }: { prof
         }
         cursor = historyCursors.current[targetPage - 1];
       }
-      if (cursor === undefined) throw new Error("History page cursor unavailable");
+      if (cursor === undefined || (targetPage > 1 && cursor === null)) throw new Error("History page cursor unavailable");
       const result = await loadMatchingHistoryPage(
         cursor,
         HISTORY_PAGE_SIZE,
-        (chunkCursor, remaining) => loadHistoryChunk(filters, chunkCursor, remaining),
+        (chunkCursor, remaining) => loadCurrentChunk(chunkCursor, remaining),
       );
       if (historyGeneration.current !== generation) return;
       historyCursors.current[targetPage] = result.nextCursor;
       setHistoryLogs(result.logs);
       setHistoryNextCursor(result.nextCursor);
       setHistoryPage(targetPage);
+      setHistoryLoading(false);
       if (action === "reset" && historyFiltersActive(filters)) {
         setHistoryCountLoading(true);
         const matchingRecords = await countMatchingHistoryRecords(
-          (chunkCursor) => loadHistoryChunk(filters, chunkCursor, HISTORY_EXPORT_BATCH_SIZE),
+          (chunkCursor) => loadCurrentChunk(chunkCursor, HISTORY_EXPORT_BATCH_SIZE),
         );
         if (historyGeneration.current !== generation) return;
         setHistoryTotalRecordCount(matchingRecords);
@@ -138,12 +160,12 @@ export default function DeviceHistoryView({ profile, active, connected }: { prof
         setHistoryCountLoading(false);
       }
     }
-  }, [historyNextCursor, historyPage, historyTotalPageCount, loadHistoryChunk, locale, storedLogCount]);
+  }, [connected, isLocalSession, historyNextCursor, historyPage, historyTotalPageCount, loadHistoryChunk, locale, storedLogCount]);
 
   const loadHistoryExportPage = useCallback(async (
     filters: HistoryFilters,
     cursor: HistoryCursor | null,
-    _exportLocale: Locale,
+    exportLocale: Locale,
   ) => {
     const requestId = allocateHistoryRequestId();
     historyGeneration.current += 1;
@@ -155,11 +177,13 @@ export default function DeviceHistoryView({ profile, active, connected }: { prof
       : await loadWifiHistoryPage(profile.address, requestId, cursor, deviceFilters, HISTORY_EXPORT_BATCH_SIZE, HISTORY_EXPORT_BATCH_SIZE);
     const logs = result.records
       .map((record) => historicalLogToMachineLog(record, profile.profileId))
+      .map((log) => profile.profileId === 1 ? localizeCprLog(log, exportLocale) : log)
       .filter((log) => machineLogMatchesKeyword(log, filters.query));
     return { logs, nextCursor: result.nextCursor, scannedRecords: result.scannedRecords };
-  }, [profile.address, profile.transport]);
+  }, [profile.profileId, profile.address, profile.transport]);
 
   const refreshLogStorage = useCallback(async () => {
+    if (isLocalSession || !connected) return null;
     const generation = ++logStorageGeneration.current;
     setLogStorageStatusOverride("loading");
     setLogStorageError(null);
@@ -178,29 +202,35 @@ export default function DeviceHistoryView({ profile, active, connected }: { prof
       setLogStorageStatusOverride("failed");
       return null;
     }
-  }, [locale, profile.address, profile.transport]);
+  }, [connected, isLocalSession, locale, profile.address, profile.transport]);
 
   const refreshLogs = useCallback(async (filters: HistoryFilters) => {
+    const info = profile.profileId === 1 ? await refreshLogStorage() : null;
     await queryHistory(filters, "reset");
-  }, [queryHistory]);
+    if (info && !historyFiltersActive(filters)) {
+      setHistoryTotalRecordCount(info.totalRecords);
+      setHistoryTotalPageCount(historyTotalPages(info.totalRecords));
+    }
+  }, [profile.profileId, queryHistory, refreshLogStorage]);
 
   useEffect(() => {
-    if (!active || connectionState !== "connected") return;
+    if (!active || isLocalSession || profile.profileId === 1 || connectionState !== "connected") return;
     void refreshLogStorage().then((info) => {
       if (info) {
         setHistoryTotalRecordCount(info.totalRecords);
         setHistoryTotalPageCount(historyTotalPages(info.totalRecords));
       }
     });
-  }, [active, connectionState, refreshLogStorage]);
+  }, [active, isLocalSession, profile.profileId, connectionState, refreshLogStorage]);
 
 
-return (        <LogsPage
+  return (
+    <LogsPage
           active={active && connectionState === "connected"}
-          exportAvailable={connectionState === "connected"}
-          logs={historyLogs}
-          showStorage
-          showFilters={false}
+          exportAvailable={connectionState === "connected" && !isLocalSession}
+          logs={localLogs ?? historyLogs.map((log) => profile.profileId === 1 ? localizeCprLog(log, locale) : log)}
+          showStorage={!isLocalSession}
+          showFilters={!isLocalSession && profile.profileId !== 3}
           exportContext={{
             deviceAlias: profile.alias,
             productNumber: profile.productNumber,
@@ -211,12 +241,12 @@ return (        <LogsPage
             firmware: profile.firmware,
             protocolVersion: profile.protocolVersion,
           }}
-          storage={logStorageOverride}
-          storageStatus={logStorageStatusOverride ?? "loading"}
+          storage={logStorageOverride ?? initialStorage}
+          storageStatus={logStorageStatusOverride ?? initialStorageStatus}
           storageError={logStorageError}
           onRefreshStorage={() => void refreshLogStorage()}
-          onRefreshHistory={refreshLogs}
-          remoteHistory={{
+          onRefreshHistory={isLocalSession ? undefined : refreshLogs}
+          remoteHistory={isLocalSession ? undefined : {
             page: historyPage,
             queryingPage: historyQueryingPage,
             totalPages: historyTotalPageCount,
@@ -229,5 +259,6 @@ return (        <LogsPage
             onQuery: queryHistory,
             loadExportPage: loadHistoryExportPage,
           }}
-        />);
+    />
+  );
 }

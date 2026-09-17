@@ -449,6 +449,8 @@ describe("infusion profile state ownership", () => {
 describe("infusion-pump UI boundaries", () => {
   const infusion = readFileSync("src/lib/device-modules/infusion-pump.tsx", "utf8");
   const styles = readFileSync("src/app.css", "utf8");
+  const header = readFileSync("src/lib/components/DeviceWorkspaceHeader.tsx", "utf8");
+  const history = readFileSync("src/lib/components/DeviceHistoryView.tsx", "utf8");
   const cpr = readFileSync("src/lib/device-modules/cpr.tsx", "utf8");
   const realtime = readFileSync("src/lib/components/RealtimePage.tsx", "utf8");
   const alarms = readFileSync("src/lib/components/RealtimeAlarmCenter.tsx", "utf8");
@@ -457,19 +459,19 @@ describe("infusion-pump UI boundaries", () => {
   const i18n = readFileSync("src/lib/i18n.ts", "utf8");
 
   test("renders the shared battery indicator from STATUS without requesting CPR battery details", () => {
-    expect(infusion).toContain("<BatteryIndicator");
-    expect(infusion).toContain("percent={telemetry.batteryPercent}");
+    expect(header).toContain("<BatteryIndicator");
+    expect(infusion).toContain("batteryPercent={telemetry.batteryPercent}");
     expect(infusion).toContain("chargeState={telemetry.chargeState}");
     expect(infusion).not.toContain("getBleBattery");
     expect(infusion).not.toContain("getWifiBattery");
   });
 
   test("uses the same remote storage, cursor pagination and resumable export surface as CPR", () => {
-    expect(infusion).toContain("loadBleHistoryPage");
-    expect(infusion).toContain("loadWifiHistoryPage");
-    expect(infusion).toContain("remoteHistory={isLocalSession ? undefined");
-    expect(infusion).toContain("loadHistoryExportPage");
-    expect(infusion).toContain("onRefreshHistory={isLocalSession ? undefined : refreshLogs}");
+    expect(history).toContain("loadBleHistoryPage");
+    expect(history).toContain("loadWifiHistoryPage");
+    expect(history).toContain("remoteHistory={isLocalSession ? undefined");
+    expect(history).toContain("loadHistoryExportPage");
+    expect(history).toContain("onRefreshHistory={isLocalSession ? undefined : refreshLogs}");
     expect(infusion).not.toContain("const info = await refreshLogStorage();");
     expect(logs).not.toContain("autoResumeExport");
     expect(logs).not.toContain("autoResumeCheckpointRef");
@@ -480,11 +482,12 @@ describe("infusion-pump UI boundaries", () => {
     expect(logs).toContain("showFilters = true");
     expect(logs).toContain("<LogRefreshButton");
     expect(logs).toContain("onRefreshHistory(historyFilters)");
-    expect(infusion).toContain("totalRecords: historyTotalRecordCount");
+    expect(history).toContain("totalRecords: historyTotalRecordCount");
     expect(logs).toContain("profileId={exportContext?.profileId ?? undefined}");
     expect(logs).not.toContain("clearFilters();\n                void onRefreshHistory");
-    expect(cpr).toContain("onRefreshHistory={refreshLogs}");
-    expect(infusion).toContain('activeTab !== "logs" || isLocalSession || connectionState !== "connected"');
+    expect(cpr).toContain("<DeviceHistoryView");
+    expect(infusion).toContain("<DeviceHistoryView");
+    expect(history).toContain('if (!active || isLocalSession');
     const storageBar = readFileSync("src/lib/components/LogStorageBar.tsx", "utf8");
     const refreshButton = readFileSync("src/lib/components/LogRefreshButton.tsx", "utf8");
     expect(storageBar).toContain("<LogRefreshButton");

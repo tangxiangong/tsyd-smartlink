@@ -47,6 +47,7 @@ import { createInfusionCurrentAlarm } from "../../services/infusion-pump";
 import { createCprCurrentAlarm } from "../../services/cpr-alarm";
 import {
   getAlarmCount,
+  getSessionRunState,
   setActiveSession,
   setConnectionKind,
   setConnectionState,
@@ -150,10 +151,7 @@ export default function OverviewPage() {
     })),
     [snapshot.sessions],
   );
-  const running = online.filter((session) => session.profile.profileId === 3
-    ? session.injectionTelemetry?.status?.state === 1 : (
-    session.infusionTelemetry?.runState ?? session.status?.state
-  ) === "running").length;
+  const running = online.filter((session) => getSessionRunState(session) === "running").length;
   const alarms = online.filter((session) => getAlarmCount(session) > 0).length;
   const bleScanning = snapshot.connectionState === "discovering";
   const connectionFlowError = snapshot.connectionState === "failed"
@@ -991,7 +989,7 @@ export default function OverviewPage() {
                       )?.device
                     : undefined;
                   const disconnecting = disconnectingSessionId === session.profile.sessionId;
-                  const runState = session.infusionTelemetry?.runState ?? session.status?.state;
+                  const runState = getSessionRunState(session);
                   return (
                     <View key={session.profile.sessionId} className="session-card mobile-card">
                       <View className="session-card-main" role="button" aria-label={`打开 ${presentation.displayName}`} onClick={() => openSession(session.profile.sessionId)}>

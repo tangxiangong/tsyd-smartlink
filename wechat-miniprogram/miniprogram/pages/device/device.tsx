@@ -1,3 +1,4 @@
+import { DeviceVersionInfo } from "../../components/device-version-info/device-version-info";
 import { InjectionPumpWorkspace } from "./injection-pump-workspace";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Button, ScrollView, Text, View } from "@tarojs/components";
@@ -198,7 +199,7 @@ function DeviceWorkspace({ session }: { session: DeviceSession }) {
         />
       ) : (
         <View className="device-panel surface">
-          <DeviceVersionPanel session={session} />
+          <DeviceVersionInfo session={session} modelName="TS-3003E" />
           <BatteryDetailsPanel details={batteryDetails} loading={batteryLoading} error={batteryError} onRefresh={() => void loadBattery()} />
         </View>
       )}
@@ -347,24 +348,6 @@ function SectionTitle({ title }: { title: string }) {
   return <View className="section-title-row"><Text className="section-title">{title}</Text><View className="section-line" /></View>;
 }
 
-function DeviceVersionPanel({ session }: { session: DeviceSession }) {
-  const fields = [
-    ["设备固件版本", formatVersion(session.profile.firmware)],
-    ["通信协议", formatVersion(session.profile.protocolVersion)],
-    ["连接方式", session.profile.transport === "wifi" ? "Wi-Fi" : "蓝牙"],
-    ["型号", session.profile.profileId === 1 ? "TS-3003E" : "--"],
-    ["设备编号", session.profile.productNumber ?? "未编号"],
-  ];
-  return (
-    <View className="version-panel">
-      <View className="version-panel-header"><View className="version-panel-heading"><View className="version-panel-icon"><AppIcon name="info" tone="primary" /></View><Text className="version-panel-title">连接设备版本</Text></View><Text className="version-panel-name">{session.profile.advertisedName || session.profile.alias}</Text></View>
-      <View className="version-list">
-        {fields.map(([label, value]) => <View key={label} className="version-item"><Text className="version-label">{label}</Text><Text className="version-value">{value}</Text></View>)}
-      </View>
-    </View>
-  );
-}
-
 function BatteryDetailsPanel({ details, loading, error, onRefresh }: { details: BatteryDetails | null; loading: boolean; error: string | null; onRefresh: () => void }) {
   const health = details?.stateOfHealthPercent ?? null;
   const remaining = details?.remainingCapacityMah ?? null;
@@ -410,11 +393,6 @@ function headline(state: string): string {
   return "待机中";
 }
 
-function formatVersion(value: string | number | null | undefined): string {
-  const normalized = String(value ?? "").trim();
-  if (!normalized) return "--";
-  return /^v/i.test(normalized) ? `V${normalized.slice(1)}` : `V${normalized}`;
-}
 
 function statusTone(state: string): string {
   if (state === "running") return "success";

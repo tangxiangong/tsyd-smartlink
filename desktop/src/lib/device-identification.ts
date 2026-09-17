@@ -40,7 +40,7 @@ export function identifyDevice(
 ): DevicePresentation {
   const model = injectionModel(advertisedName);
   if (profileId === INJECTION_PUMP_PROFILE_ID || model) {
-    return { type: "injectionPump", displayName: model ? (locale === "zh-CN" ? `${model?.channels ?? ""}通道注射泵` : `${model?.channels ?? ""}-channel Syringe Pump`) : locale === "zh-CN" ? "注射泵" : "Syringe Pump" };
+    return { type: "injectionPump", displayName: locale === "zh-CN" ? "微量注射泵" : "Syringe Pump" };
   }
   if (
     profileId === CPR_PROFILE_ID ||

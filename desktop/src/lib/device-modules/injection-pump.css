@@ -3,7 +3,6 @@
 .injection-channel-grid { display: grid; gap: 24px; }
 .injection-channel { min-width: 0; }
 .injection-animation-card { margin-top: 12px; }
-.injection-animation-card.has-alarm { border-color: var(--color-error); }
 .injection-live-stage { grid-template-columns: 10rem minmax(20rem, 26rem) 10rem; }
 .injection-syringe-stage { position: relative; display: grid; grid-area: animation; width: 100%; height: 10rem; place-items: center; }
 .injection-syringe-stage.is-unavailable svg { opacity: .4; }

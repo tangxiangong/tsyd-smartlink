@@ -245,7 +245,7 @@ test("overview uses semantic signal and complete trust and pairing actions", () 
 test("device workspace exposes desktop tabs, alarms, auxiliary readings and truthful empty values", () => {
   const source = read("miniprogram/pages/device/device.tsx");
   const alarmSource = read("miniprogram/components/realtime-alarm-center/realtime-alarm-center.tsx");
-  const workspaceSource = `${source}\n${alarmSource}`;
+  const workspaceSource = `${source}\n${alarmSource}\n${read("miniprogram/components/device-version-info/device-version-info.tsx")}`;
   const header = read("miniprogram/components/device-workspace-header/device-workspace-header.tsx");
   const headerCss = read("miniprogram/components/device-workspace-header/device-workspace-header.css");
   const css = read("miniprogram/pages/device/device.css");
@@ -311,7 +311,7 @@ test("device workspace exposes desktop tabs, alarms, auxiliary readings and trut
   assert.match(css, /\.version-item\s*\{[^}]*width:\s*50%;[^}]*flex:\s*0 0 50%/s);
   assert.match(css, /@media \(max-width:\s*340px\)/);
   assert.match(css, /\.battery-page-header\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*justify-content:\s*space-between/s);
-  assert.match(source, /className="version-panel-heading"/);
+  assert.match(workspaceSource, /className="version-panel-heading"/);
   assert.match(css, /\.version-panel-heading\s*\{[^}]*gap:\s*22rpx/s);
   assert.match(css, /\.battery-page-heading\s*\{[^}]*flex:\s*1 1 auto;[^}]*overflow:\s*hidden/s);
   assert.match(css, /\.battery-page-heading\s*\{[^}]*gap:\s*22rpx/s);
@@ -341,6 +341,11 @@ test("logs render only desktop list fields and keep filters and storage meaning 
 
   assert.match(source, /日志筛选/);
   assert.match(source, /refreshDeviceLogs/);
+  assert.match(source, /profile\?\.profileId === 3\) void refreshLogStorage\(profile\)/);
+  assert.match(source, /historyFilters = useMemo<HistoryFilters>\(\(\) => profileId === 3\s*\? \{ query: "", startDate: "", endDate: "", level: "all" \}/);
+  assert.match(source, /remotePageItems\.map/);
+  assert.match(source, /queryHistoryAndReturnToList\(item\)/);
+  assert.match(source, /disabled=\{exportLocked\}\s*value=\{query\}/);
   assert.match(source, /<LogRefreshButton/);
   assert.match(storage, /<LogRefreshButton/);
   assert.match(refresh, /label={loading \? "刷新中" : "刷新"}/);

@@ -3,7 +3,7 @@ import { AlarmLifecycle, type MachineLog } from "./types";
 export function createInjectionCurrentAlarms(state: InjectionState | null | undefined, lastSync: string): MachineLog[] {
   return state?.channels.flatMap((channel, index): MachineLog[] => {
     const id = channel.live?.alarm ?? 0;
-    if (!id) return [];
+    if (!channel.live?.connected || !id) return [];
     const event = `通道 ${String.fromCharCode(65 + index)}：${injectionAlarmName(id)}`;
     return [{ id: `injection-current-${index}-${id}`, date: new Date().toLocaleDateString("zh-CN"), time: lastSync,
       level: id >= 9 ? "ERROR" : "WARN", module: "注射泵", event, summary: event, integrity: "需复核", source: "realtime",

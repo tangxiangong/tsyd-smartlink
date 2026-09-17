@@ -154,7 +154,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
   const [storageError, setStorageError] = useState<string | null>(null);
   const historyProfile = storageSession?.profile ?? null;
   const historyProfileKey = historyProfile
-    ? `${historyProfile.transport}:${historyProfile.address}`
+    ? `${historyProfile.sessionId}:${historyProfile.transport}:${historyProfile.address}`
     : "";
   const historyProfileRef = useRef<DeviceProfile | null>(historyProfile);
   historyProfileRef.current = historyProfile;
@@ -217,14 +217,16 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
     [module, profileId, supportedLogCodes],
   );
   const normalizedQuery = query.trim().toLowerCase();
-  const historyFilters = useMemo<HistoryFilters>(() => ({
+  const historyFilters = useMemo<HistoryFilters>(() => profileId === 3
+    ? { query: "", startDate: "", endDate: "", level: "all" }
+    : ({
     query: normalizedQuery,
     startDate,
     endDate,
     level,
     moduleId: module === "all" ? undefined : Number(module),
     eventCode: event === "all" ? undefined : Number(event),
-  }), [endDate, event, level, module, normalizedQuery, startDate]);
+  }), [profileId, endDate, event, level, module, normalizedQuery, startDate]);
   const logs = historyProfile ? historyLogs : localLogs;
   const filtered = useMemo(
     () => historyProfile ? logs :
@@ -234,17 +236,24 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
   const logPage = paginateLogs(filtered, currentPage);
   const visible = historyProfile ? filtered : logPage.items;
   const pageItems = paginationItems(logPage.page, logPage.totalPages);
+  const remotePageItems = historyTotalPageCount === null
+    ? []
+    : paginationItems(historyPage, historyTotalPageCount);
+  const historyTotalPagesRef = useRef(historyTotalPageCount);
+  historyTotalPagesRef.current = historyTotalPageCount;
   const activeFilterCount = [normalizedQuery, startDate, endDate, level !== "all", module !== "all", event !== "all"]
     .filter(Boolean).length;
 
   const queryHistory = useCallback(async (
-    action: "reset" | "next" | "previous",
+    action: "reset" | "next" | "previous" | number,
     refreshedTotalRecords?: number,
   ) => {
     const profile = historyProfileRef.current;
     if (!profile) return;
     const currentPageValue = historyPageRef.current;
-    const targetPage = action === "next"
+    const targetPage = typeof action === "number"
+      ? Math.max(1, Math.min(Math.trunc(action), historyTotalPagesRef.current ?? action))
+      : action === "next"
       ? currentPageValue + 1
       : action === "previous"
         ? Math.max(1, currentPageValue - 1)
@@ -253,7 +262,6 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
     if (action === "next" && historyNextCursorRef.current) {
       historyCursors.current[targetPage - 1] = historyNextCursorRef.current;
     }
-    const cursor = historyCursors.current[targetPage - 1] ?? null;
     const generation = ++historyGeneration.current;
     setHistoryQueryPage(targetPage);
     setHistoryLoading(true);
@@ -274,10 +282,11 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
       historyNextCursorRef.current = null;
     }
     try {
-      const result = await loadMatchingHistoryPage(
+      const loadPage = (cursor: HistoryCursor | null) => loadMatchingHistoryPage(
         cursor,
         10,
         async (chunkCursor, remaining) => {
+          if (historyGeneration.current !== generation) throw new Error("日志查询已被新的请求取消");
           const request = {
             requestId: allocateHistoryRequestId(),
             cursor: chunkCursor,
@@ -291,7 +300,26 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
           return { records: chunk.records, nextCursor: chunk.nextCursor };
         },
       );
+      let cursor = historyCursors.current[targetPage - 1];
+      if (cursor === undefined) {
+        let cachedPageIndex = historyCursors.current.length - 1;
+        let walkingCursor = historyCursors.current[cachedPageIndex] ?? null;
+        while (cachedPageIndex < targetPage - 1) {
+          if (cachedPageIndex > 0 && walkingCursor === null) break;
+          const skipped = await loadPage(walkingCursor);
+          if (historyGeneration.current !== generation) return;
+          cachedPageIndex += 1;
+          walkingCursor = skipped.nextCursor;
+          historyCursors.current[cachedPageIndex] = walkingCursor;
+        }
+        cursor = historyCursors.current[targetPage - 1];
+      }
+      if (cursor === undefined || (targetPage > 1 && cursor === null)) {
+        throw new Error("History page cursor unavailable");
+      }
+      const result = await loadPage(cursor);
       if (historyGeneration.current !== generation) return;
+      historyCursors.current[targetPage] = result.nextCursor;
       setHistoryLogs(result.records.map(historicalLogToMachineLog));
       setHistoryPage(targetPage);
       setHistoryNextCursor(result.nextCursor);
@@ -302,6 +330,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
       if (action === "reset" && historyFiltersActive(historyFilters)) {
         setHistoryCountLoading(true);
         const matchingRecords = await countMatchingHistoryRecords(async (chunkCursor) => {
+          if (historyGeneration.current !== generation) throw new Error("日志查询已被新的请求取消");
           const request = {
             requestId: allocateHistoryRequestId(),
             cursor: chunkCursor,
@@ -342,6 +371,11 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
   }
 
   useEffect(() => {
+    const profile = historyProfileRef.current;
+    if (profile?.profileId === 3) void refreshLogStorage(profile);
+  }, [historyProfileKey, refreshLogStorage]);
+
+  useEffect(() => {
     if (!historyProfile || historyFiltersActive(historyFilters)) return;
     const totalRecords = storageSession?.logStorage?.totalRecords ?? null;
     setHistoryTotalRecordCount(totalRecords);
@@ -357,7 +391,10 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
     }
     if (exportOnly || exportLocked) return;
     const timer = setTimeout(() => void queryHistory("reset"), 250);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      historyGeneration.current += 1;
+    };
   }, [historyProfileKey, queryHistory, exportLocked, exportOnly]);
 
   // Incoming history can shrink the filtered set under the current page.
@@ -383,7 +420,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
     Taro.nextTick(() => setScrollTarget("logs-list-start"));
   }
 
-  async function queryHistoryAndReturnToList(action: "next" | "previous"): Promise<void> {
+  async function queryHistoryAndReturnToList(action: "next" | "previous" | number): Promise<void> {
     await queryHistory(action);
     scrollToLogList();
   }
@@ -544,7 +581,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
               <AppIcon name="search" tone="muted" />
               <Input
                 className="filter-input"
-                disabled={historyLoading || exportLocked}
+                disabled={exportLocked}
                 value={query}
                 placeholder="搜索日志"
                 onInput={applyFilter((input: { detail: { value: string } }) =>
@@ -696,7 +733,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
           </>
         )}
         {historyProfile && !historyLoading && (
-          <View className="log-pagination surface">
+          <View className="log-pagination remote-log-pagination surface">
             <Text className="log-page-status">
               {historyTotalPageCount === null
                 ? storageSession.logStorageStatus === "failed" && !historyFiltersActive(historyFilters)
@@ -713,6 +750,19 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
               >
                 ‹
               </Button>
+              {remotePageItems.map((item) => typeof item === "number" ? (
+                <Button
+                  key={item}
+                  className={`page-button ${item === historyPage ? "is-current" : ""}`}
+                  aria-label={`第 ${item} 页`}
+                  disabled={historyLoading || historyCountLoading || exportLocked}
+                  onClick={() => void queryHistoryAndReturnToList(item)}
+                >
+                  {item}
+                </Button>
+              ) : (
+                <Text key={item} className="page-ellipsis">…</Text>
+              ))}
               <Button
                 className="page-button page-direction"
                 aria-label="下一页"

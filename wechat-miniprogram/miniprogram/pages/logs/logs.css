@@ -536,3 +536,14 @@
     animation: none;
   }
 }
+
+/* Numbered device pages need their own row on narrow screens. */
+.remote-log-pagination {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.remote-log-pagination .log-page-buttons {
+  flex-wrap: wrap;
+  justify-content: center;
+}
