@@ -215,8 +215,11 @@ export default function OverviewPage(props: Props) {
             {t("overview.trustedDevices")}
           </h2>
           <button
-            className="btn btn-ghost btn-sm gap-2"
+            className={`btn btn-primary btn-sm gap-2${
+              props.isRefreshing ? " liquid-scan-pending" : ""
+            }`}
             type="button"
+            aria-busy={props.isRefreshing}
             disabled={props.isRefreshing || props.isConnecting}
             onClick={props.onRefresh}
           >

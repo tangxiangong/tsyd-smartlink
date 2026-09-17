@@ -761,16 +761,17 @@ export default function OverviewPage() {
               <Text className="section-title trusted-title">已信任设备</Text>
             </View>
             <Button
-              className="trusted-refresh"
+              className={`primary-button trusted-refresh${wifiScanning ? " liquid-scan-pending" : ""}`}
               size="mini"
-              disabled={busy || wifiScanning || snapshot.connectionState === "discovering"}
+              disabled={busy}
+              aria-disabled={wifiScanning || snapshot.connectionState === "discovering"}
               onClick={() => void refreshTrustedPresence()}
             >
               <IconLabel
                 icon="refresh"
                 label="刷新"
-                tone="content"
-                iconClassName={wifiScanning || snapshot.connectionState === "discovering" ? "inline-spinner" : ""}
+                tone="on-primary"
+                iconClassName={wifiScanning ? "inline-spinner" : ""}
               />
             </Button>
           </View>
@@ -1186,7 +1187,8 @@ export default function OverviewPage() {
                       <Button
                         className={`primary-button scan-button ${lanScanning ? "is-scanning" : ""}`}
                         size="mini"
-                        disabled={busy || lanScanning}
+                        disabled={busy}
+                        aria-disabled={lanScanning}
                         onClick={() => void scanLan()}
                       >
                         <IconLabel icon={lanScanning ? "refresh" : "search"} label={lanScanning ? "扫描中" : "扫描"} tone="on-primary" iconClassName={lanScanning ? "button-icon inline-spinner" : "button-icon"} />
@@ -1263,7 +1265,7 @@ export default function OverviewPage() {
                     <View>
                       <Text className="select-device-title">选择设备</Text>
                     </View>
-                    <Button className={`primary-button scan-button ${bleScanning ? "is-scanning" : ""}`} size="mini" disabled={busy || bleScanning} onClick={() => void scan()}>
+                    <Button className={`primary-button scan-button ${bleScanning ? "is-scanning" : ""}`} size="mini" disabled={busy} aria-disabled={bleScanning} onClick={() => void scan()}>
                       <IconLabel icon={bleScanning ? "refresh" : "search"} label={bleScanning ? "扫描中" : "扫描"} tone="on-primary" iconClassName={bleScanning ? "button-icon inline-spinner" : "button-icon"} />
                     </Button>
                   </View>
@@ -1299,7 +1301,7 @@ export default function OverviewPage() {
                     <>
                       <View className="select-device-heading softap-select-heading">
                         <Text className="select-device-title">选择设备</Text>
-                        <Button className={`primary-button scan-button ${softApScanning ? "is-scanning" : ""}`} size="mini" disabled={busy || softApScanning} onClick={() => void scanSoftAp()}>
+                        <Button className={`primary-button scan-button ${softApScanning ? "is-scanning" : ""}`} size="mini" disabled={busy} aria-disabled={softApScanning} onClick={() => void scanSoftAp()}>
                           <IconLabel icon={softApScanning ? "refresh" : "search"} label={softApScanning ? "扫描中" : "扫描"} tone="on-primary" iconClassName={softApScanning ? "button-icon inline-spinner" : "button-icon"} />
                         </Button>
                       </View>
