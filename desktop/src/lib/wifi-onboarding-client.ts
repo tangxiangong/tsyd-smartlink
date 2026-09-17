@@ -40,6 +40,8 @@ export type WifiOnboardingErrorCode =
   | "wifiProvisionSuperseded"
   | "wifiModuleError"
   | "softApJoinFailed"
+  | "wlanAccessDenied"
+  | "broadcastReplyBlocked"
   | "deviceNetworkUnreachable"
   | "networkRestoreFailed"
   | "methodUnavailable"
@@ -178,6 +180,8 @@ const errorCodes = new Set<WifiOnboardingErrorCode>([
   "wifiProvisionSuperseded",
   "wifiModuleError",
   "softApJoinFailed",
+  "wlanAccessDenied",
+  "broadcastReplyBlocked",
   "deviceNetworkUnreachable",
   "networkRestoreFailed",
   "methodUnavailable",

@@ -79,6 +79,8 @@ pub enum WifiOnboardingErrorCode {
     WifiProvisionSuperseded,
     WifiModuleError,
     SoftApJoinFailed,
+    WlanAccessDenied,
+    BroadcastReplyBlocked,
     DeviceNetworkUnreachable,
     NetworkRestoreFailed,
     MethodUnavailable,
@@ -713,6 +715,13 @@ pub async fn wifi_onboarding_start(
                                 "onboarding.host_credentials.failed",
                                 &format!("generation={generation} raw_error={raw_error:?}"),
                             );
+                            if host_wifi::is_wlan_access_denied(&raw_error) {
+                                return WifiOnboardingErrorDto::new(
+                                    WifiOnboardingErrorCode::WlanAccessDenied,
+                                    Some(WifiOnboardingErrorField::Interface),
+                                    true,
+                                );
+                            }
                             WifiOnboardingErrorDto::new(
                                 WifiOnboardingErrorCode::HostWifiCredentialsUnavailable,
                                 Some(WifiOnboardingErrorField::TargetPassword),

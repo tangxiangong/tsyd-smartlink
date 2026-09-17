@@ -324,6 +324,61 @@ fn platform_wifi_adapter_available() -> Result<bool, String> {
         .map_err(|_| "Windows WiFi 接口探测结果无效".to_string())
 }
 
+/// 解析 Windows 防火墙的 `AllowUnicastResponseToMulticast` 探测结果。
+///
+/// 该策略默认对全部配置文件开启：出站广播会建立一个 4 秒的 ALE 流，允许来自任意远端的
+/// 单播回包。被策略关闭后，SoftAP 终态发现所依赖的“广播发出、设备单播回复”会被静默丢弃。
+#[cfg(any(target_os = "windows", test))]
+fn parse_unicast_reply_policy(output: &str) -> Option<bool> {
+    match output.trim() {
+        "blocked" => Some(true),
+        "allowed" => Some(false),
+        _ => None,
+    }
+}
+
+/// 探测当前生效的防火墙配置文件是否禁止单播回包。
+///
+/// 只有**活动**配置文件对 Wi-Fi 适配器生效：同一台机器上专用网络放行、公用网络被
+/// 策略禁止是完全可能的。因此先取当前连接的网络类别映射到配置文件，再只查询这些
+/// 配置文件。同时必须使用 `ActiveStore`：组策略写入活动存储，不带该参数的查询读的是
+/// 持久存储，会漏掉策略下发的禁用。
+///
+/// `None` 表示无法确定（PowerShell 不可用、没有活动连接或输出异常），此时不能据此
+/// 断言用户环境有问题。结果在进程内缓存：防火墙策略不会在配网过程中变化，而每次探测
+/// 都要冷启动 PowerShell。
+#[cfg(target_os = "windows")]
+pub fn broadcast_reply_blocked() -> Option<bool> {
+    use std::sync::LazyLock;
+
+    static BLOCKED: LazyLock<Option<bool>> = LazyLock::new(|| {
+        let script = concat!(
+            "$names = Get-NetConnectionProfile | ForEach-Object { ",
+            "switch ($_.NetworkCategory) {",
+            "'DomainAuthenticated' {'Domain'} 'Private' {'Private'} 'Public' {'Public'} ",
+            "} } | Select-Object -Unique;",
+            "if ($names.Count -eq 0) {'unknown'} ",
+            "elseif ((Get-NetFirewallProfile -PolicyStore ActiveStore -Name $names | ",
+            "Where-Object {$_.Enabled -eq $true -and ",
+            "$_.AllowUnicastResponseToMulticast -eq $false}).Count -gt 0) {'blocked'} ",
+            "else {'allowed'}"
+        );
+        stdout_text(
+            &mut powershell_command(script),
+            "读取 Windows 防火墙单播回包策略",
+        )
+        .ok()
+        .as_deref()
+        .and_then(parse_unicast_reply_policy)
+    });
+    *BLOCKED
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn broadcast_reply_blocked() -> Option<bool> {
+    None
+}
+
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 fn platform_ipv4_interfaces() -> Result<Vec<Ipv4Interface>, String> {
     Err("当前系统不支持网络接口枚举".to_string())
@@ -356,6 +411,19 @@ mod tests {
                 24,
             ),
             Ok(true)
+        );
+    }
+
+    #[test]
+    fn firewall_policy_probe_only_trusts_explicit_answers() {
+        // 只有明确的 blocked 才能断言“策略禁用了单播回包”。
+        assert_eq!(parse_unicast_reply_policy("blocked\n"), Some(true));
+        assert_eq!(parse_unicast_reply_policy("allowed\n"), Some(false));
+        // PowerShell 未安装、报错或输出多余的横幅时，结论未知，不能据此误报用户环境。
+        assert_eq!(parse_unicast_reply_policy(""), None);
+        assert_eq!(
+            parse_unicast_reply_policy("Get-NetFirewallProfile : 无法识别"),
+            None
         );
     }
 

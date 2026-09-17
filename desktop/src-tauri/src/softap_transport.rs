@@ -68,14 +68,6 @@ pub(crate) enum SoftApProvisionResultError {
     Definitive(WifiOnboardingErrorDto),
 }
 
-impl SoftApProvisionResultError {
-    pub(crate) fn into_error(self) -> WifiOnboardingErrorDto {
-        match self {
-            Self::Transport(error) | Self::Definitive(error) => error,
-        }
-    }
-}
-
 impl SoftApTcpSession {
     pub(crate) async fn begin_authenticated_session(
         &mut self,

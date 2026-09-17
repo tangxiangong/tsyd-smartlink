@@ -141,11 +141,7 @@ pub async fn wifi_onboarding_softap_scan(
                 "softap.scan.interface_failed",
                 &format!("generation={} raw_error={raw_error:?}", request.generation),
             );
-            Err(WifiOnboardingErrorDto::new(
-                WifiOnboardingErrorCode::InterfaceUnavailable,
-                Some(WifiOnboardingErrorField::Interface),
-                true,
-            ))
+            Err(softap_scan_interface_error(&raw_error))
         }
         Ok(Err(SoftApScanFailure::Internal(raw_error))) => {
             crate::diagnostic_log::event(
@@ -183,6 +179,50 @@ pub async fn wifi_onboarding_softap_scan(
         ),
     );
     Ok(candidates)
+}
+
+/// SoftAP 终态发现依赖“广播发出、设备单播回复”。Windows 防火墙的
+/// `AllowUnicastResponseToMulticast` 被策略关闭时，该回包会被静默丢弃，链路本身
+/// 却完全正常。仅在探测确认策略被关闭时改写错误码，避免把普通网络故障误报成策略问题。
+fn map_broadcast_transport_error(error: WifiOnboardingErrorDto) -> WifiOnboardingErrorDto {
+    let transport = matches!(
+        error.code,
+        WifiOnboardingErrorCode::TimedOut | WifiOnboardingErrorCode::DeviceNetworkUnreachable
+    );
+    if !transport {
+        return error;
+    }
+    match network_interfaces::broadcast_reply_blocked() {
+        Some(true) => {
+            crate::diagnostic_log::event(
+                "ERROR",
+                "softap.result_udp.broadcast_reply_blocked",
+                "policy=AllowUnicastResponseToMulticast active_profile=blocked",
+            );
+            WifiOnboardingErrorDto::new(
+                WifiOnboardingErrorCode::BroadcastReplyBlocked,
+                Some(WifiOnboardingErrorField::Interface),
+                true,
+            )
+        }
+        _ => error,
+    }
+}
+
+/// 把平台扫描失败折叠成面向用户的错误码；Windows 的位置权限拒绝必须独立呈现。
+fn softap_scan_interface_error(raw_error: &str) -> WifiOnboardingErrorDto {
+    if host_wifi::is_wlan_access_denied(raw_error) {
+        return WifiOnboardingErrorDto::new(
+            WifiOnboardingErrorCode::WlanAccessDenied,
+            Some(WifiOnboardingErrorField::Interface),
+            true,
+        );
+    }
+    WifiOnboardingErrorDto::new(
+        WifiOnboardingErrorCode::InterfaceUnavailable,
+        Some(WifiOnboardingErrorField::Interface),
+        true,
+    )
 }
 
 pub async fn run_softap_onboarding(
@@ -391,7 +431,8 @@ pub async fn run_softap_onboarding(
     }
     let discovered_session_id = result_session
         .begin_authenticated_session(onboarding_state, generation, pairing_pin, remaining)
-        .await?;
+        .await
+        .map_err(map_broadcast_transport_error)?;
     if discovered_session_id != device_session_id {
         return Err(WifiOnboardingErrorDto::new(
             WifiOnboardingErrorCode::DeviceNotReceived,
@@ -410,7 +451,11 @@ pub async fn run_softap_onboarding(
     let endpoint = result_session
         .wait_wifi_provision_result(onboarding_state, generation, device_session_id, remaining)
         .await
-        .map_err(SoftApProvisionResultError::into_error)?;
+        .map_err(|error| match error {
+            // 设备已回报终态（例如密码错误）时必须原样呈现，不能改写成策略提示。
+            SoftApProvisionResultError::Definitive(error) => error,
+            SoftApProvisionResultError::Transport(error) => map_broadcast_transport_error(error),
+        })?;
     crate::diagnostic_log::event(
         "INFO",
         "softap.credentials.provision.succeeded",
@@ -987,7 +1032,7 @@ mod windows_wlan {
     use std::{ffi::c_void, ptr, slice, time::Duration};
 
     use windows_sys::Win32::{
-        Foundation::HANDLE,
+        Foundation::{ERROR_ACCESS_DENIED, HANDLE},
         NetworkManagement::WiFi::{
             WLAN_API_VERSION_2_0, WLAN_AVAILABLE_NETWORK_LIST, WLAN_INTERFACE_INFO,
             WLAN_INTERFACE_INFO_LIST, WlanCloseHandle, WlanEnumInterfaces, WlanFreeMemory,
@@ -1066,6 +1111,7 @@ mod windows_wlan {
         }
 
         let mut scan_started = false;
+        let mut access_denied = false;
         for interface in &interfaces {
             let code = unsafe {
                 WlanScan(
@@ -1077,6 +1123,10 @@ mod windows_wlan {
                 )
             };
             scan_started |= code == ERROR_SUCCESS;
+            access_denied |= code == ERROR_ACCESS_DENIED;
+        }
+        if access_denied {
+            return Err(crate::host_wifi::wlan_access_denied_error());
         }
         if !scan_started {
             return Err("启动 Windows WiFi 扫描失败".to_string());
@@ -1096,6 +1146,9 @@ mod windows_wlan {
                     &mut list,
                 )
             };
+            if code == ERROR_ACCESS_DENIED {
+                return Err(crate::host_wifi::wlan_access_denied_error());
+            }
             if code != ERROR_SUCCESS || list.is_null() {
                 continue;
             }

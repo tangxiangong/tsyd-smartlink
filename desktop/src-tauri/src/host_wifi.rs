@@ -14,6 +14,9 @@ const MACOS_LOCATION_AUTH_POLL_INTERVAL: std::time::Duration =
 #[cfg(target_os = "macos")]
 const MACOS_LOCATION_AUTH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// 平台层识别位置权限拒绝的稳定前缀；上层据此映射到 `wlanAccessDenied`。
+const WLAN_ACCESS_DENIED_MARKER: &str = "WLAN_ACCESS_DENIED:";
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CurrentWifiNetworkDto {
@@ -63,6 +66,23 @@ pub(crate) async fn current_wifi_is_24ghz(expected_ssid: &str) -> Result<bool, S
 #[cfg(not(target_os = "macos"))]
 pub(crate) async fn ensure_wifi_info_access(_app: &AppHandle) -> Result<(), String> {
     Ok(())
+}
+
+/*
+ * Windows 11 24H2 起，未授予“精确位置”时 WlanScan、WlanGetAvailableNetworkList、
+ * WlanGetNetworkBssList 与 WlanQueryInterface(current_connection) 都返回
+ * ERROR_ACCESS_DENIED。该错误与“没有适配器/没有网络”完全不同，必须单独识别，
+ * 否则会被折叠成设备热点不存在或接口不可用，用户无从修复。
+ */
+#[cfg(target_os = "windows")]
+pub(crate) fn wlan_access_denied_error() -> String {
+    format!(
+        "{WLAN_ACCESS_DENIED_MARKER}Windows 未授予位置权限，SmartLink 无法读取 Wi-Fi 网络列表。请在“设置 → 隐私和安全性 → 位置”中允许应用访问精确位置，然后重试。"
+    )
+}
+
+pub(crate) fn is_wlan_access_denied(error: &str) -> bool {
+    error.starts_with(WLAN_ACCESS_DENIED_MARKER)
 }
 
 #[cfg(target_os = "macos")]
@@ -125,7 +145,12 @@ fn current_ssid(_app_name: &str) -> Result<String, String> {
     current_ssid_optional(_app_name)?.ok_or_else(|| "未检测到电脑当前连接的 WiFi".to_string())
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(target_os = "windows")]
+fn current_ssid_optional(_app_name: &str) -> Result<Option<String>, String> {
+    windows_wlan_access::current_ssid()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 fn current_ssid_optional(_app_name: &str) -> Result<Option<String>, String> {
     Ok(ssid::get_ssid().filter(|ssid| !ssid.trim().is_empty()))
 }
@@ -275,6 +300,124 @@ fn platform_wifi_password(ssid: &str) -> Result<Zeroizing<String>, String> {
 }
 
 #[cfg(target_os = "windows")]
+mod windows_wlan_access {
+    use std::{ffi::c_void, mem, ptr, slice};
+
+    use windows_sys::Win32::{
+        Foundation::{ERROR_ACCESS_DENIED, HANDLE},
+        NetworkManagement::WiFi::{
+            WLAN_API_VERSION_2_0, WLAN_CONNECTION_ATTRIBUTES, WLAN_INTERFACE_INFO_LIST,
+            WlanCloseHandle, WlanEnumInterfaces, WlanFreeMemory, WlanOpenHandle,
+            WlanQueryInterface, wlan_intf_opcode_current_connection,
+        },
+    };
+
+    use super::wlan_access_denied_error;
+
+    const ERROR_SUCCESS: u32 = 0;
+
+    struct Handle(HANDLE);
+
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            unsafe { WlanCloseHandle(self.0, ptr::null()) };
+        }
+    }
+
+    struct WlanMemory(*mut c_void);
+
+    impl Drop for WlanMemory {
+        fn drop(&mut self) {
+            unsafe { WlanFreeMemory(self.0) };
+        }
+    }
+
+    fn open() -> Result<Handle, String> {
+        let mut negotiated = 0;
+        let mut handle = ptr::null_mut();
+        let code = unsafe {
+            WlanOpenHandle(
+                WLAN_API_VERSION_2_0,
+                ptr::null(),
+                &mut negotiated,
+                &mut handle,
+            )
+        };
+        if code != ERROR_SUCCESS {
+            return Err(format!("打开 Windows WiFi 服务失败（Windows 错误 {code}）"));
+        }
+        Ok(Handle(handle))
+    }
+
+    /// 读取当前连接的 SSID。
+    ///
+    /// `ssid` crate 把任何 API 失败都折叠成 `None`，无法区分“未连接”与“位置权限
+    /// 被拒”。这里直接查询 WLAN，让被拒场景可以映射到可操作的用户提示。
+    pub(super) fn current_ssid() -> Result<Option<String>, String> {
+        let handle = open()?;
+        let mut raw_interfaces = ptr::null_mut::<WLAN_INTERFACE_INFO_LIST>();
+        let code = unsafe { WlanEnumInterfaces(handle.0, ptr::null(), &mut raw_interfaces) };
+        if code == ERROR_ACCESS_DENIED {
+            return Err(wlan_access_denied_error());
+        }
+        if code != ERROR_SUCCESS {
+            return Err(format!("枚举 Windows WiFi 接口失败（Windows 错误 {code}）"));
+        }
+        let interfaces_memory = WlanMemory(raw_interfaces.cast());
+        let interface_list = unsafe { &*raw_interfaces };
+        let interfaces = unsafe {
+            slice::from_raw_parts(
+                interface_list.InterfaceInfo.as_ptr(),
+                interface_list.dwNumberOfItems as usize,
+            )
+        }
+        .to_vec();
+        drop(interfaces_memory);
+
+        for interface in &interfaces {
+            let mut size = 0;
+            let mut data = ptr::null_mut();
+            let code = unsafe {
+                WlanQueryInterface(
+                    handle.0,
+                    &interface.InterfaceGuid,
+                    wlan_intf_opcode_current_connection,
+                    ptr::null(),
+                    &mut size,
+                    &mut data,
+                    ptr::null_mut(),
+                )
+            };
+            if code == ERROR_ACCESS_DENIED {
+                return Err(wlan_access_denied_error());
+            }
+            // 未连接的接口会以其他错误码失败，继续尝试下一个接口。
+            if code != ERROR_SUCCESS {
+                continue;
+            }
+            let memory = WlanMemory(data);
+            if (size as usize) < mem::size_of::<WLAN_CONNECTION_ATTRIBUTES>() {
+                continue;
+            }
+            let attributes = unsafe { &*data.cast::<WLAN_CONNECTION_ATTRIBUTES>() };
+            let dot11 = &attributes.wlanAssociationAttributes.dot11Ssid;
+            let length = usize::try_from(dot11.uSSIDLength).unwrap_or(0);
+            let name = dot11
+                .ucSSID
+                .get(..length)
+                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                .filter(|name| !name.trim().is_empty())
+                .map(str::to_string);
+            drop(memory);
+            if name.is_some() {
+                return Ok(name);
+            }
+        }
+        Ok(None)
+    }
+}
+
+#[cfg(target_os = "windows")]
 fn platform_wifi_password(ssid: &str) -> Result<Zeroizing<String>, String> {
     windows_wifi_password(ssid)
 }
@@ -414,7 +557,7 @@ fn platform_current_wifi_is_24ghz(expected_ssid: &str) -> Result<bool, String> {
 fn windows_current_frequency_khz(expected_ssid: &str) -> Result<u32, String> {
     use std::{ffi::c_void, mem, ptr, slice};
     use windows_sys::Win32::{
-        Foundation::HANDLE,
+        Foundation::{ERROR_ACCESS_DENIED, HANDLE},
         NetworkManagement::WiFi::{
             WLAN_API_VERSION_2_0, WLAN_BSS_LIST, WLAN_CONNECTION_ATTRIBUTES,
             WLAN_INTERFACE_INFO_LIST, WlanCloseHandle, WlanEnumInterfaces, WlanFreeMemory,
@@ -481,6 +624,9 @@ fn windows_current_frequency_khz(expected_ssid: &str) -> Result<u32, String> {
                 ptr::null_mut(),
             )
         };
+        if code == ERROR_ACCESS_DENIED {
+            return Err(wlan_access_denied_error());
+        }
         if code != 0 || (attributes_size as usize) < mem::size_of::<WLAN_CONNECTION_ATTRIBUTES>() {
             continue;
         }
@@ -513,6 +659,9 @@ fn windows_current_frequency_khz(expected_ssid: &str) -> Result<u32, String> {
                 &mut raw_bss_list,
             )
         };
+        if code == ERROR_ACCESS_DENIED {
+            return Err(wlan_access_denied_error());
+        }
         if code != 0 {
             return Err(format!("读取 Windows WiFi 信道失败（Windows 错误 {code}）"));
         }

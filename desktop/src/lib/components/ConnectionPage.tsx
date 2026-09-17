@@ -301,6 +301,10 @@ export default function ConnectionPage(props: Props) {
         return t("connection.wifiOnboardingModuleError");
       case "softApJoinFailed":
         return t("connection.wifiOnboardingSoftApJoinFailed");
+      case "wlanAccessDenied":
+        return t("connection.wifiOnboardingWlanAccessDenied");
+      case "broadcastReplyBlocked":
+        return t("connection.wifiOnboardingBroadcastReplyBlocked");
       case "deviceNetworkUnreachable":
         return t("connection.wifiOnboardingDeviceUnreachable");
       case "networkRestoreFailed":
