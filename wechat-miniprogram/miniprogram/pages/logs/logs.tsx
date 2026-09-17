@@ -778,7 +778,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
         </>
         )}
         {storageSession && (
-          <RealtimeAlarmCenter
+          <RealtimeAlarmCenter sourceId={storageSession.profile.sessionId}
             currentAlarms={storageSession.profile.profileId === 3 ? createInjectionCurrentAlarms(storageSession.injectionTelemetry, storageSession.lastSync) : undefined}
             profileId={storageSession.profile.profileId}
             logs={storageSession.liveLogs}

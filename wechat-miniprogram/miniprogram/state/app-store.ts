@@ -1,3 +1,4 @@
+import { connectionAlarmHistory } from "../components/realtime-alarm-center/alarm-aggregation";
 import { emptyInjectionState, reduceInjection } from "../protocol/injection-protocol";
 import type {
   AppSnapshot,
@@ -91,6 +92,7 @@ export function setActiveSession(sessionId: string | null): void {
 }
 
 export function addSession(profile: DeviceProfile, status: StatusEvent | null = null): void {
+  connectionAlarmHistory.reset(profile.sessionId);
   const session: DeviceSession = {
     profile,
     connectionState: "connected",

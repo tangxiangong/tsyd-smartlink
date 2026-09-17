@@ -3,7 +3,7 @@ import type { CSSProperties } from "react";
 import { useI18n } from "$lib/i18n-react";
 import { plainBadge, surface } from "$lib/ui";
 import { AlarmLifecycle, type MachineLog } from "$lib/types";
-import { selectActiveAlarms, type AlarmEntry } from "$lib/components/alarm-aggregation";
+import { connectionAlarmHistory, selectActiveAlarms, type AlarmEntry } from "$lib/components/alarm-aggregation";
 
 export type RealtimeAlarmSource = {
   id: string;
@@ -71,8 +71,9 @@ export default function RealtimeAlarmCenter({ sources, showDeviceName = false, n
       }))),
     [sources],
   );
-  const warningAlarmCount = alarmHistory.filter((entry) => entry.alarm.level === "WARN").length;
-  const errorAlarmCount = alarmHistory.filter((entry) => entry.alarm.level === "ERROR").length;
+  const displayedAlarmHistory = connectionAlarmHistory.update(sources.map((source) => source.id), currentAlarms, alarmHistory);
+  const warningAlarmCount = displayedAlarmHistory.filter((entry) => entry.alarm.level === "WARN").length;
+  const errorAlarmCount = displayedAlarmHistory.filter((entry) => entry.alarm.level === "ERROR").length;
   const timedActiveAlarms = activeAlarmKeys
     .map((key) => alarmHistory.find((entry) => entry.key === key))
     .filter((entry): entry is AlarmEntry => Boolean(entry));
@@ -90,11 +91,13 @@ export default function RealtimeAlarmCenter({ sources, showDeviceName = false, n
   }
 
   function clearAlarm(key: string) {
+    connectionAlarmHistory.clear(displayedAlarmHistory.filter((entry) => entry.key === key));
     setClearedAlarmKeys((current) => Array.from(new Set([...current, key])));
     dismissAlarm(key);
   }
 
   function clearAllAlarms() {
+    connectionAlarmHistory.clear(displayedAlarmHistory);
     setClearedAlarmKeys((current) =>
       Array.from(new Set([...current, ...alarmHistory.map((entry) => entry.key)])),
     );
@@ -204,7 +207,7 @@ export default function RealtimeAlarmCenter({ sources, showDeviceName = false, n
         </div>
       )}
 
-      {alarmHistory.length > 0 && (
+      {displayedAlarmHistory.length > 0 && (
         <div className="alarm-history-shell">
           {alarmHistoryOpen && (
             <section
@@ -218,13 +221,14 @@ export default function RealtimeAlarmCenter({ sources, showDeviceName = false, n
                 <button
                   className="btn btn-ghost btn-xs text-base-content/60 hover:btn-error"
                   type="button"
+                  disabled={displayedAlarmHistory.length === 0}
                   onClick={clearAllAlarms}
                 >
                   {t("realtime.clearAll")}
                 </button>
               </div>
               <div className="grid min-h-0 min-w-0 gap-1.5 overflow-y-auto">
-                {alarmHistory.map((entry) => (
+                {displayedAlarmHistory.map((entry) => (
                   <article
                     key={entry.key}
                     className={`grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-2 rounded-field border bg-base-200 px-2.5 py-2 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center ${

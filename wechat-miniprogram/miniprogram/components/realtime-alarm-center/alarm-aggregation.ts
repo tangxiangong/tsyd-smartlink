@@ -1,4 +1,4 @@
-import type { AlarmLifecycle, MachineLog } from "../../services/types";
+import { AlarmLifecycle, type MachineLog } from "../../services/types";
 
 export type AlarmEntry = {
   key: string;
@@ -48,3 +48,67 @@ export function selectActiveAlarms(
 
   return { activeAlarms: activeAlarms.slice(0, limit), shadowedEventKeys };
 }
+
+
+type SourceHistory = {
+  active: Set<string>;
+  events: Map<string, AlarmEntry>;
+  snapshots: AlarmEntry[];
+  cleared: Set<string>;
+  serial: number;
+};
+
+/** Connection history survives device resets and page changes, not reconnection. */
+export class ConnectionAlarmHistory {
+  private sources = new Map<string, SourceHistory>();
+
+  reset(sourceId: string): void {
+    this.sources.delete(sourceId);
+  }
+
+  clear(entries: readonly AlarmEntry[]): void {
+    for (const entry of entries) {
+      this.sources.get(entry.sourceId)?.cleared.add(entry.key);
+    }
+  }
+
+  update(sourceIds: readonly string[], current: readonly AlarmEntry[], events: readonly AlarmEntry[]): AlarmEntry[] {
+    return sourceIds.flatMap((sourceId) => {
+      let history = this.sources.get(sourceId);
+      if (!history) {
+        history = { active: new Set(), events: new Map(), snapshots: [], cleared: new Set(), serial: 0 };
+        this.sources.set(sourceId, history);
+      }
+      const recorded = events.filter((entry) => entry.sourceId === sourceId);
+      const newEvents = recorded.filter((entry) => !history.events.has(entry.key));
+      for (const event of [...newEvents].reverse()) {
+        history.events.set(event.key, event);
+        // Replace one locally observed occurrence with its device event.
+        // Later periodic events remain separate records.
+        const index = history.snapshots.findIndex((entry) => alarmIdentity(entry) === alarmIdentity(event));
+        if (index >= 0) {
+          if (history.cleared.has(history.snapshots[index]!.key)) history.cleared.add(event.key);
+          history.snapshots.splice(index, 1);
+        }
+      }
+      const active = current.filter((entry) => entry.sourceId === sourceId);
+      const nextActive = new Set<string>();
+      for (const entry of active) {
+        const identity = alarmIdentity(entry);
+        if (!nextActive.has(identity) && !history.active.has(identity)
+            && !newEvents.some((event) => alarmIdentity(event) === identity)) {
+          const key = `${sourceId}:observed-alarm-${++history.serial}`;
+          history.snapshots.unshift({
+            ...entry, key, lifecycle: AlarmLifecycle.Transient,
+            alarm: { ...entry.alarm, id: key, alarmLifecycle: AlarmLifecycle.Transient },
+          });
+        }
+        nextActive.add(identity);
+      }
+      history.active = nextActive;
+      return [...history.snapshots, ...Array.from(history.events.values()).reverse()].filter((entry) => !history.cleared.has(entry.key));
+    });
+  }
+}
+
+export const connectionAlarmHistory = new ConnectionAlarmHistory();

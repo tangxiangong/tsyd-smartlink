@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Text, View } from "@tarojs/components";
 import { AlarmLifecycle, type MachineLog } from "../../services/types";
-import { selectActiveAlarms, type AlarmEntry } from "./alarm-aggregation";
+import { connectionAlarmHistory, selectActiveAlarms, type AlarmEntry } from "./alarm-aggregation";
 import "./realtime-alarm-center.css";
 
 export type RealtimeAlarmSource = {
@@ -26,6 +26,7 @@ type MultiSourceProps = SharedProps & {
 };
 
 type SingleSourceProps = SharedProps & {
+  sourceId: string;
   sources?: never;
   logs?: readonly MachineLog[];
   currentAlarm?: MachineLog | null;
@@ -47,7 +48,7 @@ export function RealtimeAlarmCenter(props: Props) {
   const alarmSources: readonly RealtimeAlarmSource[] = isMultiSourceProps(props)
     ? props.sources
     : [{
-        id: "active-device",
+        id: props.sourceId,
         profileId: props.profileId,
         deviceName: "",
         logs: props.logs ?? EMPTY_ALARM_LOGS,
@@ -99,8 +100,9 @@ export function RealtimeAlarmCenter(props: Props) {
     timedActiveAlarms,
   );
   const shadowedEventKeySignature = shadowedEventKeys.join("\u0000");
-  const warningAlarmCount = alarmHistory.filter((entry) => entry.alarm.level === "WARN").length;
-  const errorAlarmCount = alarmHistory.filter((entry) => entry.alarm.level === "ERROR").length;
+  const displayedAlarmHistory = connectionAlarmHistory.update(alarmSources.map((source) => source.id), currentAlarms, alarmHistory);
+  const warningAlarmCount = displayedAlarmHistory.filter((entry) => entry.alarm.level === "WARN").length;
+  const errorAlarmCount = displayedAlarmHistory.filter((entry) => entry.alarm.level === "ERROR").length;
 
   useEffect(() => {
     const unseenAlarms = alarmHistory.filter((entry) => !seenAlarmKeys.includes(entry.key));
@@ -146,11 +148,13 @@ export function RealtimeAlarmCenter(props: Props) {
   }
 
   function clearAlarm(key: string): void {
+    connectionAlarmHistory.clear(displayedAlarmHistory.filter((entry) => entry.key === key));
     dismissAlarm(key);
     setClearedAlarmKeys((current) => Array.from(new Set([...current, key])));
   }
 
   function clearAllAlarms(): void {
+    connectionAlarmHistory.clear(displayedAlarmHistory);
     alarmHistory.forEach((entry) => dismissAlarm(entry.key));
     setClearedAlarmKeys((current) => Array.from(new Set([...current, ...alarmHistory.map((entry) => entry.key)])));
     setActiveAlarmKeys([]);
@@ -180,7 +184,7 @@ export function RealtimeAlarmCenter(props: Props) {
         </View>
       )}
 
-      {alarmHistory.length > 0 && (
+      {displayedAlarmHistory.length > 0 && (
         <>
           {!anchoredNotifications && <View className="alarm-floating-spacer" aria-hidden="true" />}
           <View className="alarm-floating-shell">
@@ -188,10 +192,10 @@ export function RealtimeAlarmCenter(props: Props) {
               <View className="alarm-history-panel surface" aria-label="本次连接故障与警告">
                 <View className="alarm-history-heading">
                   <Text className="alarm-history-title">本次连接故障与警告</Text>
-                  <Button className="alarm-clear-all" onClick={clearAllAlarms}>清除全部</Button>
+                  <Button className="alarm-clear-all" disabled={displayedAlarmHistory.length === 0} onClick={clearAllAlarms}>清除全部</Button>
                 </View>
                 <View className="alarm-history-list">
-                  {alarmHistory.map((entry) => (
+                  {displayedAlarmHistory.map((entry) => (
                     <View key={entry.key} className="alarm-history-row">
                       <View className="alarm-history-row-heading">
                         <Text className={`badge ${entry.alarm.level === "ERROR" ? "badge-error" : "badge-warning"}`}>{entry.alarm.level === "ERROR" ? "故障" : "警告"}</Text>

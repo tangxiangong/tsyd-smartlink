@@ -1,7 +1,9 @@
+import { connectionAlarmHistory } from "../components/alarm-aggregation";
 import type { DeviceEvent, DeviceSession } from "./types";
 import type { DeviceRegistry } from "./registry";
 
 export function createDeviceSession(profile: DeviceSession["profile"], registry: DeviceRegistry): DeviceSession {
+  connectionAlarmHistory.reset(profile.sessionId);
   const module = registry.resolve(profile);
   if (!module) {
     return {

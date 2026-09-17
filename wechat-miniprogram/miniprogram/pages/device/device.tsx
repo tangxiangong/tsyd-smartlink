@@ -203,7 +203,7 @@ function DeviceWorkspace({ session }: { session: DeviceSession }) {
           <BatteryDetailsPanel details={batteryDetails} loading={batteryLoading} error={batteryError} onRefresh={() => void loadBattery()} />
         </View>
       )}
-      <RealtimeAlarmCenter
+      <RealtimeAlarmCenter sourceId={session.profile.sessionId}
         profileId={session.profile.profileId}
         logs={session.liveLogs}
         currentAlarm={createCprCurrentAlarm(session.status?.faultCode ?? 0, session.lastSync)}

@@ -347,7 +347,7 @@ test("infusion workspace keeps desktop boundaries while using Skyline-safe mobil
   assert.doesNotMatch(device, /params\.preview|openInfusionPumpPreviewSession/);
   assert.doesNotMatch(workspace, /showBattery=\{false\}/);
   assert.doesNotMatch(workspace, /getBatteryDetails|MetricChart/);
-  assert.match(workspace, /<RealtimeAlarmCenter profileId=\{session\.profile\.profileId\} logs=\{session\.liveLogs\} currentAlarm=\{currentAlarm\}/);
+  assert.match(workspace, /<RealtimeAlarmCenter sourceId=\{session\.profile\.sessionId\} profileId=\{session\.profile\.profileId\} logs=\{session\.liveLogs\} currentAlarm=\{currentAlarm\}/);
   assert.match(device, /<RealtimeAlarmCenter[\s\S]{0,100}profileId=\{session\.profile\.profileId\}[\s\S]{0,100}logs=\{session\.liveLogs\}[\s\S]{0,160}currentAlarm=\{createCprCurrentAlarm/);
   assert.match(alarms, /3_000/);
   assert.match(alarms, /clearAllAlarms/);
