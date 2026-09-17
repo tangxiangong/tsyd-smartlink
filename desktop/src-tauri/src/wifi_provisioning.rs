@@ -14,7 +14,26 @@ use zeroize::Zeroizing;
 
 use crate::host_wifi;
 
+/*
+ * WlanConnect 在 Windows 上只表示“请求已被接受”，关联、认证与 DHCP 都在之后
+ * 异步完成；CoreWLAN 的 associateToNetwork 返回时关联已经建立。同一个时限在
+ * 两端并不代表同一件事，因此 Windows 使用独立的切换窗口。
+ */
+#[cfg(any(not(target_os = "windows"), test))]
 const NETWORK_CHANGE_TIMEOUT: Duration = Duration::from_secs(20);
+#[cfg(any(target_os = "windows", test))]
+const WINDOWS_NETWORK_CHANGE_TIMEOUT: Duration = Duration::from_secs(45);
+
+#[cfg(target_os = "windows")]
+const fn network_change_timeout() -> Duration {
+    WINDOWS_NETWORK_CHANGE_TIMEOUT
+}
+
+#[cfg(not(target_os = "windows"))]
+const fn network_change_timeout() -> Duration {
+    NETWORK_CHANGE_TIMEOUT
+}
+
 const NETWORK_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const NETWORK_REJOIN_RETRY_INTERVAL: Duration = Duration::from_millis(500);
 #[cfg(target_os = "macos")]
@@ -182,7 +201,7 @@ pub(crate) async fn join_softap_with_password(
      * 直到 API 接受连接或时限到达。整个循环每次都会检查 generation，取消操作
      * 不会在后台继续切换系统 WiFi。
      */
-    let join_deadline = tokio::time::Instant::now() + NETWORK_CHANGE_TIMEOUT;
+    let join_deadline = tokio::time::Instant::now() + network_change_timeout();
     let mut join_attempt = 0u32;
     let mut last_join_error = format!("没有扫描到设备热点“{ssid}”");
     let temporary_profile_id = loop {
@@ -342,7 +361,7 @@ async fn wait_for_network(
     expectation: NetworkExpectation<'_>,
     cancellation: Option<(&WifiProvisioningState, u64)>,
 ) -> Result<(), String> {
-    let deadline = tokio::time::Instant::now() + NETWORK_CHANGE_TIMEOUT;
+    let deadline = tokio::time::Instant::now() + network_change_timeout();
     loop {
         if let Some((state, generation)) = cancellation {
             ensure_current(state, generation)?;
@@ -647,16 +666,54 @@ fn platform_cleanup_stale_profiles() -> Result<(), String> {
     Ok(())
 }
 
+/// Windows 会同时枚举 “Microsoft Wi-Fi Direct Virtual Adapter” 之类不能承载设备
+/// 热点关联的虚拟 WLAN 接口。描述文本随系统和驱动本地化变化，因此它只作为兜底判据。
+#[cfg(any(target_os = "windows", test))]
+fn looks_virtual_wlan_adapter(description: &str) -> bool {
+    let description = description.to_ascii_lowercase();
+    description.contains("virtual") || description.contains("hosted network")
+}
+
+/// 选择承载设备热点的 WLAN 接口，返回 `interfaces` 中的下标。
+///
+/// `WlanEnumInterfaces` 不保证物理网卡排在前面，`dwIndex` 也不是接口选择依据；真正
+/// 决定 `WlanConnect` 目标的是 `InterfaceGuid`。因此优先选择能看到目标 SSID 的接口，
+/// 其次排除虚拟适配器，最后才退回枚举顺序。该判据与平台无关，独立于 WLAN 句柄以便
+/// 在任意主机上验证。
+#[cfg(any(target_os = "windows", test))]
+fn select_wlan_interface(
+    descriptions: &[String],
+    visible_ssids: &[Vec<String>],
+    ssid: &str,
+) -> Option<usize> {
+    if let Some(index) = descriptions.iter().enumerate().position(|(index, _)| {
+        visible_ssids
+            .get(index)
+            .is_some_and(|visible| visible.iter().any(|value| value == ssid))
+    }) {
+        return Some(index);
+    }
+    descriptions
+        .iter()
+        .position(|description| !looks_virtual_wlan_adapter(description))
+        .or(if descriptions.is_empty() {
+            None
+        } else {
+            Some(0)
+        })
+}
+
 #[cfg(target_os = "windows")]
 mod windows_wlan {
     use std::{ffi::c_void, mem, ptr, slice};
 
     use windows_sys::Win32::{
-        Foundation::HANDLE,
+        Foundation::{ERROR_ACCESS_DENIED, HANDLE},
         NetworkManagement::WiFi::{
-            WLAN_API_VERSION_2_0, WLAN_CONNECTION_ATTRIBUTES, WLAN_CONNECTION_PARAMETERS,
-            WLAN_INTERFACE_INFO, WlanCloseHandle, WlanConnect, WlanDisconnect, WlanEnumInterfaces,
-            WlanFreeMemory, WlanOpenHandle, WlanQueryInterface, dot11_BSS_type_any,
+            WLAN_API_VERSION_2_0, WLAN_AVAILABLE_NETWORK_LIST, WLAN_CONNECTION_ATTRIBUTES,
+            WLAN_CONNECTION_PARAMETERS, WLAN_INTERFACE_INFO, WlanCloseHandle, WlanConnect,
+            WlanDisconnect, WlanEnumInterfaces, WlanFreeMemory, WlanGetAvailableNetworkList,
+            WlanOpenHandle, WlanQueryInterface, dot11_BSS_type_infrastructure,
             wlan_connection_mode_profile, wlan_connection_mode_temporary_profile,
             wlan_interface_state_connected, wlan_intf_opcode_current_connection,
         },
@@ -741,14 +798,77 @@ mod windows_wlan {
         value
     }
 
+    fn interface_key(interface: &WLAN_INTERFACE_INFO) -> String {
+        let data = interface.InterfaceGuid.data4;
+        format!(
+            "{:08X}-{:04X}-{:04X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}",
+            interface.InterfaceGuid.data1,
+            interface.InterfaceGuid.data2,
+            interface.InterfaceGuid.data3,
+            data[0],
+            data[1],
+            data[2],
+            data[3],
+            data[4],
+            data[5],
+            data[6],
+            data[7],
+        )
+    }
+
     fn interface_id(interface: &WLAN_INTERFACE_INFO) -> String {
         utf16(&interface.strInterfaceDescription)
+    }
+
+    /// 读取接口缓存的可见网络；权限不足或接口不可用时返回空集合，由调用方兜底。
+    fn visible_ssids(handle: &Handle, interface: &WLAN_INTERFACE_INFO) -> Vec<String> {
+        let mut list = ptr::null_mut::<WLAN_AVAILABLE_NETWORK_LIST>();
+        let code = unsafe {
+            WlanGetAvailableNetworkList(
+                handle.0,
+                &interface.InterfaceGuid,
+                0,
+                ptr::null(),
+                &mut list,
+            )
+        };
+        if code != ERROR_SUCCESS || list.is_null() {
+            return Vec::new();
+        }
+        let memory = WlanMemory(list.cast());
+        let list = unsafe { &*list };
+        let networks =
+            unsafe { slice::from_raw_parts(list.Network.as_ptr(), list.dwNumberOfItems as usize) };
+        let result = networks
+            .iter()
+            .filter_map(|network| ssid(&network.dot11Ssid))
+            .collect();
+        drop(memory);
+        result
+    }
+
+    /// 选择承载设备热点的 WLAN 接口。
+    ///
+    /// `WlanEnumInterfaces` 不保证物理网卡排在前面，`dwIndex` 也不是接口选择依据；
+    /// 真正决定 `WlanConnect` 目标的是 `InterfaceGuid`。因此优先选择能看到目标 SSID
+    /// 的接口，其次排除虚拟适配器，最后才退回枚举顺序。
+    fn select_interface(
+        handle: &Handle,
+        interfaces: &[WLAN_INTERFACE_INFO],
+        ssid: &str,
+    ) -> Option<WLAN_INTERFACE_INFO> {
+        let descriptions = interfaces.iter().map(interface_id).collect::<Vec<String>>();
+        let visible = interfaces
+            .iter()
+            .map(|interface| visible_ssids(handle, interface))
+            .collect::<Vec<Vec<String>>>();
+        super::select_wlan_interface(&descriptions, &visible, ssid).map(|index| interfaces[index])
     }
 
     fn encode_profile_id(interface: &WLAN_INTERFACE_INFO, profile_name: &str) -> String {
         format!(
             "{}{PROFILE_ID_SEPARATOR}{profile_name}",
-            interface_id(interface)
+            interface_key(interface)
         )
     }
 
@@ -783,6 +903,9 @@ mod windows_wlan {
                     ptr::null_mut(),
                 )
             };
+            if code == ERROR_ACCESS_DENIED {
+                return Err(super::super::host_wifi::wlan_access_denied_error());
+            }
             if code != ERROR_SUCCESS {
                 return Err(format!(
                     "读取 Windows 当前 WiFi 连接失败（Windows 错误 {code}）"
@@ -820,7 +943,9 @@ mod windows_wlan {
             strProfile: profile.as_ptr(),
             pDot11Ssid: ptr::null_mut(),
             pDesiredBssidList: ptr::null_mut(),
-            dot11BssType: dot11_BSS_type_any,
+            // profile 的 connectionType 是 ESS（infrastructure）。该字段必须与
+            // profile 一致；WLAN_CONNECTION_PARAMETERS 明确要求两者相同。
+            dot11BssType: dot11_BSS_type_infrastructure,
             dwFlags: 0,
         };
         result_code(
@@ -832,8 +957,7 @@ mod windows_wlan {
     pub(super) fn join_softap(ssid: &str, password: &str) -> Result<Option<String>, String> {
         let handle = open()?;
         let interfaces = interfaces(&handle)?;
-        let interface = interfaces
-            .first()
+        let interface = select_interface(&handle, &interfaces, ssid)
             .ok_or_else(|| "Windows 未找到 WiFi 接口".to_string())?;
         let profile_name = format!("TSYD SmartLink SoftAP {}", uuid::Uuid::new_v4());
         let mut profile = windows_wifi_profile(&profile_name, ssid, password);
@@ -841,12 +965,12 @@ mod windows_wlan {
         profile.zeroize();
         connect(
             &handle,
-            interface,
+            &interface,
             wlan_connection_mode_temporary_profile,
             profile_wide.as_slice(),
             "加入 Windows 设备热点",
         )?;
-        Ok(Some(interface_id(interface)))
+        Ok(Some(interface_key(&interface)))
     }
 
     pub(super) fn restore(restore: &super::RestoreNetwork) -> Result<(), String> {
@@ -854,14 +978,18 @@ mod windows_wlan {
         let interfaces = interfaces(&handle)?;
         if let Some(original) = restore.original.as_ref() {
             let (expected_interface, profile_name) = decode_profile_id(&original.restore_id)?;
+            // 记录的是原连接所在接口的 GUID；适配器重装后 GUID 会变化，此时按原
+            // SSID 重新选择，避免把原网络恢复到端口热点所用的虚拟适配器上。
             let interface = interfaces
                 .iter()
-                .find(|interface| interface_id(interface) == expected_interface)
+                .find(|interface| interface_key(interface) == expected_interface)
+                .copied()
+                .or_else(|| select_interface(&handle, &interfaces, &original.ssid))
                 .ok_or_else(|| "Windows 原 WiFi 接口已经不可用".to_string())?;
             let profile_name = wide(profile_name);
             return connect(
                 &handle,
-                interface,
+                &interface,
                 wlan_connection_mode_profile,
                 &profile_name,
                 "恢复 Windows 原 WiFi 网络",
@@ -872,7 +1000,7 @@ mod windows_wlan {
         };
         let interface = interfaces
             .iter()
-            .find(|interface| interface_id(interface) == expected_interface)
+            .find(|interface| interface_key(interface) == expected_interface)
             .ok_or_else(|| "Windows 设备热点接口已经不可用".to_string())?;
         result_code(
             unsafe { WlanDisconnect(handle.0, &interface.InterfaceGuid, ptr::null()) },
@@ -997,6 +1125,78 @@ fn platform_cleanup_stale_profiles() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_adapter_selection_prefers_the_visible_target_over_enumeration_order() {
+        let descriptions = vec![
+            "Microsoft Wi-Fi Direct Virtual Adapter".to_string(),
+            "Intel(R) Wi-Fi 6 AX200 160MHz".to_string(),
+        ];
+
+        // 枚举顺序把虚拟适配器放在前面：只按顺序取第一个就会选错接口。
+        assert_eq!(
+            select_wlan_interface(&descriptions, &[vec![], vec![]], "TS-3003E12345678-SETUP"),
+            Some(1)
+        );
+        // 能扫描到目标热点是比描述文本更强的依据，即使它排在后面。
+        assert_eq!(
+            select_wlan_interface(
+                &descriptions,
+                &[vec![], vec!["TS-3003E12345678-SETUP".to_string()]],
+                "TS-3003E12345678-SETUP"
+            ),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn windows_adapter_selection_skips_a_virtual_adapter_that_lists_the_target() {
+        let descriptions = vec![
+            "Microsoft Wi-Fi Direct Virtual Adapter".to_string(),
+            "Intel(R) Wi-Fi 6 AX200 160MHz".to_string(),
+        ];
+
+        assert_eq!(
+            select_wlan_interface(
+                &descriptions,
+                &[
+                    vec!["Office WiFi".to_string()],
+                    vec!["Office WiFi".to_string()]
+                ],
+                "Office WiFi"
+            ),
+            Some(0)
+        );
+        assert_eq!(
+            select_wlan_interface(&descriptions, &[vec![], vec![]], "Other"),
+            Some(1)
+        );
+        assert_eq!(select_wlan_interface(&[], &[], "Other"), None);
+    }
+
+    #[test]
+    fn virtual_adapter_detection_is_case_insensitive() {
+        assert!(looks_virtual_wlan_adapter(
+            "Microsoft Wi-Fi Direct Virtual Adapter"
+        ));
+        assert!(looks_virtual_wlan_adapter(
+            "Microsoft Hosted Network Virtual Adapter"
+        ));
+        assert!(!looks_virtual_wlan_adapter("Intel(R) Wi-Fi 6 AX200 160MHz"));
+    }
+
+    /// WlanConnect 只表示“请求已被接受”，Windows 需要更长的关联与 DHCP 窗口。
+    #[test]
+    fn windows_uses_a_longer_network_change_window_than_the_shared_default() {
+        assert!(
+            WINDOWS_NETWORK_CHANGE_TIMEOUT > NETWORK_CHANGE_TIMEOUT,
+            "Windows 的切换窗口必须长于 macOS/Linux 使用的关联即时生效窗口"
+        );
+        #[cfg(target_os = "windows")]
+        assert_eq!(network_change_timeout(), WINDOWS_NETWORK_CHANGE_TIMEOUT);
+        #[cfg(not(target_os = "windows"))]
+        assert_eq!(network_change_timeout(), NETWORK_CHANGE_TIMEOUT);
+    }
 
     #[test]
     fn cancellation_invalidates_the_active_generation() {
