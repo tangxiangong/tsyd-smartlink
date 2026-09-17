@@ -749,9 +749,9 @@ export default function OverviewPage() {
           ))}
         </View>
 
-        {(connectionFlowError || trustedDeviceError || sessionActionError) && !adding && (
+        {(trustedDeviceError || sessionActionError) && !adding && (
           <View className="overview-alert alert-error">
-            <Text>{connectionFlowError || trustedDeviceError || sessionActionError}</Text>
+            <Text>{trustedDeviceError || sessionActionError}</Text>
           </View>
         )}
 
@@ -774,12 +774,6 @@ export default function OverviewPage() {
               />
             </Button>
           </View>
-
-          {wifiHint !== "" && (
-            <View className="connection-alert alert-warning lan-hint">
-              <Text>{wifiHint}</Text>
-            </View>
-          )}
 
           {trustedAvailability.length === 0 && wifiPresence.length === 0 ? (
             <View className="trusted-empty mobile-card">

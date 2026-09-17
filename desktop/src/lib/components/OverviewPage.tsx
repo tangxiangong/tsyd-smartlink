@@ -209,18 +209,6 @@ export default function OverviewPage(props: Props) {
         ))}
       </div>
 
-      {props.wifiPresenceError && !adding && (
-        <div className="alert alert-warning text-sm font-semibold" role="alert">
-          {props.wifiPresenceError}
-        </div>
-      )}
-
-      {props.connectionError && !adding && (
-        <div className="alert alert-error text-sm font-semibold" role="alert">
-          {props.connectionError}
-        </div>
-      )}
-
       <section className="liquid-panel overflow-hidden rounded-2xl">
         <header className="flex items-center justify-between gap-4 border-b border-base-300 px-4 py-3.5 sm:px-5">
           <h2 className="m-0 text-base font-extrabold">
