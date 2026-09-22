@@ -10,11 +10,11 @@ class FakeSocket {
   connected = 0;
   onRequest: (frame: DeviceFrame) => void = () => undefined;
   private connectedCallback = () => {};
-  private messageCallback = (_data: ArrayBuffer) => {};
+  private messageCallback = (_data: { message: ArrayBuffer }) => {};
   private closeCallback = () => {};
   private parser = new WifiEnvelopeParser();
   onConnect(callback: () => void) { this.connectedCallback = callback; }
-  onMessage(callback: (data: ArrayBuffer) => void) { this.messageCallback = callback; }
+  onMessage(callback: (data: { message: ArrayBuffer }) => void) { this.messageCallback = callback; }
   onError(_callback: (error: { errMsg?: string }) => void) {}
   onClose(callback: () => void) { this.closeCallback = callback; }
   connect() { this.connected += 1; this.connectedCallback(); }
@@ -26,7 +26,7 @@ class FakeSocket {
       this.onRequest(frame);
     }
   }
-  receive(data: Uint8Array) { this.messageCallback(Uint8Array.from(data).buffer); }
+  receive(data: Uint8Array) { this.messageCallback({ message: Uint8Array.from(data).buffer }); }
 }
 let socket: FakeSocket;
 mock.module("@tarojs/taro", () => ({ default: { createTCPSocket: () => socket } }));

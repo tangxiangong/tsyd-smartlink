@@ -246,7 +246,7 @@ export async function probeLanDevice(
       finish(null);
     });
     socket.onClose(() => finish(null));
-    socket.onMessage((message) => {
+    socket.onMessage(({ message }) => {
       for (const decoded of parser.push(message)) {
         if (decoded instanceof Error) return finish(null);
         if (decoded.profileId !== CPR_PROFILE_ID && decoded.profileId !== INFUSION_PROFILE_ID && decoded.profileId !== INJECTION_PROFILE_ID) continue;

@@ -1,4 +1,5 @@
 import { TcpSocketBudgetError } from "./tcp-socket-budget";
+import { LanUnavailableError } from "./lan-discovery";
 export type UserFacingErrorContext =
   | "general"
   | "bluetoothScan"
@@ -29,6 +30,7 @@ export function userFacingErrorText(
   context: UserFacingErrorContext,
 ): string {
   if (error instanceof TcpSocketBudgetError) return error.message;
+  if (error instanceof LanUnavailableError) return error.message;
   const raw = rawErrorText(error);
   if (/(?:已取消|cancelled|canceled)/i.test(raw)) return "操作已取消。";
   if (/(?:invalid-payload|无法解码|无法解析|数据长度|格式无效)/i.test(raw)) {

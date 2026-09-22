@@ -979,6 +979,41 @@
   background: rgba(14, 130, 125, 0.055);
 }
 
+.method-card.is-disabled {
+  flex-direction: column;
+  padding-top: 8rpx;
+  padding-bottom: 8rpx;
+  pointer-events: none;
+}
+
+.method-card.is-disabled .method-label {
+  color: var(--muted);
+}
+
+.method-card.is-disabled .method-detail {
+  margin-top: 4rpx;
+  font-size: 24rpx;
+  line-height: 28rpx;
+}
+
+.lan-unavailable-heading {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12rpx;
+}
+
+.unavailable-label {
+  padding: 4rpx 12rpx;
+  border-radius: 8rpx;
+  color: var(--muted);
+  background: var(--base-200);
+  font-size: 24rpx;
+  line-height: 30rpx;
+  white-space: nowrap;
+}
+
 .method-label,
 .method-detail {
   display: block;

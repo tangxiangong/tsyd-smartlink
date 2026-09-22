@@ -150,7 +150,7 @@ test("overview uses semantic signal and complete trust and pairing actions", () 
   assert.match(source, /const bleScanning = snapshot\.connectionState === "discovering"/);
   // Scanning uses aria-disabled to preserve the primary background; handlers
   // prevent duplicate scans while native disabled remains tied to busy state.
-  for (const state of ["bleScanning", "lanScanning", "softApScanning"]) {
+  for (const state of ["bleScanning", "softApScanning"]) {
     const button = [...source.matchAll(/<Button\b[\s\S]*?<\/Button>/g)]
       .find(([markup]) => markup.includes(`scan-button \${${state} ? "is-scanning" : ""}`))?.[0] ?? "";
     assert.notEqual(button, "", `${state} scan button must exist`);
@@ -160,7 +160,11 @@ test("overview uses semantic signal and complete trust and pairing actions", () 
     assert.match(button, /tone="on-primary"/);
   }
   assert.match(source, /async function scan\(\): Promise<void>\s*\{\s*if \(busy \|\| snapshot\.connectionState === "discovering"\) return;/);
-  assert.match(source, /async function scanLan\(\): Promise<void>\s*\{\s*if \(busy \|\| lanScanning\) return;/);
+  const lanSection = source.slice(source.indexOf('<View className="lan-device-section'), source.indexOf('<View className="connection-divider'));
+  assert.match(lanSection, /className="unavailable-label">暂不可用/);
+  assert.doesNotMatch(lanSection, /<Button\b/);
+  assert.doesNotMatch(lanSection, /onClick=.*scanLan/);
+  assert.match(source, /if \(lanDiscoveryUnavailable\) return;/);
   assert.match(source, /async function scanSoftAp\(\): Promise<void>\s*\{\s*if \(busy \|\| softApScanning\) return;/);
   assert.doesNotMatch(source, /正在扫描附近设备/);
   assert.match(css, /\.device-empty\s*\{[^}]*border:\s*1rpx dashed var\(--base-300\)/s);

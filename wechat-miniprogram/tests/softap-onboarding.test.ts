@@ -19,7 +19,7 @@ class FakeSetupDevice {
   authResult = 0;
   onSent: ((frame: SentFrame) => void) | null = null;
   private onConnectCb: (() => void) | null = null;
-  private onMessageCb: ((message: ArrayBuffer) => void) | null = null;
+  private onMessageCb: ((result: { message: ArrayBuffer }) => void) | null = null;
 
   connect(): void {
     setTimeout(() => this.onConnectCb?.(), 0);
@@ -30,7 +30,7 @@ class FakeSetupDevice {
     this.sent.push(frame);
     this.onSent?.(frame);
     const reply = this.replyTo(frame);
-    if (reply) setTimeout(() => this.onMessageCb?.(reply), 0);
+    if (reply) setTimeout(() => this.onMessageCb?.({ message: reply }), 0);
   }
 
   close(): void {
@@ -39,7 +39,7 @@ class FakeSetupDevice {
   onConnect(callback: () => void): void {
     this.onConnectCb = callback;
   }
-  onMessage(callback: (message: ArrayBuffer) => void): void {
+  onMessage(callback: (result: { message: ArrayBuffer }) => void): void {
     this.onMessageCb = callback;
   }
   onError(): void {}
@@ -65,16 +65,19 @@ class FakeSetupDevice {
   }
 }
 
+const wifiJoins: Array<{ SSID: string; password: string; maunal?: boolean }> = [];
+
 function stubWx(): void {
+  wifiJoins.length = 0;
   (globalThis as unknown as { wx: unknown }).wx = {
     startWifi: async () => undefined,
-    connectWifi: async () => undefined,
+    connectWifi: async (options: { SSID: string; password: string; maunal?: boolean }) => { wifiJoins.push(options); },
     getConnectedWifi: async () => ({ wifi: { SSID: "Clinic", BSSID: "aa:bb:cc:dd:ee:ff" } }),
     getDeviceInfo: () => ({ platform: "ios" }),
     // Without a local address the LAN sweep cannot run, which isolates the
     // control-link sequence these tests are about.
-    getLocalIPAddress: async () => {
-      throw new Error("unavailable");
+    getLocalIPAddress: (options: { fail: (error: unknown) => void }) => {
+      options.fail(new Error("unavailable"));
     },
     getStorage: async () => {
       throw new Error("data not found");
@@ -113,6 +116,12 @@ async function provision(device: FakeSetupDevice): Promise<Error | null> {
 test("SoftAP provisioning drives the desktop frame sequence with a two-phase commit", async () => {
   const device = new FakeSetupDevice();
   await provision(device);
+
+  assert.deepEqual(wifiJoins[0], {
+    SSID: baseRequest.setupSsid,
+    password: baseRequest.setupPassword,
+    maunal: false,
+  });
 
   assert.deepEqual(
     device.sent.map((frame) => frame.frameType),

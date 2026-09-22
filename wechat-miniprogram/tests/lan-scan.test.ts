@@ -11,9 +11,9 @@ function stubWx(localAddress: unknown): void {
       throw new Error("data not found");
     },
     setStorage: async () => undefined,
-    getLocalIPAddress: async () => {
-      if (localAddress instanceof Error) throw localAddress;
-      return localAddress;
+    getLocalIPAddress: (options: { success: (value: unknown) => void; fail: (error: unknown) => void }) => {
+      if (localAddress instanceof Error) options.fail(localAddress);
+      else options.success(localAddress);
     },
   };
 }

@@ -13,7 +13,7 @@ export interface LanTcpSocket {
   write(data: ArrayBuffer): void;
   close(): void;
   onConnect(callback: () => void): void;
-  onMessage(callback: (message: ArrayBuffer) => void): void;
+  onMessage(callback: (result: { message: ArrayBuffer }) => void): void;
   onError(callback: (error: { errMsg?: string }) => void): void;
   onClose(callback: () => void): void;
   bindWifi?(options: { BSSID: string; success?: () => void; fail?: () => void }): void;

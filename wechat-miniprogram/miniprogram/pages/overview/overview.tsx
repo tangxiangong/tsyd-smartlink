@@ -30,7 +30,7 @@ import {
   type DiscoveredLanDevice,
   type TrustedPresence,
 } from "../../services/lan-reconnect";
-import { createLanProbeDiagnostics, lanGuidance } from "../../services/lan-permission";
+import { createLanProbeDiagnostics, isIosClient, lanGuidance } from "../../services/lan-permission";
 import {
   deleteTrustedWifiDevice,
   loadTrustedWifiDevices,
@@ -78,6 +78,9 @@ const company = {
   email: "tsydmed@126.com",
 };
 
+// Disabled until firmware-backed discovery can avoid the TCP creation quota.
+const lanDiscoveryUnavailable = true;
+
 function wifiSessionMatchesTrustedDevice(
   profile: DeviceProfile,
   device: TrustedWifiDevice,
@@ -94,6 +97,7 @@ type ForgetCandidate =
 
 export default function OverviewPage() {
   const snapshot = useAppStore();
+  const [softApUnavailable] = useState(isIosClient);
   const [adding, setAdding] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const version = __APP_VERSION__;
@@ -110,7 +114,7 @@ export default function OverviewPage() {
   const [softApDevices, setSoftApDevices] = useState<SoftApDevice[]>([]);
   const [selectedSoftApDevice, setSelectedSoftApDevice] = useState<SoftApDevice | null>(null);
   const [softApAlias, setSoftApAlias] = useState("");
-  const [wifiMethod, setWifiMethod] = useState<WifiOnboardingMethod>("softap");
+  const [wifiMethod, setWifiMethod] = useState<WifiOnboardingMethod>(() => softApUnavailable ? "ble" : "softap");
   const [lanDevices, setLanDevices] = useState<DiscoveredLanDevice[]>([]);
   const [lanScanning, setLanScanning] = useState(false);
   const [lanScanError, setLanScanError] = useState("");
@@ -230,6 +234,7 @@ export default function OverviewPage() {
   }
 
   function selectWifiMethod(method: WifiOnboardingMethod): void {
+    if (method === "softap" && softApUnavailable) return;
     if (busy || method === wifiMethod) return;
     cancelWifiOnboarding();
     setWifiMethod(method);
@@ -244,6 +249,7 @@ export default function OverviewPage() {
 
   async function scanLan(): Promise<void> {
     if (busy || lanScanning) return;
+    if (lanDiscoveryUnavailable) return;
     setLanScanning(true);
     setLanScanError("");
     setPendingLanDevice(null);
@@ -344,6 +350,7 @@ export default function OverviewPage() {
 
   async function scanSoftAp(): Promise<void> {
     if (busy || softApScanning) return;
+    if (softApUnavailable) return;
     setSoftApScanning(true);
     try {
       setSoftApDevices(await scanSoftApDevices());
@@ -437,6 +444,7 @@ export default function OverviewPage() {
   }
 
   async function startSelectedSoftAp(): Promise<void> {
+    if (softApUnavailable) return;
     if (!selectedSoftApDevice || !softApAlias.trim() || busy || !ssid.trim()) return;
     if (!/^[0-9]{6}$/.test(pairingPin)) {
       void Taro.showToast({ title: "请输入六位设备 PIN", icon: "none" });
@@ -1179,26 +1187,16 @@ export default function OverviewPage() {
               {snapshot.connectionKind === "wifi" && (
                 <>
                   <View className="lan-device-section soft-surface">
-                    <View className="select-device-heading">
-                      <View>
-                        <Text className="select-device-title">同一网络中的设备</Text>
-                        <Text className="select-device-help">扫描已入网设备；首次由此 App 连接时需输入设备 PIN 和本地别名。</Text>
-                      </View>
-                      <Button
-                        className={`primary-button scan-button ${lanScanning ? "is-scanning" : ""}`}
-                        disabled={busy}
-                        aria-disabled={lanScanning}
-                        onClick={() => void scanLan()}
-                      >
-                        <IconLabel icon={lanScanning ? "refresh" : "search"} label={lanScanning ? "扫描中" : "扫描"} tone="on-primary" iconClassName={lanScanning ? "button-icon inline-spinner" : "button-icon"} />
-                      </Button>
+                    <View className="lan-unavailable-heading">
+                      <Text className="select-device-title">同一网络中的设备</Text>
+                      <Text className="unavailable-label">暂不可用</Text>
                     </View>
-                    {lanScanError && (
+                    {!lanDiscoveryUnavailable && lanScanError && (
                       <View className="lan-scan-error">
                         <Text>{lanScanError}</Text>
                       </View>
                     )}
-                    {lanDevices.length > 0 && (
+                    {!lanDiscoveryUnavailable && lanDevices.length > 0 && (
                       <ScanResultList
                         emptyIcon="wifi"
                         items={lanDevices.map((entry) => {
@@ -1231,12 +1229,16 @@ export default function OverviewPage() {
                       ] as const).map(([method, label]) => (
                         <View
                           key={method}
-                          className={`method-card ${wifiMethod === method ? "is-active" : ""}`}
+                          className={`method-card ${wifiMethod === method ? "is-active" : ""} ${method === "softap" && softApUnavailable ? "is-disabled" : ""}`}
                           role="radio"
                           aria-checked={wifiMethod === method}
+                          aria-disabled={method === "softap" && softApUnavailable}
                           onClick={() => selectWifiMethod(method)}
                         >
                           <Text className="method-label">{label}</Text>
+                          {method === "softap" && softApUnavailable && (
+                            <Text className="method-detail">iOS 不可用</Text>
+                          )}
                         </View>
                       ))}
                     </View>

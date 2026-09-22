@@ -33,6 +33,7 @@ export function normalizeSoftApDevices(
 }
 
 export async function scanSoftApDevices(): Promise<SoftApDevice[]> {
+  const isIos = (wx as unknown as { getDeviceInfo(): { platform: string } }).getDeviceInfo().platform === "ios";
   try {
     await wx.startWifi();
   } catch (error) {
@@ -40,20 +41,52 @@ export async function scanSoftApDevices(): Promise<SoftApDevice[]> {
     throw new Error(message.includes("not support API") ? "请使用真机扫描设备热点" : "无法启动 Wi-Fi 扫描");
   }
   return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => finish(new Error("扫描热点超时")), 12_000);
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let background = false;
+    let settled = false;
+    let receivedList = false;
+    const networks: Array<{ SSID: string; signalStrength?: number }> = [];
+    const armTimeout = () => {
+      clearTimeout(timeout);
+      timeout = setTimeout(() => finish(new Error("扫描热点超时")), 12_000);
+    };
+    const onHide = () => { background = true; clearTimeout(timeout); };
+    const onShow = () => {
+      background = false;
+      if (receivedList) finish(null, normalizeSoftApDevices(networks));
+      else armTimeout();
+    };
     const listener: WechatMiniprogram.OnGetWifiListCallback = (result) => {
-      finish(null, normalizeSoftApDevices(result.wifiList));
+      if (settled) return;
+      if (!isIos) return finish(null, normalizeSoftApDevices(result.wifiList));
+      // Acknowledge each iOS list. Joining is still performed by connectWifi
+      // only after the user selects the device and starts provisioning.
+      wx.setWifiList({ wifiList: [], fail: (error) => finish(new Error(error.errMsg)) });
+      receivedList = true;
+      networks.push(...result.wifiList);
+      if (!background) finish(null, normalizeSoftApDevices(networks));
     };
     const cleanup = () => {
       clearTimeout(timeout);
       wx.offGetWifiList(listener);
+      if (isIos) {
+        wx.offAppHide(onHide);
+        wx.offAppShow(onShow);
+      }
     };
     const finish = (error: Error | null, devices: SoftApDevice[] = []) => {
+      if (settled) return;
+      settled = true;
       cleanup();
       if (error) reject(error);
       else resolve(devices);
     };
     wx.onGetWifiList(listener);
+    if (isIos) {
+      wx.onAppHide(onHide);
+      wx.onAppShow(onShow);
+    }
+    armTimeout();
     wx.getWifiList({
       fail: (error) => finish(new Error(error.errMsg || "无法扫描设备热点")),
     });

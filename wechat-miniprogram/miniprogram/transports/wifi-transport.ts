@@ -316,7 +316,7 @@ export async function loadWifiLogStorage(endpoint: string): Promise<LogStorageIn
 }
 
 function bindSocket(session: WifiSession): void {
-  session.socket.onMessage((message) => {
+  session.socket.onMessage(({ message }) => {
     for (const decoded of session.parser.push(message)) {
       if (decoded instanceof Error) {
         emitTransportEvent({ type: "error", sessionId: session.sessionId, message: `无法解析 Wi-Fi 数据：${decoded.message}` });

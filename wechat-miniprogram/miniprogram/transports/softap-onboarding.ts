@@ -36,7 +36,7 @@ interface TcpSocket {
   write(data: ArrayBuffer): void;
   close(): void;
   onConnect(callback: () => void): void;
-  onMessage(callback: (message: ArrayBuffer) => void): void;
+  onMessage(callback: (result: { message: ArrayBuffer }) => void): void;
   onError(callback: (error: { errMsg?: string }) => void): void;
   onClose(callback: () => void): void;
 }
@@ -190,7 +190,7 @@ export async function provisionWifiOverSoftAp(
   try {
     onPhase?.("joiningSetupNetwork");
     await wx.startWifi();
-    await wx.connectWifi({ SSID: setupSsid, password: setupPassword });
+    await wx.connectWifi({ SSID: setupSsid, password: setupPassword, maunal: false });
     ensureCurrent(generation);
     await refreshWifiInterface();
 
@@ -698,7 +698,7 @@ function openSetupSocket(generation: number, connectTimeoutMs: number): Promise<
 }
 
 function bindSession(session: SetupSession, generation: number): void {
-  session.socket.onMessage((message) => {
+  session.socket.onMessage(({ message }) => {
     if (!isCurrent(generation)) return;
     for (const decoded of session.parser.push(message)) {
       if (decoded instanceof Error) {

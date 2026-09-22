@@ -31,11 +31,15 @@ export function resolveBroadcastAddresses(localip?: string, netmask?: string): s
 
 export async function loadLocalAddress(): Promise<LocalAddressResult> {
   try {
-    const local = await (
-      wx as unknown as {
-        getLocalIPAddress(options?: unknown): Promise<LocalAddressResult>;
-      }
-    ).getLocalIPAddress();
+    // This WeChat API is callback-only, unlike startWifi/getConnectedWifi.
+    const local = await new Promise<LocalAddressResult>((resolve, reject) => {
+      (wx as unknown as {
+        getLocalIPAddress(options: {
+          success: (result: LocalAddressResult) => void;
+          fail: (error: unknown) => void;
+        }): void;
+      }).getLocalIPAddress({ success: resolve, fail: reject });
+    });
     return { localip: local?.localip, netmask: local?.netmask };
   } catch {
     // Base libraries older than 2.20.1 have no local address API at all.

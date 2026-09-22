@@ -228,3 +228,28 @@ test("the probe pool gives up instead of spinning when no socket can ever be cre
   // Three addresses, each retried a bounded number of times.
   assert.ok(attempts <= 3 * 5, `expected a bounded retry count, saw ${attempts}`);
 });
+
+
+test("LAN probe decodes HelloAck from the real WeChat TCP message event", async () => {
+  const { probeLanDevice } = await import("../miniprogram/services/lan-discovery");
+  const { createDeviceFrame, encodeDeviceFrame } = await import("../miniprogram/protocol/device-protocol");
+  const { encodeWifiEnvelope } = await import("../miniprogram/protocol/wifi-envelope");
+  const { FrameType } = await import("../miniprogram/protocol/cpr-protocol");
+  let connected = () => {};
+  let receive = (_event: { message: ArrayBuffer }) => {};
+  const model = "TS-1002CH";
+  const payload = [1, 0, 0, model.length, 0, ...Array.from(model, (ch) => ch.charCodeAt(0))];
+  const bytes = encodeWifiEnvelope(encodeDeviceFrame(createDeviceFrame(3, FrameType.HelloAck, 1, payload)));
+  const device = await probeLanDevice("192.168.1.20", 18080, { createSocket: () => ({
+    onConnect: (fn) => { connected = fn; },
+    onMessage: (fn) => { receive = fn; },
+    onError: () => {}, onClose: () => {}, close: () => {},
+    connect: () => connected(),
+    write: () => {
+      receive({ message: Uint8Array.from(bytes.slice(0, 8)).buffer });
+      receive({ message: Uint8Array.from(bytes.slice(8)).buffer });
+    },
+  }) });
+  assert.equal(device?.model, model);
+  assert.equal(device?.profileId, 3);
+});

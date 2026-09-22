@@ -63,3 +63,10 @@ test("link loss is not reduced to a generic operation failure", () => {
     "设备连接已中断，请重新连接。",
   );
 });
+
+
+test("LAN address failures retain their actual reason instead of the generic scan error", async () => {
+  const { LanUnavailableError } = await import("../miniprogram/services/lan-discovery");
+  const reason = "无法获取当前网络信息，请确认手机已连接 Wi-Fi 后重试";
+  assert.equal(userFacingErrorText(new LanUnavailableError(reason), "wifiScan"), reason);
+});
