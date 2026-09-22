@@ -1781,11 +1781,14 @@
   padding-right: 176rpx;
 }
 
-.scan-button {
+.primary-button.scan-button {
   width: 160rpx;
   min-width: 160rpx;
   max-width: 160rpx;
   height: 88rpx;
+  padding: 0 12rpx;
+  box-sizing: border-box;
+  display: flex;
   margin-top: -44rpx;
   border-radius: 44rpx;
   font-size: 24rpx;

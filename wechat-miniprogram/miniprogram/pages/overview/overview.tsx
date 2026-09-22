@@ -1186,7 +1186,6 @@ export default function OverviewPage() {
                       </View>
                       <Button
                         className={`primary-button scan-button ${lanScanning ? "is-scanning" : ""}`}
-                        size="mini"
                         disabled={busy}
                         aria-disabled={lanScanning}
                         onClick={() => void scanLan()}
@@ -1265,7 +1264,7 @@ export default function OverviewPage() {
                     <View>
                       <Text className="select-device-title">选择设备</Text>
                     </View>
-                    <Button className={`primary-button scan-button ${bleScanning ? "is-scanning" : ""}`} size="mini" disabled={busy} aria-disabled={bleScanning} onClick={() => void scan()}>
+                    <Button className={`primary-button scan-button ${bleScanning ? "is-scanning" : ""}`} disabled={busy} aria-disabled={bleScanning} onClick={() => void scan()}>
                       <IconLabel icon={bleScanning ? "refresh" : "search"} label={bleScanning ? "扫描中" : "扫描"} tone="on-primary" iconClassName={bleScanning ? "button-icon inline-spinner" : "button-icon"} />
                     </Button>
                   </View>
@@ -1301,7 +1300,7 @@ export default function OverviewPage() {
                     <>
                       <View className="select-device-heading softap-select-heading">
                         <Text className="select-device-title">选择设备</Text>
-                        <Button className={`primary-button scan-button ${softApScanning ? "is-scanning" : ""}`} size="mini" disabled={busy} aria-disabled={softApScanning} onClick={() => void scanSoftAp()}>
+                        <Button className={`primary-button scan-button ${softApScanning ? "is-scanning" : ""}`} disabled={busy} aria-disabled={softApScanning} onClick={() => void scanSoftAp()}>
                           <IconLabel icon={softApScanning ? "refresh" : "search"} label={softApScanning ? "扫描中" : "扫描"} tone="on-primary" iconClassName={softApScanning ? "button-icon inline-spinner" : "button-icon"} />
                         </Button>
                       </View>
