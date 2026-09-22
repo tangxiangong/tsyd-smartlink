@@ -17,10 +17,9 @@
       "node",
       "miniprogram-api-typings"
     ],
-    "baseUrl": ".",
     "paths": {
       "@/*": [
-        "miniprogram/*"
+        "./miniprogram/*"
       ]
     }
   },
