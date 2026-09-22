@@ -3,7 +3,7 @@ import { PressureBar } from "./infusion-pump-workspace";
 import { RealtimeAlarmCenter } from "../../components/realtime-alarm-center/realtime-alarm-center";
 import { createInjectionCurrentAlarms } from "../../services/injection-pump";
 import { useEffect, useState } from "react";
-import { Text, View } from "@tarojs/components";
+import { Image, Text, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
 import { DeviceWorkspaceHeader, type DeviceWorkspaceTab } from "../../components/device-workspace-header/device-workspace-header";
 import { disconnectSession } from "../../services/device-controller";
@@ -78,8 +78,8 @@ function Channel({ channel, index, en, online }: { channel?: InjectionChannel; i
       <Text className="injection-installed">{!metrics.showData ? "--" : metrics.installed ? "已安装" : "未安装"}</Text>
       <View className="injection-syringe" aria-hidden="true" style={{ animationDuration: `${metrics.flowPeriod}s` }}>
         <View className="injection-plunger" style={{ left: `${plungerPercent - 44}%` }}><View className="injection-thumb" /><View className="injection-rod" /></View>
-        <View className="injection-flange" /><View className="injection-barrel"><View className="injection-liquid" style={{ left: `${(1 - (metrics.fillFraction ?? 1)) * 100}%`, opacity: metrics.fillFraction == null ? 0 : 1 }} /><View className="injection-stopper" style={{ left: `${(1 - (metrics.fillFraction ?? 1)) * 100}%` }} /><View className="injection-ticks">{Array.from({ length: 13 }, (_, i) => <View key={i} className={i % 3 === 0 ? "is-major" : ""} />)}</View></View>
-        <View className="injection-nozzle" /><View className="injection-tube"><View className="injection-flow" /></View>
+        <View className="injection-barrel"><View className="injection-liquid" style={{ left: `${(1 - (metrics.fillFraction ?? 1)) * 100}%`, opacity: metrics.fillFraction == null ? 0 : 1 }} /><View className="injection-stopper" style={{ left: `${(1 - (metrics.fillFraction ?? 1)) * 100}%` }} /></View>
+        <Image className="injection-body-image" src="/assets/injection-syringe-body.svg" mode="scaleToFill" /><View className="injection-tube"><View className="injection-flow" /></View>
       </View>
       {live?.mode === 3 && <Text className="injection-drug-name">{metrics.showData ? channel?.drug || "--" : "--"}</Text>}
       <View className="infusion-primary-values injection-primary-values"><View className="infusion-value-readout injection-rate"><Text className="infusion-value-label">{rateLabel}</Text><Text className="infusion-value">{read(live?.rate)}<Text className="infusion-value-unit">mL/h</Text></Text></View><View className="injection-pressure"><PressureBar telemetry={{ pressureKpa: live?.pressure ?? null, pressureScaleMaxKpa: live?.pressureLimit ?? 0 }} standby={!metrics.showData} /></View></View>

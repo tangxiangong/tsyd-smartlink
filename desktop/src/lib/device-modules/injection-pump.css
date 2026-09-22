@@ -7,13 +7,11 @@
 .injection-syringe-stage { position: relative; display: grid; grid-area: animation; width: 100%; height: 10rem; place-items: center; }
 .injection-syringe-stage.is-unavailable svg { opacity: .4; }
 .injection-syringe-svg { display: block; width: 100%; height: 100%; overflow: visible; }
-.injection-svg-body, .injection-svg-thumb { fill: color-mix(in srgb, var(--color-base-100) 82%, transparent); stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+.injection-svg-thumb { fill: color-mix(in srgb, var(--color-base-100) 82%, transparent); stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
 .injection-svg-rod { fill: color-mix(in srgb, currentColor 10%, var(--color-base-100)); stroke: currentColor; stroke-width: 2; }
 .injection-svg-seal { fill: currentColor; }
 .injection-svg-liquid { fill: color-mix(in srgb, var(--color-success) 38%, transparent); transition: x 1s linear, width 1s linear; }
 .injection-svg-plunger { transition: transform 1s linear; }
-.injection-svg-scale { stroke: currentColor; stroke-width: 1.5; opacity: .65; }
-.injection-svg-highlight { stroke: var(--color-base-100); stroke-width: 3; opacity: .8; }
 .injection-tube-back { fill: none; stroke: color-mix(in srgb, var(--color-base-300) 78%, transparent); stroke-width: 7; }
 .injection-tube-outline { fill: none; stroke: currentColor; stroke-width: 1.5; opacity: .5; }
 .injection-flow-dashes { fill: none; stroke: currentColor; stroke-width: 3; stroke-dasharray: 4 12; stroke-linecap: round; animation: injection-flow-dashes var(--injection-flow-period) linear infinite; }
@@ -35,3 +33,5 @@
 .injection-live-stage .infusion-live-readout.is-flow-rate { justify-self: center; text-align: center; }
 .injection-live-stage .infusion-pressure-readout { width: auto; text-align: center; }
 .injection-live-stage .pressure-display { justify-content: center; }
+
+.injection-svg-barrel-background { fill: color-mix(in srgb, var(--color-base-100) 82%, transparent); }

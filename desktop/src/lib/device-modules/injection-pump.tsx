@@ -78,7 +78,7 @@ function ChannelCard({ channel, index, en, online }: { channel?: InjectionChanne
               <path className="injection-tube-back" d="M374 73 H392 Q414 73 408 100 T435 132" />
               <path className="injection-tube-outline" d="M374 73 H392 Q414 73 408 100 T435 132" />
               {metrics.running && <path className="injection-flow-dashes" d="M374 73 H392 Q414 73 408 100 T435 132" />}
-              <rect className="injection-svg-body" x="110" y="42" width="242" height="62" rx="5" />
+              <rect className="injection-svg-barrel-background" x="110" y="42" width="242" height="62" rx="5" />
               {metrics.fillFraction != null && <rect className="injection-svg-liquid" x={piston} y="44" width={Math.max(0, 350 - piston)} height="58" rx="2" />}
               <g className="injection-svg-plunger" style={{ transform: `translateX(${piston - 112}px)` }}>
                 {/* The rigid rod spans the full stroke; its thumb pad stays left of the barrel flange. */}
@@ -86,10 +86,7 @@ function ChannelCard({ channel, index, en, online }: { channel?: InjectionChanne
                 <rect className="injection-svg-thumb" x="-147" y="46" width="12" height="54" rx="3" />
                 <rect className="injection-svg-seal" x="112" y="44" width="7" height="58" rx="2" />
               </g>
-              <path className="injection-svg-highlight" d="M125 95 H339" />
-              {Array.from({ length: 17 }, (_, i) => <path className="injection-svg-scale" key={i} d={`M${126 + i * 13} 43 v${i % 4 === 0 ? 17 : 9}`} />)}
-              <rect className="injection-svg-thumb" x="103" y="32" width="8" height="82" rx="3" />
-              <path className="injection-svg-body" d="M352 62 H367 V84 H352 Z M367 68 H377 V78 H367 Z" />
+              <image href="/injection-syringe-body.svg" x="102" y="30" width="277" height="86" />
             </svg>
             {live?.mode === 3 && <strong className="injection-drug-label">{metrics.showData ? channel?.drug || "--" : "--"}</strong>}
           </div>

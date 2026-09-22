@@ -15,20 +15,14 @@
 .injection-unit { margin-left: 12rpx; font-size: 26rpx; color: var(--inj-muted); }
 .injection-channel .injection-strong {  }
 .injection-syringe { height: 200rpx; position: relative; width: 100%; color: var(--inj-primary); }
-.injection-barrel { position: absolute; top: 50rpx; left: 46%; width: 35%; height: 100rpx; border: 4rpx solid var(--inj-primary); border-radius: 10rpx 16rpx 16rpx 10rpx; overflow: hidden; background: var(--inj-surface); }
+.injection-barrel { position: absolute; top: 50rpx; left: 46%; width: 35%; height: 108rpx; border: none; border-radius: 8rpx; overflow: hidden; background: var(--inj-surface); }
 .injection-liquid { position: absolute; top: 4rpx; right: 4rpx; bottom: 4rpx; left: 16%; background: var(--inj-tint); border-radius: 4rpx; }
-.injection-ticks { position: absolute; top: 0; left: 20%; width: 73%; height: 32rpx; display: flex; justify-content: space-between; }
-.injection-ticks > view { height: 16rpx; width: 2rpx; background: var(--inj-primary); opacity: .6; }
-.injection-ticks > .is-major { height: 32rpx; width: 4rpx; }
 .injection-plunger { position: absolute; top: 56rpx; left: 2%; height: 88rpx; width: 44%; transition: left 1s linear; }
 .injection-thumb { position: absolute; left: 0; top: 0; width: 14rpx; height: 88rpx; border: 4rpx solid var(--inj-primary); border-radius: 8rpx; background: var(--inj-surface); }
 .injection-rod { position: absolute; left: 14rpx; top: 34rpx; width: 100%; height: 20rpx; border-top: 4rpx solid var(--inj-primary); border-bottom: 4rpx solid var(--inj-primary); background: var(--inj-surface); }
-.injection-flange { position: absolute; top: 34rpx; left: 45%; width: 10rpx; height: 132rpx; border: 4rpx solid var(--inj-primary); background: var(--inj-surface); border-radius: 6rpx; z-index: 2; }
 .injection-stopper { position: absolute; top: 2rpx; bottom: 2rpx; left: 13%; width: 12rpx; background: var(--inj-primary); border-radius: 4rpx; transition: left 1s linear; }
 /* Center the stepped connector on the barrel and curve the tube downward. */
-.injection-nozzle { position: absolute; box-sizing: border-box; top: 82rpx; left: 81%; width: 5%; height: 36rpx; border: 4rpx solid var(--inj-primary); background: var(--inj-surface); z-index: 1; }
-.injection-nozzle::after { content: ""; position: absolute; box-sizing: border-box; left: 100%; top: 50%; transform: translateY(-50%); width: 16rpx; height: 16rpx; border: 3rpx solid var(--inj-primary); background: var(--inj-surface); }
-.injection-tube { position: absolute; left: calc(86% + 12rpx); top: 98rpx; width: 56rpx; height: 76rpx; animation-duration: inherit; }
+.injection-tube { position: absolute; left: 84.6157%; top: 104rpx; width: 56rpx; height: 76rpx; animation-duration: inherit; }
 .injection-tube::before, .injection-tube::after { content: ""; position: absolute; box-sizing: border-box; border-color: var(--inj-primary); border-style: solid; opacity: .45; }
 .injection-tube::before { left: 0; top: 0; width: 32rpx; height: 40rpx; border-width: 4rpx 4rpx 0 0; border-top-right-radius: 24rpx; }
 .injection-tube::after { left: 28rpx; top: 40rpx; width: 28rpx; height: 36rpx; border-width: 0 0 4rpx 4rpx; border-bottom-left-radius: 28rpx; }
@@ -110,3 +104,6 @@
 .injection-primary-values .injection-rate { align-items: center; text-align: center; }
 .injection-primary-values .infusion-pressure { align-items: center; text-align: center; }
 .injection-primary-values .pressure-labels { width: 100%; }
+
+/* Match the shared SVG barrel (110,42,242,62) to the liquid container. */
+.injection-body-image { position: absolute; left: 44.843%; top: 29.0968rpx; width: 40.062%; height: 149.8065rpx; pointer-events: none; }
