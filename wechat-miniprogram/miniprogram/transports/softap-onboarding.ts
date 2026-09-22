@@ -1,3 +1,4 @@
+import { tcpSocketBudget } from "../services/tcp-socket-budget";
 import { injectionModel, INJECTION_PROFILE_ID } from "../protocol/injection-protocol";
 import {
   CPR_PROFILE_ID,
@@ -180,7 +181,7 @@ export async function provisionWifiOverSoftAp(
     transport: {
       createTcpSocket:
         request.transport?.createTcpSocket ??
-        (() => (wx as unknown as { createTCPSocket(): TcpSocket }).createTCPSocket()),
+        (() => tcpSocketBudget.create(() => (wx as unknown as { createTCPSocket(): TcpSocket }).createTCPSocket())),
       createUdpSocket:
         request.transport?.createUdpSocket ??
         (() => (wx as unknown as { createUDPSocket(): UdpSocket }).createUDPSocket()),

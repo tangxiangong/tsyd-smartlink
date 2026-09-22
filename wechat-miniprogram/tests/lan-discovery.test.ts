@@ -16,19 +16,21 @@ import {
 import type { LanDevice } from "../miniprogram/services/lan-discovery";
 import type { TrustedWifiDevice } from "../miniprogram/services/trusted-wifi-store";
 
-test("candidates cover the scanned subnet without the phone or the network edges", () => {
+test("candidates cover the entire subnet", () => {
   const hosts = lanDiscoveryCandidates("192.168.1.8", "255.255.255.0");
   assert.equal(hosts.length, 253);
+  assert.ok(hosts.includes("192.168.1.7"));
+  assert.ok(hosts.includes("192.168.1.150"));
+  assert.ok(hosts.includes("192.168.1.254"));
   assert.ok(!hosts.includes("192.168.1.8"));
   assert.ok(!hosts.includes("192.168.1.0"));
   assert.ok(!hosts.includes("192.168.1.255"));
-  assert.ok(hosts.includes("192.168.1.1"));
-  assert.ok(hosts.includes("192.168.1.254"));
 });
 
 test("wide subnets are narrowed to the phone's own /24", () => {
-  assert.equal(lanDiscoveryCandidates("10.4.7.9", "255.255.0.0").length, 253);
-  assert.ok(lanDiscoveryCandidates("10.4.7.9", "255.255.0.0").every((host) => host.startsWith("10.4.7.")));
+  const hosts = lanDiscoveryCandidates("10.4.7.9", "255.255.0.0");
+  assert.equal(hosts.length, 253);
+  assert.ok(hosts.every((host) => host.startsWith("10.4.7.")));
 });
 
 test("narrow subnets scan only their own range", () => {
@@ -43,19 +45,13 @@ test("unusable interfaces produce no candidates", () => {
   assert.deepEqual(lanDiscoveryCandidates("169.254.3.4", "255.255.0.0"), []);
   assert.deepEqual(lanDiscoveryCandidates("", "255.255.255.0"), []);
 });
-
-test("remembered addresses are probed first, then neighbours, then the common DHCP pool", () => {
+test("remembered addresses are probed first, then neighbours", () => {
   const hosts = lanDiscoveryCandidates("192.168.1.8", "255.255.255.0", {
     preferred: ["192.168.1.77", "192.168.9.9", "192.168.1.8"],
   });
-
-  // The remembered in-range address wins; the out-of-range and self entries drop out.
   assert.equal(hosts[0], "192.168.1.77");
-  // Neighbours of the phone come next, closest first.
   assert.deepEqual(hosts.slice(1, 5), ["192.168.1.7", "192.168.1.9", "192.168.1.6", "192.168.1.10"]);
-  // The common DHCP pool outranks the rest of the low range.
-  assert.ok(hosts.indexOf("192.168.1.100") < hosts.indexOf("192.168.1.30"));
-  assert.ok(hosts.indexOf("192.168.1.30") < hosts.indexOf("192.168.1.200"));
+  assert.equal(hosts.length, 253);
   assert.equal(new Set(hosts).size, hosts.length);
 });
 

@@ -1,3 +1,4 @@
+import { tcpSocketBudget } from "../services/tcp-socket-budget";
 import { decodeInjectionLogFrame, decodeInjectionFrame, INJECTION_PROFILE_ID } from "../protocol/injection-protocol";
 import Taro from "@tarojs/taro";
 import {
@@ -113,9 +114,9 @@ async function connectWifiDeviceNow(
   const endpoint = `${host}:${port}`;
   await disconnectWifiDeviceNow(endpoint).catch(() => undefined);
 
-  const socket = (
+  const socket = tcpSocketBudget.create(() => (
     Taro as unknown as { createTCPSocket(): TcpSocket }
-  ).createTCPSocket();
+  ).createTCPSocket());
   const session: WifiSession = {
     endpoint,
     sessionId: `wifi:${endpoint}`,

@@ -1,3 +1,4 @@
+import { TcpSocketBudgetError } from "./tcp-socket-budget";
 export type UserFacingErrorContext =
   | "general"
   | "bluetoothScan"
@@ -27,6 +28,7 @@ export function userFacingErrorText(
   error: unknown,
   context: UserFacingErrorContext,
 ): string {
+  if (error instanceof TcpSocketBudgetError) return error.message;
   const raw = rawErrorText(error);
   if (/(?:已取消|cancelled|canceled)/i.test(raw)) return "操作已取消。";
   if (/(?:invalid-payload|无法解码|无法解析|数据长度|格式无效)/i.test(raw)) {

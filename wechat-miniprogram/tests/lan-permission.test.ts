@@ -46,13 +46,22 @@ test("iOS gets the local network permission hint, strongest on a routing failure
 
   withPlatform("ios", () => {
     assert.match(lanGuidance(blocked), /本地网络/);
-    assert.match(lanGuidance(blocked), /阻止了局域网访问/);
+    assert.match(lanGuidance(blocked), /路由拒绝/);
     // Silence alone is only advisory: it may simply be a device that is off.
     assert.match(lanGuidance(createLanProbeDiagnostics()), /本地网络/);
     assert.doesNotMatch(lanGuidance(createLanProbeDiagnostics()), /阻止了局域网访问/);
   });
 });
 
+test("Android guidance does not redirect users to iOS settings", () => {
+  const diagnostics = createLanProbeDiagnostics();
+  recordProbeError(diagnostics, "errCode:65 network is unreachable");
+  withPlatform("android", () => {
+    const message = lanGuidance(diagnostics);
+    assert.match(message, /AP 隔离/);
+    assert.doesNotMatch(message, /设置.*本地网络.*微信/);
+  });
+});
 test("Android blames the network path, never the iOS permission", () => {
   const blocked = createLanProbeDiagnostics();
   recordProbeError(blocked, "no route to host");
@@ -64,6 +73,7 @@ test("Android blames the network path, never the iOS permission", () => {
     assert.equal(lanGuidance(createLanProbeDiagnostics()), "");
   });
 });
+
 
 test("guidance is appended only when there is something to add", () => {
   withPlatform("android", () => {

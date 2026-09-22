@@ -21,16 +21,26 @@ export interface LanTcpSocket {
 
 let cachedBssid: string | null = null;
 
-/** Refreshes the BSSID used for binding; call after joining or leaving a network. */
+function isAndroidClient(): boolean {
+  try {
+    const platform = (wx as unknown as { getDeviceInfo?: () => { platform?: string } }).getDeviceInfo?.().platform;
+    return typeof platform === "string" && platform.toLowerCase() === "android";
+  } catch {
+    return false;
+  }
+}
+
+/** Refreshes the BSSID used for Android binding; iOS must not enter Wi-Fi APIs for LAN TCP. */
 export async function refreshWifiInterface(): Promise<void> {
   cachedBssid = null;
+  if (!isAndroidClient()) return;
   try {
     await wx.startWifi();
     const current = await wx.getConnectedWifi({ partialInfo: false });
     const bssid = current.wifi?.BSSID;
     cachedBssid = typeof bssid === "string" && bssid !== "" ? bssid : null;
   } catch {
-    // Without a BSSID the socket simply uses the system default route.
+    // Without a BSSID the socket uses the system default route.
   }
 }
 

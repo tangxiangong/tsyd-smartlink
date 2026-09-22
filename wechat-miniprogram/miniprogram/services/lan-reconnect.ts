@@ -1,7 +1,10 @@
+import { TcpSocketBudgetError } from "./tcp-socket-budget";
 import {
   DEVICE_TCP_PORT,
   LanUnavailableError,
   lanDiscoveryCandidates,
+  orderUnprobedHosts,
+  orderProbeEndpoints,
   probeLanDevice,
   runBoundedProbes,
   trustedDeviceId,
@@ -39,31 +42,30 @@ export interface TrustedPresence {
 /**
  * Finds one device on the LAN, cheapest path first.
  *
- * Tier one probes the addresses already known for trusted devices, which is a
- * single round trip and covers every case where the DHCP lease held. Tier two
- * falls back to an ordered sweep of the phone's own subnet. Desktop reaches the
- * same outcome with a 32-way fan-out; the mini program trades fan-out for order.
+ * Start with remembered endpoints and nearby addresses. On later batches,
+ * addresses not yet attempted take priority so a rolling socket quota cannot
+ * permanently starve the rest of the subnet.
  */
 export async function findLanDevice(options: LanScanOptions = {}): Promise<LanDevice | null> {
   const match = options.match ?? (() => true);
   const isCancelled = options.isCancelled ?? (() => false);
   const { diagnostics } = options;
   await refreshWifiInterface();
-
   const remembered = await rememberedEndpoints();
-  for (const { host, port } of remembered) {
-    if (isCancelled()) return null;
-    const device = await probeLanDevice(host, port, { diagnostics }).catch(() => null);
-    if (device && match(device)) return device;
-  }
   if (isCancelled()) return null;
-
   const rememberedHosts = remembered.map(({ host }) => host);
-  const candidates = await sweepCandidates(rememberedHosts, rememberedHosts);
+  const candidates = await sweepCandidates(rememberedHosts, rememberedHosts).catch((error: unknown) => {
+    if (remembered.length === 0) throw error;
+    return [] as string[];
+  });
+  const endpoints = orderProbeEndpoints([
+    ...remembered,
+    ...candidates.map((host) => ({ host, port: DEVICE_TCP_PORT })),
+  ]);
   return runBoundedProbes(
-    candidates,
-    async (host) => {
-      const device = await probeLanDevice(host, DEVICE_TCP_PORT, { diagnostics });
+    endpoints,
+    async ({ host, port }) => {
+      const device = await probeLanDevice(host, port, { diagnostics });
       return device && match(device) ? device : null;
     },
     { isCancelled },
@@ -109,7 +111,9 @@ export async function scanLanDevices(
       return null;
     },
     { isCancelled },
-  );
+  ).catch((error: unknown) => {
+    if (!(error instanceof TcpSocketBudgetError) || discovered.size === 0) throw error;
+  });
 
   await Promise.all(
     [...discovered.values()]
@@ -138,8 +142,11 @@ export async function locateTrustedDevice(
 ): Promise<LanDevice | null> {
   await refreshWifiInterface();
   const savedEndpoint = endpointParts(device.endpoint);
-  const saved = await probeLanDevice(savedEndpoint.host, savedEndpoint.port, { diagnostics })
-    .catch(() => null);
+  const saved = await probeLanDevice(savedEndpoint.host, savedEndpoint.port, { diagnostics, forConnection: true })
+    .catch((error: unknown) => {
+      if (error instanceof TcpSocketBudgetError) throw error;
+      return null;
+    });
   if (isCancelled()) return null;
   if (saved && trustedSavedEndpointMatchesLanProbe(device, saved)) return saved;
 
@@ -168,7 +175,6 @@ export async function scanTrustedPresence(
   const devices = await loadTrustedWifiDevices();
   if (devices.length === 0) return [];
   await refreshWifiInterface();
-
   const reachable = new Map<string, string>();
   for (const device of devices) {
     if (activeWifiEndpoints.includes(device.endpoint)) {
@@ -181,9 +187,10 @@ export async function scanTrustedPresence(
   // not moved. A broad LAN result still cannot inherit trust by endpoint, and
   // the authenticated reconnect remains the final credential check.
   await runBoundedProbes(
-    devices.filter((device) => !reachable.has(device.deviceId)),
-    async (device) => {
-      const endpoint = endpointParts(device.endpoint);
+    orderProbeEndpoints(devices.filter((device) => !reachable.has(device.deviceId))
+      .map((device) => ({ ...endpointParts(device.endpoint), device }))),
+    async ({ host, port, device }) => {
+      const endpoint = { host, port };
       const probed = await probeLanDevice(endpoint.host, endpoint.port, { diagnostics });
       if (probed && trustedSavedEndpointMatchesLanProbe(device, probed)) {
         reachable.set(device.deviceId, probed.endpoint);
@@ -191,7 +198,9 @@ export async function scanTrustedPresence(
       return null;
     },
     { isCancelled },
-  );
+  ).catch((error: unknown) => {
+    if (!(error instanceof TcpSocketBudgetError) || reachable.size === 0) throw error;
+  });
 
   // Numbered devices retain a second tier: if DHCP moved them, a subnet sweep
   // can recover their stable product-number identity and update the endpoint.
@@ -200,7 +209,10 @@ export async function scanTrustedPresence(
   );
   const discovered = isCancelled() || missingNumbered.length === 0
     ? []
-    : await scanLanDevices(isCancelled, diagnostics, activeWifiEndpoints);
+    : await scanLanDevices(isCancelled, diagnostics, activeWifiEndpoints).catch((error: unknown) => {
+      if (!(error instanceof TcpSocketBudgetError) || reachable.size === 0) throw error;
+      return [] as DiscoveredLanDevice[];
+    });
   return devices.map((device) => ({
     device,
     reachableAt: reachable.get(device.deviceId) ?? discovered.find((entry) =>
@@ -225,7 +237,7 @@ async function sweepCandidates(
   if (candidates.length === 0) {
     throw new LanUnavailableError("当前网络不支持局域网设备发现，请让手机与设备接入同一个常规 Wi-Fi");
   }
-  return candidates;
+  return orderUnprobedHosts(candidates);
 }
 
 /**

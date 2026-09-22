@@ -30,9 +30,9 @@ const ROUTE_FAILURE_PATTERNS = [
 ];
 
 const IOS_BLOCKED_HINT =
-  "iPhone 可能阻止了局域网访问：请前往「设置 → 隐私与安全性 → 本地网络」，打开「微信」的开关后重试。";
+  "iOS 返回了局域网路由拒绝：请确认「设置 → 隐私与安全性 → 本地网络 → 微信」已打开；若已打开，请检查手机与设备是否在同一 Wi-Fi，且路由器未开启访客网络或 AP 隔离。";
 const IOS_ADVISORY_HINT =
-  "若设备确已联网，请检查「设置 → 隐私与安全性 → 本地网络」中「微信」的开关是否已打开。";
+  "请确认手机与设备连接同一 Wi-Fi；如果是 iOS，也请确认「设置 → 隐私与安全性 → 本地网络 → 微信」已打开。";
 const ROUTER_HINT = "请确认手机与设备连接的是同一个 Wi-Fi，且路由器未开启访客网络或 AP 隔离。";
 
 export function createLanProbeDiagnostics(): LanProbeDiagnostics {

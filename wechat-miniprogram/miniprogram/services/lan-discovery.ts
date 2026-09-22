@@ -1,3 +1,4 @@
+import { tcpSocketBudget, TcpSocketBudgetError } from "./tcp-socket-budget";
 import { INJECTION_PROFILE_ID } from "../protocol/injection-protocol";
 import {
   CPR_PROFILE_ID,
@@ -22,9 +23,9 @@ const PROBE_RESPONSE_TIMEOUT_MS = 700;
  * every mobile OS handles comfortably and let `runBoundedProbes` discover the
  * real ceiling if socket creation ever fails.
  */
-const DEFAULT_PROBE_CONCURRENCY = 8;
+const DEFAULT_PROBE_CONCURRENCY = 4;
 /** Bounds the back-off loop so a permanently refusing platform still terminates. */
-const MAX_CAPACITY_RETRIES = 3;
+const MAX_CAPACITY_RETRIES = 2;
 /** Desktop `supports_directed_broadcast` only trusts prefixes of /30 or shorter. */
 const MAX_SCAN_PREFIX_LENGTH = 30;
 /** Desktop `lan_discovery_candidates` widens every scan to at least a /24. */
@@ -147,14 +148,18 @@ export async function runBoundedProbes<T, R>(
   let ceiling = Math.max(1, options.initialConcurrency ?? DEFAULT_PROBE_CONCURRENCY);
   let inFlight = 0;
   let found: R | null = null;
+  let budgetError: TcpSocketBudgetError | null = null;
 
-  return new Promise<R | null>((resolve) => {
+  return new Promise<R | null>((resolve, reject) => {
     const settleIfIdle = () => {
-      if (inFlight === 0) resolve(found);
+      if (inFlight === 0) {
+        if (budgetError && found === null && !isCancelled()) reject(budgetError);
+        else resolve(found);
+      }
     };
 
     const pump = () => {
-      if (found !== null || isCancelled()) {
+      if (found !== null || budgetError || isCancelled()) {
         settleIfIdle();
         return;
       }
@@ -166,6 +171,10 @@ export async function runBoundedProbes<T, R>(
             if (result !== null && found === null) found = result;
           })
           .catch((error: unknown) => {
+            if (error instanceof TcpSocketBudgetError) {
+              budgetError = error;
+              return;
+            }
             if (!(error instanceof ProbeCapacityError)) return;
             // Back off and give this address another chance once sockets free up.
             ceiling = Math.max(1, Math.floor(ceiling / 2));
@@ -199,13 +208,17 @@ export async function probeLanDevice(
   options: {
     createSocket?: () => LanTcpSocket;
     diagnostics?: LanProbeDiagnostics;
+    /** A user-requested reconnect may use the reserved connection slots. */
+    forConnection?: boolean;
   } = {},
 ): Promise<LanDevice | null> {
-  const { createSocket = defaultSocketFactory, diagnostics } = options;
+  const { createSocket = () => defaultSocketFactory(options.forConnection ?? false), diagnostics } = options;
   let socket: LanTcpSocket;
   try {
     socket = createSocket();
+    probeOrder.set(`${host}:${port}`, ++probeSequence);
   } catch (error) {
+    if (error instanceof TcpSocketBudgetError) throw error;
     throw new ProbeCapacityError(errorText(error));
   }
 
@@ -324,8 +337,8 @@ function helloDatagram(): ArrayBuffer {
   return bytes.buffer as ArrayBuffer;
 }
 
-function defaultSocketFactory(): LanTcpSocket {
-  return (wx as unknown as { createTCPSocket(): LanTcpSocket }).createTCPSocket();
+function defaultSocketFactory(forConnection: boolean): LanTcpSocket {
+  return tcpSocketBudget.create(() => (wx as unknown as { createTCPSocket(): LanTcpSocket }).createTCPSocket(), !forConnection);
 }
 
 function errorText(error: unknown): string {
@@ -359,4 +372,18 @@ function prefixLengthOf(mask: number[]): number | null {
   if (value === 0) return 0;
   const ones = 32 - Math.log2(0x1_0000_0000 - value);
   return Number.isInteger(ones) ? ones : null;
+}
+
+// Failed-to-create sockets do not advance discovery. Stable sorting retains the
+// preferred/neighbour ordering among addresses that have never been attempted.
+const probeOrder = new Map<string, number>();
+let probeSequence = 0;
+export function orderUnprobedHosts(hosts: readonly string[], port = DEVICE_TCP_PORT): string[] {
+  return [...hosts].sort((a, b) =>
+    (probeOrder.get(`${a}:${port}`) ?? 0) - (probeOrder.get(`${b}:${port}`) ?? 0));
+}
+
+export function orderProbeEndpoints<T extends { host: string; port: number }>(endpoints: readonly T[]): T[] {
+  return [...endpoints].sort((a, b) =>
+    (probeOrder.get(`${a.host}:${a.port}`) ?? 0) - (probeOrder.get(`${b.host}:${b.port}`) ?? 0));
 }

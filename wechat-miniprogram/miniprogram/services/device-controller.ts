@@ -1,3 +1,4 @@
+import { TcpSocketBudgetError } from "./tcp-socket-budget";
 import { injectionModel, INJECTION_PROFILE_ID } from "../protocol/injection-protocol";
 import {
   connectBleDevice,
@@ -43,6 +44,7 @@ import {
 } from "./trusted-wifi-store";
 import type { BleDevice, DeviceProfile } from "./types";
 import type { WifiSessionRequest } from "./wifi-onboarding";
+import { refreshWifiInterface } from "./wifi-interface";
 import { userFacingErrorText } from "./user-facing-error";
 import { isExplicitWifiInvalidPin } from "./connection-recovery";
 import { PairingPinRequiredError } from "../transports/ble-transport";
@@ -108,7 +110,6 @@ export async function provisionAndEstablishWifiSession(
     const endpoint = await provisionWifiOverBle(bleProfile.address, ssid, password);
     await disconnectBleDevice(bleProfile.address);
     bleProfile = null;
-
     wifiProfile = await establishWifiEndpointSession({
       endpoint,
       deviceDisplayName: alias,
@@ -134,6 +135,10 @@ export async function establishWifiEndpointSession(
   setConnectionState("connecting");
   let profile: DeviceProfile | null = null;
   try {
+    // The SoftAP transaction has just switched the phone back to the target
+    // WLAN. Refresh the BSSID before opening telemetry; otherwise Android can
+    // keep routing the new socket over the stale setup-network binding.
+    await refreshWifiInterface();
     const deadline = Date.now() + 30_000;
     let connected: DeviceProfile | null = null;
     while (!connected) {
@@ -146,8 +151,9 @@ export async function establishWifiEndpointSession(
           handoff.profileId ?? 1,
         );
       } catch (error) {
-        if (Date.now() >= deadline) throw error;
+        if (error instanceof TcpSocketBudgetError || Date.now() >= deadline) throw error;
         await new Promise((resolve) => setTimeout(resolve, 350));
+        await refreshWifiInterface();
       }
     }
     if (isCancelled()) {
