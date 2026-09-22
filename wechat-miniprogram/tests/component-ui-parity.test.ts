@@ -148,9 +148,20 @@ test("overview uses semantic signal and complete trust and pairing actions", () 
   assert.match(source, /<ConnectionBody>/);
   assert.doesNotMatch(css, /height:\s*62vh/);
   assert.match(source, /const bleScanning = snapshot\.connectionState === "discovering"/);
-  assert.match(source, /scan-button \$\{bleScanning \? "is-scanning" : ""\}[\s\S]*disabled=\{busy \|\| bleScanning\}[\s\S]*\{bleScanning \? "扫描中" : "扫描"\}/);
-  assert.match(source, /scan-button \$\{lanScanning \? "is-scanning" : ""\}/);
-  assert.match(source, /scan-button \$\{softApScanning \? "is-scanning" : ""\}/);
+  // Scanning uses aria-disabled to preserve the primary background; handlers
+  // prevent duplicate scans while native disabled remains tied to busy state.
+  for (const state of ["bleScanning", "lanScanning", "softApScanning"]) {
+    const button = [...source.matchAll(/<Button\b[\s\S]*?<\/Button>/g)]
+      .find(([markup]) => markup.includes(`scan-button \${${state} ? "is-scanning" : ""}`))?.[0] ?? "";
+    assert.notEqual(button, "", `${state} scan button must exist`);
+    assert.match(button, /disabled=\{busy\}/);
+    assert.match(button, new RegExp(`aria-disabled=\\{${state}\\}`));
+    assert.match(button, new RegExp(`label=\\{${state} \\? "扫描中" : "扫描"\\}`));
+    assert.match(button, /tone="on-primary"/);
+  }
+  assert.match(source, /async function scan\(\): Promise<void>\s*\{\s*if \(busy \|\| snapshot\.connectionState === "discovering"\) return;/);
+  assert.match(source, /async function scanLan\(\): Promise<void>\s*\{\s*if \(busy \|\| lanScanning\) return;/);
+  assert.match(source, /async function scanSoftAp\(\): Promise<void>\s*\{\s*if \(busy \|\| softApScanning\) return;/);
   assert.doesNotMatch(source, /正在扫描附近设备/);
   assert.match(css, /\.device-empty\s*\{[^}]*border:\s*1rpx dashed var\(--base-300\)/s);
 
@@ -199,7 +210,7 @@ test("overview uses semantic signal and complete trust and pairing actions", () 
   assert.match(css, /\.device-option\s*\{[^}]*width:\s*100%/s);
   assert.match(css, /\.device-option-select\s*\{[^}]*width:\s*0;[^}]*flex:\s*1/s);
   assert.match(css, /\.device-option-badges \.badge\s*\{[^}]*white-space:\s*nowrap/s);
-  assert.match(css, /\.scan-button\.is-scanning[^{]*\{[^}]*opacity:\s*1 !important;[^}]*background:\s*linear-gradient\(136deg,[^;]*rgba\(14, 130, 125, 0\.88\) !important;[^}]*color:\s*#fff !important/s);
+  assert.match(css, /\.scan-button\.is-scanning[^{]*\{[^}]*opacity:\s*1 !important;[^}]*background-image:\s*none !important;[^}]*background:\s*#0e827d !important;[^}]*color:\s*#fff !important/s);
 
   // Keep a full 88rpx touch target while the visible button layers stay close
   // to desktop sizing instead of filling half of a mobile card.
@@ -216,7 +227,8 @@ test("overview uses semantic signal and complete trust and pairing actions", () 
   assert.match(css, /\.trusted-connect\s*\{[^}]*width:\s*136rpx;[^}]*height:\s*64rpx/s);
   assert.match(css, /\.device-option-forget-visual\s*\{[^}]*width:\s*64rpx;[^}]*height:\s*64rpx/s);
   assert.match(css, /\.trusted-refresh\s*\{[^}]*right:\s*0;[^}]*width:\s*160rpx/s);
-  assert.match(source, /iconClassName=\{wifiScanning \|\| snapshot\.connectionState === "discovering" \? "inline-spinner" : ""\}/);
+  assert.match(trustedSection, /aria-disabled=\{wifiScanning \|\| snapshot\.connectionState === "discovering"\}/);
+  assert.match(trustedSection, /iconClassName=\{wifiScanning \? "inline-spinner" : ""\}/);
   assert.match(source, /<AppIcon name="refresh" tone="content" className="inline-spinner session-action-spinner" \/>/);
   assert.doesNotMatch(css, /\.inline-spinner\s*\{[^}]*border:/s);
   assert.match(css, /\.trusted-card,\s*\.session-card\s*\{[^}]*width:\s*100%;[^}]*max-width:\s*640rpx/s);
