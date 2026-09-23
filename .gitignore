@@ -12,3 +12,4 @@ wechat-miniprogram/miniprogram_npm/
 .env
 .env.*
 !.env.example
+flutter_app/
