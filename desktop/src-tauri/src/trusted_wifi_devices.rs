@@ -252,7 +252,7 @@ fn validate_pairing_pin(pairing_pin: &str) -> Result<(), String> {
     if pairing_pin.len() == 6 && pairing_pin.bytes().all(|byte| byte.is_ascii_digit()) {
         Ok(())
     } else {
-        Err("WiFi 配对码格式不正确".to_string())
+        Err("WiFi 密码错误".to_string())
     }
 }
 

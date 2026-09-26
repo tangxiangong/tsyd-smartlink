@@ -22,9 +22,10 @@ use uuid::Uuid;
 
 use crate::cpr_protocol::{
     AlarmLifecycle, BatteryPayload, CPR_PROFILE_ID, CprFrame, CprMode, DeviceRunState, FrameType,
-    HelloAckPayload, INFUSION_PROFILE_ID, LogDayPayload, LogEventPayload, LogLevel,
-    LogModuleUsagePayload, LogStoragePayload, SUPPORTED_LOG_EVENT_CODES, SessionCloseReason,
-    StatusPayload, StoredLogPayload, StreamSamplePayload, TargetsPayload,
+    HelloAckPayload, INFUSION_PROFILE_ID, INJECTION_PROFILE_ID, InjectionLogDetail,
+    InjectionLogDetailDto, LogDayPayload, LogEventPayload, LogLevel, LogModuleUsagePayload,
+    LogStoragePayload, SUPPORTED_LOG_EVENT_CODES, SessionCloseReason, StatusPayload,
+    StoredLogPayload, StreamSamplePayload, TargetsPayload,
 };
 use crate::device_protocol::{
     DeviceFrame, DeviceFrameEvent, DeviceFrameStreamDecoder, MIN_FRAME_LEN,
@@ -281,6 +282,8 @@ pub struct HistoricalLogDto {
     arg0: u16,
     arg1: u16,
     summary: String,
+    /// Profile 3 record detail page values.
+    injection: Option<InjectionLogDetailDto>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1417,17 +1420,7 @@ impl DesktopBleSession {
                 let mut request = [0u8; 8];
                 request[..4].copy_from_slice(&day.date_yyyymmdd.to_le_bytes());
                 request[4..].copy_from_slice(&record_index.to_le_bytes());
-                let response = self
-                    .send_frame_with_payload_timeout_and_wait(
-                        FrameType::StoredLogRequest,
-                        &request,
-                        &[FrameType::StoredLog],
-                        RESPONSE_RETRIES,
-                        LOG_QUERY_TIMEOUT,
-                    )
-                    .await?;
-                let record = StoredLogPayload::decode_for_profile(profile_id, response.payload())
-                    .map_err(|error| format!("无法解码历史日志响应：{error:?}"))?;
+                let record = self.request_stored_log(profile_id, &request).await?;
                 logs.push(historical_log(
                     profile_id,
                     day.date_yyyymmdd,
@@ -1533,20 +1526,10 @@ impl DesktopBleSession {
                 let mut payload = [0u8; 8];
                 payload[..4].copy_from_slice(&day.date_yyyymmdd.to_le_bytes());
                 payload[4..].copy_from_slice(&record_index.to_le_bytes());
-                let response = self
-                    .send_frame_with_payload_timeout_and_wait(
-                        FrameType::StoredLogRequest,
-                        &payload,
-                        &[FrameType::StoredLog],
-                        RESPONSE_RETRIES,
-                        LOG_QUERY_TIMEOUT,
-                    )
-                    .await?;
+                let stored = self.request_stored_log(profile_id, &payload).await?;
                 if !self.history_request_is_current(request.request_id) {
                     return Err("日志查询已被新的请求取消".to_string());
                 }
-                let stored = StoredLogPayload::decode_for_profile(profile_id, response.payload())
-                    .map_err(|error| format!("无法解码历史日志响应：{error:?}"))?;
                 cursor.record_offset += 1;
                 scanned_records = scanned_records.saturating_add(1);
                 let record = historical_log(profile_id, day.date_yyyymmdd, record_index, stored);
@@ -1594,6 +1577,42 @@ impl DesktopBleSession {
             next_cursor: None,
             scanned_records,
         })
+    }
+
+    /// Profile 3 records span STORED_LOG and STORED_LOG_DETAIL; both are read
+    /// before a record is listed or exported.
+    async fn request_stored_log(
+        &self,
+        profile_id: u16,
+        request: &[u8; 8],
+    ) -> Result<StoredLogPayload, String> {
+        let response = self
+            .send_frame_with_payload_timeout_and_wait(
+                FrameType::StoredLogRequest,
+                request,
+                &[FrameType::StoredLog],
+                RESPONSE_RETRIES,
+                LOG_QUERY_TIMEOUT,
+            )
+            .await?;
+        let mut record = StoredLogPayload::decode_for_profile(profile_id, response.payload())
+            .map_err(|error| format!("无法解码历史日志响应：{error:?}"))?;
+        if profile_id == INJECTION_PROFILE_ID {
+            let detail = self
+                .send_frame_with_payload_timeout_and_wait(
+                    FrameType::StoredLogDetailRequest,
+                    request,
+                    &[FrameType::StoredLogDetail],
+                    RESPONSE_RETRIES,
+                    LOG_QUERY_TIMEOUT,
+                )
+                .await?;
+            record.injection = Some(
+                InjectionLogDetail::decode(response.payload(), detail.payload())
+                    .map_err(|error| format!("无法解码历史日志详情响应：{error:?}"))?,
+            );
+        }
+        Ok(record)
     }
 
     async fn request_history_day(&self, day_index: u16) -> Result<LogDayPayload, String> {
@@ -1980,7 +1999,7 @@ fn validate_pairing_pin(pairing_pin: &str) -> Result<(), String> {
     {
         Ok(())
     } else {
-        Err("蓝牙配对码格式不正确".to_string())
+        Err("蓝牙密码错误".to_string())
     }
 }
 
@@ -2441,6 +2460,7 @@ fn expected_contains_log_response(expected: &[FrameType]) -> bool {
             frame_type,
             FrameType::LogDay
                 | FrameType::StoredLog
+                | FrameType::StoredLogDetail
                 | FrameType::LogStorage
                 | FrameType::LogModuleUsage
         )
@@ -2448,7 +2468,7 @@ fn expected_contains_log_response(expected: &[FrameType]) -> bool {
 }
 
 fn is_log_response_opcode(opcode: u8) -> bool {
-    matches!(opcode, 0x33 | 0x35 | 0x37 | 0x39 | 0x7F)
+    matches!(opcode, 0x33 | 0x35 | 0x37 | 0x39 | 0x3B | 0x7F)
 }
 
 fn device_error_message(transport: &str, frame: &CprFrame) -> String {
@@ -2735,6 +2755,7 @@ fn historical_log(
         arg0: log.arg0,
         arg1: log.arg1,
         summary: log.summary_for_profile(profile_id),
+        injection: log.injection.map(Into::into),
     }
 }
 
@@ -3123,6 +3144,7 @@ mod tests {
             arg0: 1,
             arg1: 2,
             summary: "系统发生看门狗复位".to_string(),
+            injection: None,
         };
         let filters = HistoryFiltersDto {
             query: "看门狗".to_string(),

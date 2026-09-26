@@ -24,9 +24,10 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::{
     cpr_protocol::{
         AlarmLifecycle, BatteryPayload, CPR_PROFILE_ID, CprFrame, CprMode, DeviceRunState,
-        FrameType, HelloAckPayload, INFUSION_PROFILE_ID, LogDayPayload, LogEventPayload, LogLevel,
-        LogModuleUsagePayload, LogStoragePayload, SUPPORTED_LOG_EVENT_CODES, SessionCloseReason,
-        StatusPayload, StoredLogPayload, StreamSamplePayload, TargetsPayload,
+        FrameType, HelloAckPayload, INFUSION_PROFILE_ID, INJECTION_PROFILE_ID, InjectionLogDetail,
+        InjectionLogDetailDto, LogDayPayload, LogEventPayload, LogLevel, LogModuleUsagePayload,
+        LogStoragePayload, SUPPORTED_LOG_EVENT_CODES, SessionCloseReason, StatusPayload,
+        StoredLogPayload, StreamSamplePayload, TargetsPayload,
     },
     device_protocol::{DeviceFrame, DeviceFrameEvent},
     network_interfaces::Ipv4Interface,
@@ -199,6 +200,8 @@ pub struct HistoricalLogDto {
     arg0: u16,
     arg1: u16,
     summary: String,
+    /// Profile 3 record detail page values.
+    injection: Option<InjectionLogDetailDto>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -215,7 +218,10 @@ pub struct LogStorageDto {
     module_records: Vec<u32>,
 }
 
-fn log_storage_dto(storage: LogStoragePayload, usage: LogModuleUsagePayload) -> LogStorageDto {
+pub(crate) fn log_storage_dto(
+    storage: LogStoragePayload,
+    usage: LogModuleUsagePayload,
+) -> LogStorageDto {
     LogStorageDto {
         online: storage.online,
         mounted: storage.mounted,
@@ -244,11 +250,11 @@ pub struct WifiHistoryRequest {
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryCursorDto {
-    day_index: u16,
-    record_offset: u32,
-    date_yyyymmdd: Option<u32>,
-    snapshot_record_count: Option<u32>,
-    before_date_yyyymmdd: Option<u32>,
+    pub(crate) day_index: u16,
+    pub(crate) record_offset: u32,
+    pub(crate) date_yyyymmdd: Option<u32>,
+    pub(crate) snapshot_record_count: Option<u32>,
+    pub(crate) before_date_yyyymmdd: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -265,24 +271,27 @@ pub struct HistoryFiltersDto {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WifiHistoryPageRequest {
-    endpoint: String,
-    request_id: u64,
-    cursor: Option<HistoryCursorDto>,
-    page_size: usize,
-    scan_size: u32,
+    pub(crate) endpoint: String,
+    pub(crate) request_id: u64,
+    pub(crate) cursor: Option<HistoryCursorDto>,
+    pub(crate) page_size: usize,
+    pub(crate) scan_size: u32,
     #[serde(default)]
-    filters: HistoryFiltersDto,
+    pub(crate) filters: HistoryFiltersDto,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryPageDto {
-    records: Vec<HistoricalLogDto>,
-    next_cursor: Option<HistoryCursorDto>,
-    scanned_records: u32,
+    pub(crate) records: Vec<HistoricalLogDto>,
+    pub(crate) next_cursor: Option<HistoryCursorDto>,
+    pub(crate) scanned_records: u32,
 }
 
-fn validate_history_filters(profile_id: u16, filters: &HistoryFiltersDto) -> Result<(), String> {
+pub(crate) fn validate_history_filters(
+    profile_id: u16,
+    filters: &HistoryFiltersDto,
+) -> Result<(), String> {
     if !matches!(
         filters.level.as_str(),
         "" | "all" | "INFO" | "WARN" | "ERROR" | "DEBUG"
@@ -1024,16 +1033,7 @@ impl DesktopWifiSession {
                 let mut request = [0u8; 8];
                 request[..4].copy_from_slice(&day.date_yyyymmdd.to_le_bytes());
                 request[4..].copy_from_slice(&record_index.to_le_bytes());
-                let response = self
-                    .request_with_timeout(
-                        FrameType::StoredLogRequest,
-                        &request,
-                        &[FrameType::StoredLog],
-                        LOG_QUERY_TIMEOUT_MS,
-                    )
-                    .await?;
-                let record = StoredLogPayload::decode_for_profile(profile_id, response.payload())
-                    .map_err(|_| "设备历史日志响应格式不正确".to_string())?;
+                let record = self.request_stored_log(profile_id, &request).await?;
                 logs.push(historical_log(
                     profile_id,
                     day.date_yyyymmdd,
@@ -1138,19 +1138,10 @@ impl DesktopWifiSession {
                 let mut payload = [0u8; 8];
                 payload[..4].copy_from_slice(&day.date_yyyymmdd.to_le_bytes());
                 payload[4..].copy_from_slice(&record_index.to_le_bytes());
-                let response = self
-                    .request_with_timeout(
-                        FrameType::StoredLogRequest,
-                        &payload,
-                        &[FrameType::StoredLog],
-                        LOG_QUERY_TIMEOUT_MS,
-                    )
-                    .await?;
+                let stored = self.request_stored_log(profile_id, &payload).await?;
                 if !self.history_request_is_current(request.request_id) {
                     return Err("日志查询已被新的请求取消".to_string());
                 }
-                let stored = StoredLogPayload::decode_for_profile(profile_id, response.payload())
-                    .map_err(|_| "设备历史日志响应格式不正确".to_string())?;
                 cursor.record_offset += 1;
                 scanned_records = scanned_records.saturating_add(1);
                 let record = historical_log(profile_id, day.date_yyyymmdd, record_index, stored);
@@ -1197,6 +1188,40 @@ impl DesktopWifiSession {
             next_cursor: None,
             scanned_records,
         })
+    }
+
+    /// Profile 3 records span STORED_LOG and STORED_LOG_DETAIL; both are read
+    /// before a record is listed or exported.
+    async fn request_stored_log(
+        &self,
+        profile_id: u16,
+        request: &[u8; 8],
+    ) -> Result<StoredLogPayload, String> {
+        let response = self
+            .request_with_timeout(
+                FrameType::StoredLogRequest,
+                request,
+                &[FrameType::StoredLog],
+                LOG_QUERY_TIMEOUT_MS,
+            )
+            .await?;
+        let mut record = StoredLogPayload::decode_for_profile(profile_id, response.payload())
+            .map_err(|_| "设备历史日志响应格式不正确".to_string())?;
+        if profile_id == INJECTION_PROFILE_ID {
+            let detail = self
+                .request_with_timeout(
+                    FrameType::StoredLogDetailRequest,
+                    request,
+                    &[FrameType::StoredLogDetail],
+                    LOG_QUERY_TIMEOUT_MS,
+                )
+                .await?;
+            record.injection = Some(
+                InjectionLogDetail::decode(response.payload(), detail.payload())
+                    .map_err(|_| "设备历史日志详情响应格式不正确".to_string())?,
+            );
+        }
+        Ok(record)
     }
 
     async fn request_history_day(&self, day_index: u16) -> Result<LogDayPayload, String> {
@@ -1566,7 +1591,7 @@ fn validate_pairing_pin(pairing_pin: &str) -> Result<(), String> {
     {
         Ok(())
     } else {
-        Err("WiFi 配对码格式不正确".to_string())
+        Err("WiFi 密码错误".to_string())
     }
 }
 
@@ -2238,6 +2263,7 @@ fn expected_contains_log_response(expected: &[FrameType]) -> bool {
             frame_type,
             FrameType::LogDay
                 | FrameType::StoredLog
+                | FrameType::StoredLogDetail
                 | FrameType::LogStorage
                 | FrameType::LogModuleUsage
         )
@@ -2245,7 +2271,7 @@ fn expected_contains_log_response(expected: &[FrameType]) -> bool {
 }
 
 fn is_log_response_opcode(opcode: u8) -> bool {
-    matches!(opcode, 0x33 | 0x35 | 0x37 | 0x39 | 0x7F)
+    matches!(opcode, 0x33 | 0x35 | 0x37 | 0x39 | 0x3B | 0x7F)
 }
 
 fn device_error_message(transport: &str, frame: &CprFrame) -> String {
@@ -2554,7 +2580,7 @@ fn log_event(endpoint: &str, log: LogEventPayload) -> TelemetryLogEvent {
     }
 }
 
-fn historical_log(
+pub(crate) fn historical_log(
     profile_id: u16,
     date_yyyymmdd: u32,
     record_index: u32,
@@ -2579,10 +2605,11 @@ fn historical_log(
         arg0: log.arg0,
         arg1: log.arg1,
         summary: log.summary_for_profile(profile_id),
+        injection: log.injection.map(Into::into),
     }
 }
 
-fn history_matches(record: &HistoricalLogDto, filters: &HistoryFiltersDto) -> bool {
+pub(crate) fn history_matches(record: &HistoricalLogDto, filters: &HistoryFiltersDto) -> bool {
     let raw_date = format!("{:08}", record.date_yyyymmdd);
     let date = if raw_date == "00000000" {
         "--".to_string()

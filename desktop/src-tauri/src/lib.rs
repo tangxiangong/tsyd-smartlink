@@ -1,5 +1,6 @@
 pub mod cpr_protocol;
 mod desktop_ble;
+mod desktop_serial;
 mod desktop_wifi;
 pub mod device_protocol;
 mod diagnostic_log;
@@ -8,6 +9,7 @@ mod host_wifi;
 mod network_interfaces;
 #[cfg(target_os = "linux")]
 mod network_manager;
+mod serial_protocol;
 mod softap_identity;
 mod softap_onboarding;
 mod softap_transport;
@@ -828,6 +830,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(desktop_ble::DesktopBleState::default())
         .manage(desktop_wifi::DesktopWifiState::default())
+        .manage(desktop_serial::DesktopSerialState::default())
         .manage(wifi_onboarding::WifiOnboardingState::default())
         .manage(wifi_provisioning::WifiProvisioningState::default())
         .setup(|app| {
@@ -846,6 +849,11 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            desktop_serial::serial_ports,
+            desktop_serial::serial_connect,
+            desktop_serial::serial_disconnect,
+            desktop_serial::serial_load_history_page,
+            desktop_serial::serial_load_log_storage,
             latest_release_info,
             export_machine_logs,
             start_machine_log_export,

@@ -15,10 +15,11 @@ crate-type = ["cdylib", "rlib", "staticlib"]
 name = "tsyd_smartlink_lib"
 
 [dependencies]
-btleplug = "0.12"
+btleplug = "0.13"
 chrono = "0.4"
 crc32fast = "1"
 csv = "1.4"
+encoding_rs = "0.8"
 futures = "0.3"
 keyring = "4.1"
 rust_xlsxwriter = { version = "0.99", features = ["constant_memory"] }
@@ -30,19 +31,20 @@ tauri-plugin-dialog = "2"
 tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
 tokio = { version = "1", features = ["io-util", "net", "sync", "time"] }
+tokio-serial = "5.5"
 uuid = { version = "1", features = ["v4"] }
 zeroize = "1.9"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = "5.18"
+zbus = "5.19"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-core-location = { version = "0.3.2", features = ["CLLocationManager"] }
-objc2-core-wlan = "0.3.2"
-objc2-foundation = "0.3.2"
+objc2-core-location = { version = "0.3", features = ["CLLocationManager"] }
+objc2-core-wlan = "0.3"
+objc2-foundation = "0.3"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.61.2", features = [
+windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_Ndis",
     "Win32_NetworkManagement_WiFi",
@@ -53,4 +55,4 @@ windows-sys = { version = "0.61.2", features = [
 tauri-build = { version = "2", features = [] }
 
 [dev-dependencies]
-calamine = "0.36.1"
+calamine = "0.36"

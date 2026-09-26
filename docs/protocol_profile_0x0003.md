@@ -22,7 +22,7 @@ The legacy `totalDays` field in both responses is the **stream-entry count**
 
 `STORED_LOG_REQUEST` remains two little-endian u32 values: stream key `0`, then
 absolute physical record index. Out-of-range indices and nonzero stream keys
-are rejected. The response is **16 bytes for Profile 3**:
+are rejected. The response is **32 bytes for Profile 3**:
 
 | Offset | Size | Value |
 | --- | --- | --- |
@@ -33,13 +33,42 @@ are rejected. The response is **16 bytes for Profile 3**:
 | 8 | 2 | Trigger |
 | 10 | 2 | Mode |
 | 12 | 4 | Record date, YYYYMMDD; 0 means invalid/missing RTC date |
+| 16 | 4 | Rate, 0.01 mL/h |
+| 20 | 4 | VTBD (待入量), 0.01 mL |
+| 24 | 4 | Infused total (已入量), 0.01 mL |
+| 28 | 4 | Dose, 0.01 of the dose unit |
+
+The remaining record detail page fields do not fit the 32-byte frame payload
+limit. `STORED_LOG_DETAIL_REQUEST` (`0x3A`) takes the same 8-byte request as
+`STORED_LOG_REQUEST` and returns `STORED_LOG_DETAIL` (`0x3B`), 32 bytes:
+
+| Offset | Size | Value |
+| --- | --- | --- |
+| 0 | 1 | Syringe size index: 1, 2, 5, 10, 20, 30, 50 mL; 7 and 8 undefined |
+| 1 | 1 | Pressure level 0–20, shown as `50 + level * 5` kPa |
+| 2 | 1 | Dose unit index (`cst_cDoseUnit_List`, 0–54) |
+| 3 | 1 | Program stage, zero based |
+| 4 | 1 | Program stage count |
+| 5 | 1 | Brand length, 0–26 |
+| 6 | 26 | Brand as UTF-8 converted from the stored GBK name, zero padded |
+
+Both responses apply the same index, stream-key and record validation; the
+opcode is only accepted by Profile 3. Invalid brand bytes yield an empty brand,
+not a rejected record. Dose and dose unit are written only in drug/weight mode
+and stages only in program mode, so clients show them only for those modes.
+`drugConc`, `drugUnit` and `presLevel1` are never written and are not sent.
+Clients read both responses for every record before listing or exporting it.
+
+Event, trigger and mode text follows the pump's record pages (`UI_Record.c`,
+`UI_Mode.c`), e.g. `开始输液；手动；体重模式；速度 12.34 mL/h；待入量 50.00 mL；
+已入量 1.20 mL；剂量 0.99 mg/kg/min；压力等级 80 kPa；注射器 平安 50 mL`.
 
 Profiles 1 and 2 retain their existing 12-byte record format and date paging.
 Invalid RTC date/time fields do not invalidate the event. Clients display these
 unknown fields as `--`, preserving valid dates or times independently. Other
 event, channel, trigger and mode validation remains unchanged.
-The updated Profile 3 firmware and clients must be deployed together; old
-12-byte Profile 3 records are rejected rather than assigned an invented date.
+The updated Profile 3 firmware and clients must be deployed together; older
+16-byte Profile 3 records are rejected.
 
 Clients snapshot the total count when starting a query/export, request indices
 0 through snapshotCount-1, and preserve that order in lists and exports. New
