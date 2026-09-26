@@ -327,7 +327,7 @@ export default function OverviewPage() {
   }
 
   async function connectPendingLanDevice(): Promise<void> {
-    if (!pendingLanDevice || !lanAlias.trim() || busy || !/^[0-9]{6}$/.test(pairingPin)) return;
+    if (!pendingLanDevice || !lanAlias.trim() || busy) return;
     setBusy(true);
     try {
       const profile = await connectLanWifiDevice(
@@ -398,7 +398,6 @@ export default function OverviewPage() {
     if (
       !pendingDevice ||
       !deviceAlias.trim() ||
-      (requiresPin && !/^[0-9]{6}$/.test(pairingPin)) ||
       busy
     ) return;
     if (snapshot.connectionKind === "wifi" && !ssid.trim()) {
@@ -446,10 +445,6 @@ export default function OverviewPage() {
   async function startSelectedSoftAp(): Promise<void> {
     if (softApUnavailable) return;
     if (!selectedSoftApDevice || !softApAlias.trim() || busy || !ssid.trim()) return;
-    if (!/^[0-9]{6}$/.test(pairingPin)) {
-      void Taro.showToast({ title: "请输入六位设备 PIN", icon: "none" });
-      return;
-    }
     setBusy(true);
     const attempt = ++onboardingAttempt.current;
     setPendingHandoff(null);
@@ -1355,14 +1350,10 @@ export default function OverviewPage() {
                         <Input
                           className="field-input"
                           password
-                          type="number"
-                          maxlength={6}
                           value={pairingPin}
                           disabled={busy}
-                          placeholder="请输入六位设备 PIN"
-                          onInput={(event) =>
-                            setPairingPin(event.detail.value.replace(/\D/g, "").slice(0, 6))
-                          }
+                          placeholder="设备 PIN"
+                          onInput={(event) => setPairingPin(event.detail.value)}
                         />
                       </View>
                       <View
@@ -1410,7 +1401,7 @@ export default function OverviewPage() {
                       </View>
                       <Button
                         className="primary-button softap-start"
-                        disabled={busy || !softApAlias.trim() || !ssid.trim() || !/^[0-9]{6}$/.test(pairingPin)}
+                        disabled={busy || !softApAlias.trim() || !ssid.trim()}
                         onClick={() => void startSelectedSoftAp()}
                       >
                         {busy
@@ -1451,13 +1442,9 @@ export default function OverviewPage() {
               <Input
                 className="field-input"
                 password
-                type="number"
-                maxlength={6}
                 value={pairingPin}
-                placeholder="请输入六位设备 PIN"
-                onInput={(event) =>
-                  setPairingPin(event.detail.value.replace(/\D/g, "").slice(0, 6))
-                }
+                placeholder="设备 PIN"
+                onInput={(event) => setPairingPin(event.detail.value)}
               />
             </View>
             <View
@@ -1486,7 +1473,7 @@ export default function OverviewPage() {
               </Button>
               <Button
                 className="primary-button"
-                disabled={busy || !lanAlias.trim() || !/^[0-9]{6}$/.test(pairingPin)}
+                disabled={busy || !lanAlias.trim()}
                 onClick={() => void connectPendingLanDevice()}
               >
                 {busy
@@ -1525,11 +1512,9 @@ export default function OverviewPage() {
                   <Input
                     className="field-input"
                     password
-                    type="number"
-                    maxlength={6}
                     value={pairingPin}
-                    placeholder="请输入六位设备 PIN"
-                    onInput={(event) => setPairingPin(event.detail.value.replace(/\D/g, "").slice(0, 6))}
+                    placeholder="设备 PIN"
+                    onInput={(event) => setPairingPin(event.detail.value)}
                   />
                 </View>
                 <View
@@ -1585,7 +1570,7 @@ export default function OverviewPage() {
               <Button className="ghost-button" disabled={busy} onClick={() => setPendingDevice(null)}>取消</Button>
               <Button
                 className="primary-button"
-                disabled={busy || !deviceAlias.trim() || (requiresPin && !/^[0-9]{6}$/.test(pairingPin))}
+                disabled={busy || !deviceAlias.trim()}
                 onClick={() => void connectPending()}
               >
                 {busy

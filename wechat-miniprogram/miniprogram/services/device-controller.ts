@@ -101,7 +101,6 @@ export async function provisionAndEstablishWifiSession(
   password: string,
   rememberTrust = false,
 ): Promise<DeviceProfile> {
-  if (!/^[0-9]{6}$/.test(pairingPin)) throw new PairingPinRequiredError("请输入六位设备 PIN");
   setConnectionState("connecting");
   let bleProfile: DeviceProfile | null = null;
   let wifiProfile: DeviceProfile | null = null;
@@ -257,7 +256,6 @@ export async function connectLanWifiDevice(
   pairingPin: string,
   rememberTrust = false,
 ): Promise<DeviceProfile> {
-  if (!/^[0-9]{6}$/.test(pairingPin)) throw new PairingPinRequiredError("请输入六位设备 PIN");
   const existingTrust = (await loadTrustedWifiDevices()).find(
     (device) =>
       (discovered.device.productNumber !== null &&
