@@ -37,13 +37,15 @@ function knownActionableErrorKey(
   context: UserFacingErrorContext,
 ): I18nKey | null {
   const raw = rawErrorText(error);
+  if (/设备类型与选择不一致/.test(raw)) return "error.serialDeviceType";
+  if (/串口响应超时/.test(raw)) return "error.serialTimeout";
+  if (/连接密码错误或会话已过期/.test(raw)) return "error.serialAuthentication";
+  if (/^(?:蓝牙|WiFi)\s*密码错误$/.test(raw)) return "error.pinInvalid";
   if (/(?:已取消|cancelled|canceled)/i.test(raw)) return "error.cancelled";
   if (/(?:PIN|配对)/i.test(raw) && /(?:次数过多|暂时锁定|locked|too many)/i.test(raw)) {
     return "error.pinLocked";
   }
-  if (/(?:PIN|配对码)/i.test(raw) && /(?:错误|格式不正确|无效|失效|incorrect|invalid)/i.test(raw)) {
-    return "error.pinInvalid";
-  }
+  if (/PIN_INVALID/i.test(raw) || (/(?:PIN|配对)/i.test(raw) && /(?:错误|格式不正确|格式无效|无效|失效|incorrect|invalid)/i.test(raw))) return "error.pinInvalid";
   if (/(?:PIN|配对)/i.test(raw) && /(?:需要|要求|重新输入|尚未保存|认证|required|verify|saved)/i.test(raw)) {
     return "error.pinRequired";
   }

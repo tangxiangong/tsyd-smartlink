@@ -93,3 +93,10 @@ describe("infusion status refresh", () => {
     await flush();
   });
 });
+
+test("history-only serial sessions never request live telemetry", async () => {
+  const seen: string[]=[];
+  const poller=new InfusionStatusPoller(async device=>{seen.push(device.sessionId);},()=>{});
+  for(const profileId of [2,3]) poller.register({...profile,profileId,transport:"serial",sessionId:`serial:${profileId}`},0);
+  poller.poll(60000);await flush();expect(seen).toEqual([]);
+});

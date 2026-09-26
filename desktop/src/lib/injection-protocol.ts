@@ -4,7 +4,7 @@ import { AlarmLifecycle } from "./types";
 export const INJECTION_PROFILE_ID = 3;
 export const INJECTION_MODE_NAMES = ["速度模式", "微量模式", "时间模式", "药物模式", "体重模式", "编程模式", "间断给药", "新生儿模式"] as const;
 export const INJECTION_MODE_NAMES_EN = ["Normal Mode", "Micro Mode", "Time Mode", "Drug Mode", "Weight Mode", "Program Mode", "Intermittent", "Newborn mode"] as const;
-const INJECTION_SYRINGE_SIZES = [1, 2, 5, 10, 20, 30, 50] as const;
+export const INJECTION_SYRINGE_SIZES = [1, 2, 5, 10, 20, 30, 50] as const;
 const INJECTION_NORMAL_RATE_LIMITS = [50, 100, 250, 500, 1000, 1500, 2500] as const;
 const INJECTION_MICRO_RATE_LIMITS = [2, 4, 10, 20, 40, 60, 100] as const;
 const INJECTION_NEWBORN_RATE_LIMITS = [1, 2, 5, 10, 20, 30, 50] as const;

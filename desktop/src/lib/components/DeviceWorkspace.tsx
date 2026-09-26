@@ -1,3 +1,5 @@
+import DeviceHistoryView from "./DeviceHistoryView";
+import DeviceWorkspaceHeader from "./DeviceWorkspaceHeader";
 import { deviceRegistry, type DeviceSession } from "$lib/device-kernel";
 import { useI18n } from "$lib/i18n-react";
 import AppIcon from "./AppIcon";
@@ -17,7 +19,7 @@ export default function DeviceWorkspace({
   disconnecting,
   disconnectError,
 }: Props) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
 
   if (!session) {
     return (
@@ -46,6 +48,27 @@ export default function DeviceWorkspace({
           <h1 className="m-0 mt-4 text-xl font-extrabold">{t("device.moduleMissingTitle")}</h1>
         </div>
       </section>
+    );
+  }
+
+  if (session.profile.transport === "serial") {
+    return (
+      <div className="grid gap-3">
+        {disconnectError && (
+          <div className="alert alert-error text-sm font-semibold" role="alert">
+            {disconnectError}
+          </div>
+        )}
+        <div className="liquid-device-workspace grid gap-4 sm:gap-5">
+          <DeviceWorkspaceHeader
+            alias={session.profile.alias}
+            modelName={module.displayName(session.profile, locale)}
+            disconnecting={disconnecting}
+            onDisconnect={() => onDisconnect(session.profile.sessionId)}
+          />
+          <DeviceHistoryView profile={session.profile} active connected={session.connectionState === "connected"} />
+        </div>
+      </div>
     );
   }
 

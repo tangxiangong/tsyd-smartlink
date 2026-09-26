@@ -1,3 +1,4 @@
+import { connectSerial, disconnectSerial, listenSerialConnection, type SerialConnectInput } from "$lib/serial-client";
 import { decodeInjectionFrame, decodeInjectionLogFrame } from "$lib/injection-protocol";
 import { injectionPumpModelName } from "$lib/device-identification";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -116,10 +117,10 @@ function createBootstrappedSession(
   return status === null
     ? session
     : reduceDeviceSession(
-        session,
-        { type: "status", payload: status, receivedAt: new Date() },
-        deviceRegistry,
-      );
+      session,
+      { type: "status", payload: status, receivedAt: new Date() },
+      deviceRegistry,
+    );
 }
 
 export default function App() {
@@ -137,7 +138,7 @@ export default function App() {
     const sourceSessions = activePage === "overview"
       ? visibleSessions
       : visibleSessions.filter((session) => session.profile.sessionId === activeSessionId);
-    return sourceSessions.map((session) => {
+    return sourceSessions.filter(session => session.profile.transport !== "serial").map((session) => {
       const module = deviceRegistry.byId(session.moduleId);
       const snapshot = module?.alarms?.(session.moduleState, locale) ?? {
         logs: module?.logs(session.moduleState) ?? [],
@@ -672,6 +673,52 @@ export default function App() {
     }
   }
 
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listenSerialConnection(sessionId => {
+      if (!knownSessionIdsRef.current.has(sessionId)) return;
+      terminateRemoteSession(sessionId, "linkLost");
+    }).then(fn => {
+      if (disposed) fn();
+      else unlisten = fn;
+    }).catch(error => console.warn("Unable to listen for serial disconnects", error));
+    return () => { disposed = true; unlisten?.(); };
+  }, []);
+
+  async function connectSerialDevice(input: SerialConnectInput) {
+    if (connectingRef.current) return false;
+    connectingRef.current = true;
+    setIsConnecting(true);
+    const feedback = resetConnectionFeedback();
+    try {
+      const connected = await connectSerial(input);
+      const profile: DeviceProfile = {
+        sessionId: `serial:${connected.id}`,
+        transport: "serial",
+        address: connected.id,
+        trustedDeviceId: null,
+        alias: `${connected.productNumber} · ${connected.portName}`,
+        advertisedName: connected.productNumber,
+        protocolVersion: "TSH1",
+        profileId: connected.profileId,
+        firmware: connected.firmware,
+        productNumber: connected.productNumber,
+      };
+      const generation = connectionAttemptEventsRef.current.begin(profile.sessionId);
+      registerSession(createDeviceSession(profile, deviceRegistry), generation);
+      setActiveSessionId(profile.sessionId);
+      setActivePage("device");
+      return true;
+    } catch (error) {
+      reportConnectionError(feedback, userFacingErrorText(localeRef.current, error, "general"));
+      return false;
+    } finally {
+      connectingRef.current = false;
+      setIsConnecting(false);
+    }
+  }
+
   function changeConnectionKind(kind: ConnectionKind) {
     selectedKindRef.current = kind;
     setSelectedKind(kind);
@@ -778,16 +825,16 @@ export default function App() {
       const { connected, status } = bootstrap;
       if (isCancelled()) throw new Error("已取消 Wi-Fi 配网");
       const trustedWifi = control?.trustedWifi && control.rememberTrust
-          ? await trustWifiDevice({
-            deviceId: control.trustedWifi.deviceId,
-            advertisedName: connected.productNumber ?? connected.model,
-            alias: control.trustedWifi.alias,
-            endpoint: connected.endpoint,
-            productNumber: connected.productNumber,
-            profileId: control.trustedWifi.profileId ?? connected.profileId,
-            lastConnectedAt: new Date().toISOString(),
-            pairingPin: control.pairingPin,
-          })
+        ? await trustWifiDevice({
+          deviceId: control.trustedWifi.deviceId,
+          advertisedName: connected.productNumber ?? connected.model,
+          alias: control.trustedWifi.alias,
+          endpoint: connected.endpoint,
+          productNumber: connected.productNumber,
+          profileId: control.trustedWifi.profileId ?? connected.profileId,
+          lastConnectedAt: new Date().toISOString(),
+          pairingPin: control.pairingPin,
+        })
         : null;
       if (trustedWifi) {
         setTrustedWifiDevices((current) =>
@@ -928,8 +975,8 @@ export default function App() {
   ) {
     const trustedDevice = result.sourcePeripheralId
       ? bluetoothDevices.find(
-          (device) => device.peripheralId === result.sourcePeripheralId,
-        )
+        (device) => device.peripheralId === result.sourcePeripheralId,
+      )
       : undefined;
     return connectWifi(
       endpoint.host,
@@ -1170,6 +1217,7 @@ export default function App() {
     infusionStatusPollerRef.current.remove(sessionId);
     try {
       if (session.profile.transport === "bluetooth") await disconnectBleDevice(session.profile.address);
+      else if (session.profile.transport === "serial") await disconnectSerial(session.profile.address);
       else await disconnectWifiDevice(session.profile.address);
       unregisterSession(sessionId);
       setSessions((current) => current.flatMap((item) => {
@@ -1252,6 +1300,7 @@ export default function App() {
           {activePage === "overview" && (
             <div className="page-enter mx-auto w-full max-w-7xl">
               <OverviewPage
+                onConnectSerial={connectSerialDevice}
                 alarmSources={alarmSources}
                 sessions={visibleSessions}
                 trustedDevices={trustedDevices}
@@ -1305,7 +1354,7 @@ export default function App() {
       />}
       <div
         id="global-export-overlays"
-        className="pointer-events-none fixed bottom-5 right-5 z-[60] flex max-h-[calc(100dvh-2.5rem)] flex-col-reverse items-end gap-2 overflow-y-auto"
+        className="pointer-events-none fixed bottom-5 right-5 z-60 flex max-h-[calc(100dvh-2.5rem)] flex-col-reverse items-end gap-2 overflow-y-auto"
         aria-live="polite"
       />
     </div>

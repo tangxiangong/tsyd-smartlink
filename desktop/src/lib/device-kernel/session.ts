@@ -5,10 +5,10 @@ import type { DeviceRegistry } from "./registry";
 export function createDeviceSession(profile: DeviceSession["profile"], registry: DeviceRegistry): DeviceSession {
   connectionAlarmHistory.reset(profile.sessionId);
   const module = registry.resolve(profile);
-  if (!module) {
+  if (!module || profile.transport === "serial") {
     return {
       profile,
-      moduleId: "unsupported",
+      moduleId: module?.id ?? "unsupported",
       connectionState: "connected",
       moduleState: null,
       summary: { runState: "unknown", batteryPercent: null, alarmCount: 0, lastSync: "--" },

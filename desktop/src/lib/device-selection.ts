@@ -40,6 +40,6 @@ export function autoScannedList(
   connectionKind: ConnectionKind,
   wifiProvisionMethod: "ble" | "softap",
 ): "bluetooth" | null {
-  if (connectionKind === "wifi" && wifiProvisionMethod === "softap") return null;
+  if (connectionKind === "serial" || (connectionKind === "wifi" && wifiProvisionMethod === "softap")) return null;
   return "bluetooth";
 }

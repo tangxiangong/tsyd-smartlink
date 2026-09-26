@@ -97,3 +97,14 @@ describe("log export checkpoints", () => {
     expect(estimateLogExportRemainingSeconds(400, 400, 20_000)).toBe(0);
   });
 });
+
+test("serial history checkpoints survive reconnect without storing a PIN", () => {
+  const storage=new MemoryStorage();
+  const value=checkpoint();
+  value.context={...context,transport:"serial",profileId:2,productNumber:"TS-1003AH20267890",address:"session-1"};
+  value.deviceKey=logExportDeviceKey(value.context);
+  saveLogExportCheckpoint(value,storage);
+  expect(logExportDeviceKey({...value.context,address:"session-2"})).toBe(value.deviceKey);
+  expect(loadLogExportCheckpoint(value.deviceKey,storage)).toEqual(value);
+  expect(JSON.stringify(value)).not.toContain("pairingPin");
+});

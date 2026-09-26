@@ -1947,7 +1947,7 @@
 .liquid-filter-input,
 .liquid-filter-select {
   border-color: color-mix(in srgb, var(--glass-edge) 58%, var(--glass-border));
-  background-color: color-mix(in srgb, var(--glass-surface-strong) 68%, transparent);
+  background-color: color-mix(in srgb, var(--glass-surface-strong) 92%, transparent);
   box-shadow:
     inset 0 1px 0 color-mix(in srgb, var(--glass-highlight) 82%, transparent),
     inset 0 -1px 0 color-mix(in srgb, var(--glass-edge) 34%, transparent);
@@ -1959,10 +1959,15 @@
     background-color 160ms ease;
 }
 
+.liquid-filter-select option {
+  background-color: var(--color-base-100);
+  color: var(--color-base-content);
+}
+
 .liquid-filter-input:hover,
 .liquid-filter-select:hover {
   border-color: color-mix(in srgb, var(--color-primary) 28%, var(--glass-border));
-  background-color: color-mix(in srgb, var(--glass-surface-strong) 78%, transparent);
+  background-color: color-mix(in srgb, var(--glass-surface-strong) 96%, transparent);
 }
 
 .liquid-filter-input:focus,
@@ -1972,6 +1977,13 @@
     inset 0 1px 0 var(--glass-highlight),
     0 0 0 3px color-mix(in srgb, var(--color-primary) 14%, transparent),
     0 12px 24px -20px var(--glass-shadow);
+}
+
+
+.serial-select-arrow {
+  appearance: auto;
+  -webkit-appearance: menulist;
+  padding-right: 2.5rem;
 }
 
 .liquid-topbar {
@@ -2232,13 +2244,24 @@
   opacity: 0.48;
 }
 
-/* Pending connections and scans are locked against duplicate clicks, but they
-   are active progress rather than unavailable actions. Keep the primary action
-   readable while the control remains safely disabled. */
+/* Tone buttons set their own light/dark content colour, which would vanish on
+   the muted glass surface; fall back to the neutral text colour instead. */
+.app-shell :is(.btn-primary, .btn-error, .btn-warning, .btn-success, .btn-info, .btn-neutral):is(:disabled, [aria-disabled="true"]) {
+  color: color-mix(in srgb, var(--color-base-content) 70%, transparent);
+}
+
+
+/* Pending connections, scans and other busy actions are locked against
+   duplicate clicks, but they are active progress rather than unavailable
+   actions. Keep the tone readable while the control remains safely disabled. */
 .app-shell .btn.liquid-quick-connect-pending:disabled,
 .app-shell .btn.liquid-quick-connect-pending[aria-disabled="true"],
 .app-shell .btn.liquid-scan-pending:disabled,
-.app-shell .btn.liquid-scan-pending[aria-disabled="true"] {
+.app-shell .btn.liquid-scan-pending[aria-disabled="true"],
+.app-shell .btn-primary[aria-busy="true"]:disabled,
+.app-shell .btn-primary[aria-busy="true"][aria-disabled="true"],
+.app-shell .serial-connect-button:disabled,
+.app-shell .serial-connect-button[aria-disabled="true"] {
   border-color: color-mix(in srgb, var(--color-primary) 74%, var(--glass-border));
   background:
     linear-gradient(136deg, color-mix(in srgb, white 34%, transparent), transparent 44%),
@@ -2251,6 +2274,19 @@
     0 11px 24px -15px color-mix(in srgb, var(--color-primary) 58%, var(--glass-shadow));
   -webkit-backdrop-filter: blur(18px) saturate(140%);
   backdrop-filter: blur(18px) saturate(140%);
+  opacity: 1;
+}
+
+.app-shell .btn-error[aria-busy="true"]:disabled,
+.app-shell .btn-error[aria-busy="true"][aria-disabled="true"] {
+  border-color: color-mix(in srgb, var(--color-error) 72%, var(--glass-border));
+  background:
+    linear-gradient(136deg, color-mix(in srgb, white 30%, transparent), transparent 44%),
+    color-mix(in srgb, var(--color-error) 86%, transparent);
+  color: var(--color-error-content);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, white 42%, transparent),
+    0 11px 24px -15px color-mix(in srgb, var(--color-error) 58%, var(--glass-shadow));
   opacity: 1;
 }
 

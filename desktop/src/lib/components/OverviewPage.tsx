@@ -1,3 +1,4 @@
+import type { SerialConnectInput } from "$lib/serial-client";
 import { useEffect, useMemo, useState } from "react";
 import type { BleConnectAttemptResult } from "$lib/ble-client";
 import type { DeviceSession } from "$lib/device-kernel";
@@ -28,6 +29,7 @@ import SignalIndicator from "./SignalIndicator";
 import RealtimeAlarmCenter, { type RealtimeAlarmSource } from "./RealtimeAlarmCenter";
 
 type Props = {
+  onConnectSerial: (input: SerialConnectInput) => Promise<boolean>;
   alarmSources: readonly RealtimeAlarmSource[];
   sessions: DeviceSession[];
   trustedDevices: TrustedBleDevice[];
@@ -562,13 +564,13 @@ export default function OverviewPage(props: Props) {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start justify-between gap-2">
                         <h2 className="m-0 truncate text-base font-extrabold">{presentation.displayName}</h2>
-                        <span className={statusBadge(stateTones[session.summary.runState])}>{t(`device.state.${session.summary.runState}` as never)}</span>
+                        <span className={statusBadge(session.profile.transport === "serial" ? "ok" : stateTones[session.summary.runState])}>{session.profile.transport === "serial" ? t("status.connected") : t(`device.state.${session.summary.runState}` as never)}</span>
                       </div>
                       <p className="m-0 mt-1 truncate text-xs font-semibold text-base-content/45">{session.profile.productNumber ?? presentation.displayName}</p>
                     </div>
                   </div>
                   <div className="mt-4 flex items-center justify-between gap-2 border-t border-base-200 pt-3">
-                    <span className="truncate text-xs font-semibold text-base-content/40">{session.profile.transport === "wifi" ? "Wi-Fi" : t("status.bluetooth")}</span>
+                    <span className="truncate text-xs font-semibold text-base-content/40">{session.profile.transport === "serial" ? t("serial.label") : session.profile.transport === "wifi" ? "Wi-Fi" : t("status.bluetooth")}</span>
                     <div className="flex items-center gap-1">
                       <button
                         className="btn btn-ghost btn-sm btn-square"
@@ -612,6 +614,7 @@ export default function OverviewPage(props: Props) {
         <dialog className="connection-dialog modal modal-open">
           <div className="connection-dialog-box modal-box p-0">
             <ConnectionPage
+              onConnectSerial={async input => { const ok=await props.onConnectSerial(input); if(ok) closeConnectionPage(); return ok; }}
               initialPairingDevice={initialPairingDevice}
               connectionKind={props.connectionKind}
               hostCapabilities={hostCapabilities}
@@ -687,6 +690,7 @@ export default function OverviewPage(props: Props) {
               <button
                 className="btn btn-error"
                 type="button"
+                aria-busy={isForgetting}
                 disabled={isForgetting}
                 onClick={() => {
                   setIsForgetting(true);

@@ -36,7 +36,7 @@ export type LogExportContext = {
   productNumber: string | null;
   advertisedName: string;
   profileId: number | null;
-  transport: "bluetooth" | "wifi" | null;
+  transport: "bluetooth" | "wifi" | "serial" | null;
   address: string;
   firmware: string;
   protocolVersion: string;

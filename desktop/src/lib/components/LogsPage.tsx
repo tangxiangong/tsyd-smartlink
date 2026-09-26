@@ -892,6 +892,7 @@ export default function LogsPage({
           <button
             className={`${buttonBase} ${primaryButton} shrink-0`}
             type="button"
+            aria-busy={isExporting}
             disabled={exportLocked || remoteHistory?.counting}
             onClick={() => setExportFormatOpen(true)}
           >

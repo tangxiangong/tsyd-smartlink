@@ -53,7 +53,7 @@ export function historicalLogToMachineLog(log: HistoricalLogRecord, profileId?: 
     level: log.level,
     module: profileId === 3 ? injectionLogModule(log.code >> 8) : log.module,
     event: profileId === 3 ? injectionLogEvent(log.code) : log.eventName,
-    summary: profileId === 3 ? injectionLogSummary(log.code, log.arg0, log.arg1) : log.summary,
+    summary: profileId === 3 ? injectionLogSummary(log.code, log.arg0, log.arg1, log.injection) : log.summary,
     integrity: profileId === 3 ? "需复核" : "已校验",
     source: "stored",
     history: {

@@ -1,6 +1,8 @@
+import type { InjectionLogDetail } from "./injection-log";
+
 export type PageKey = 'overview' | 'device';
 export type ThemeMode = 'light' | 'dark' | 'system';
-export type ConnectionKind = 'wifi' | 'bluetooth';
+export type ConnectionKind = 'wifi' | 'bluetooth' | 'serial';
 export type ConnectionState = 'disconnected' | 'discovering' | 'connecting' | 'connected' | 'failed';
 export type SignalStrength = 'strong' | 'medium' | 'weak';
 export type BatteryChargeState = 'notCharging' | 'charging' | 'complete';
@@ -182,6 +184,8 @@ export interface HistoricalLogRecord {
   arg0: number;
   arg1: number;
   summary: string;
+  /** Profile 3 record detail page values. */
+  injection?: InjectionLogDetail | null;
 }
 
 export type HistoryCursor = {

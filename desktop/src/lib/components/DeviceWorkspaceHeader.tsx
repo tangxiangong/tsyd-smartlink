@@ -8,10 +8,12 @@ export type DeviceWorkspaceTab = "monitor" | "device" | "logs";
 type Props = {
   alias: string;
   modelName: string;
-  batteryPercent: number | null;
-  chargeState: BatteryChargeState | null;
-  activeTab: DeviceWorkspaceTab;
-  onSelectTab: (tab: DeviceWorkspaceTab) => void;
+  /** Omit to hide the battery indicator (e.g. serial sessions without telemetry). */
+  batteryPercent?: number | null;
+  chargeState?: BatteryChargeState | null;
+  /** Omit both to hide the tab switcher (e.g. log-only serial sessions). */
+  activeTab?: DeviceWorkspaceTab;
+  onSelectTab?: (tab: DeviceWorkspaceTab) => void;
   disconnecting: boolean;
   onDisconnect: () => void;
 };
@@ -28,14 +30,16 @@ export default function DeviceWorkspaceHeader({ alias, modelName, batteryPercent
           </div>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-3">
-          <BatteryIndicator percent={batteryPercent} chargeState={chargeState} />
-          <div role="tablist" className="liquid-tab-switcher grid min-w-[21rem] grid-cols-3 rounded-xl p-1">
-            {(["monitor", "device", "logs"] as const).map((tab) => (
-              <button key={tab} role="tab" className={`liquid-tab-button min-h-10 rounded-lg px-4 text-sm font-bold ${activeTab === tab ? "liquid-tab-button-active text-primary" : "text-base-content/55 hover:text-base-content"}`} aria-selected={activeTab === tab} onClick={() => onSelectTab(tab)}>
-                {t(tab === "monitor" ? "device.monitorTab" : tab === "device" ? "device.deviceTab" : "device.logsTab")}
-              </button>
-            ))}
-          </div>
+          {batteryPercent !== undefined && <BatteryIndicator percent={batteryPercent} chargeState={chargeState ?? null} />}
+          {activeTab && onSelectTab && (
+            <div role="tablist" className="liquid-tab-switcher grid min-w-[21rem] grid-cols-3 rounded-xl p-1">
+              {(["monitor", "device", "logs"] as const).map((tab) => (
+                <button key={tab} role="tab" className={`liquid-tab-button min-h-10 rounded-lg px-4 text-sm font-bold ${activeTab === tab ? "liquid-tab-button-active text-primary" : "text-base-content/55 hover:text-base-content"}`} aria-selected={activeTab === tab} onClick={() => onSelectTab(tab)}>
+                  {t(tab === "monitor" ? "device.monitorTab" : tab === "device" ? "device.deviceTab" : "device.logsTab")}
+                </button>
+              ))}
+            </div>
+          )}
           <button className="btn btn-ghost min-h-10 gap-2 px-3 font-bold text-error hover:bg-error/10" type="button" disabled={disconnecting} onClick={onDisconnect}>
             {disconnecting ? <span className="loading loading-spinner loading-sm" /> : <AppIcon name="disconnect" className="size-5" />}
             <span>{t(disconnecting ? "device.disconnecting" : "device.disconnect")}</span>

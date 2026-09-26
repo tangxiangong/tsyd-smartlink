@@ -19,6 +19,7 @@ export class InfusionStatusPoller {
   ) {}
 
   register(profile: DeviceProfile, now: number) {
+    if (profile.transport === "serial") return;
     if (profile.profileId !== INFUSION_PROFILE_ID && profile.profileId !== 3) return;
     this.sessions.set(profile.sessionId, {
       profile,

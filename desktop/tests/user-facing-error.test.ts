@@ -42,6 +42,11 @@ describe("user-facing error facade", () => {
     expect(visible).toBe("设备 PIN 错误，请重新输入。");
   });
 
+  test("localizes invalid PIN errors in both desktop locales", () => {
+    expect(userFacingErrorText("zh-CN", "PIN_INVALID", "general")).toBe("设备 PIN 错误，请重新输入。");
+    expect(userFacingErrorText("en", "PIN_INVALID", "general")).toBe("The device PIN is incorrect. Enter it again.");
+  });
+
   test("keeps a starting Wi-Fi service distinct from an offline device", () => {
     const visible = userFacingErrorText(
       "zh-CN",
@@ -105,4 +110,19 @@ describe("user-facing error facade", () => {
 
     expect(visible.every((text) => !/(?:LogDayRequest|seq=|code=|raw_error|ConnectionRefused)/.test(text))).toBe(true);
   });
+});
+
+
+test("serial connection failures retain actionable reasons in both locales", () => {
+  for (const [raw, zh, en] of [
+    ["连接密码错误或会话已过期", "设备连接密码错误或会话已过期，请确认密码后重新连接。", "The device PIN is incorrect or the session has expired. Check the PIN and reconnect."],
+    ["设备类型与选择不一致", "设备类型不匹配，请选择正确的设备类型后重新连接。", "The device type does not match. Select the correct device type and reconnect."],
+    ["串口响应超时，请检查设备类型、连接线和端口", "串口响应超时，请检查设备类型、连接线和端口。", "The serial connection timed out. Check the device type, cable, and port."],
+  ]) {
+    expect(userFacingErrorText("zh-CN", raw, "general")).toBe(zh);
+    expect(userFacingErrorText("en", raw, "general")).toBe(en);
+  }
+  for (const raw of ["蓝牙密码错误", "WiFi 密码错误"]) {
+    expect(userFacingErrorText("zh-CN", raw, "general")).toBe("设备 PIN 错误，请重新输入。");
+  }
 });

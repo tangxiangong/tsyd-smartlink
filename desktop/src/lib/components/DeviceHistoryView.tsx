@@ -1,3 +1,4 @@
+import { loadSerialHistoryPage, loadSerialLogStorage } from "$lib/serial-client";
 import { localizeCprLog } from "$lib/cpr-log-i18n";
 import type { DeviceProfile } from "$lib/device-kernel/types";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -77,6 +78,7 @@ export default function DeviceHistoryView({ profile, active, connected, initialS
     const deviceFilters = { ...filters, query: "" };
     const result: HistoryPage = profile.transport === "bluetooth"
       ? await loadBleHistoryPage(profile.address, requestId, cursor, deviceFilters, pageSize, HISTORY_EXPORT_BATCH_SIZE)
+      : profile.transport === "serial" ? await loadSerialHistoryPage(profile.address, requestId, cursor, deviceFilters, pageSize, HISTORY_EXPORT_BATCH_SIZE)
       : await loadWifiHistoryPage(profile.address, requestId, cursor, deviceFilters, pageSize, HISTORY_EXPORT_BATCH_SIZE);
     const logs = result.records
       .map((record) => historicalLogToMachineLog(record, profile.profileId))
@@ -174,6 +176,7 @@ export default function DeviceHistoryView({ profile, active, connected, initialS
     const deviceFilters = { ...filters, query: "" };
     const result: HistoryPage = profile.transport === "bluetooth"
       ? await loadBleHistoryPage(profile.address, requestId, cursor, deviceFilters, HISTORY_EXPORT_BATCH_SIZE, HISTORY_EXPORT_BATCH_SIZE)
+      : profile.transport === "serial" ? await loadSerialHistoryPage(profile.address, requestId, cursor, deviceFilters, HISTORY_EXPORT_BATCH_SIZE, HISTORY_EXPORT_BATCH_SIZE)
       : await loadWifiHistoryPage(profile.address, requestId, cursor, deviceFilters, HISTORY_EXPORT_BATCH_SIZE, HISTORY_EXPORT_BATCH_SIZE);
     const logs = result.records
       .map((record) => historicalLogToMachineLog(record, profile.profileId))
@@ -190,6 +193,7 @@ export default function DeviceHistoryView({ profile, active, connected, initialS
     try {
       const info = profile.transport === "bluetooth"
         ? await loadBleLogStorage(profile.address)
+        : profile.transport === "serial" ? await loadSerialLogStorage(profile.address)
         : await loadWifiLogStorage(profile.address);
       if (logStorageGeneration.current !== generation) return;
       setLogStorageOverride(info);

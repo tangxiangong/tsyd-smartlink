@@ -138,7 +138,7 @@ function isContext(value: unknown): value is LogExportContext {
     (context.productNumber === null || typeof context.productNumber === "string") &&
     typeof context.advertisedName === "string" &&
     (context.profileId === null || typeof context.profileId === "number") &&
-    (context.transport === null || context.transport === "bluetooth" || context.transport === "wifi") &&
+    (context.transport === null || context.transport === "bluetooth" || context.transport === "wifi" || context.transport === "serial") &&
     typeof context.address === "string" &&
     typeof context.firmware === "string" &&
     typeof context.protocolVersion === "string"

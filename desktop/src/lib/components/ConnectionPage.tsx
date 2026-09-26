@@ -1,3 +1,5 @@
+import SerialConnectionForm from "./SerialConnectionForm";
+import type { SerialConnectInput } from "$lib/serial-client";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { BleConnectAttemptResult } from "$lib/ble-client";
@@ -44,6 +46,7 @@ import DeviceTypeIcon from "./DeviceTypeIcon";
 import SignalIndicator from "./SignalIndicator";
 
 type Props = {
+  onConnectSerial: (input: SerialConnectInput) => Promise<boolean>;
   initialPairingDevice?: BleDevice | null;
   connectionKind: ConnectionKind;
   hostCapabilities: HostLinkCapabilities | null;
@@ -339,6 +342,7 @@ export default function ConnectionPage(props: Props) {
   }
 
   function progressText() {
+    if (props.connectionKind === "serial") return t("serial.connecting");
     if (props.connectionKind === "bluetooth") {
       return t("connection.bluetoothProgress");
     }
@@ -440,7 +444,6 @@ export default function ConnectionPage(props: Props) {
 
   async function connectPendingDevice() {
     if (pendingLanDevice) {
-      if (!/^\d{6}$/.test(pairingPinDraft) || aliasDraft.trim().length === 0) return;
       const connected = await props.onConnectLanWifi(
         pendingLanDevice,
         aliasDraft.trim(),
@@ -459,9 +462,7 @@ export default function ConnectionPage(props: Props) {
       if (result) closePairingDialog();
       return;
     }
-    if (!/^\d{6}$/.test(pairingPinDraft)) return;
     const alias = aliasDraft.trim();
-    if (alias.length === 0) return;
     if (
       props.connectionKind === "wifi" &&
       wifiProvisionMethod === "ble"
@@ -492,8 +493,7 @@ export default function ConnectionPage(props: Props) {
   async function startSoftAp() {
     if (
       !/^TS-[A-Za-z0-9-]+-SETUP$/.test(softApSsidDraft) ||
-      aliasDraft.trim().length === 0 ||
-      !/^\d{6}$/.test(pairingPinDraft)
+      aliasDraft.trim().length === 0
     ) {
       return null;
     }
@@ -506,6 +506,7 @@ export default function ConnectionPage(props: Props) {
       connectTelemetry,
     );
   }
+
 
   async function scanSoftAp() {
     await controller.scanSoftAp();
@@ -583,7 +584,7 @@ export default function ConnectionPage(props: Props) {
         </button>
       </header>
 
-      <div className="grid grid-cols-2 border-b border-base-300 bg-base-200/45 p-1.5">
+      <div className="grid grid-cols-3 border-b border-base-300 bg-base-200/45 p-1.5">
         <button
           className={`btn border-0 shadow-none ${bluetoothAvailable ? "" : "h-auto flex-col gap-0 py-1.5"} ${props.connectionKind === "bluetooth" ? "bg-base-100 text-primary" : "btn-ghost"}`}
           type="button"
@@ -614,6 +615,7 @@ export default function ConnectionPage(props: Props) {
           <AppIcon name="wifi" className="size-5" />
           Wi-Fi
         </button>
+        <button className={`btn border-0 shadow-none ${props.connectionKind === "serial" ? "bg-base-100 text-primary" : "btn-ghost"}`} type="button" disabled={isBusy} onClick={()=>props.onKindChange("serial")}>{t("serial.label")}</button>
       </div>
 
       {unavailableInterfaceNotice && (
@@ -670,7 +672,7 @@ export default function ConnectionPage(props: Props) {
         </div>
       )}
 
-      <div className="connection-content grid min-h-0 gap-4 p-5">
+      {props.connectionKind === "serial" ? <SerialConnectionForm busy={isBusy} onConnect={props.onConnectSerial} /> : <div className="connection-content grid min-h-0 gap-4 p-5">
         {props.connectionKind === "wifi" && (
           <>
             {hostWifiAdapterMissing(props.hostCapabilities) && (
@@ -933,7 +935,7 @@ export default function ConnectionPage(props: Props) {
             })}
           </div>
         )}
-      </div>
+      </div>}
 
       {(pendingDevice || pendingLanDevice) &&
         onboarding.phase !== "waitingForNetworkRestore" &&
@@ -1031,15 +1033,8 @@ export default function ConnectionPage(props: Props) {
                     type="password"
                     inputMode="numeric"
                     autoComplete="one-time-code"
-                    maxLength={6}
-                    pattern="[0-9]{6}"
-                    disabled={isBusy}
                     onChange={(event) =>
-                      setPairingPinDraft(
-                        event.target.value
-                          .replace(/\D/g, "")
-                          .slice(0, 6),
-                      )
+                      setPairingPinDraft(event.target.value)
                     }
                   />
                 </label>
@@ -1073,15 +1068,14 @@ export default function ConnectionPage(props: Props) {
                 <button
                   className="btn btn-primary"
                   type="submit"
+                  aria-busy={isBusy}
                   disabled={
                     isBusy ||
-                    ((aliasRequired && aliasDraft.trim().length === 0) ||
-                      (props.connectionKind === "wifi"
-                        ? !/^\d{6}$/.test(pairingPinDraft) ||
-                        (!pendingLanDevice &&
-                          wifiProvisionMethod === "softap" &&
-                          !props.currentWifiNetwork?.ssid)
-                        : !/^\d{6}$/.test(pairingPinDraft)))
+                    (aliasRequired && aliasDraft.trim().length === 0) ||
+                    (props.connectionKind === "wifi" &&
+                      !pendingLanDevice &&
+                      wifiProvisionMethod === "softap" &&
+                      !props.currentWifiNetwork?.ssid)
                   }
                 >
                   {isBusy && (
