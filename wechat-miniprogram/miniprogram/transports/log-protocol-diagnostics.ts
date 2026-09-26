@@ -10,6 +10,7 @@ type Transport = "BLE" | "Wi-Fi";
 const LOG_REQUESTS: readonly FrameTypeValue[] = [
   FrameType.LogDayRequest,
   FrameType.StoredLogRequest,
+  FrameType.StoredLogDetailRequest,
   FrameType.LogStorageRequest,
   FrameType.LogModuleUsageRequest,
 ];
@@ -17,16 +18,23 @@ const LOG_REQUESTS: readonly FrameTypeValue[] = [
 const LOG_RESPONSES: readonly FrameTypeValue[] = [
   FrameType.LogDay,
   FrameType.StoredLog,
+  FrameType.StoredLogDetail,
   FrameType.LogStorage,
   FrameType.LogModuleUsage,
 ];
 
 const STORED_LOG_TRACE_SAMPLE_INTERVAL = 50;
-const storedLogTraceCounts: Record<`${Transport}-${"request" | "response"}`, number> = {
+/** Profile 3 reads a STORED_LOG and a STORED_LOG_DETAIL per record; both are sampled. */
+type StoredLogTraceKind = "request" | "response" | "detail-request" | "detail-response";
+const storedLogTraceCounts: Record<`${Transport}-${StoredLogTraceKind}`, number> = {
   "BLE-request": 0,
   "BLE-response": 0,
+  "BLE-detail-request": 0,
+  "BLE-detail-response": 0,
   "Wi-Fi-request": 0,
   "Wi-Fi-response": 0,
+  "Wi-Fi-detail-request": 0,
+  "Wi-Fi-detail-response": 0,
 };
 
 export function isLogRequest(frameType: FrameTypeValue): boolean {
@@ -48,7 +56,9 @@ export function traceLogRequest(
   if (!isLogRequest(frameType)) return;
   const sample = frameType === FrameType.StoredLogRequest
     ? nextStoredLogSample(transport, "request")
-    : null;
+    : frameType === FrameType.StoredLogDetailRequest
+      ? nextStoredLogSample(transport, "detail-request")
+      : null;
   if (sample !== null && !sample.emit) return;
   console.debug(
     `[SmartLink][${transport}][log-request] profile=0x${hex(profileId, 4)}`
@@ -65,8 +75,9 @@ export function traceLogResponse(
 ): void {
   const logFrame = LOG_RESPONSES.includes(frame.frameType) || frame.frameType === FrameType.Error;
   if (!logFrame && match !== "profile-mismatch" && match !== "opcode-mismatch") return;
-  const sample = frame.frameType === FrameType.StoredLog && match === "expected"
-    ? nextStoredLogSample(transport, "response")
+  const sample = match !== "expected" ? null
+    : frame.frameType === FrameType.StoredLog ? nextStoredLogSample(transport, "response")
+    : frame.frameType === FrameType.StoredLogDetail ? nextStoredLogSample(transport, "detail-response")
     : null;
   if (sample !== null && !sample.emit) return;
   console.debug(
@@ -91,7 +102,7 @@ function hex(value: number, width: number): string {
   return Math.trunc(value).toString(16).toUpperCase().padStart(width, "0");
 }
 
-function nextStoredLogSample(transport: Transport, direction: "request" | "response") {
+function nextStoredLogSample(transport: Transport, direction: StoredLogTraceKind) {
   const key = `${transport}-${direction}` as const;
   const count = storedLogTraceCounts[key] + 1;
   storedLogTraceCounts[key] = count;

@@ -1,4 +1,5 @@
-import { INJECTION_LOG_CODES, injectionLogModule, injectionLogEvent, injectionLogSummary } from "./injection-log";
+import { INJECTION_LOG_CODES, injectionLogModule, injectionLogEvent, injectionLogSummary, type InjectionLogDetail } from "./injection-log";
+import { decodeUtf8 } from "./utf8";
 import {
   DeviceFrameStreamDecoder,
   DeviceProtocolError,
@@ -75,6 +76,8 @@ export const FrameType = {
   LogStorage: 0x37,
   LogModuleUsageRequest: 0x38,
   LogModuleUsage: 0x39,
+  StoredLogDetailRequest: 0x3a,
+  StoredLogDetail: 0x3b,
   Error: 0x7f,
 } as const;
 
@@ -444,13 +447,33 @@ export function decodeLogModuleUsagePayload(
   return records;
 }
 
+/** Profile 3 STORED_LOG: 16-byte event header, then rate, VTBD, total and dose. */
+const INJECTION_STORED_LOG_PAYLOAD_LEN = 32;
+/** Profile 3 STORED_LOG_DETAIL: size, pressure, dose unit, stages, brand text. */
+const INJECTION_STORED_LOG_DETAIL_PAYLOAD_LEN = 32;
+
+/** Combines the value tail of a Profile 3 STORED_LOG with its STORED_LOG_DETAIL. */
+export function decodeInjectionLogDetail(storedLog: ArrayLike<number>, detail: ArrayLike<number>): InjectionLogDetail {
+  const stored = exactBytes(storedLog, INJECTION_STORED_LOG_PAYLOAD_LEN);
+  const bytes = exactBytes(detail, INJECTION_STORED_LOG_DETAIL_PAYLOAD_LEN);
+  if (bytes[5] > INJECTION_STORED_LOG_DETAIL_PAYLOAD_LEN - 6) invalid();
+  const brand = decodeUtf8(bytes.slice(6, 6 + bytes[5]));
+  if (brand.includes("\uFFFD")) invalid();
+  return {
+    rate: readU32Le(stored, 16), vtbd: readU32Le(stored, 20), total: readU32Le(stored, 24), dose: readU32Le(stored, 28),
+    syringeSize: bytes[0], pressureLevel: bytes[1], doseUnit: bytes[2], stage: bytes[3], stageCount: bytes[4], brand,
+  };
+}
+
+/** Profile 3 requires `detail`, the matching STORED_LOG_DETAIL payload. */
 export function decodeStoredLogPayload(
   payload: ArrayLike<number>,
   dateYyyymmdd: number,
   recordIndex: number,
   profileId = CPR_PROFILE_ID,
+  detail?: ArrayLike<number>,
 ): HistoricalLogRecord {
-  const bytes = exactBytes(payload, profileId === CPR_PROFILE_ID ? 31 : profileId === INJECTION_PROFILE_ID ? 16 : 12);
+  const bytes = exactBytes(payload, profileId === CPR_PROFILE_ID ? 31 : profileId === INJECTION_PROFILE_ID ? INJECTION_STORED_LOG_PAYLOAD_LEN : 12);
   const module = bytes[5];
   const code = readU16Le(bytes, 6);
   validateLogCatalogEntry(module, code, profileId);
@@ -463,6 +486,8 @@ export function decodeStoredLogPayload(
   const injectionProfile = profileId === INJECTION_PROFILE_ID;
   const timestampSec = readU32Le(bytes, 0);
   if (injectionProfile && (arg0 > 2 || arg1 > 7 || (timestampSec >= 86400 && timestampSec !== 0xffffffff))) invalid();
+  if (injectionProfile && detail === undefined) invalid();
+  const injection = injectionProfile && detail !== undefined ? decodeInjectionLogDetail(bytes, detail) : undefined;
   return {
     profileId,
     dateYyyymmdd: injectionProfile ? readU32Le(bytes, 12) : dateYyyymmdd,
@@ -474,7 +499,8 @@ export function decodeStoredLogPayload(
     code,
     arg0,
     arg1,
-    summary: injectionProfile ? injectionLogSummary(code, arg0, arg1) : infusionProfile ? infusionStoredLogSummary(code, arg0, arg1) : mccHistorySummary(code, readU16Le(bytes, 8), bytes.slice(11, 11 + bytes[10])),
+    summary: injectionProfile ? injectionLogSummary(code, arg0, arg1, injection) : infusionProfile ? infusionStoredLogSummary(code, arg0, arg1) : mccHistorySummary(code, readU16Le(bytes, 8), bytes.slice(11, 11 + bytes[10])),
+    ...(injection ? { injection } : {}),
   };
 }
 

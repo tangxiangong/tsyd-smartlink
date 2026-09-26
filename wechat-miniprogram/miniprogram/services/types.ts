@@ -1,3 +1,4 @@
+import type { InjectionLogDetail } from "../protocol/injection-log";
 import type { InjectionState } from "../protocol/injection-protocol";
 export type ConnectionKind = "wifi" | "bluetooth";
 export type ConnectionState = "disconnected" | "discovering" | "connecting" | "connected" | "failed";
@@ -150,6 +151,8 @@ export interface HistoricalLogRecord {
   arg0: number;
   arg1: number;
   summary: string;
+  /** Profile 3 record detail page values. */
+  injection?: InjectionLogDetail | null;
 }
 
 export interface HistoryCursor {

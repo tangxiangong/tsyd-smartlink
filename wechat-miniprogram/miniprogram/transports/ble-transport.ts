@@ -386,15 +386,7 @@ export async function loadBleHistory(
         const payload = new Uint8Array(8);
         payload.set(u32Le(day.dateYyyymmdd), 0);
         payload.set(u32Le(index), 4);
-        const record = await request(
-          session,
-          FrameType.StoredLogRequest,
-          payload,
-          [FrameType.StoredLog],
-          RESPONSE_RETRIES,
-          LOG_QUERY_TIMEOUT_MS,
-        );
-        logs.push(decodeStoredLogPayload(record.payload, day.dateYyyymmdd, index, session.profileId));
+        logs.push(await requestStoredLog(session, payload, day.dateYyyymmdd, index));
       }
       dayIndex += 1;
     }
@@ -428,17 +420,18 @@ export async function loadBleHistoryPage(
       const payload = new Uint8Array(8);
       payload.set(u32Le(dateYyyymmdd), 0);
       payload.set(u32Le(recordIndex), 4);
-      const record = await request(
-        session,
-        FrameType.StoredLogRequest,
-        payload,
-        [FrameType.StoredLog],
-        RESPONSE_RETRIES,
-        LOG_QUERY_TIMEOUT_MS,
-      );
-      return decodeStoredLogPayload(record.payload, dateYyyymmdd, recordIndex, session.profileId);
+      return requestStoredLog(session, payload, dateYyyymmdd, recordIndex);
     },
   }));
+}
+
+/** Profile 3 records span STORED_LOG and STORED_LOG_DETAIL; both are read before listing or export. */
+async function requestStoredLog(session: BleSession, payload: Uint8Array, dateYyyymmdd: number, recordIndex: number) {
+  const record = await request(session, FrameType.StoredLogRequest, payload, [FrameType.StoredLog], RESPONSE_RETRIES, LOG_QUERY_TIMEOUT_MS);
+  const detail = session.profileId === INJECTION_PROFILE_ID
+    ? await request(session, FrameType.StoredLogDetailRequest, payload, [FrameType.StoredLogDetail], RESPONSE_RETRIES, LOG_QUERY_TIMEOUT_MS)
+    : undefined;
+  return decodeStoredLogPayload(record.payload, dateYyyymmdd, recordIndex, session.profileId, detail?.payload);
 }
 
 export async function loadBleLogStorage(peripheralId: string): Promise<LogStorageInfo> {
