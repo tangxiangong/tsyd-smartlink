@@ -80,7 +80,7 @@ export default function DateField({ className = "", label, ariaLabel, value, onC
                 <button
                   key={day.isoDate}
                   className={`liquid-calendar-day btn btn-xs h-8 min-h-0 rounded-field px-0 text-xs font-bold tabular-nums ${
-                    selected ? "liquid-calendar-day-active text-primary-content" : day.inMonth ? "btn-ghost" : "btn-ghost text-base-content/30"
+                    selected ? "liquid-calendar-day-active text-primary-content" : day.inMonth ? "btn-ghost" : "btn-ghost liquid-calendar-day-outside"
                   }`}
                   type="button"
                   aria-label={t("datePicker.chooseDate", { date: day.isoDate })}

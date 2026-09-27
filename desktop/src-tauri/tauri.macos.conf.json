@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "title": "TSYD SmartLink",
+        "width": 1200,
+        "height": 900,
+        "minWidth": 1024,
+        "minHeight": 800,
+        "transparent": true,
+        "windowEffects": {
+          "effects": ["liquidGlassRegular", "underWindowBackground"],
+          "state": "followsWindowActiveState"
+        }
+      }
+    ]
+  }
+}

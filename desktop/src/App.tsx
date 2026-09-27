@@ -3,6 +3,8 @@ import { decodeInjectionFrame, decodeInjectionLogFrame } from "$lib/injection-pr
 import { injectionPumpModelName } from "$lib/device-identification";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { isTauri } from "@tauri-apps/api/core";
+import { Effect, getCurrentWindow } from "@tauri-apps/api/window";
 import DeviceWorkspace from "$lib/components/DeviceWorkspace";
 import DeviceTabRail from "$lib/components/DeviceTabRail";
 import OverviewPage from "$lib/components/OverviewPage";
@@ -206,6 +208,24 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", effectiveTheme);
+  }, [effectiveTheme]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    // Match the native material and title bar to the user's theme selection.
+    // null releases the override so the OS can drive system mode again.
+    void getCurrentWindow().setTheme(themeMode === "system" ? null : themeMode)
+      .catch((error) => recordUiErrorDiagnosticEvent("general", error));
+  }, [themeMode]);
+
+  useEffect(() => {
+    if (document.documentElement.dataset.nativeWindowMaterial !== "windows") return;
+    // Windows 10's Acrylic does not tint itself to match the app theme.
+    // Windows 11's system backdrop ignores this tint and follows setTheme.
+    void getCurrentWindow().setEffects({
+      effects: [Effect.Acrylic],
+      color: effectiveTheme === "cpr-dark" ? [17, 29, 33, 220] : [234, 241, 242, 210],
+    }).catch((error) => recordUiErrorDiagnosticEvent("general", error));
   }, [effectiveTheme]);
 
   useEffect(() => {

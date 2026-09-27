@@ -91,7 +91,7 @@
   /* Bridge variables: consumed by MetricChart (canvas) and a few bespoke
      gradient surfaces. Kept in hex so canvas strokeStyle is always valid. */
   [data-theme="cpr-light"] {
-    --font-ui: "Avenir Next", "DIN Alternate", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
     --accent: #0e827d;
     --accent-strong: #0a6f6a;
     --app-ink: #122426;
@@ -103,12 +103,12 @@
     --warn: #b7791f;
     --danger: #c0271a;
     --info: #2563eb;
-    --glass-surface: rgb(249 253 253 / 68%);
-    --glass-surface-strong: rgb(255 255 255 / 84%);
-    --glass-surface-muted: rgb(236 244 245 / 58%);
-    --glass-border: rgb(255 255 255 / 78%);
+    --glass-surface: #ffffff;
+    --glass-surface-strong: #ffffff;
+    --glass-surface-muted: #f0f5f5;
+    --glass-border: #d9e4e6;
     --glass-edge: rgb(14 130 125 / 18%);
-    --glass-highlight: rgb(255 255 255 / 90%);
+    --glass-highlight: rgb(255 255 255 / 42%);
     --glass-shadow: rgb(18 36 38 / 16%);
     --glass-glow-a: rgb(48 191 180 / 25%);
     --glass-glow-b: rgb(58 130 246 / 14%);
@@ -129,7 +129,7 @@
   }
 
   [data-theme="cpr-dark"] {
-    --font-ui: "Avenir Next", "DIN Alternate", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
     --accent: #2bb6ac;
     --accent-strong: #4fc8bf;
     --app-ink: #e7f0ef;
@@ -141,9 +141,9 @@
     --warn: #f0b84f;
     --danger: #ff8175;
     --info: #7fb2ff;
-    --glass-surface: rgb(22 37 42 / 68%);
-    --glass-surface-strong: rgb(24 44 50 / 84%);
-    --glass-surface-muted: rgb(17 29 33 / 60%);
+    --glass-surface: #1b2c31;
+    --glass-surface-strong: #203238;
+    --glass-surface-muted: #16252a;
     --glass-border: rgb(255 255 255 / 12%);
     --glass-edge: rgb(43 182 172 / 26%);
     --glass-highlight: rgb(255 255 255 / 13%);
@@ -181,52 +181,28 @@
     -webkit-font-smoothing: antialiased;
   }
 
-  body {
-    background-image:
-      radial-gradient(circle at 15% 0%, color-mix(in srgb, var(--color-primary) 7%, transparent), transparent 30rem),
-      linear-gradient(180deg, var(--color-base-200), color-mix(in srgb, var(--color-base-200) 88%, var(--color-base-300)));
-    background-attachment: fixed;
-  }
-
   .app-shell {
     position: relative;
     isolation: isolate;
     overflow: hidden;
-    background:
-      radial-gradient(circle at 8% 4%, var(--glass-glow-a), transparent 24rem),
-      radial-gradient(circle at 92% 24%, var(--glass-glow-b), transparent 28rem),
-      linear-gradient(145deg, var(--color-base-200), color-mix(in srgb, var(--color-base-100) 72%, var(--color-primary) 6%));
+    background: var(--color-base-200);
   }
 
-  .app-shell::before,
-  .app-shell::after {
-    position: fixed;
-    z-index: -1;
-    border-radius: 999px;
-    content: "";
-    pointer-events: none;
+  /* Let the native window material show through the WebView's base layers. */
+  html[data-native-window-material],
+  html[data-native-window-material] body,
+  html[data-native-window-material] #root,
+  html[data-native-window-material] .app-shell {
+    background: transparent;
   }
 
-  .app-shell::before {
-    top: 5rem;
-    right: -8rem;
-    width: 28rem;
-    height: 28rem;
-    background: radial-gradient(circle at 35% 35%, var(--glass-glow-b), transparent 68%);
-    filter: blur(6px);
-  }
-
-  .app-shell::after {
-    bottom: -10rem;
-    left: 12%;
-    width: 34rem;
-    height: 34rem;
-    background: radial-gradient(circle at center, var(--glass-glow-a), transparent 68%);
-    filter: blur(10px);
+  html[data-native-window-material] .app-shell::before,
+  html[data-native-window-material] .app-shell::after {
+    content: none;
   }
 
   .app-main {
-    background-image: linear-gradient(110deg, rgb(255 255 255 / 4%), transparent 38%, rgb(255 255 255 / 3%));
+    background: var(--color-base-200);
   }
 
   /* Tabular numerics everywhere readings, timers and counts appear. */
@@ -246,133 +222,129 @@
   }
 }
 
+/* The OS provides the material; web surfaces add only tint and hierarchy. */
+.app-shell {
+  --chrome-opacity: 88%;
+  --panel-shadow: 0 2px 8px rgb(18 36 38 / 4%);
+  --floating-shadow: 0 16px 48px rgb(18 36 38 / 18%);
+}
+
+.app-shell[data-theme="cpr-dark"] {
+  --chrome-opacity: 94%;
+  --panel-shadow: 0 2px 8px rgb(0 0 0 / 12%);
+  --floating-shadow: 0 16px 48px rgb(0 0 0 / 38%);
+}
+
 .liquid-topbar {
-  border-bottom: 1px solid var(--glass-border);
-  background:
-    linear-gradient(105deg, var(--glass-highlight), transparent 32%),
-    var(--glass-surface-strong);
-  box-shadow:
-    inset 0 -1px 0 color-mix(in srgb, var(--glass-edge) 55%, transparent),
-    0 12px 34px -28px var(--glass-shadow);
-  -webkit-backdrop-filter: blur(24px) saturate(135%);
-  backdrop-filter: blur(24px) saturate(135%);
+  min-height: 4rem;
+  border-bottom: 1px solid var(--color-base-300);
+  background: var(--color-base-100);
 }
 
-.liquid-topbar .dropdown-content {
-  border-color: var(--glass-border);
-  background: var(--glass-surface-strong);
-  box-shadow: 0 20px 50px -24px var(--glass-shadow);
-  -webkit-backdrop-filter: blur(28px) saturate(140%);
-  backdrop-filter: blur(28px) saturate(140%);
+.liquid-tab-rail {
+  border-right: 1px solid var(--color-base-300);
+  background: var(--color-base-100);
 }
 
-.liquid-overview > header h1 {
-  text-shadow: 0 1px 0 var(--glass-highlight);
+html[data-native-window-material] :is(.liquid-topbar, .liquid-tab-rail) {
+  background: color-mix(in srgb, var(--color-base-100) var(--chrome-opacity), transparent);
 }
 
-.liquid-secondary-action {
-  border-color: color-mix(in srgb, var(--color-base-content) 28%, var(--glass-border));
-  background: color-mix(in srgb, var(--glass-surface-strong) 84%, transparent);
-  box-shadow: inset 0 1px 0 var(--glass-highlight);
-  -webkit-backdrop-filter: blur(18px) saturate(130%);
-  backdrop-filter: blur(18px) saturate(130%);
+html[data-native-window-material] .app-shell {
+  --chrome-opacity: 84%;
+  --glass-surface: color-mix(in srgb, var(--color-base-100) 92%, transparent);
+  --glass-surface-strong: color-mix(in srgb, var(--color-base-100) 97%, transparent);
+  --glass-surface-muted: color-mix(in srgb, var(--color-base-200) 84%, transparent);
+  background: color-mix(in srgb, var(--color-base-200) 72%, transparent);
+}
+
+html[data-native-window-material] .app-shell[data-theme="cpr-dark"] {
+  --chrome-opacity: 92%;
+  background: color-mix(in srgb, var(--color-base-200) 84%, transparent);
+}
+
+html[data-native-window-material] .app-main {
+  background: transparent;
 }
 
 .liquid-stats,
 .liquid-panel,
-.liquid-empty-state,
-.liquid-surface {
-  border: 1px solid var(--glass-border);
-  background:
-    linear-gradient(135deg, var(--glass-highlight), transparent 34%),
-    var(--glass-surface);
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    inset 0 -1px 0 color-mix(in srgb, var(--glass-edge) 42%, transparent),
-    0 24px 56px -38px var(--glass-shadow);
-  -webkit-backdrop-filter: blur(22px) saturate(132%);
-  backdrop-filter: blur(22px) saturate(132%);
-}
-
-.liquid-soft-surface {
-  border-color: color-mix(in srgb, var(--glass-edge) 48%, var(--color-base-300));
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--glass-highlight) 56%, transparent), transparent 38%),
-    var(--glass-surface-muted);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--glass-highlight) 68%, transparent);
-}
-
 .liquid-surface,
-.liquid-soft-surface,
-.liquid-popover,
-.modal-box {
-  -webkit-backdrop-filter: blur(20px) saturate(130%);
-  backdrop-filter: blur(20px) saturate(130%);
-}
-
-.liquid-popover,
-.modal-box {
-  border-color: var(--glass-border);
-  background:
-    linear-gradient(135deg, var(--glass-highlight), transparent 34%),
-    var(--glass-surface-strong);
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    0 24px 60px -28px var(--glass-shadow);
-}
-
-.liquid-tab-rail {
-  border-right: 1px solid var(--glass-border);
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--glass-highlight) 56%, transparent), transparent 32%),
-    var(--glass-surface);
-  box-shadow: inset -1px 0 0 color-mix(in srgb, var(--glass-edge) 44%, transparent);
-  -webkit-backdrop-filter: blur(22px) saturate(132%);
-  backdrop-filter: blur(22px) saturate(132%);
-}
-
-.liquid-metric-card {
-  background-color: color-mix(in srgb, var(--glass-surface-strong) 88%, transparent);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--glass-highlight) 72%, transparent),
-    0 16px 36px -30px var(--glass-shadow);
-}
-
-.liquid-stats > article + article {
-  border-color: color-mix(in srgb, var(--glass-edge) 52%, var(--color-base-300));
-}
-
-.liquid-panel > header {
-  border-color: color-mix(in srgb, var(--glass-edge) 48%, var(--color-base-300));
-  background: color-mix(in srgb, var(--glass-surface-strong) 58%, transparent);
-}
-
+.liquid-metric-card,
 .liquid-device-card {
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--glass-highlight) 78%, transparent),
-    0 14px 34px -28px var(--glass-shadow);
-  -webkit-backdrop-filter: blur(16px) saturate(125%);
-  backdrop-filter: blur(16px) saturate(125%);
+  border: 1px solid var(--color-base-300);
+  border-radius: 0.85rem;
+  background: var(--glass-surface);
+  box-shadow: var(--panel-shadow);
 }
 
-.liquid-device-card:hover {
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    0 20px 42px -26px var(--glass-shadow);
+.liquid-soft-surface,
+.liquid-empty-state {
+  border: 1px solid var(--color-base-300);
+  border-radius: 0.85rem;
+  background: var(--glass-surface-muted);
+  box-shadow: none;
 }
 
 .liquid-empty-state {
-  border-color: color-mix(in srgb, var(--glass-edge) 68%, var(--color-base-300));
-  background:
-    radial-gradient(circle at 50% 48%, color-mix(in srgb, var(--color-primary) 7%, transparent), transparent 10rem),
-    linear-gradient(135deg, var(--glass-highlight), transparent 38%),
-    var(--glass-surface-muted);
+  min-height: 14rem;
+  color: var(--app-muted);
+}
+
+.liquid-stats > article > span {
+  color: var(--app-muted);
+}
+
+.liquid-overview > header h1 {
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.liquid-stats > article + article,
+.liquid-panel > header {
+  border-color: var(--color-base-300);
+}
+
+.liquid-panel > header {
+  background: var(--glass-surface);
+}
+
+.liquid-device-card:hover {
+  border-color: var(--color-primary);
+  box-shadow: var(--panel-shadow);
+  transform: none;
+}
+
+.liquid-popover,
+.liquid-date-popover,
+.liquid-dialog,
+.modal-box,
+.liquid-topbar .dropdown-content {
+  border: 1px solid var(--color-base-300);
+  border-radius: 1rem;
+  background: var(--glass-surface-strong);
+  box-shadow: var(--floating-shadow);
 }
 
 .modal-backdrop {
-  background: color-mix(in srgb, var(--color-neutral) 42%, transparent);
-  -webkit-backdrop-filter: blur(5px);
-  backdrop-filter: blur(5px);
+  background: rgb(8 20 24 / 38%);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html[data-native-window-material] .app-shell[data-theme] {
+    --chrome-opacity: 100%;
+    --glass-surface: var(--color-base-100);
+    --glass-surface-strong: var(--color-base-100);
+    --glass-surface-muted: var(--color-base-200);
+    background: var(--color-base-200);
+  }
+  .modal-backdrop {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 /* Let asynchronous content determine the dialog height in WebKit as well as
@@ -457,44 +429,6 @@
   overflow-wrap: anywhere;
 }
 
-@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
-  .liquid-topbar,
-  .liquid-stats,
-  .liquid-panel,
-  .liquid-empty-state,
-  .liquid-surface,
-  .liquid-soft-surface,
-  .liquid-popover,
-  .modal-box {
-    background: var(--glass-surface-strong);
-  }
-}
-
-.device-hero::before {
-  position: absolute;
-  inset: 0;
-  background-image:
-    linear-gradient(115deg, color-mix(in srgb, var(--color-primary) 12%, transparent), transparent 52%),
-    repeating-linear-gradient(90deg, transparent 0 47px, color-mix(in srgb, var(--color-primary) 5%, transparent) 48px);
-  content: "";
-  pointer-events: none;
-}
-
-.device-hero::after {
-  position: absolute;
-  top: -5rem;
-  right: -2.5rem;
-  width: 18rem;
-  height: 18rem;
-  border: 1px solid color-mix(in srgb, var(--color-primary) 18%, transparent);
-  border-radius: 999px;
-  box-shadow:
-    0 0 0 2.5rem color-mix(in srgb, var(--color-primary) 3%, transparent),
-    0 0 0 5rem color-mix(in srgb, var(--color-primary) 2%, transparent);
-  content: "";
-  pointer-events: none;
-}
-
 /* High-priority alarm pulse — meaning-carrying motion only (IEC 60601-1-8). */
 @keyframes alarm-pulse {
   0%,
@@ -504,22 +438,6 @@
   50% {
     box-shadow: 0 0 0 0.5rem color-mix(in srgb, var(--color-error) 0%, transparent);
   }
-}
-
-/* Gentle directional fade when switching pages (disabled under reduced-motion). */
-@keyframes page-enter {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-.page-enter {
-  animation: page-enter 0.22s ease-out;
 }
 
 /* Infusion module: one state-bearing panel contains every live value. */
@@ -565,10 +483,8 @@
   padding: 0.9rem 1rem;
   border: 1px solid color-mix(in srgb, var(--color-success) 30%, var(--color-base-300));
   border-radius: var(--radius-box);
-  background:
-    radial-gradient(circle at 50% 34%, color-mix(in srgb, var(--color-success) 12%, transparent), transparent 9rem),
-    linear-gradient(180deg, color-mix(in srgb, var(--color-success) 6%, var(--color-base-100)), var(--color-base-100));
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--color-base-content) 7%, transparent);
+  background: var(--glass-surface);
+  box-shadow: var(--panel-shadow);
 }
 
 .infusion-animation {
@@ -1601,123 +1517,68 @@
   }
 }
 
-/* Stronger content glass for device workspaces. The overview remains the
-   calmer reference layer; these views need visible depth around dense data. */
-.liquid-workspace-header {
-  background:
-    linear-gradient(112deg, var(--glass-highlight), transparent 26%),
-    radial-gradient(circle at 88% 0%, var(--glass-glow-b), transparent 48%),
-    radial-gradient(circle at 8% 100%, var(--glass-glow-a), transparent 42%),
-    var(--glass-surface);
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    inset 0 -1px 0 color-mix(in srgb, var(--glass-edge) 72%, transparent),
-    0 24px 54px -34px var(--glass-shadow);
+/* Shared workspace, navigation and controls. No synthetic glass lenses. */
+.liquid-workspace-header,
+.liquid-detail-panel,
+.liquid-device-page {
+  border-color: var(--color-base-300);
+  background: var(--glass-surface);
+  box-shadow: var(--panel-shadow);
 }
 
-.liquid-tab-switcher {
-  border: 1px solid color-mix(in srgb, var(--glass-edge) 70%, var(--glass-border));
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--glass-highlight) 54%, transparent), transparent 42%),
-    color-mix(in srgb, var(--glass-surface-muted) 88%, transparent);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--glass-highlight) 78%, transparent),
-    inset 0 -1px 0 color-mix(in srgb, var(--glass-edge) 52%, transparent);
-  -webkit-backdrop-filter: blur(24px) saturate(140%);
-  backdrop-filter: blur(24px) saturate(140%);
+.liquid-tab-switcher,
+.liquid-pagination {
+  border: 1px solid var(--color-base-300);
+  border-radius: 0.65rem;
+  background: var(--color-base-200);
+  padding: 0.2rem;
 }
 
 .liquid-tab-button {
   border: 1px solid transparent;
+  border-radius: 0.45rem;
   background: transparent;
-  transition:
-    color 160ms ease,
-    background 160ms ease,
-    border-color 160ms ease,
-    box-shadow 160ms ease,
-    transform 160ms ease;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
 .liquid-tab-button:hover {
-  background: color-mix(in srgb, var(--glass-surface-strong) 48%, transparent);
+  background: var(--color-base-100);
 }
 
 .liquid-tab-button-active {
-  border-color: var(--glass-border);
-  background:
-    linear-gradient(135deg, var(--glass-highlight), transparent 48%),
-    radial-gradient(circle at 85% 0%, color-mix(in srgb, var(--glass-glow-b) 78%, transparent), transparent 58%),
-    color-mix(in srgb, var(--glass-surface-strong) 86%, var(--color-primary) 5%);
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    inset 0 -1px 0 color-mix(in srgb, var(--glass-edge) 60%, transparent),
-    0 10px 22px -14px var(--glass-shadow),
-    0 0 0 1px color-mix(in srgb, var(--color-primary) 14%, transparent);
-  transform: translateY(-1px);
-}
-
-.liquid-monitor-page .liquid-surface,
-.liquid-monitor-page .liquid-metric-card,
-.liquid-detail-panel,
-.liquid-device-page,
-.liquid-logs-page .liquid-surface {
-  background:
-    linear-gradient(128deg, color-mix(in srgb, var(--glass-highlight) 86%, transparent), transparent 28%),
-    radial-gradient(circle at 96% 0%, color-mix(in srgb, var(--glass-glow-b) 86%, transparent), transparent 46%),
-    radial-gradient(circle at 0% 100%, color-mix(in srgb, var(--glass-glow-a) 72%, transparent), transparent 42%),
-    color-mix(in srgb, var(--glass-surface) 88%, transparent);
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    inset 0 -1px 0 color-mix(in srgb, var(--glass-edge) 62%, transparent),
-    0 24px 54px -34px var(--glass-shadow);
-}
-
-.liquid-monitor-page .infusion-animation-card {
-  border-color: color-mix(in srgb, var(--color-success) 36%, var(--glass-border));
-  background:
-    linear-gradient(128deg, var(--glass-highlight), transparent 30%),
-    radial-gradient(circle at 84% 6%, var(--glass-glow-b), transparent 44%),
-    radial-gradient(circle at 12% 92%, var(--glass-glow-a), transparent 42%),
-    color-mix(in srgb, var(--glass-surface) 80%, transparent);
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    inset 0 -1px 0 color-mix(in srgb, var(--glass-edge) 68%, transparent),
-    0 28px 64px -38px var(--glass-shadow);
-  -webkit-backdrop-filter: blur(26px) saturate(142%);
-  backdrop-filter: blur(26px) saturate(142%);
+  color: var(--color-primary);
+  border-color: var(--color-base-300);
+  background: var(--glass-surface);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 8%);
 }
 
 .liquid-version-header,
-.liquid-battery-header {
-  background: color-mix(in srgb, var(--glass-surface-strong) 54%, transparent);
-}
-
-.liquid-version-grid {
-  background:
-    linear-gradient(120deg, color-mix(in srgb, var(--glass-highlight) 52%, transparent), transparent 38%),
-    color-mix(in srgb, var(--glass-surface-muted) 62%, transparent);
+.liquid-battery-header,
+.liquid-version-grid,
+.liquid-dialog-inset {
+  background: var(--glass-surface-muted);
+  border-color: var(--color-base-300);
 }
 
 .liquid-logs-page .table {
-  background: transparent;
+  background: var(--glass-surface);
 }
 
 .liquid-logs-page .table thead tr {
-  background:
-    linear-gradient(90deg, color-mix(in srgb, var(--glass-glow-a) 24%, transparent), transparent 55%),
-    color-mix(in srgb, var(--glass-surface-strong) 72%, transparent);
+  background: var(--color-base-200);
+  color: var(--color-base-content);
 }
 
 .liquid-logs-page .table tbody tr {
-  background: color-mix(in srgb, var(--glass-surface) 34%, transparent);
+  border-color: var(--color-base-300);
 }
 
 .liquid-logs-page .table tbody tr:nth-child(even) {
-  background: color-mix(in srgb, var(--glass-glow-b) 15%, transparent);
+  background: var(--glass-surface-muted);
 }
 
 .liquid-logs-page .table tbody tr:hover {
-  background: color-mix(in srgb, var(--color-primary) 11%, var(--glass-surface-strong));
+  background: color-mix(in srgb, var(--color-primary) 7%, var(--glass-surface));
 }
 
 .liquid-logs-page > .liquid-soft-surface {
@@ -1730,255 +1591,162 @@
   z-index: 90;
 }
 
-.liquid-pagination {
+.liquid-dialog {
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--glass-edge) 58%, var(--glass-border));
-  border-radius: var(--radius-field);
-  background: color-mix(in srgb, var(--glass-surface-muted) 76%, transparent);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--glass-highlight) 72%, transparent);
-}
-
-.liquid-pagination-button {
-  border-color: color-mix(in srgb, var(--glass-edge) 32%, transparent);
-  background: color-mix(in srgb, var(--glass-surface) 54%, transparent);
-}
-
-.liquid-pagination-active {
-  border-color: var(--glass-border);
-  background:
-    linear-gradient(135deg, var(--glass-highlight), transparent 46%),
-    color-mix(in srgb, var(--glass-surface-strong) 84%, var(--color-primary) 7%);
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    0 8px 18px -12px var(--glass-shadow);
 }
 
 .liquid-alarm-capsule {
-  border: 1px solid color-mix(in srgb, var(--color-warning) 34%, var(--glass-border));
-  background:
-    linear-gradient(130deg, var(--glass-highlight), transparent 44%),
-    radial-gradient(circle at 92% 0%, color-mix(in srgb, var(--color-error) 12%, transparent), transparent 52%),
-    color-mix(in srgb, var(--glass-surface-strong) 86%, transparent);
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    inset 0 -1px 0 color-mix(in srgb, var(--color-warning) 18%, transparent),
-    0 18px 36px -22px var(--glass-shadow),
-    0 0 0 1px color-mix(in srgb, var(--glass-border) 58%, transparent);
-  -webkit-backdrop-filter: blur(24px) saturate(142%);
-  backdrop-filter: blur(24px) saturate(142%);
-}
-
-.liquid-alarm-capsule > .badge {
-  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, white 42%, transparent);
-}
-
-.liquid-dialog {
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--glass-edge) 72%, var(--glass-border));
-  background:
-    linear-gradient(124deg, var(--glass-highlight), transparent 28%),
-    radial-gradient(circle at 92% 4%, var(--glass-glow-b), transparent 44%),
-    radial-gradient(circle at 4% 96%, var(--glass-glow-a), transparent 42%),
-    color-mix(in srgb, var(--glass-surface-strong) 88%, transparent);
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    inset 0 -1px 0 color-mix(in srgb, var(--glass-edge) 68%, transparent),
-    0 38px 90px -34px color-mix(in srgb, var(--glass-shadow) 88%, transparent),
-    0 0 0 1px color-mix(in srgb, var(--glass-border) 54%, transparent);
-  -webkit-backdrop-filter: blur(30px) saturate(148%);
-  backdrop-filter: blur(30px) saturate(148%);
-}
-
-.liquid-dialog::before {
-  position: absolute;
-  top: 0;
-  left: 12%;
-  width: 42%;
-  height: 2px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, transparent, var(--glass-highlight), transparent);
-  content: "";
-  pointer-events: none;
-}
-
-.liquid-dialog-inset {
-  border-color: color-mix(in srgb, var(--glass-edge) 58%, var(--glass-border));
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--glass-highlight) 58%, transparent), transparent 42%),
-    color-mix(in srgb, var(--glass-surface-muted) 74%, transparent);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--glass-highlight) 68%, transparent);
-}
-
-.liquid-logs-page .storage-bar {
-  border: 1px solid color-mix(in srgb, var(--glass-edge) 66%, var(--glass-border));
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--glass-highlight) 58%, transparent), transparent 46%),
-    radial-gradient(circle at 82% 0%, color-mix(in srgb, var(--glass-glow-b) 42%, transparent), transparent 52%),
-    color-mix(in srgb, var(--usage-free) 52%, transparent);
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    inset 0 -2px 4px color-mix(in srgb, var(--glass-edge) 34%, transparent),
-    0 12px 26px -20px var(--glass-shadow);
-  -webkit-backdrop-filter: blur(18px) saturate(138%);
-  backdrop-filter: blur(18px) saturate(138%);
-}
-
-.liquid-logs-page .storage-bar::after {
-  position: absolute;
-  top: 2px;
-  right: 0.45rem;
-  left: 0.45rem;
-  height: 1px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, transparent, var(--glass-highlight), transparent);
-  content: "";
-  pointer-events: none;
-}
-
-.liquid-logs-page .storage-total-used {
-  background:
-    linear-gradient(180deg, color-mix(in srgb, white 38%, transparent), transparent 44%),
-    color-mix(in srgb, var(--usage-total-used) 88%, var(--color-primary) 12%);
-  box-shadow:
-    inset -1px 0 0 color-mix(in srgb, var(--glass-highlight) 58%, transparent),
-    0 0 14px color-mix(in srgb, var(--color-primary) 24%, transparent);
-}
-
-.liquid-logs-page .storage-free {
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--glass-glow-b) 20%, transparent));
-}
-
-.liquid-logs-page .storage-bar-composition {
-  height: 1.15rem;
-  padding: 2px;
-  gap: 1px;
-  border-radius: 0.55rem;
-}
-
-.liquid-logs-page .storage-bar-composition > .storage-segment-color {
-  height: 100%;
-  border-radius: 0.22rem;
-  background:
-    linear-gradient(180deg, color-mix(in srgb, white 42%, transparent), transparent 48%),
-    var(--storage-segment-color);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, white 38%, transparent),
-    0 0 10px color-mix(in srgb, var(--storage-segment-color) 28%, transparent);
-}
-
-.liquid-logs-page .storage-dot {
-  border: 1px solid color-mix(in srgb, white 48%, transparent);
-  box-shadow: 0 0 8px color-mix(in srgb, var(--storage-segment-color) 38%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 50%, var(--color-base-300));
+  background: var(--glass-surface-strong);
+  box-shadow: var(--floating-shadow);
 }
 
 .liquid-error-banner {
-  position: relative;
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--color-error) 38%, var(--glass-border));
-  background:
-    linear-gradient(126deg, color-mix(in srgb, white 36%, transparent), transparent 34%),
-    radial-gradient(circle at 96% 0%, color-mix(in srgb, var(--color-error) 18%, transparent), transparent 48%),
-    color-mix(in srgb, var(--glass-surface-strong) 78%, var(--color-error) 9%);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, white 48%, transparent),
-    inset 4px 0 0 color-mix(in srgb, var(--color-error) 78%, transparent),
-    0 16px 34px -26px color-mix(in srgb, var(--color-error) 54%, var(--glass-shadow));
-  -webkit-backdrop-filter: blur(22px) saturate(142%);
-  backdrop-filter: blur(22px) saturate(142%);
+  border: 1px solid color-mix(in srgb, var(--color-error) 35%, var(--color-base-300));
+  border-left: 3px solid var(--color-error);
+  background: color-mix(in srgb, var(--color-error) 7%, var(--glass-surface));
 }
 
-.liquid-date-trigger {
-  border-color: color-mix(in srgb, var(--glass-edge) 58%, var(--glass-border));
-  background:
-    linear-gradient(120deg, color-mix(in srgb, var(--glass-highlight) 64%, transparent), transparent 42%),
-    color-mix(in srgb, var(--glass-surface-strong) 68%, transparent);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--glass-highlight) 82%, transparent),
-    inset 0 -1px 0 color-mix(in srgb, var(--glass-edge) 38%, transparent);
-  -webkit-backdrop-filter: blur(16px) saturate(132%);
-  backdrop-filter: blur(16px) saturate(132%);
+.liquid-topbar-actions {
+  gap: 0.375rem;
 }
 
-.liquid-date-popover {
-  border-color: color-mix(in srgb, var(--glass-edge) 78%, var(--glass-border));
-  background:
-    linear-gradient(128deg, var(--glass-highlight), transparent 30%),
-    radial-gradient(circle at 92% 4%, var(--glass-glow-b), transparent 44%),
-    radial-gradient(circle at 4% 96%, var(--glass-glow-a), transparent 42%),
-    color-mix(in srgb, var(--glass-surface-strong) 84%, transparent);
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    inset 0 -1px 0 color-mix(in srgb, var(--glass-edge) 68%, transparent),
-    0 28px 62px -26px var(--glass-shadow),
-    0 0 0 1px color-mix(in srgb, var(--glass-border) 54%, transparent);
-  -webkit-backdrop-filter: blur(30px) saturate(150%);
-  backdrop-filter: blur(30px) saturate(150%);
+.liquid-connection-capsule {
+  min-height: 1.875rem;
+  padding-inline: 0.65rem;
+  border: 1px solid color-mix(in srgb, currentColor 18%, var(--color-base-300));
+  background: var(--glass-surface);
+  font-size: 0.75rem;
+  font-weight: 600;
 }
 
-.liquid-calendar-nav {
-  border-color: color-mix(in srgb, var(--glass-edge) 56%, var(--glass-border));
-  background: color-mix(in srgb, var(--glass-surface-strong) 68%, transparent);
-  box-shadow: inset 0 1px 0 var(--glass-highlight);
+.liquid-connection-capsule.badge-neutral {
+  color: var(--app-muted);
 }
 
-.liquid-calendar-day {
-  border: 1px solid transparent;
-  background: color-mix(in srgb, var(--glass-surface) 28%, transparent);
+/* Semantic button tokens cover regular, disabled and in-progress states. */
+.app-shell .btn {
+  --control-bg: var(--glass-surface);
+  --control-fg: var(--color-base-content);
+  --control-border: var(--color-base-300);
+  border: 1px solid var(--control-border);
+  border-radius: 0.6rem;
+  background: var(--control-bg);
+  color: var(--control-fg);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
+  text-shadow: none;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
 }
 
-.liquid-calendar-day:hover {
-  border-color: color-mix(in srgb, var(--color-primary) 24%, var(--glass-border));
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--glass-highlight) 68%, transparent), transparent 48%),
-    color-mix(in srgb, var(--glass-surface-strong) 64%, var(--color-primary) 6%);
+.app-shell .btn-primary {
+  --control-bg: var(--color-primary);
+  --control-fg: var(--color-primary-content);
+  --control-border: var(--color-primary);
+}
+.app-shell .btn-error {
+  --control-bg: var(--color-error);
+  --control-fg: var(--color-error-content);
+  --control-border: var(--color-error);
+}
+.app-shell .btn-warning {
+  --control-bg: var(--color-warning);
+  --control-fg: var(--color-warning-content);
+  --control-border: var(--color-warning);
+}
+.app-shell .btn-success {
+  --control-bg: var(--color-success);
+  --control-fg: var(--color-success-content);
+  --control-border: var(--color-success);
+}
+.app-shell .btn-info {
+  --control-bg: var(--color-info);
+  --control-fg: var(--color-info-content);
+  --control-border: var(--color-info);
+}
+.app-shell .btn-neutral {
+  --control-bg: var(--color-neutral);
+  --control-fg: var(--color-neutral-content);
+  --control-border: var(--color-neutral);
 }
 
-.liquid-calendar-day-active {
-  border-color: color-mix(in srgb, var(--color-primary) 64%, var(--glass-border));
-  background:
-    linear-gradient(135deg, color-mix(in srgb, white 28%, transparent), transparent 48%),
-    var(--color-primary);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, white 42%, transparent),
-    0 8px 18px -10px color-mix(in srgb, var(--color-primary) 58%, transparent);
+.app-shell .btn-ghost,
+.app-shell .liquid-toolbar-button {
+  --control-bg: transparent;
+  --control-border: transparent;
+  box-shadow: none;
+}
+
+.app-shell .btn-outline {
+  --control-bg: var(--glass-surface);
+  --control-fg: var(--color-primary);
+  --control-border: var(--color-primary);
+}
+
+.app-shell .btn.text-primary {
+  --control-fg: var(--color-primary);
+}
+
+.app-shell .btn.text-error {
+  --control-fg: var(--color-error);
+}
+
+.app-shell .btn:hover:not(:disabled):not([aria-disabled="true"]),
+.app-shell .dropdown[open] > .liquid-toolbar-button {
+  background: color-mix(in srgb, var(--control-bg) 90%, var(--color-base-content) 10%);
+  border-color: color-mix(in srgb, var(--control-border) 80%, var(--color-base-content) 20%);
+  transform: none;
+}
+
+.app-shell .btn:active:not(:disabled) {
+  box-shadow: inset 0 1px 3px rgb(0 0 0 / 12%);
+  transform: none;
+}
+
+.app-shell .btn:disabled,
+.app-shell .btn[aria-disabled="true"] {
+  background: var(--color-base-200);
+  color: var(--app-muted);
+  border-color: var(--color-base-300);
+  box-shadow: none;
+  opacity: 0.6;
+  transform: none;
+}
+
+.app-shell .btn.liquid-quick-connect-pending:disabled,
+.app-shell .btn.liquid-scan-pending:disabled,
+.app-shell .btn:is(.liquid-quick-connect-pending, .liquid-scan-pending, .serial-connect-button, [aria-busy="true"]):is(:disabled, [aria-disabled="true"]) {
+  background: var(--control-bg);
+  color: var(--control-fg);
+  border-color: var(--control-border);
+  opacity: 1;
+}
+
+.app-shell .btn:is(.liquid-calendar-day-active, .liquid-pagination-active) {
+  --control-bg: var(--color-primary);
+  --control-fg: var(--color-primary-content);
+  --control-border: var(--color-primary);
+}
+
+.app-shell .btn.liquid-calendar-day-outside {
+  --control-fg: var(--app-muted);
+  font-weight: 400;
 }
 
 .liquid-filter-input,
-.liquid-filter-select {
-  border-color: color-mix(in srgb, var(--glass-edge) 58%, var(--glass-border));
-  background-color: color-mix(in srgb, var(--glass-surface-strong) 92%, transparent);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--glass-highlight) 82%, transparent),
-    inset 0 -1px 0 color-mix(in srgb, var(--glass-edge) 34%, transparent);
-  -webkit-backdrop-filter: blur(16px) saturate(132%);
-  backdrop-filter: blur(16px) saturate(132%);
-  transition:
-    border-color 160ms ease,
-    box-shadow 160ms ease,
-    background-color 160ms ease;
+.liquid-filter-select,
+.liquid-date-trigger {
+  border: 1px solid var(--color-base-300);
+  border-radius: 0.5rem;
+  background: var(--glass-surface);
+  color: var(--color-base-content);
+  box-shadow: none;
 }
 
 .liquid-filter-select option {
-  background-color: var(--color-base-100);
+  background: var(--glass-surface-strong);
   color: var(--color-base-content);
 }
-
-.liquid-filter-input:hover,
-.liquid-filter-select:hover {
-  border-color: color-mix(in srgb, var(--color-primary) 28%, var(--glass-border));
-  background-color: color-mix(in srgb, var(--glass-surface-strong) 96%, transparent);
-}
-
-.liquid-filter-input:focus,
-.liquid-filter-select:focus {
-  border-color: color-mix(in srgb, var(--color-primary) 62%, var(--glass-border));
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    0 0 0 3px color-mix(in srgb, var(--color-primary) 14%, transparent),
-    0 12px 24px -20px var(--glass-shadow);
-}
-
 
 .serial-select-arrow {
   appearance: auto;
@@ -1986,349 +1754,35 @@
   padding-right: 2.5rem;
 }
 
-.liquid-topbar {
-  min-height: 4.5rem;
-  background:
-    linear-gradient(104deg, color-mix(in srgb, var(--glass-highlight) 92%, transparent), transparent 30%),
-    radial-gradient(circle at 78% -90%, color-mix(in srgb, var(--glass-glow-b) 92%, transparent), transparent 38%),
-    radial-gradient(circle at 18% 180%, color-mix(in srgb, var(--glass-glow-a) 72%, transparent), transparent 34%),
-    color-mix(in srgb, var(--glass-surface-strong) 92%, transparent);
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    inset 0 -1px 0 color-mix(in srgb, var(--glass-edge) 78%, transparent),
-    0 16px 40px -28px var(--glass-shadow);
-}
-
-.liquid-topbar::after {
-  position: absolute;
-  right: 3%;
-  bottom: 0;
-  left: 3%;
-  height: 1px;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in srgb, var(--color-primary) 34%, transparent) 24%,
-    var(--glass-highlight) 50%,
-    color-mix(in srgb, var(--color-info) 28%, transparent) 76%,
-    transparent
-  );
-  content: "";
-  pointer-events: none;
-}
-
-.liquid-topbar-actions {
-  padding: 0.28rem 0.32rem;
-  border: 1px solid color-mix(in srgb, var(--glass-edge) 58%, var(--glass-border));
-  border-radius: 999px;
-  background:
-    linear-gradient(130deg, color-mix(in srgb, var(--glass-highlight) 72%, transparent), transparent 48%),
-    color-mix(in srgb, var(--glass-surface-muted) 66%, transparent);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--glass-highlight) 88%, transparent),
-    inset 0 -1px 0 color-mix(in srgb, var(--glass-edge) 44%, transparent),
-    0 12px 28px -22px var(--glass-shadow);
-  -webkit-backdrop-filter: blur(22px) saturate(142%);
-  backdrop-filter: blur(22px) saturate(142%);
-}
-
-.liquid-connection-capsule {
-  min-height: 2.25rem;
-  padding-inline: 0.8rem;
-  border: 1px solid color-mix(in srgb, currentColor 20%, var(--glass-border));
-  background:
-    linear-gradient(130deg, color-mix(in srgb, white 48%, transparent), transparent 46%),
-    color-mix(in srgb, var(--glass-surface-strong) 76%, currentColor 6%);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, white 58%, transparent),
-    inset 0 -1px 0 color-mix(in srgb, currentColor 16%, transparent),
-    0 8px 18px -14px var(--glass-shadow);
-  -webkit-backdrop-filter: blur(18px) saturate(138%);
-  backdrop-filter: blur(18px) saturate(138%);
-}
-
-[data-theme="cpr-dark"] .liquid-connection-capsule.badge-neutral {
-  color: var(--color-neutral-content);
-  background:
-    linear-gradient(130deg, color-mix(in srgb, white 14%, transparent), transparent 46%),
-    color-mix(in srgb, var(--glass-surface-strong) 88%, var(--color-neutral-content) 4%);
-}
-
-.liquid-toolbar-button {
-  position: relative;
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--glass-edge) 68%, var(--glass-border));
-  border-radius: 999px;
-  background:
-    linear-gradient(138deg, var(--glass-highlight), transparent 44%),
-    radial-gradient(circle at 82% 8%, color-mix(in srgb, var(--glass-glow-b) 72%, transparent), transparent 54%),
-    color-mix(in srgb, var(--glass-surface-strong) 78%, transparent);
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    inset 0 -1px 0 color-mix(in srgb, var(--glass-edge) 56%, transparent),
-    0 9px 18px -14px var(--glass-shadow),
-    0 0 0 1px color-mix(in srgb, var(--glass-border) 48%, transparent);
-  color: color-mix(in srgb, var(--color-base-content) 88%, var(--color-primary));
-  -webkit-backdrop-filter: blur(18px) saturate(142%);
-  backdrop-filter: blur(18px) saturate(142%);
-  transition:
-    color 160ms ease,
-    background 160ms ease,
-    border-color 160ms ease,
-    box-shadow 160ms ease,
-    transform 160ms ease;
-}
-
-.liquid-toolbar-button::before {
-  position: absolute;
-  top: 3px;
-  right: 22%;
-  left: 22%;
-  height: 1px;
-  border-radius: 999px;
-  background: var(--glass-highlight);
-  content: "";
-  pointer-events: none;
-}
-
-.liquid-toolbar-button:hover,
-.dropdown[open] > .liquid-toolbar-button {
-  border-color: color-mix(in srgb, var(--color-primary) 48%, var(--glass-border));
-  background:
-    linear-gradient(138deg, var(--glass-highlight), transparent 46%),
-    radial-gradient(circle at 78% 8%, var(--glass-glow-b), transparent 58%),
-    color-mix(in srgb, var(--glass-surface-strong) 76%, var(--color-primary) 10%);
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    inset 0 -1px 0 color-mix(in srgb, var(--color-primary) 24%, transparent),
-    0 13px 24px -14px color-mix(in srgb, var(--color-primary) 32%, var(--glass-shadow)),
-    0 0 0 2px color-mix(in srgb, var(--color-primary) 12%, transparent);
-  color: var(--color-primary);
-  transform: translateY(-1px);
-}
-
-.liquid-toolbar-button:active {
-  transform: translateY(0) scale(0.96);
-}
-
-/* Unified Liquid Glass button system. Component-specific lenses (toolbar,
-   calendar, segmented tabs and pagination) keep their stronger local rules. */
-.app-shell .btn:where(:not(.liquid-toolbar-button):not(.liquid-calendar-day):not(.liquid-pagination-active):not(.liquid-pagination-button)) {
-  border-color: color-mix(in srgb, var(--glass-edge) 64%, var(--glass-border));
-  background:
-    linear-gradient(136deg, color-mix(in srgb, var(--glass-highlight) 86%, transparent), transparent 44%),
-    radial-gradient(circle at 84% 4%, color-mix(in srgb, var(--glass-glow-b) 54%, transparent), transparent 56%),
-    color-mix(in srgb, var(--glass-surface-strong) 72%, transparent);
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    inset 0 -1px 0 color-mix(in srgb, var(--glass-edge) 48%, transparent),
-    0 9px 20px -15px var(--glass-shadow),
-    0 0 0 1px color-mix(in srgb, var(--glass-border) 42%, transparent);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-  backdrop-filter: blur(18px) saturate(140%);
-  transition:
-    color 160ms ease,
-    background 160ms ease,
-    border-color 160ms ease,
-    box-shadow 160ms ease,
-    transform 160ms ease;
-}
-
-.app-shell .btn:where(:not(.liquid-toolbar-button):not(.liquid-calendar-day):not(.liquid-pagination-active):not(.liquid-pagination-button):not(.btn-primary):not(.btn-error):not(.btn-warning):not(.btn-success):not(.btn-info):not(.btn-neutral)):hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--color-primary) 44%, var(--glass-border));
-  background:
-    linear-gradient(136deg, var(--glass-highlight), transparent 46%),
-    radial-gradient(circle at 82% 2%, var(--glass-glow-b), transparent 58%),
-    color-mix(in srgb, var(--glass-surface-strong) 76%, var(--color-primary) 8%);
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    inset 0 -1px 0 color-mix(in srgb, var(--color-primary) 22%, transparent),
-    0 13px 26px -15px color-mix(in srgb, var(--color-primary) 24%, var(--glass-shadow)),
-    0 0 0 2px color-mix(in srgb, var(--color-primary) 10%, transparent);
-  color: var(--color-primary);
-  transform: translateY(-1px);
-}
-
-.app-shell .btn:where(:not(.liquid-toolbar-button):not(.liquid-calendar-day)):active:not(:disabled) {
-  transform: translateY(0) scale(0.98);
-}
-
-.app-shell .btn-primary {
-  border-color: color-mix(in srgb, var(--color-primary) 74%, var(--glass-border));
-  background:
-    linear-gradient(136deg, color-mix(in srgb, white 34%, transparent), transparent 44%),
-    radial-gradient(circle at 84% 4%, color-mix(in srgb, white 18%, transparent), transparent 56%),
-    color-mix(in srgb, var(--color-primary) 88%, transparent);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, white 46%, transparent),
-    inset 0 -1px 0 color-mix(in srgb, black 14%, transparent),
-    0 11px 24px -15px color-mix(in srgb, var(--color-primary) 58%, var(--glass-shadow));
-  color: var(--color-primary-content);
-}
-
-.app-shell .btn-primary:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--color-primary) 82%, white);
-  background:
-    linear-gradient(136deg, color-mix(in srgb, white 42%, transparent), transparent 46%),
-    color-mix(in srgb, var(--color-primary) 82%, white 8%);
-  color: var(--color-primary-content);
-}
-
-.app-shell .btn-error {
-  border-color: color-mix(in srgb, var(--color-error) 72%, var(--glass-border));
-  background:
-    linear-gradient(136deg, color-mix(in srgb, white 30%, transparent), transparent 44%),
-    color-mix(in srgb, var(--color-error) 86%, transparent);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, white 42%, transparent),
-    0 11px 24px -15px color-mix(in srgb, var(--color-error) 58%, var(--glass-shadow));
-  color: var(--color-error-content);
-}
-
-.app-shell .btn-warning {
-  border-color: color-mix(in srgb, var(--color-warning) 72%, var(--glass-border));
-  background:
-    linear-gradient(136deg, color-mix(in srgb, white 34%, transparent), transparent 44%),
-    color-mix(in srgb, var(--color-warning) 84%, transparent);
-  color: var(--color-warning-content);
-}
-
-.app-shell .btn-success {
-  border-color: color-mix(in srgb, var(--color-success) 72%, var(--glass-border));
-  background:
-    linear-gradient(136deg, color-mix(in srgb, white 32%, transparent), transparent 44%),
-    color-mix(in srgb, var(--color-success) 84%, transparent);
-  color: var(--color-success-content);
-}
-
-.app-shell .btn-info {
-  border-color: color-mix(in srgb, var(--color-info) 72%, var(--glass-border));
-  background:
-    linear-gradient(136deg, color-mix(in srgb, white 32%, transparent), transparent 44%),
-    color-mix(in srgb, var(--color-info) 84%, transparent);
-  color: var(--color-info-content);
-}
-
-.app-shell .btn-neutral {
-  border-color: color-mix(in srgb, var(--color-neutral) 72%, var(--glass-border));
-  background:
-    linear-gradient(136deg, color-mix(in srgb, white 22%, transparent), transparent 44%),
-    color-mix(in srgb, var(--color-neutral) 84%, transparent);
-  color: var(--color-neutral-content);
-}
-
-.app-shell :is(.btn-error, .btn-warning, .btn-success, .btn-info, .btn-neutral):hover:not(:disabled) {
-  filter: brightness(1.06) saturate(1.06);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, white 52%, transparent),
-    inset 0 -1px 0 color-mix(in srgb, black 12%, transparent),
-    0 14px 26px -15px var(--glass-shadow),
-    0 0 0 2px color-mix(in srgb, currentColor 12%, transparent);
-  transform: translateY(-1px);
-}
-
-.app-shell .btn-ghost,
-.app-shell .btn-outline {
-  border-color: color-mix(in srgb, currentColor 22%, var(--glass-border));
-  background:
-    linear-gradient(136deg, color-mix(in srgb, var(--glass-highlight) 76%, transparent), transparent 46%),
-    color-mix(in srgb, var(--glass-surface-strong) 56%, transparent);
-}
-
-.app-shell .btn:disabled,
-.app-shell .btn[aria-disabled="true"] {
-  border-color: color-mix(in srgb, var(--glass-edge) 28%, var(--glass-border));
-  background: color-mix(in srgb, var(--glass-surface-muted) 54%, transparent);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--glass-highlight) 48%, transparent);
-  transform: none;
-  opacity: 0.48;
-}
-
-/* Tone buttons set their own light/dark content colour, which would vanish on
-   the muted glass surface; fall back to the neutral text colour instead. */
-.app-shell :is(.btn-primary, .btn-error, .btn-warning, .btn-success, .btn-info, .btn-neutral):is(:disabled, [aria-disabled="true"]) {
-  color: color-mix(in srgb, var(--color-base-content) 70%, transparent);
-}
-
-
-/* Pending connections, scans and other busy actions are locked against
-   duplicate clicks, but they are active progress rather than unavailable
-   actions. Keep the tone readable while the control remains safely disabled. */
-.app-shell .btn.liquid-quick-connect-pending:disabled,
-.app-shell .btn.liquid-quick-connect-pending[aria-disabled="true"],
-.app-shell .btn.liquid-scan-pending:disabled,
-.app-shell .btn.liquid-scan-pending[aria-disabled="true"],
-.app-shell .btn-primary[aria-busy="true"]:disabled,
-.app-shell .btn-primary[aria-busy="true"][aria-disabled="true"],
-.app-shell .serial-connect-button:disabled,
-.app-shell .serial-connect-button[aria-disabled="true"] {
-  border-color: color-mix(in srgb, var(--color-primary) 74%, var(--glass-border));
-  background:
-    linear-gradient(136deg, color-mix(in srgb, white 34%, transparent), transparent 44%),
-    radial-gradient(circle at 84% 4%, color-mix(in srgb, white 18%, transparent), transparent 56%),
-    color-mix(in srgb, var(--color-primary) 88%, transparent);
-  color: var(--color-primary-content);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, white 46%, transparent),
-    inset 0 -1px 0 color-mix(in srgb, black 14%, transparent),
-    0 11px 24px -15px color-mix(in srgb, var(--color-primary) 58%, var(--glass-shadow));
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-  backdrop-filter: blur(18px) saturate(140%);
-  opacity: 1;
-}
-
-.app-shell .btn-error[aria-busy="true"]:disabled,
-.app-shell .btn-error[aria-busy="true"][aria-disabled="true"] {
-  border-color: color-mix(in srgb, var(--color-error) 72%, var(--glass-border));
-  background:
-    linear-gradient(136deg, color-mix(in srgb, white 30%, transparent), transparent 44%),
-    color-mix(in srgb, var(--color-error) 86%, transparent);
-  color: var(--color-error-content);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, white 42%, transparent),
-    0 11px 24px -15px color-mix(in srgb, var(--color-error) 58%, var(--glass-shadow));
-  opacity: 1;
+.app-shell :is(button, summary, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 3px;
 }
 
 .app-shell .menu button {
-  border: 1px solid transparent;
-  border-radius: var(--radius-field);
-  background: color-mix(in srgb, var(--glass-surface) 34%, transparent);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--glass-highlight) 48%, transparent);
-  transition:
-    color 150ms ease,
-    background 150ms ease,
-    border-color 150ms ease,
-    box-shadow 150ms ease;
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--color-base-content);
 }
 
 .app-shell .menu button:hover,
-.app-shell .menu button.menu-active {
-  border-color: color-mix(in srgb, var(--color-primary) 30%, var(--glass-border));
-  background:
-    linear-gradient(136deg, color-mix(in srgb, var(--glass-highlight) 72%, transparent), transparent 48%),
-    color-mix(in srgb, var(--glass-surface-strong) 68%, var(--color-primary) 8%);
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    0 8px 18px -14px var(--glass-shadow);
+.app-shell .menu button.menu-active,
+.liquid-tab-rail button:hover {
+  background: color-mix(in srgb, var(--color-primary) 10%, var(--glass-surface));
   color: var(--color-primary);
 }
 
-.liquid-tab-rail button {
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--glass-highlight) 68%, transparent),
-    inset 0 -1px 0 color-mix(in srgb, var(--glass-edge) 38%, transparent),
-    0 8px 16px -14px var(--glass-shadow);
-  -webkit-backdrop-filter: blur(16px) saturate(132%);
-  backdrop-filter: blur(16px) saturate(132%);
+.liquid-tab-rail button[aria-current="page"] {
+  background: var(--color-primary);
+  color: var(--color-primary-content);
+  border-color: var(--color-primary);
+  box-shadow: 0 2px 5px rgb(0 0 0 / 10%);
 }
 
-.liquid-tab-rail button:hover {
-  border-color: color-mix(in srgb, var(--color-primary) 32%, var(--glass-border));
-  background:
-    linear-gradient(136deg, var(--glass-highlight), transparent 48%),
-    color-mix(in srgb, var(--glass-surface-strong) 64%, var(--color-primary) 8%);
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    0 12px 22px -14px var(--glass-shadow);
+@media (prefers-reduced-motion: reduce) {
+  .app-shell *, .app-shell *::before, .app-shell *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
