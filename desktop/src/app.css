@@ -255,12 +255,12 @@ html[data-native-window-material] .app-shell {
   --glass-surface: color-mix(in srgb, var(--color-base-100) 92%, transparent);
   --glass-surface-strong: color-mix(in srgb, var(--color-base-100) 97%, transparent);
   --glass-surface-muted: color-mix(in srgb, var(--color-base-200) 84%, transparent);
-  background: color-mix(in srgb, var(--color-base-200) 72%, transparent);
+  background: var(--color-base-200);
 }
 
 html[data-native-window-material] .app-shell[data-theme="cpr-dark"] {
   --chrome-opacity: 92%;
-  background: color-mix(in srgb, var(--color-base-200) 84%, transparent);
+  background: var(--color-base-200);
 }
 
 html[data-native-window-material] .app-main {
