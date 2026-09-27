@@ -11,6 +11,7 @@ export default defineAppConfig({
     navigationStyle: "custom",
     backgroundColor: "#eaf1f2",
   },
+  darkmode: true,
   style: "v2",
   renderer: "skyline",
   rendererOptions: {

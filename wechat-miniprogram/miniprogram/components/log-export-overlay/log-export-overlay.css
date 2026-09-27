@@ -15,7 +15,7 @@
 }
 
 .log-export-float.with-device-rail {
-  bottom: calc(128rpx + env(safe-area-inset-bottom));
+  bottom: calc(68PX + env(safe-area-inset-bottom));
 }
 
 .log-export-float.is-minimized {

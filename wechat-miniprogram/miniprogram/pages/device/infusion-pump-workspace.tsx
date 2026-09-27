@@ -1,3 +1,4 @@
+import { FixedDeviceWorkspace } from "../../components/device-workspace-header/fixed-device-workspace";
 import { DeviceVersionInfo } from "../../components/device-version-info/device-version-info";
 import { useEffect, useMemo, useState } from "react";
 import { Button, Image, Text, View } from "@tarojs/components";
@@ -71,7 +72,7 @@ export function InfusionPumpWorkspace({ session }: { session: DeviceSession }) {
   }
 
   return (
-    <View className="workspace infusion-workspace">
+    <FixedDeviceWorkspace className="workspace infusion-workspace" header={
       <DeviceWorkspaceHeader
         session={session}
         activeTab={activeTab}
@@ -80,6 +81,7 @@ export function InfusionPumpWorkspace({ session }: { session: DeviceSession }) {
         onSelectTab={selectWorkspaceTab}
         onDisconnect={() => void handleDisconnect()}
       />
+    }>
       {disconnectError && <View className="disconnect-error" role="alert">{disconnectError}</View>}
 
       {activeTab === "monitor" ? (
@@ -90,7 +92,7 @@ export function InfusionPumpWorkspace({ session }: { session: DeviceSession }) {
         <DeviceVersionInfo session={session} modelName={modelName} />
       )}
       <RealtimeAlarmCenter sourceId={session.profile.sessionId} profileId={session.profile.profileId} logs={session.liveLogs} currentAlarm={currentAlarm} />
-    </View>
+    </FixedDeviceWorkspace>
   );
 }
 

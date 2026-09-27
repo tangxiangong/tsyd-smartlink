@@ -203,6 +203,19 @@ export default function App() {
   );
 
   useEffect(() => {
+    const root = document.documentElement;
+    const updateFocus = () => { root.dataset.windowFocused = String(document.hasFocus()); };
+    updateFocus();
+    window.addEventListener("focus", updateFocus);
+    window.addEventListener("blur", updateFocus);
+    return () => {
+      window.removeEventListener("focus", updateFocus);
+      window.removeEventListener("blur", updateFocus);
+      delete root.dataset.windowFocused;
+    };
+  }, []);
+
+  useEffect(() => {
     return listenSystemTheme(setSystemPrefersDark);
   }, []);
 
@@ -224,7 +237,7 @@ export default function App() {
     // Windows 11's system backdrop ignores this tint and follows setTheme.
     void getCurrentWindow().setEffects({
       effects: [Effect.Acrylic],
-      color: effectiveTheme === "cpr-dark" ? [17, 29, 33, 220] : [234, 241, 242, 210],
+      color: effectiveTheme === "cpr-dark" ? [32, 32, 32, 220] : [243, 243, 243, 210],
     }).catch((error) => recordUiErrorDiagnosticEvent("general", error));
   }, [effectiveTheme]);
 
@@ -1308,9 +1321,7 @@ export default function App() {
       <a href="#main-content" className="skip-link btn btn-primary btn-sm">{t("app.skipToMain")}</a>
       <StatusBar sessions={visibleSessions} themeMode={themeMode} onThemeChange={setThemeMode} onNavigate={navigate} />
       <div className="flex min-h-0 flex-1">
-        {visibleSessions.length > 0 && (
-          <DeviceTabRail sessions={visibleSessions} activePage={activePage} activeSessionId={activeSessionId} onOpenHome={() => setActivePage("overview")} onSelectSession={openSession} />
-        )}
+        <DeviceTabRail sessions={visibleSessions} activePage={activePage} activeSessionId={activeSessionId} onOpenHome={() => setActivePage("overview")} onSelectSession={openSession} />
         <main id="main-content" className="app-main min-h-0 min-w-0 flex-1 overflow-y-auto px-3 py-3 sm:px-5 sm:py-5" aria-live="polite">
           {sessionNotice && (
             <div className="alert alert-info mx-auto mb-3 w-full max-w-7xl text-sm font-semibold" role="status">

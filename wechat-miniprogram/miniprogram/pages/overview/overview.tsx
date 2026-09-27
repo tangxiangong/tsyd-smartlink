@@ -730,7 +730,7 @@ export default function OverviewPage() {
           </View>
           <View className="overview-actions">
             <Button className="add-button" size="mini" onClick={openConnection}>
-              <IconLabel icon="plus" label="添加" tone="on-primary" />
+              <IconLabel icon="plus" label="添加" tone="content" />
             </Button>
             <Button className="settings-button" size="mini" aria-label="关于" onClick={() => setAboutOpen(true)}>
               <AppIcon name="info" tone="content" />
@@ -773,7 +773,7 @@ export default function OverviewPage() {
               <IconLabel
                 icon="refresh"
                 label="刷新"
-                tone="on-primary"
+                tone="content"
                 iconClassName={wifiScanning ? "inline-spinner" : ""}
               />
             </Button>
@@ -849,7 +849,7 @@ export default function OverviewPage() {
                       </Button>
                       {presence === "connected" && session ? (
                         <Button className="trusted-connect is-ready has-arrow" size="mini" onClick={() => openSession(session.profile.sessionId)}>
-                          <IconLabel icon="arrow" label="打开" tone="on-primary" iconPosition="end" iconClassName="trusted-open-arrow" />
+                          <IconLabel icon="arrow" label="打开" tone="content" iconPosition="end" iconClassName="trusted-open-arrow" />
                         </Button>
                       ) : (
                         <Button
@@ -859,7 +859,7 @@ export default function OverviewPage() {
                           onClick={() => scannedDevice && void quickConnectTrusted(trustedDevice, scannedDevice)}
                         >
                           {isQuickConnecting ? (
-                            <IconLabel icon="refresh" label="连接中…" tone="on-primary" iconClassName="inline-spinner" />
+                            <IconLabel icon="refresh" label="连接中…" tone="content" iconClassName="inline-spinner" />
                           ) : (
                             <Text maxLines={1} overflow="clip">
                               {blockReason === "adapterUnavailable"
@@ -930,7 +930,7 @@ export default function OverviewPage() {
                         </Button>
                         {presence === "connected" && session ? (
                           <Button className="trusted-connect is-ready has-arrow" size="mini" onClick={() => openSession(session.profile.sessionId)}>
-                            <IconLabel icon="arrow" label="打开" tone="on-primary" iconPosition="end" iconClassName="trusted-open-arrow" />
+                            <IconLabel icon="arrow" label="打开" tone="content" iconPosition="end" iconClassName="trusted-open-arrow" />
                           </Button>
                         ) : (
                           <Button
@@ -940,7 +940,7 @@ export default function OverviewPage() {
                             onClick={() => void connectTrustedWifi(device)}
                           >
                             {quickConnectingId === `wifi:${device.deviceId}` ? (
-                              <IconLabel icon="refresh" label="连接中…" tone="on-primary" iconClassName="inline-spinner" />
+                              <IconLabel icon="refresh" label="连接中…" tone="content" iconClassName="inline-spinner" />
                             ) : (
                               <Text maxLines={1} overflow="clip">{presence === "online" ? "连接" : "未在线"}</Text>
                             )}
@@ -1050,7 +1050,7 @@ export default function OverviewPage() {
                             aria-label="打开设备"
                             onClick={() => openSession(session.profile.sessionId)}
                           >
-                            <AppIcon name="arrow" tone="on-primary" />
+                            <AppIcon name="arrow" tone="content" />
                           </Button>
                         </View>
                       </View>
@@ -1262,7 +1262,7 @@ export default function OverviewPage() {
                       <Text className="select-device-title">选择设备</Text>
                     </View>
                     <Button className={`primary-button scan-button ${bleScanning ? "is-scanning" : ""}`} disabled={busy} aria-disabled={bleScanning} onClick={() => void scan()}>
-                      <IconLabel icon={bleScanning ? "refresh" : "search"} label={bleScanning ? "扫描中" : "扫描"} tone="on-primary" iconClassName={bleScanning ? "button-icon inline-spinner" : "button-icon"} />
+                      <IconLabel icon={bleScanning ? "refresh" : "search"} label={bleScanning ? "扫描中" : "扫描"} tone="content" iconClassName={bleScanning ? "button-icon inline-spinner" : "button-icon"} />
                     </Button>
                   </View>
 
@@ -1298,7 +1298,7 @@ export default function OverviewPage() {
                       <View className="select-device-heading softap-select-heading">
                         <Text className="select-device-title">选择设备</Text>
                         <Button className={`primary-button scan-button ${softApScanning ? "is-scanning" : ""}`} disabled={busy} aria-disabled={softApScanning} onClick={() => void scanSoftAp()}>
-                          <IconLabel icon={softApScanning ? "refresh" : "search"} label={softApScanning ? "扫描中" : "扫描"} tone="on-primary" iconClassName={softApScanning ? "button-icon inline-spinner" : "button-icon"} />
+                          <IconLabel icon={softApScanning ? "refresh" : "search"} label={softApScanning ? "扫描中" : "扫描"} tone="content" iconClassName={softApScanning ? "button-icon inline-spinner" : "button-icon"} />
                         </Button>
                       </View>
                       <ScanResultList
@@ -1405,7 +1405,7 @@ export default function OverviewPage() {
                         onClick={() => void startSelectedSoftAp()}
                       >
                         {busy
-                          ? <IconLabel icon="refresh" label="加入热点并连接" tone="on-primary" iconClassName="inline-spinner" />
+                          ? <IconLabel icon="refresh" label="加入热点并连接" tone="content" iconClassName="inline-spinner" />
                           : "加入热点并连接"}
                       </Button>
                     </View>
@@ -1477,7 +1477,7 @@ export default function OverviewPage() {
                 onClick={() => void connectPendingLanDevice()}
               >
                 {busy
-                  ? <IconLabel icon="refresh" label="配对并连接" tone="on-primary" iconClassName="inline-spinner" />
+                  ? <IconLabel icon="refresh" label="配对并连接" tone="content" iconClassName="inline-spinner" />
                   : "配对并连接"}
               </Button>
             </View>
@@ -1574,7 +1574,7 @@ export default function OverviewPage() {
                 onClick={() => void connectPending()}
               >
                 {busy
-                  ? <IconLabel icon="refresh" label="配对并连接" tone="on-primary" iconClassName="inline-spinner" />
+                  ? <IconLabel icon="refresh" label="配对并连接" tone="content" iconClassName="inline-spinner" />
                   : "配对并连接"}
               </Button>
             </View>

@@ -1,8 +1,9 @@
+import { FixedDeviceWorkspace } from "../../components/device-workspace-header/fixed-device-workspace";
 import { createInjectionCurrentAlarms } from "../../services/injection-pump";
 import { INJECTION_LOG_CODES, injectionLogModule, injectionLogEvent } from "../../protocol/injection-log";
 import { injectionModel } from "../../protocol/injection-protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button, Input, Picker, ScrollView, Text, View } from "@tarojs/components";
+import { Button, Input, Picker, Text, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
 import { AppChrome } from "../../components/app-chrome/app-chrome";
 import { AppIcon } from "../../components/app-icon/app-icon";
@@ -514,8 +515,16 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
 
   return (
     <AppChrome page="logs">
-      <ScrollView className="screen-scroll logs-scroll" scrollY scrollIntoView={scrollTarget}>
-        <View className="logs-workspace screen-scroll-content">
+      <FixedDeviceWorkspace className="logs-workspace" scrollIntoView={scrollTarget} header={storageSession ? (
+        <DeviceWorkspaceHeader
+          session={storageSession}
+          activeTab="logs"
+          disconnecting={disconnecting}
+          modelName={headerModelName}
+          onSelectTab={selectWorkspaceTab}
+          onDisconnect={() => void handleDisconnect()}
+        />
+      ) : null}>
         {!storageSession ? (
           <View className="logs-no-session surface">
             <View className="logs-no-session-icon">
@@ -530,14 +539,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
           </View>
         ) : (
         <>
-        <DeviceWorkspaceHeader
-          session={storageSession}
-          activeTab="logs"
-          disconnecting={disconnecting}
-          modelName={headerModelName}
-          onSelectTab={selectWorkspaceTab}
-          onDisconnect={() => void handleDisconnect()}
-        />
+
         {disconnectError && <View className="disconnect-error" role="alert">{disconnectError}</View>}
         <View className="logs-section-heading"><Text>日志</Text></View>
         <LogStorageBar
@@ -656,7 +658,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
             onClick={() => void refreshDeviceLogs()}
           />}
           <Button className="export-button" size="mini" disabled={historyLoading || historyCountLoading || exportLocked} onClick={() => void exportLogs()}>
-            <IconLabel icon="file-down" label={exportLocked ? `导出中 ${exportTask.matched} 条` : exportOnly ? "全量导出" : "导出"} tone="on-primary" />
+            <IconLabel icon="file-down" label={exportLocked ? `导出中 ${exportTask.matched} 条` : exportOnly ? "全量导出" : "导出"} tone="content" />
           </Button>
         </View>
 
@@ -785,8 +787,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
             currentAlarm={currentAlarm}
           />
         )}
-        </View>
-      </ScrollView>
+      </FixedDeviceWorkspace>
     </AppChrome>
   );
 }

@@ -1,0 +1,92 @@
+/* Skyline supports a single backdrop filter function: do not chain saturation.
+   Uppercase PX keeps the blur radius in CSS pixels through Taro pxtransform. */
+.app-frame {
+  --material-fill: rgba(255, 255, 255, 0.86);
+  --material-edge: rgba(210, 210, 218, 0.7);
+  --material-filter: blur(24PX);
+  --material-shadow: 0 6PX 22PX rgba(0, 0, 0, 0.12);
+  --material-error: rgba(255, 237, 235, 0.9);
+  --material-warning: rgba(255, 246, 225, 0.9);
+}
+.app-frame.theme-dark {
+  --material-fill: rgba(28, 28, 30, 0.9);
+  --material-edge: rgba(255, 255, 255, 0.16);
+  --material-shadow: 0 6PX 22PX rgba(0, 0, 0, 0.3);
+  --material-error: rgba(62, 28, 28, 0.94);
+  --material-warning: rgba(57, 45, 24, 0.94);
+}
+.app-frame.platform-android {
+  --material-fill: rgba(250, 250, 252, 0.92);
+  --material-filter: blur(16PX);
+  --material-edge: rgba(110, 110, 120, 0.2);
+  --material-shadow: 0 4PX 16PX rgba(0, 0, 0, 0.16);
+}
+.app-frame.platform-android.theme-dark {
+  --material-fill: rgba(32, 33, 36, 0.94);
+  --material-edge: rgba(255, 255, 255, 0.14);
+}
+
+.app-frame .topbar,
+.app-frame .workspace-header,
+.app-frame .device-tab-rail,
+.app-frame .connection-modal,
+.app-frame .pairing-modal,
+.app-frame .forget-modal,
+.app-frame .about-modal,
+.app-frame .alarm-toast,
+.app-frame .alarm-summary-button,
+.app-frame .alarm-history-panel,
+.app-frame .log-export-float,
+.app-frame .overview-alert,
+.app-frame .connection-alert,
+.app-frame .logs-query-error,
+.app-frame .disconnect-error {
+  background: var(--material-fill);
+  backdrop-filter: var(--material-filter);
+  border-color: var(--material-edge);
+}
+.app-frame .connection-modal,
+.app-frame .pairing-modal,
+.app-frame .forget-modal,
+.app-frame .about-modal,
+.app-frame .alarm-toast,
+.app-frame .alarm-summary-button,
+.app-frame .alarm-history-panel,
+.app-frame .log-export-float {
+  box-shadow: var(--material-shadow);
+}
+.app-frame .alarm-toast,
+.app-frame .connection-alert.alert-warning {
+  background: var(--material-warning);
+  border-color: var(--warning);
+}
+.app-frame .alarm-toast.is-error,
+.app-frame .overview-alert.alert-error,
+.app-frame .connection-alert.alert-error,
+.app-frame .logs-query-error,
+.app-frame .disconnect-error {
+  background: var(--material-error);
+  border-color: var(--error);
+  color: var(--base-content);
+}
+.app-frame .log-export-float { border-left-color: var(--primary); }
+/* Keep scrims simple, including when a popup covers a canvas chart. */
+.app-frame .modal-backdrop,
+.app-frame .pairing-backdrop,
+.app-frame .forget-backdrop { backdrop-filter: none; }
+@media (prefers-reduced-transparency: reduce) {
+  .app-frame {
+    --material-fill: var(--base-100);
+    --material-error: var(--base-100);
+    --material-warning: var(--base-100);
+    --material-filter: none;
+  }
+  .app-frame.theme-dark,
+  .app-frame.platform-android,
+  .app-frame.platform-android.theme-dark {
+    --material-fill: var(--base-100);
+    --material-error: var(--base-100);
+    --material-warning: var(--base-100);
+    --material-filter: none;
+  }
+}

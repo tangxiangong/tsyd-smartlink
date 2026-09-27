@@ -38,10 +38,10 @@ test("global chrome keeps page navigation and device switching without a second 
   assert.match(chrome, /device-tab-index">\{index \+ 1\}/);
   assert.match(chrome, /device-tab-fault[\s\S]*device-tab-online[\s\S]*device-tab-offline/);
   assert.match(chromeCss, /\.device-tab-button\s*\{[^}]*width:\s*84rpx;[^}]*flex:\s*0 0 84rpx/s);
-  assert.match(chrome, /const deviceRailContentWidth = 122 \+ snapshot\.sessions\.length \* 96/);
-  assert.match(chrome, /const deviceRailViewportWidth = Math\.min\(718, deviceRailContentWidth\)/);
-  assert.match(chrome, /style=\{\{ width: `\$\{deviceRailViewportWidth\}rpx` \}\}/);
-  assert.match(chrome, /style=\{\{ width: `\$\{deviceRailContentWidth\}rpx` \}\}/);
+  assert.match(chrome, /const deviceRailContentWidth = 73 \+ snapshot\.sessions\.length \* 56/);
+  assert.match(chrome, /const deviceRailViewportWidth = Math\.min\(layout\.windowWidth - 32, deviceRailContentWidth\)/);
+  assert.match(chrome, /style=\{\{ width: `\$\{deviceRailViewportWidth\}px` \}\}/);
+  assert.match(chrome, /style=\{\{ width: `\$\{deviceRailContentWidth\}px` \}\}/);
   assert.doesNotMatch(chromeCss, /width:\s*max-content/);
   assert.match(chromeCss, /\.device-tab-surface\s*\{[^}]*width:\s*72rpx;[^}]*height:\s*72rpx/s);
   assert.match(chromeCss, /\.device-tab-surface \.app-icon\s*\{[^}]*width:\s*60rpx;[^}]*height:\s*60rpx/s);
@@ -148,7 +148,7 @@ test("overview uses semantic signal and complete trust and pairing actions", () 
   assert.match(source, /<ConnectionBody>/);
   assert.doesNotMatch(css, /height:\s*62vh/);
   assert.match(source, /const bleScanning = snapshot\.connectionState === "discovering"/);
-  // Scanning uses aria-disabled to preserve the primary background; handlers
+  // Scanning uses aria-disabled to preserve the neutral busy-state background; handlers
   // prevent duplicate scans while native disabled remains tied to busy state.
   for (const state of ["bleScanning", "softApScanning"]) {
     const button = [...source.matchAll(/<Button\b[\s\S]*?<\/Button>/g)]
@@ -157,7 +157,7 @@ test("overview uses semantic signal and complete trust and pairing actions", () 
     assert.match(button, /disabled=\{busy\}/);
     assert.match(button, new RegExp(`aria-disabled=\\{${state}\\}`));
     assert.match(button, new RegExp(`label=\\{${state} \\? "扫描中" : "扫描"\\}`));
-    assert.match(button, /tone="on-primary"/);
+    assert.match(button, /tone="content"/);
   }
   assert.match(source, /async function scan\(\): Promise<void>\s*\{\s*if \(busy \|\| snapshot\.connectionState === "discovering"\) return;/);
   const lanSection = source.slice(source.indexOf('<View className="lan-device-section'), source.indexOf('<View className="connection-divider'));
@@ -181,8 +181,8 @@ test("overview uses semantic signal and complete trust and pairing actions", () 
   assert.match(trustedSection, /上次连接 \{formatLastConnected\(device\.lastConnectedAt\)\}/);
   assert.match(trustedSection, /<SignalIndicator rssi=\{scannedDevice\.rssi\}/);
   assert.doesNotMatch(trustedSection, /loading=\{/);
-  assert.match(trustedSection, /<IconLabel icon="refresh" label="连接中…" tone="on-primary" iconClassName="inline-spinner" \/>/);
-  assert.match(trustedSection, /className="trusted-connect is-ready has-arrow"[\s\S]*?<IconLabel icon="arrow" label="打开" tone="on-primary" iconPosition="end"/);
+  assert.match(trustedSection, /<IconLabel icon="refresh" label="连接中…" tone="content" iconClassName="inline-spinner" \/>/);
+  assert.match(trustedSection, /className="trusted-connect is-ready has-arrow"[\s\S]*?<IconLabel icon="arrow" label="打开" tone="content" iconPosition="end"/);
 
   const footerRules = cssRulesForClass(css, "trusted-card-footer");
   assert.ok(footerRules.length > 0, "trusted-card-footer must have an explicit layout rule");
@@ -214,7 +214,7 @@ test("overview uses semantic signal and complete trust and pairing actions", () 
   assert.match(css, /\.device-option\s*\{[^}]*width:\s*100%/s);
   assert.match(css, /\.device-option-select\s*\{[^}]*width:\s*0;[^}]*flex:\s*1/s);
   assert.match(css, /\.device-option-badges \.badge\s*\{[^}]*white-space:\s*nowrap/s);
-  assert.match(css, /\.scan-button\.is-scanning[^{]*\{[^}]*opacity:\s*1 !important;[^}]*background-image:\s*none !important;[^}]*background:\s*#0e827d !important;[^}]*color:\s*#fff !important/s);
+  assert.match(css, /\.scan-button\.is-scanning[^{]*\{[^}]*opacity:\s*1 !important;[^}]*background-image:\s*none !important;[^}]*background:\s*var\(--button-surface, #e9e9ee\) !important;[^}]*color:\s*var\(--base-content\) !important/s);
 
   // Keep a full 88rpx touch target while the visible button layers stay close
   // to desktop sizing instead of filling half of a mobile card.
@@ -223,7 +223,7 @@ test("overview uses semantic signal and complete trust and pairing actions", () 
   for (const button of source.matchAll(/<Button\b[\s\S]*?<\/Button>/g)) {
     assert.doesNotMatch(button[0], /loading=\{/);
   }
-  assert.match(source, /<IconLabel icon="refresh" label="连接中…" tone="on-primary" iconClassName="inline-spinner" \/>/);
+  assert.match(source, /<IconLabel icon="refresh" label="连接中…" tone="content" iconClassName="inline-spinner" \/>/);
   assert.match(source, /device-option-forget-visual/);
   assert.match(css, /\.add-button\s*\{[^}]*width:\s*152rpx;[^}]*height:\s*72rpx/s);
   assert.match(css, /\.settings-button\s*\{[^}]*width:\s*72rpx;[^}]*height:\s*72rpx/s);
@@ -242,7 +242,7 @@ test("overview uses semantic signal and complete trust and pairing actions", () 
   assert.notEqual(activeSection, "");
   assert.match(activeSection, /<AppIcon name="disconnect"/);
   assert.match(activeSection, /<AppIcon name="trash" tone="error"/);
-  assert.match(activeSection, /<AppIcon name="arrow" tone="on-primary"/);
+  assert.match(activeSection, /<AppIcon name="arrow" tone="content"/);
   assert.doesNotMatch(activeSection, />\s*(?:断开|忘记|打开)\s*</);
 
   for (const declarations of cssRulesForClass(css, "session-footer")) {
@@ -415,11 +415,13 @@ test("logs render only desktop list fields and keep filters and storage meaning 
 test("fixed overlays leave room for the persistent device rail", () => {
   const exportCss = read("miniprogram/components/log-export-overlay/log-export-overlay.css");
   const deviceCss = read("miniprogram/pages/device/device.css");
-  assert.match(exportCss, /\.log-export-float\.with-device-rail\s*\{[^}]*bottom:\s*calc\(128rpx/s);
+  const alarmCss = read("miniprogram/components/realtime-alarm-center/realtime-alarm-center.css");
+  assert.match(alarmCss, /bottom:\s*calc\(68PX/);
+  assert.match(exportCss, /\.log-export-float\.with-device-rail\s*\{[^}]*bottom:\s*calc\(68PX/s);
   assert.match(exportCss, /\.log-export-float\s*\{[^}]*width:\s*620rpx;[^}]*max-width:\s*calc\(100vw - 48rpx\)/s);
   assert.match(exportCss, /\.log-export-float\.is-minimized\s*\{[^}]*width:\s*430rpx;[^}]*max-width:\s*calc\(100vw - 48rpx\)/s);
   assert.doesNotMatch(exportCss, /width:\s*min\(/);
-  assert.match(deviceCss, /\.alarm-floating-shell\s*\{[^}]*bottom:\s*calc\(128rpx/s);
+  assert.match(deviceCss, /\.alarm-floating-shell\s*\{[^}]*bottom:\s*calc\(68PX/s);
   assert.match(deviceCss, /\.alarm-toast-region\s*\{[^}]*top:\s*calc\(env\(safe-area-inset-top\) \+ 280rpx\)/s);
   assert.match(deviceCss, /\.has-session-notice \.alarm-toast-region\s*\{[^}]*368rpx/s);
 });

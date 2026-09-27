@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { useI18n } from "$lib/i18n-react";
+import { desktopPlatform } from "$lib/desktop-platform";
 import type { DeviceSession } from "$lib/device-kernel";
 import type { PageKey, ThemeMode } from "$lib/types";
 import { statusBadge } from "$lib/ui";
 import { useAppUpdater } from "$lib/use-app-updater";
 import { releaseNotesForDisplay } from "$lib/update-check";
+import DesktopDialog from "./DesktopDialog";
 import AppIcon, { type AppIconName } from "./AppIcon";
 
 type Props = {
@@ -27,8 +29,8 @@ const companyContact = {
   email: "tsydmed@126.com",
 } as const;
 
-const toolbarButton = "liquid-toolbar-button btn btn-ghost btn-sm btn-square size-10 min-h-10";
-const toolbarIcon = "size-5";
+const toolbarButton = "liquid-toolbar-button btn btn-ghost btn-sm btn-square size-8 min-h-8";
+const toolbarIcon = "size-4";
 
 export function ReleaseNotesPanel({
   emptyText,
@@ -83,9 +85,12 @@ export function ReleaseNotesPanel({
 }
 
 export default function StatusBar({ sessions, themeMode, onThemeChange, onNavigate }: Props) {
+  const draggableToolbar = desktopPlatform() === "macos" ? true : undefined;
   const { locale, setLocale, t } = useI18n();
   const [version, setVersion] = useState<string | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const aboutButtonRef = useRef<HTMLButtonElement>(null);
+  const updateButtonRef = useRef<HTMLButtonElement>(null);
   const themeMenuRef = useRef<HTMLDetailsElement>(null);
   const languageMenuRef = useRef<HTMLDetailsElement>(null);
   const connected = sessions.filter((session) => session.connectionState === "connected").length;
@@ -97,6 +102,33 @@ export default function StatusBar({ sessions, themeMode, onThemeChange, onNaviga
     void getVersion().then(setVersion).catch(() => undefined);
   }, []);
 
+  useEffect(() => {
+    const menus = [themeMenuRef, languageMenuRef];
+    function closeOutside(event: PointerEvent) {
+      for (const ref of menus) {
+        if (event.target instanceof Node && !ref.current?.contains(event.target)) {
+          ref.current?.removeAttribute("open");
+        }
+      }
+    }
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      for (const ref of menus) {
+        if (ref.current?.open) {
+          ref.current.removeAttribute("open");
+          ref.current.querySelector("summary")?.focus();
+          event.preventDefault();
+        }
+      }
+    }
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, []);
+
   function checkUpdate() {
     themeMenuRef.current?.removeAttribute("open");
     languageMenuRef.current?.removeAttribute("open");
@@ -105,12 +137,13 @@ export default function StatusBar({ sessions, themeMode, onThemeChange, onNaviga
 
   return (
     <>
-      <header className="liquid-topbar navbar sticky top-0 z-30 min-h-16 gap-3 px-3 sm:px-5">
-        <button className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg text-left" type="button" onClick={() => onNavigate("overview")}>
+      <header data-tauri-drag-region={draggableToolbar} className="liquid-topbar navbar sticky top-0 z-30 gap-3 px-3 sm:px-5">
+        <button className="flex min-w-0 shrink-0 items-center gap-2.5 rounded-lg text-left" type="button" onClick={() => onNavigate("overview")}>
           <img className="h-7 w-[4.4rem] shrink-0 rounded-md object-contain px-1 py-0.5" src="/logo.png" alt={t("app.logoAlt")} />
-          <p className="m-0 truncate text-sm font-extrabold leading-tight sm:text-base">{t("app.shortName")}</p>
+          <p className="m-0 truncate text-sm font-semibold leading-tight">{t("app.shortName")}</p>
         </button>
 
+        <div data-tauri-drag-region={draggableToolbar} className="h-8 min-w-4 flex-1" aria-hidden="true" />
         <div className="liquid-topbar-actions flex items-center gap-2">
           <span className={`liquid-connection-capsule ${statusBadge(connected > 0 ? "ok" : "muted")}`}>{t("status.deviceOnline", { count: connected })}</span>
           {alarms > 0 && <span className={`liquid-connection-capsule liquid-connection-capsule-danger ${statusBadge("danger")}`}>{t("status.activeAlarms", { count: alarms })}</span>}
@@ -132,13 +165,13 @@ export default function StatusBar({ sessions, themeMode, onThemeChange, onNaviga
             </ul>
           </details>
 
-          <button className={toolbarButton} type="button" title={t("toolbar.checkUpdates")} aria-label={t("toolbar.checkUpdates")} onClick={checkUpdate}><AppIcon name="update" className={toolbarIcon} /></button>
-          <button className={toolbarButton} type="button" title={t("toolbar.about")} aria-label={t("toolbar.about")} onClick={() => { themeMenuRef.current?.removeAttribute("open"); languageMenuRef.current?.removeAttribute("open"); setAboutOpen(true); }}><AppIcon name="info" className={toolbarIcon} /></button>
+          <button ref={updateButtonRef} className={toolbarButton} type="button" title={t("toolbar.checkUpdates")} aria-label={t("toolbar.checkUpdates")} onClick={checkUpdate}><AppIcon name="update" className={toolbarIcon} /></button>
+          <button ref={aboutButtonRef} className={toolbarButton} type="button" title={t("toolbar.about")} aria-label={t("toolbar.about")} onClick={() => { themeMenuRef.current?.removeAttribute("open"); languageMenuRef.current?.removeAttribute("open"); setAboutOpen(true); }}><AppIcon name="info" className={toolbarIcon} /></button>
         </div>
       </header>
 
       {updater.open && (
-        <dialog className="modal modal-open">
+        <DesktopDialog returnFocus={updateButtonRef} label={t("toolbar.checkUpdates")} onDismiss={updater.close} dismissDisabled={updater.downloading}>
           <div className="liquid-dialog liquid-update-dialog modal-box max-w-lg">
             <div className="flex items-center justify-between gap-3">
               <h2 className="m-0 text-lg font-extrabold">{t("toolbar.checkUpdates")}</h2>
@@ -240,11 +273,11 @@ export default function StatusBar({ sessions, themeMode, onThemeChange, onNaviga
             )}
           </div>
           <button className="modal-backdrop cursor-default" type="button" aria-label={t("connection.close")} disabled={updater.downloading} onClick={updater.close} />
-        </dialog>
+        </DesktopDialog>
       )}
 
       {aboutOpen && (
-        <dialog className="modal modal-open">
+        <DesktopDialog returnFocus={aboutButtonRef} label={t("toolbar.about")} onDismiss={() => setAboutOpen(false)}>
           <div className="liquid-dialog liquid-about-dialog modal-box max-w-md text-center">
             <button className="btn btn-ghost btn-sm btn-square absolute right-3 top-3" type="button" aria-label={t("connection.close")} onClick={() => setAboutOpen(false)}><AppIcon name="close" className="size-5" /></button>
             <img className="mx-auto h-12 w-28 object-contain" src="/logo.png" alt={t("app.logoAlt")} />
@@ -266,7 +299,7 @@ export default function StatusBar({ sessions, themeMode, onThemeChange, onNaviga
             </dl>
           </div>
           <button className="modal-backdrop cursor-default" type="button" aria-label={t("connection.close")} onClick={() => setAboutOpen(false)} />
-        </dialog>
+        </DesktopDialog>
       )}
     </>
   );

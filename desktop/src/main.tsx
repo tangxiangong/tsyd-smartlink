@@ -2,13 +2,15 @@ import { createRoot } from "react-dom/client";
 import { isTauri } from "@tauri-apps/api/core";
 import App from "./App";
 import { I18nProvider } from "$lib/i18n-react";
+import { desktopPlatform } from "$lib/desktop-platform";
 import "./app.css";
+import "./materials.css";
 
 // macOS and Windows configure a native material behind the WebView.
-if (isTauri() && /^(Mac|Win)/.test(navigator.platform)) {
-  document.documentElement.dataset.nativeWindowMaterial = navigator.platform.startsWith("Mac")
-    ? "macos"
-    : "windows";
+const platform = desktopPlatform();
+document.documentElement.dataset.platform = platform;
+if (isTauri() && platform !== "other") {
+  document.documentElement.dataset.nativeWindowMaterial = platform;
 }
 
 const root = document.getElementById("root");

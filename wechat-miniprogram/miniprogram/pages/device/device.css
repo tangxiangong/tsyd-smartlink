@@ -1,3 +1,5 @@
+.device-page-layout { height: 100%; min-height: 0; }
+
 .device-scroll {
   height: 100%;
 }
@@ -864,7 +866,7 @@
 .alarm-floating-shell {
   position: fixed;
   right: 24rpx;
-  bottom: calc(128rpx + env(safe-area-inset-bottom));
+  bottom: calc(68PX + env(safe-area-inset-bottom));
   z-index: 45;
   width: calc(100vw - 48rpx);
   max-width: 650rpx;

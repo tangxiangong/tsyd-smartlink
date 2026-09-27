@@ -1099,7 +1099,7 @@ export default function ConnectionPage(props: Props) {
               onClick={closePairingDialog}
             />
           </dialog>,
-          document.body,
+          document.querySelector(".app-shell") ?? document.body,
         )}
     </section>
   );

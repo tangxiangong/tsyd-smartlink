@@ -1,7 +1,8 @@
+import { FixedDeviceWorkspace } from "../../components/device-workspace-header/fixed-device-workspace";
 import { DeviceVersionInfo } from "../../components/device-version-info/device-version-info";
 import { InjectionPumpWorkspace } from "./injection-pump-workspace";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Button, ScrollView, Text, View } from "@tarojs/components";
+import { Button, Text, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
 import { AppChrome } from "../../components/app-chrome/app-chrome";
 import { AppIcon } from "../../components/app-icon/app-icon";
@@ -40,10 +41,9 @@ export default function DevicePage() {
 
   return (
     <AppChrome page="device">
-      <ScrollView className="screen-scroll device-scroll" scrollY>
-        <View className="screen-scroll-content">
+      <View className="device-page-layout">
         {!session ? (
-          <EmptyWorkspace />
+          <FixedDeviceWorkspace><EmptyWorkspace /></FixedDeviceWorkspace>
         ) : deviceType === "injectionPump" ? (
           <InjectionPumpWorkspace key={session.profile.sessionId} session={session} />
         ) : deviceType === "infusionPump" ? (
@@ -51,10 +51,9 @@ export default function DevicePage() {
         ) : deviceType === "cpr" ? (
           <DeviceWorkspace key={session.profile.sessionId} session={session} />
         ) : (
-          <UnsupportedWorkspace profileId={session.profile.profileId} />
+          <FixedDeviceWorkspace><UnsupportedWorkspace profileId={session.profile.profileId} /></FixedDeviceWorkspace>
         )}
-        </View>
-      </ScrollView>
+      </View>
     </AppChrome>
   );
 }
@@ -176,7 +175,7 @@ function DeviceWorkspace({ session }: { session: DeviceSession }) {
   }
 
   return (
-    <View className="workspace">
+    <FixedDeviceWorkspace className="workspace" header={
       <DeviceWorkspaceHeader
         session={session}
         activeTab={activeTab}
@@ -185,6 +184,7 @@ function DeviceWorkspace({ session }: { session: DeviceSession }) {
         onSelectTab={selectWorkspaceTab}
         onDisconnect={() => void handleDisconnect()}
       />
+    }>
 
       {disconnectError && <View className="disconnect-error" role="alert">{disconnectError}</View>}
 
@@ -208,7 +208,7 @@ function DeviceWorkspace({ session }: { session: DeviceSession }) {
         logs={session.liveLogs}
         currentAlarm={createCprCurrentAlarm(session.status?.faultCode ?? 0, session.lastSync)}
       />
-    </View>
+    </FixedDeviceWorkspace>
   );
 }
 

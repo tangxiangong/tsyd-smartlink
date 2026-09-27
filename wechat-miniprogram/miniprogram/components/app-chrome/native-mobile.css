@@ -1,0 +1,185 @@
+/* Uppercase PX preserves CSS pixels through Taro pxtransform.
+   Platform presentation only: device state and transport meaning stay shared. */
+.app-frame {
+  --base-100: #ffffff;
+  --base-200: #f2f2f7;
+  --base-300: #d8d8dc;
+  --base-content: #1c1c1e;
+  --muted: #636366;
+  --button-surface: #e9e9ee;
+  --native-radius: 12PX;
+  --touch-height: 44PX;
+  --usage-seam: #ffffff;
+}
+
+.app-frame.theme-dark {
+  --base-100: #1c1c1e;
+  --base-200: #000000;
+  --base-300: #38383a;
+  --base-content: #f2f2f7;
+  --muted: #aeaeb2;
+  --button-surface: #2c2c2e;
+  --primary: #2bb6ac;
+  --success: #56cf72;
+  --warning: #f0b84f;
+  --error: #ff8175;
+  --info: #7fb2ff;
+  --usage-seam: #1c1c1e;
+}
+
+.app-frame.platform-android {
+  --base-200: #f7f7f9;
+  --button-surface: #ededf1;
+  --native-radius: 16PX;
+  --touch-height: 48PX;
+  font-family: Roboto, "Noto Sans", sans-serif;
+}
+
+.app-frame.platform-android.theme-dark {
+  --base-100: #202124;
+  --base-200: #121315;
+  --base-300: #45464a;
+  --button-surface: #303136;
+  --usage-seam: #202124;
+}
+
+.app-frame .topbar {
+  background: var(--base-100);
+  border-bottom: 1rpx solid var(--base-300);
+}
+
+.app-frame .topbar-title,
+.app-frame .topbar-page-title {
+  font-size: 17PX;
+  font-weight: 600;
+  line-height: 24PX;
+}
+
+.app-frame .topbar-page-title { max-width: 100%; }
+.app-frame .topbar-back { width: 44PX; min-width: 44PX; height: 100%; min-height: 44PX; }
+.app-frame.platform-android .topbar-context { justify-content: flex-start; }
+.app-frame.platform-android .topbar-page-title { font-size: 20PX; font-weight: 500; }
+.app-frame.platform-android .topbar-back { width: 48PX; min-width: 48PX; }
+
+.app-frame .surface,
+.app-frame .soft-surface,
+.app-frame .mobile-card,
+.app-frame .stats-grid {
+  border-radius: var(--native-radius);
+  box-shadow: none;
+  background: var(--base-100);
+  border-color: var(--base-300);
+}
+
+.app-frame .section-title { color: var(--muted); letter-spacing: 0; font-weight: 500; }
+.app-frame .overview-title { font-size: 26PX; line-height: 34PX; font-weight: 700; }
+.app-frame.platform-android .overview-title { font-size: 24PX; font-weight: 500; }
+.app-frame .modal-title,
+.app-frame .pairing-title,
+.app-frame .about-title { font-weight: 600; }
+
+/* Match the desktop's quiet actions without shrinking mobile hit targets. */
+.app-frame .primary-button,
+.app-frame .add-button,
+.app-frame .trusted-refresh,
+.app-frame .trusted-connect.is-ready,
+.app-frame .session-open-button,
+.app-frame .export-button {
+  background: var(--button-surface);
+  color: var(--base-content);
+  border: 1rpx solid var(--base-300);
+  border-radius: 10PX;
+  box-shadow: none;
+  font-weight: 500;
+  font-size: 14PX;
+}
+
+.app-frame .primary-button,
+.app-frame .ghost-button,
+.app-frame .add-button,
+.app-frame .trusted-refresh,
+.app-frame .trusted-connect,
+.app-frame .export-button,
+.app-frame .scan-button,
+.app-frame .settings-button,
+.app-frame .transport-tab,
+.app-frame .modal-close,
+.app-frame .about-modal-close,
+.app-frame .pairing-actions button,
+.app-frame .forget-actions button,
+.app-frame .log-refresh-button {
+  min-height: var(--touch-height);
+  box-sizing: border-box;
+}
+
+.app-frame .settings-button,
+.app-frame .modal-close,
+.app-frame .about-modal-close { min-width: var(--touch-height); }
+.app-frame .primary-button.scan-button { height: var(--touch-height); }
+.app-frame .trusted-refresh { height: var(--touch-height); margin-top: 0; transform: translateY(-50%); }
+.app-frame .ghost-button { font-weight: 500; background: transparent; }
+.app-frame .primary-button:active,
+.app-frame .add-button:active,
+.app-frame .trusted-connect:active,
+.app-frame .export-button:active { opacity: 0.65; }
+.app-frame .primary-button[disabled],
+.app-frame .trusted-connect[disabled],
+.app-frame .export-button[disabled] { opacity: 0.45; }
+.app-frame .primary-button[aria-disabled="true"] { opacity: 1; }
+
+.app-frame.platform-android .primary-button,
+.app-frame.platform-android .add-button,
+.app-frame.platform-android .trusted-connect,
+.app-frame.platform-android .export-button { border-radius: 24PX; }
+.app-frame.platform-android .primary-button:active,
+.app-frame.platform-android .add-button:active { background: var(--base-300); opacity: 1; }
+
+.app-frame .field-input,
+.app-frame .filter-input-shell {
+  min-height: var(--touch-height);
+  background: var(--base-200);
+  color: var(--base-content);
+  border-radius: 8PX;
+  border-color: var(--base-300);
+}
+
+.app-frame .transport-tabs {
+  border-radius: 10PX;
+  padding: 3PX;
+  background: var(--button-surface);
+}
+.app-frame .transport-tab { border-radius: 8PX; font-weight: 500; background: transparent; color: var(--muted); }
+.app-frame .transport-tab.is-active { background: var(--base-100); color: var(--base-content); border-color: var(--base-300); }
+.app-frame.platform-android .transport-tabs { border: 1rpx solid var(--base-300); border-radius: 24PX; }
+.app-frame.platform-android .transport-tab { border-radius: 22PX; }
+.app-frame.platform-android .transport-tab.is-active { background: var(--base-300); }
+
+.app-frame .connection-modal { border-radius: 16PX 16PX 0 0; background: var(--base-100); box-shadow: none; }
+.app-frame .pairing-modal,
+.app-frame .forget-modal,
+.app-frame .about-modal { border-radius: 14PX; background: var(--base-100); }
+.app-frame.platform-android .connection-modal { border-radius: 28PX 28PX 0 0; }
+.app-frame.platform-android .pairing-modal,
+.app-frame.platform-android .forget-modal,
+.app-frame.platform-android .about-modal { border-radius: 28PX; }
+.app-frame .modal-backdrop,
+.app-frame .pairing-backdrop { background: rgba(0, 0, 0, 0.4); }
+
+.app-frame .device-tab-rail { background: var(--base-100); border-radius: 16PX; }
+.app-frame .device-tab-surface { background: transparent; border-color: transparent; box-shadow: none; }
+.app-frame .device-tab-active,
+.app-frame .device-tab-selected { background: var(--button-surface); border-color: transparent; }
+.app-frame.platform-android .device-tab-active,
+.app-frame.platform-android .device-tab-selected { border-radius: 24PX; }
+.app-frame .device-tab-surface .app-icon { width: 44rpx; height: 44rpx; }
+.app-frame .log-refresh-visual { box-shadow: none; border-radius: 8PX; }
+
+/* CSS px preserve physical hit targets on narrow screens; rpx shrinks them. */
+.app-frame .device-tab-rail { height: 56PX; flex: 0 0 56PX; }
+.app-frame .device-tab-rail-inner { height: 56PX; gap: 8PX; }
+.app-frame .device-tab-button { width: 48PX; min-width: 48PX; max-width: 48PX; height: 48PX; min-height: 48PX; flex: 0 0 48PX; }
+.app-frame .device-tab-surface { width: 40PX; height: 40PX; flex: 0 0 40PX; }
+.app-frame .device-tab-devices { gap: 8PX; }
+.app-frame .device-tab-divider { width: 1PX; height: 28PX; margin: 0 8PX; flex: 0 0 1PX; }
+.app-frame .device-tab-surface .app-icon { width: 24PX; height: 24PX; }
+.app-frame .device-tab-index { font-size: 10PX; line-height: 12PX; }

@@ -1,6 +1,8 @@
+import { useEffect, useRef, useState } from "react";
 import type { DeviceSession } from "$lib/device-kernel";
 import { identifyDevice } from "$lib/device-identification";
 import { useI18n } from "$lib/i18n-react";
+import { desktopPlatform, isSidebarShortcut, sidebarShortcut } from "$lib/desktop-platform";
 import type { PageKey } from "$lib/types";
 import AppIcon from "./AppIcon";
 import DeviceTypeIcon from "./DeviceTypeIcon";
@@ -15,24 +17,76 @@ type Props = {
 
 export default function DeviceTabRail({ sessions, activePage, activeSessionId, onOpenHome, onSelectSession }: Props) {
   const { locale, t } = useI18n();
+  const [collapsed, setCollapsed] = useState(true);
+  const [width, setWidth] = useState(200);
+  const [maxWidth, setMaxWidth] = useState(480);
+  const railRef = useRef<HTMLElement>(null);
+  const dragRef = useRef<{ pointerId: number; startX: number; width: number } | null>(null);
+  const minWidth = 160;
+  const toggleLabel = t(collapsed ? "device.expandSidebar" : "device.collapseSidebar");
+  const platform = desktopPlatform();
+  const shortcut = sidebarShortcut(platform);
+
+  useEffect(() => {
+    const container = railRef.current?.parentElement;
+    if (!container) return;
+    const observer = new ResizeObserver(() => {
+      const limit = Math.max(minWidth, Math.floor(container.clientWidth * 0.45));
+      setMaxWidth(limit);
+      setWidth((value) => Math.min(value, limit));
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (collapsed) dragRef.current = null;
+  }, [collapsed]);
+
+  function resizeSidebar(value: number) {
+    setWidth(Math.round(Math.min(maxWidth, Math.max(minWidth, value))));
+  }
+
+  useEffect(() => {
+    function toggleWithShortcut(event: KeyboardEvent) {
+      if (!isSidebarShortcut(event, platform)) return;
+      event.preventDefault();
+      setCollapsed((value) => !value);
+    }
+    window.addEventListener("keydown", toggleWithShortcut);
+    return () => window.removeEventListener("keydown", toggleWithShortcut);
+  }, [platform]);
 
   return (
-    <aside className="liquid-tab-rail hidden w-[4.5rem] shrink-0 px-2 py-3 sm:flex sm:flex-col" aria-label={t("device.switcher")}>
+    <aside ref={railRef} className="liquid-tab-rail hidden shrink-0 px-2 py-3 sm:flex sm:flex-col" style={collapsed ? undefined : { width }} data-collapsed={collapsed} aria-label={t("device.switcher")}>
       <button
-        className={`relative grid aspect-square w-full place-items-center rounded-xl transition-colors ${activePage === "overview" ? "bg-primary text-primary-content shadow-sm" : "text-base-content/55 hover:bg-base-200 hover:text-base-content"}`}
+        className="device-sidebar-row mb-2"
+        type="button"
+        title={`${toggleLabel} (${shortcut.label})`}
+        aria-label={toggleLabel}
+        aria-keyshortcuts={shortcut.aria}
+        aria-expanded={!collapsed}
+        onClick={() => setCollapsed((value) => !value)}
+      >
+        <AppIcon name="sidebar" className="size-4 shrink-0" />
+        {!collapsed && <span className="min-w-0 truncate">{toggleLabel}</span>}
+      </button>
+      <button
+        className="device-sidebar-row"
         type="button"
         title={t("nav.connectShort")}
         aria-label={t("nav.connectShort")}
         aria-current={activePage === "overview" ? "page" : undefined}
         onClick={onOpenHome}
       >
-        <AppIcon name="devices" className="size-5" />
+        <AppIcon name="devices" className="size-4 shrink-0" />
+        {!collapsed && <span className="min-w-0 truncate">{t("nav.connectShort")}</span>}
       </button>
 
       <div className="my-3 h-px bg-base-300" />
 
       <div className="grid min-h-0 flex-1 auto-rows-max gap-2 overflow-y-auto">
-        {sessions.map((session, index) => {
+        {sessions.map((session) => {
           const presentation = identifyDevice(
             session.profile.advertisedName,
             locale,
@@ -44,20 +98,60 @@ export default function DeviceTabRail({ sessions, activePage, activeSessionId, o
           return (
             <button
               key={session.profile.sessionId}
-              className={`relative grid aspect-square w-full place-items-center rounded-xl border transition-colors ${selected ? "border-primary/30 bg-primary/12 text-primary" : "border-transparent text-base-content/50 hover:border-base-300 hover:bg-base-200 hover:text-base-content"}`}
+              className="device-sidebar-row"
               type="button"
               title={session.profile.alias}
               aria-label={session.profile.alias}
               aria-current={selected ? "page" : undefined}
               onClick={() => onSelectSession(session.profile.sessionId)}
             >
-              <DeviceTypeIcon type={presentation.type} className="size-5" />
-              <span className="absolute left-1.5 top-1.5 text-[0.58rem] font-black tabular-nums opacity-60">{index + 1}</span>
-              <span className={`absolute bottom-1.5 right-1.5 size-2 rounded-full ring-2 ring-base-100 ${fault ? "bg-error" : online ? "bg-success" : "bg-base-content/25"}`} />
+              <DeviceTypeIcon type={presentation.type} className="size-4 shrink-0" />
+              {!collapsed && <span className="min-w-0 flex-1 truncate">{session.profile.alias}</span>}
+              <span aria-hidden="true" className={`device-sidebar-status size-1.5 shrink-0 rounded-full ${fault ? "bg-error" : online ? "bg-success" : "bg-base-content/25"}`} />
             </button>
           );
         })}
       </div>
+      {!collapsed && (
+        <div
+          className="device-sidebar-resizer"
+          role="separator"
+          tabIndex={0}
+          aria-label={t("device.resizeSidebar")}
+          aria-orientation="vertical"
+          aria-valuemin={minWidth}
+          aria-valuemax={maxWidth}
+          aria-valuenow={width}
+          onPointerDown={(event) => {
+            if (event.button !== 0 || dragRef.current) return;
+            event.preventDefault();
+            event.currentTarget.focus();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            dragRef.current = { pointerId: event.pointerId, startX: event.clientX, width };
+          }}
+          onPointerMove={(event) => {
+            const drag = dragRef.current;
+            if (drag?.pointerId === event.pointerId) {
+              resizeSidebar(drag.width + event.clientX - drag.startX);
+            }
+          }}
+          onPointerUp={(event) => {
+            if (dragRef.current?.pointerId !== event.pointerId) return;
+            dragRef.current = null;
+            event.currentTarget.releasePointerCapture(event.pointerId);
+          }}
+          onPointerCancel={() => { dragRef.current = null; }}
+          onLostPointerCapture={() => { dragRef.current = null; }}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowLeft") resizeSidebar(width - 10);
+            else if (event.key === "ArrowRight") resizeSidebar(width + 10);
+            else if (event.key === "Home") resizeSidebar(minWidth);
+            else if (event.key === "End") resizeSidebar(maxWidth);
+            else return;
+            event.preventDefault();
+          }}
+        />
+      )}
     </aside>
   );
 }

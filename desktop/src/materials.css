@@ -1,0 +1,79 @@
+/* Component-local backdrop sampling complements the native window material. */
+.app-shell {
+  --material-fill: var(--glass-surface-strong);
+  --material-translucent: rgb(255 255 255 / 82%);
+  --material-edge: rgb(255 255 255 / 65%);
+  --material-shadow: 0 8px 28px rgb(0 0 0 / 12%);
+  --material-filter: blur(24px) saturate(1.3);
+}
+.app-shell[data-theme="cpr-dark"] {
+  --material-translucent: rgb(28 28 30 / 88%);
+  --material-edge: rgb(255 255 255 / 15%);
+  --material-shadow: 0 8px 28px rgb(0 0 0 / 28%);
+}
+html[data-platform="windows"] .app-shell {
+  --material-translucent: rgb(249 249 249 / 88%);
+  --material-filter: blur(30px) saturate(1.1);
+  --material-edge: rgb(0 0 0 / 12%);
+  --material-shadow: 0 6px 24px rgb(0 0 0 / 14%);
+}
+html[data-platform="windows"] .app-shell[data-theme="cpr-dark"] {
+  --material-translucent: rgb(32 32 32 / 92%);
+  --material-edge: rgb(255 255 255 / 12%);
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .app-shell { --material-fill: var(--material-translucent); }
+}
+
+.app-shell :is(.liquid-topbar, .liquid-tab-rail, .liquid-workspace-header,
+  .liquid-popover, .liquid-date-popover, .modal-box, .liquid-dialog,
+  .liquid-alarm-capsule, .alarm-history-panel, .liquid-export-panel,
+  .dropdown-content, .alert) {
+  background: var(--material-fill);
+  -webkit-backdrop-filter: var(--material-filter);
+  backdrop-filter: var(--material-filter);
+  border-color: var(--material-edge);
+}
+.app-shell :is(.liquid-popover, .liquid-date-popover, .modal-box,
+  .liquid-alarm-capsule, .alarm-history-panel, .liquid-export-panel, .dropdown-content) {
+  box-shadow: inset 0 1px 0 var(--material-edge), var(--material-shadow);
+}
+/* Both chrome regions share one tint and one backing surface, including the
+   gutter around the rounded workspace. Floating panels keep their own material. */
+html .app-shell[data-theme],
+html[data-native-window-material] .app-shell[data-theme] {
+  background: var(--chrome-surface);
+}
+.app-shell :is(.liquid-topbar, .liquid-tab-rail),
+html[data-native-window-material] :is(.liquid-topbar, .liquid-tab-rail) {
+  background: var(--chrome-fill);
+  border-color: transparent;
+}
+/* Keep severity legible over either theme; color is also stated in the text. */
+.app-shell .alert { color: var(--color-base-content); }
+.app-shell :is(.alert-error, .liquid-error-banner) {
+  background: color-mix(in srgb, var(--color-error) 10%, var(--material-fill));
+  border-color: color-mix(in srgb, var(--color-error) 45%, var(--material-edge));
+  color: var(--color-base-content);
+}
+.app-shell .alert-warning {
+  background: color-mix(in srgb, var(--color-warning) 12%, var(--material-fill));
+  border-color: color-mix(in srgb, var(--color-warning) 45%, var(--material-edge));
+  color: var(--color-base-content);
+}
+.app-shell .liquid-export-panel { border-left-color: var(--color-primary); }
+/* Blur the surface once, not both its full-screen scrim and its content. */
+.app-shell .modal-backdrop {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  html .app-shell[data-theme],
+  html[data-platform] .app-shell[data-theme] {
+    --chrome-fill: var(--chrome-surface);
+    --material-fill: var(--color-base-100);
+    --material-filter: none;
+    --material-edge: var(--color-base-300);
+    --material-shadow: none;
+  }
+}

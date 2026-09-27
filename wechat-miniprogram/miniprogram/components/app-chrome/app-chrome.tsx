@@ -7,7 +7,10 @@ import { deviceTypeIcon, identifyDevice } from "../../services/device-identifica
 import { AppIcon } from "../app-icon/app-icon";
 import { LogExportOverlay } from "../log-export-overlay/log-export-overlay";
 import { AppThemeContext } from "./theme-context";
+import { mobilePlatform, navigationMetrics } from "./mobile-platform";
 import "./app-chrome.css";
+import "./native-mobile.css";
+import "./materials.css";
 
 export type AppPage = "overview" | "device" | "logs" | "settings";
 
@@ -20,11 +23,25 @@ const pageTitles: Record<AppPage, string> = {
 
 export function AppChrome({ children, page }: PropsWithChildren<{ page: AppPage }>) {
   const snapshot = useAppStore();
+  const [layout, setLayout] = useState(readMobileLayout);
   const [systemTheme, setSystemTheme] = useState(getSystemTheme);
   const dark = systemTheme === "dark";
   const activeSessionId = snapshot.activeSessionId;
-  const deviceRailContentWidth = 122 + snapshot.sessions.length * 96;
-  const deviceRailViewportWidth = Math.min(718, deviceRailContentWidth);
+  const deviceRailContentWidth = 73 + snapshot.sessions.length * 56;
+  const deviceRailViewportWidth = Math.min(layout.windowWidth - 32, deviceRailContentWidth);
+
+  useEffect(() => {
+    const updateLayout = () => setLayout(readMobileLayout());
+    wx.onWindowResize(updateLayout);
+    return () => wx.offWindowResize(updateLayout);
+  }, []);
+
+  useEffect(() => {
+    void Taro.setNavigationBarColor({
+      frontColor: dark ? "#ffffff" : "#000000",
+      backgroundColor: dark ? "#1c1c1e" : "#f2f2f7",
+    }).catch(() => undefined);
+  }, [dark]);
 
   useEffect(() => {
     const listener: WechatMiniprogram.OnThemeChangeCallback = ({ theme }) => setSystemTheme(theme === "dark" ? "dark" : "light");
@@ -60,15 +77,15 @@ export function AppChrome({ children, page }: PropsWithChildren<{ page: AppPage 
 
   return (
     <AppThemeContext.Provider value={dark}>
-    <View className={`app-frame ${dark ? "theme-dark" : ""} ${snapshot.sessionNotice ? "has-session-notice" : ""}`}>
-      <View className="topbar">
+    <View className={`app-frame platform-${layout.platform} ${dark ? "theme-dark" : ""} ${snapshot.sessionNotice ? "has-session-notice" : ""}`}>
+      <View className="topbar" style={{ paddingTop: `${layout.statusBarHeight}px` }}>
         {page === "overview" ? (
-          <View className="topbar-brand" role="button" aria-label="返回设备总览" onClick={() => navigate("/pages/overview/overview")}>
+          <View className="topbar-brand" style={{ minHeight: `${layout.navigationHeight}px`, paddingRight: `${layout.capsuleInset}px` }} role="button" aria-label="返回设备总览" onClick={() => navigate("/pages/overview/overview")}>
             <Image className="topbar-logo" src="/assets/logo.png" mode="aspectFit" />
             <Text className="topbar-title">通盛易达智联平台</Text>
           </View>
         ) : (
-        <View className="topbar-context">
+        <View className="topbar-context" style={{ minHeight: `${layout.navigationHeight}px`, paddingRight: `${layout.capsuleInset}px`, paddingLeft: layout.platform === "android" ? "56px" : `${layout.capsuleInset}px` }}>
           <Button className="topbar-back" size="mini" aria-label="返回" onClick={goBack}>
             <AppIcon name="chevron-left" tone="content" />
           </Button>
@@ -88,7 +105,7 @@ export function AppChrome({ children, page }: PropsWithChildren<{ page: AppPage 
       {snapshot.sessions.length > 0 && (
         <ScrollView
           className="device-tab-rail"
-          style={{ width: `${deviceRailViewportWidth}rpx` }}
+          style={{ width: `${deviceRailViewportWidth}px` }}
           scrollX
           enhanced
           showScrollbar={false}
@@ -96,7 +113,7 @@ export function AppChrome({ children, page }: PropsWithChildren<{ page: AppPage 
         >
           <View
             className="device-tab-rail-inner"
-            style={{ width: `${deviceRailContentWidth}rpx` }}
+            style={{ width: `${deviceRailContentWidth}px` }}
           >
             <Button
               className="device-tab-button device-tab-home"
@@ -106,7 +123,7 @@ export function AppChrome({ children, page }: PropsWithChildren<{ page: AppPage 
               onClick={() => navigate("/pages/overview/overview")}
             >
               <View className={`device-tab-surface ${page === "overview" ? "device-tab-active" : ""}`}>
-                <AppIcon name="devices" tone={page === "overview" ? "on-primary" : "muted"} />
+                <AppIcon name="devices" tone={page === "overview" ? "primary" : "muted"} />
               </View>
             </Button>
             <View className="device-tab-divider" />
@@ -155,5 +172,21 @@ function getSystemTheme(): "light" | "dark" {
     return wx.getAppBaseInfo().theme === "dark" ? "dark" : "light";
   } catch {
     return "light";
+  }
+}
+
+function readMobileLayout() {
+  let platform: ReturnType<typeof mobilePlatform> = "other";
+  try {
+    const device = wx.getDeviceInfo();
+    platform = mobilePlatform(device.platform, device.system);
+  } catch { /* DevTools may not expose device information. */ }
+  try {
+    const info = wx.getWindowInfo();
+    let capsule: WechatMiniprogram.ClientRect | undefined;
+    try { capsule = wx.getMenuButtonBoundingClientRect(); } catch { /* Use safe fallback geometry. */ }
+    return { platform, windowWidth: info.windowWidth, ...navigationMetrics(platform, info.windowWidth, info.statusBarHeight, capsule) };
+  } catch {
+    return { platform, windowWidth: 375, ...navigationMetrics(platform, 375, 20) };
   }
 }

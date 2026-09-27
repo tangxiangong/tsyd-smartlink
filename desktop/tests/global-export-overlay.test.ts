@@ -15,3 +15,9 @@ describe("global log export overlay", () => {
     expect(app).toContain("sessions.filter((session) => session.connectionState !== \"disconnected\")");
   });
 });
+
+
+test("pairing portal inherits application material and control styles", () => {
+  const source = readFileSync("src/lib/components/ConnectionPage.tsx", "utf8");
+  expect(source).toContain('document.querySelector(".app-shell") ?? document.body');
+});

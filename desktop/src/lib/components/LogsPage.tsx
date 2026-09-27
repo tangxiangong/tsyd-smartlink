@@ -1073,7 +1073,7 @@ export default function LogsPage({
       {exportOverlayHost && showExportNotice && (exportProgress || exportError) && createPortal(
         exportMinimized ? (
           <button
-            className={`pointer-events-auto flex min-h-12 w-[min(18rem,calc(100vw-1.5rem))] items-center gap-2.5 rounded-full border border-base-300 bg-base-100 px-3 py-2 text-left shadow-xl transition hover:-translate-y-0.5 hover:border-primary/40`}
+            className={`liquid-export-panel pointer-events-auto flex min-h-12 w-[min(18rem,calc(100vw-1.5rem))] items-center gap-2.5 rounded-full border border-base-300 bg-base-100 px-3 py-2 text-left shadow-xl transition hover:-translate-y-0.5 hover:border-primary/40`}
             type="button"
             aria-label={t("logs.exportExpandAction")}
             title={t("logs.exportExpandAction")}
@@ -1094,7 +1094,7 @@ export default function LogsPage({
             <span className="text-xs font-black text-primary" aria-hidden="true">⌃</span>
           </button>
         ) : (
-          <section className={`pointer-events-auto grid w-[min(21rem,calc(100vw-1.5rem))] gap-2 overflow-hidden border-l-4 border-l-primary p-3.5 shadow-xl ${surface}`} aria-live="polite" aria-label={t("logs.export")}>
+          <section className={`liquid-export-panel pointer-events-auto grid w-[min(21rem,calc(100vw-1.5rem))] gap-2 overflow-hidden border-l-4 border-l-primary p-3.5 shadow-xl ${surface}`} aria-live="polite" aria-label={t("logs.export")}>
             <div className="flex min-w-0 items-center gap-2">
               <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/12 text-primary">
                 <AppIcon name="file-down" className="size-4" />
@@ -1165,7 +1165,7 @@ export default function LogsPage({
 
       {exportFormatOpen && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/45 p-4" role="presentation" onMouseDown={() => setExportFormatOpen(false)}>
-          <section className={`grid w-full max-w-sm gap-3 p-5 shadow-2xl ${surface}`} role="dialog" aria-modal="true" aria-labelledby="log-export-format-title" onMouseDown={(event) => event.stopPropagation()}>
+          <section className={`liquid-export-panel grid w-full max-w-sm gap-3 p-5 shadow-2xl ${surface}`} role="dialog" aria-modal="true" aria-labelledby="log-export-format-title" onMouseDown={(event) => event.stopPropagation()}>
             <div>
               <h2 id="log-export-format-title" className="m-0 text-lg font-extrabold">{t("logs.exportFormatTitle")}</h2>
               <p className="m-0 mt-1 text-sm text-base-content/55">

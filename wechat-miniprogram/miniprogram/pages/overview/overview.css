@@ -1546,9 +1546,9 @@
   border-radius: 44rpx;
   font-size: 24rpx;
   line-height: 88rpx;
-  background-color: #0e827d !important;
+  background-color: var(--button-surface, #e9e9ee) !important;
   background-image: none !important;
-  background: #0e827d !important;
+  background: var(--button-surface, #e9e9ee) !important;
 }
 /* Desktop liquid-scan-pending light-theme colors, resolved to RGBA for Skyline. */
 .trusted-refresh.liquid-scan-pending,
@@ -1557,17 +1557,17 @@
 .scan-button.is-scanning[disabled] {
   opacity: 1 !important;
   border: 0 !important;
-  background-color: #0e827d !important;
+  background-color: var(--button-surface, #e9e9ee) !important;
   background-image: none !important;
-  background: #0e827d !important;
-  color: #fff !important;
+  background: var(--button-surface, #e9e9ee) !important;
+  color: var(--base-content) !important;
   box-shadow: none !important;
 }
 
 .scan-button.is-scanning text,
 .scan-button.is-scanning .app-icon {
   opacity: 1 !important;
-  color: #fff !important;
+  color: var(--base-content) !important;
 }
 
 .inline-spinner {
