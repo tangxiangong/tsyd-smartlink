@@ -2,6 +2,7 @@ import { connectSerial, disconnectSerial, listenSerialConnection, type SerialCon
 import { decodeInjectionFrame, decodeInjectionLogFrame } from "$lib/injection-protocol";
 import { injectionPumpModelName } from "$lib/device-identification";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { notifySystem, SystemAlarmTracker } from "$lib/system-notifications";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "@tauri-apps/api/core";
 import { Effect, getCurrentWindow } from "@tauri-apps/api/window";
@@ -136,11 +137,8 @@ export default function App() {
     [sessions],
   );
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-  const alarmSources = useMemo(() => {
-    const sourceSessions = activePage === "overview"
-      ? visibleSessions
-      : visibleSessions.filter((session) => session.profile.sessionId === activeSessionId);
-    return sourceSessions.filter(session => session.profile.transport !== "serial").map((session) => {
+  const allAlarmSources = useMemo(() => {
+    return visibleSessions.filter(session => session.profile.transport !== "serial").map((session) => {
       const module = deviceRegistry.byId(session.moduleId);
       const snapshot = module?.alarms?.(session.moduleState, locale) ?? {
         logs: module?.logs(session.moduleState) ?? [],
@@ -153,7 +151,20 @@ export default function App() {
         ...snapshot,
       };
     });
-  }, [activePage, activeSessionId, locale, visibleSessions]);
+  }, [locale, visibleSessions]);
+  const alarmSources = useMemo(() => activePage === "overview"
+    ? allAlarmSources
+    : allAlarmSources.filter((source) => source.id === activeSessionId),
+  [activePage, activeSessionId, allAlarmSources]);
+  const systemAlarmTracker = useRef(new SystemAlarmTracker());
+  useEffect(() => {
+    for (const { deviceName, alarm } of systemAlarmTracker.current.update(allAlarmSources)) {
+      void notifySystem({
+        title: `${deviceName} · ${t(alarm.level === "ERROR" ? "realtime.faultLabel" : "realtime.warning")}`,
+        body: alarm.summary,
+      });
+    }
+  }, [allAlarmSources, t]);
   const [selectedKind, setSelectedKind] = useState<ConnectionKind>("bluetooth");
   const [bluetoothDevices, setBluetoothDevices] = useState<BleDevice[]>([]);
   const [trustedDevices, setTrustedDevices] = useState<TrustedBleDevice[]>([]);
