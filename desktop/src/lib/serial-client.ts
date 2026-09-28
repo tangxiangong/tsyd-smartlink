@@ -32,9 +32,11 @@ export const loadSerialHistoryPage = (
   filters: HistoryFilters,
   pageSize: number,
   scanSize: number,
+  countOnly = false,
+  skipRecords = 0,
 ) =>
   diagnosticInvoke<HistoryPage>("serial_load_history_page", {
-    request: { endpoint, requestId, cursor, filters, pageSize, scanSize },
+    request: { endpoint, requestId, cursor, filters, pageSize, scanSize, countOnly, skipRecords },
   });
 export const listenSerialConnection = (callback: (sessionId: string) => void) =>
   listen<{ sessionId: string }>("serial-connection-state", (event) =>

@@ -49,7 +49,7 @@ function checkpoint(): LogExportCheckpoint {
     matched: 63,
     total: 420,
     activeElapsedMs: 23_000,
-    filters: { query: "电池", startDate: "", endDate: "", level: "all" },
+    filters: { startDate: "", endDate: "", level: "all" },
     locale: "zh-CN",
     context,
     status: "interrupted",
@@ -107,4 +107,14 @@ test("serial history checkpoints survive reconnect without storing a PIN", () =>
   expect(logExportDeviceKey({...value.context,address:"session-2"})).toBe(value.deviceKey);
   expect(loadLogExportCheckpoint(value.deviceKey,storage)).toEqual(value);
   expect(JSON.stringify(value)).not.toContain("pairingPin");
+});
+
+
+test("rejects an export checkpoint that used the removed keyword filter", () => {
+  const storage = new MemoryStorage();
+  const value = checkpoint();
+  storage.setItem(`tsyd-smartlink.log-export.v1:${encodeURIComponent(value.deviceKey)}`, JSON.stringify({
+    ...value, filters: { ...value.filters, query: "old search" },
+  }));
+  expect(loadLogExportCheckpoint(value.deviceKey, storage)).toBeNull();
 });

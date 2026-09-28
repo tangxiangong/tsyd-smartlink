@@ -376,7 +376,6 @@ pub struct HistoryCursorDto {
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryFiltersDto {
-    query: String,
     start_date: String,
     end_date: String,
     level: String,
@@ -393,6 +392,10 @@ pub struct BleHistoryPageRequest {
     page_size: usize,
     scan_size: u32,
     #[serde(default)]
+    count_only: bool,
+    #[serde(default)]
+    skip_records: u32,
+    #[serde(default)]
     filters: HistoryFiltersDto,
 }
 
@@ -402,6 +405,7 @@ pub struct HistoryPageDto {
     records: Vec<HistoricalLogDto>,
     next_cursor: Option<HistoryCursorDto>,
     scanned_records: u32,
+    counted_records: Option<u32>,
 }
 
 fn validate_history_filters(profile_id: u16, filters: &HistoryFiltersDto) -> Result<(), String> {
@@ -430,7 +434,7 @@ fn validate_history_filters(profile_id: u16, filters: &HistoryFiltersDto) -> Res
         if profile_id == crate::cpr_protocol::INJECTION_PROFILE_ID {
             (1..=4).contains(&(code >> 8)) && (1..=16).contains(&(code & 255))
         } else if profile_id == INFUSION_PROFILE_ID {
-            matches!(code, 0x0102 | 0x0105..=0x0107 | 0x0109..=0x010A | 0x0201..=0x0214)
+            matches!(code, 0x0101..=0x0102 | 0x0105..=0x0107 | 0x0109..=0x010A | 0x0201..=0x0214)
         } else {
             SUPPORTED_LOG_EVENT_CODES.contains(&code)
         }
@@ -456,24 +460,7 @@ fn validate_history_filters(profile_id: u16, filters: &HistoryFiltersDto) -> Res
 }
 
 fn valid_history_date(value: &str) -> bool {
-    if value.is_empty() {
-        return true;
-    }
-    let bytes = value.as_bytes();
-    if bytes.len() != 10
-        || bytes[4] != b'-'
-        || bytes[7] != b'-'
-        || bytes
-            .iter()
-            .enumerate()
-            .any(|(index, byte)| index != 4 && index != 7 && !byte.is_ascii_digit())
-    {
-        return false;
-    }
-    let year = value[0..4].parse::<u16>().unwrap_or(0);
-    let month = value[5..7].parse::<u8>().unwrap_or(0);
-    let day = value[8..10].parse::<u8>().unwrap_or(0);
-    (2024..=2099).contains(&year) && (1..=12).contains(&month) && (1..=31).contains(&day)
+    crate::history_date::valid(value)
 }
 
 pub struct DesktopBleState {
@@ -1455,6 +1442,17 @@ impl DesktopBleSession {
         if !self.history_request_is_current(request.request_id) {
             return Err("日志查询已被新的请求取消".to_string());
         }
+        if (request.count_only || request.skip_records > 0)
+            && (!crate::history_date::has_date_buckets(profile_id)
+                || !matches!(request.filters.level.as_str(), "" | "all")
+                || request.filters.module_id.is_some()
+                || request.filters.event_code.is_some()
+                || (request.count_only && request.cursor.is_some()))
+        {
+            return Err("目录定位仅支持日期筛选，目录计数必须从头开始".to_string());
+        }
+        let mut skip_records = request.skip_records;
+        let mut counted_records = request.count_only.then_some(0u32);
         let page_size = request.page_size.clamp(1, 50);
         let scan_size = request.scan_size.clamp(1, HISTORY_SCAN_BATCH_MAX);
         let mut cursor = request.cursor.unwrap_or_default();
@@ -1517,14 +1515,46 @@ impl DesktopBleSession {
             if !day.valid {
                 break;
             }
+            // The day directory already supplies the date: do not fetch records
+            // that cannot match the requested range.
+            if crate::history_date::has_date_buckets(profile_id)
+                && crate::history_date::past_start(day.date_yyyymmdd, &request.filters.start_date)
+            {
+                break;
+            }
+            if crate::history_date::has_date_buckets(profile_id)
+                && !crate::history_date::matches(
+                    day.date_yyyymmdd,
+                    &request.filters.start_date,
+                    &request.filters.end_date,
+                )
+            {
+                cursor.day_index = cursor.day_index.saturating_add(1);
+                cursor.record_offset = 0;
+                cursor.date_yyyymmdd = None;
+                cursor.snapshot_record_count = None;
+                cursor.before_date_yyyymmdd = Some(day.date_yyyymmdd);
+                continue;
+            }
             if cursor.date_yyyymmdd.is_none() {
                 cursor.date_yyyymmdd = Some(day.date_yyyymmdd);
                 cursor.snapshot_record_count = Some(day.record_count);
             }
             let snapshot_record_count = cursor.snapshot_record_count.unwrap_or(day.record_count);
-            if day.record_count < snapshot_record_count {
+            if day.record_count < snapshot_record_count
+                || cursor.record_offset > snapshot_record_count
+            {
                 return Err("日志日期内容已变化，请重新查询".to_string());
             }
+            if let Some(count) = counted_records.as_mut() {
+                *count = count
+                    .checked_add(snapshot_record_count)
+                    .ok_or_else(|| "日志总数超出支持范围".to_string())?;
+                cursor.record_offset = snapshot_record_count;
+            }
+            let skipped = skip_records.min(snapshot_record_count - cursor.record_offset);
+            skip_records -= skipped;
+            cursor.record_offset += skipped;
             while cursor.record_offset < snapshot_record_count {
                 if !self.history_request_is_current(request.request_id) {
                     return Err("日志查询已被新的请求取消".to_string());
@@ -1559,6 +1589,7 @@ impl DesktopBleSession {
                             records,
                             next_cursor: has_more.then_some(cursor),
                             scanned_records,
+                            counted_records,
                         });
                     }
                 }
@@ -1574,6 +1605,7 @@ impl DesktopBleSession {
                         records,
                         next_cursor: (cursor.day_index < total_days).then_some(cursor),
                         scanned_records,
+                        counted_records,
                     });
                 }
             }
@@ -1587,6 +1619,7 @@ impl DesktopBleSession {
             records,
             next_cursor: None,
             scanned_records,
+            counted_records,
         })
     }
 
@@ -2830,14 +2863,7 @@ fn historical_log(
 }
 
 fn history_matches(record: &HistoricalLogDto, filters: &HistoryFiltersDto) -> bool {
-    let raw_date = format!("{:08}", record.date_yyyymmdd);
-    let date = if raw_date == "00000000" {
-        "--".to_string()
-    } else {
-        format!("{}-{}-{}", &raw_date[..4], &raw_date[4..6], &raw_date[6..8])
-    };
-    if (!filters.start_date.is_empty() && date.as_str() < filters.start_date.as_str())
-        || (!filters.end_date.is_empty() && date.as_str() > filters.end_date.as_str())
+    if !crate::history_date::matches(record.date_yyyymmdd, &filters.start_date, &filters.end_date)
         || (!filters.level.is_empty() && filters.level != "all" && record.level != filters.level)
         || filters
             .module_id
@@ -2846,20 +2872,7 @@ fn history_matches(record: &HistoricalLogDto, filters: &HistoryFiltersDto) -> bo
     {
         return false;
     }
-    let query = filters.query.trim().to_lowercase();
-    query.is_empty()
-        || format!(
-            "{} {} {} {} {} {} {:04x}",
-            date,
-            record.timestamp_sec,
-            record.level,
-            record.module,
-            record.event_name,
-            record.summary,
-            record.code
-        )
-        .to_lowercase()
-        .contains(&query)
+    true
 }
 
 fn run_state_name(state: DeviceRunState) -> &'static str {
@@ -3217,7 +3230,6 @@ mod tests {
             injection: None,
         };
         let filters = HistoryFiltersDto {
-            query: "看门狗".to_string(),
             start_date: "2026-08-01".to_string(),
             end_date: "2026-08-31".to_string(),
             level: "ERROR".to_string(),

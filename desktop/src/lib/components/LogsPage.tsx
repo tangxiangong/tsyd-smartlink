@@ -25,7 +25,7 @@ import { resolveLocalizedText, type LocalizedText } from "$lib/i18n";
 import { useI18n } from "$lib/i18n-react";
 import type { LogStorageStatus } from "$lib/device-kernel/types";
 import { DEFAULT_LOG_PAGE_SIZE, paginateLogs, paginationItems } from "$lib/log-view";
-import { formatLogTimestamp, machineLogMatchesKeyword } from "$lib/historical-logs";
+import { formatLogTimestamp } from "$lib/historical-logs";
 import {
   clearLogExportCheckpoint,
   estimateLogExportRemainingSeconds,
@@ -102,7 +102,6 @@ export default function LogsPage({
 }: Props) {
   const { locale, t } = useI18n();
   const filtersId = useId();
-  const [query, setQuery] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [levelFilter, setLevelFilter] = useState<LevelFilter>("all");
@@ -162,17 +161,14 @@ export default function LogsPage({
           : describeCprLog(code, 0, 0, locale).event,
       ] as const);
   }, [injectionProfile, infusionProfile, locale, moduleFilter]);
-  const normalizedQuery = query.trim().toLowerCase();
-  const historyFilters = useMemo<HistoryFilters>(() => exportOnly ? { query: "", startDate: "", endDate: "", level: "all" } : ({
-    query: normalizedQuery,
+  const historyFilters = useMemo<HistoryFilters>(() => exportOnly || injectionProfile ? { startDate: "", endDate: "", level: "all" } : ({
     startDate,
     endDate,
     level: levelFilter,
     moduleId: moduleFilter === "all" ? undefined : Number(moduleFilter),
     eventCode: eventFilter === "all" ? undefined : Number(eventFilter),
-  }), [exportOnly, normalizedQuery, startDate, endDate, levelFilter, moduleFilter, eventFilter]);
+  }), [exportOnly, injectionProfile, startDate, endDate, levelFilter, moduleFilter, eventFilter]);
   const activeFilterCount = [
-    normalizedQuery,
     startDate,
     endDate,
     levelFilter !== "all",
@@ -183,7 +179,7 @@ export default function LogsPage({
     () => remoteHistory ? logs :
       logs.filter((log) => {
         return (
-          machineLogMatchesKeyword(log, normalizedQuery) &&
+          (!(startDate || endDate) || log.date !== "--") &&
           (!startDate || log.date >= startDate) &&
           (!endDate || log.date <= endDate) &&
           (levelFilter === "all" || log.level === levelFilter) &&
@@ -191,7 +187,7 @@ export default function LogsPage({
           (eventFilter === "all" || log.deviceEvent?.code === Number(eventFilter))
         );
       }),
-    [logs, normalizedQuery, startDate, endDate, levelFilter, moduleFilter, eventFilter, remoteHistory],
+    [logs, startDate, endDate, levelFilter, moduleFilter, eventFilter, remoteHistory, locale],
   );
   const logPage = useMemo(
     () => paginateLogs(filteredLogs, currentPage),
@@ -296,7 +292,6 @@ export default function LogsPage({
   }
 
   function clearFilters() {
-    setQuery("");
     setStartDate("");
     setEndDate("");
     setLevelFilter("all");
@@ -770,25 +765,6 @@ export default function LogsPage({
 
         {filtersOpen && (
         <div id={filtersId} className="grid grid-cols-12 items-end gap-3">
-          <label className={`${fieldLabel} col-span-12 md:col-span-4 xl:col-span-2`}>
-            <span className={fieldLabelText}>{t("logs.keyword")}</span>
-            <span className="relative block">
-              <AppIcon name="search" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-base-content/35" />
-              <input
-                className={`liquid-filter-input ${inputBase} pl-9`}
-                type="search"
-                value={query}
-                disabled={exportLocked}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setCurrentPage(1);
-                }}
-                placeholder={t("logs.search")}
-                aria-label={t("logs.keywordAria")}
-              />
-            </span>
-          </label>
-
         <DateField
           className="col-span-6 md:col-span-4 xl:col-span-2"
           label={t("logs.startDate")}

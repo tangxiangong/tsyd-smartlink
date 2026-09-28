@@ -209,9 +209,11 @@ export function loadWifiHistoryPage(
   filters: HistoryFilters,
   pageSize = 10,
   scanSize = pageSize,
+  countOnly = false,
+  skipRecords = 0,
 ): Promise<HistoryPage> {
   return diagnosticInvoke<HistoryPage>("wifi_load_history_page", {
-    request: { endpoint, requestId, cursor, filters, pageSize, scanSize },
+    request: { endpoint, requestId, cursor, filters, pageSize, scanSize, countOnly, skipRecords },
   });
 }
 

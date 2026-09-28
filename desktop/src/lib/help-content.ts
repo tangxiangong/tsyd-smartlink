@@ -62,7 +62,7 @@ export const helpContent: Record<Locale, HelpContent> = {
       history: {
         title: "历史记录与导出", intro: "从设备读取历史记录，并保存为 CSV、TXT 或 Excel（XLSX）文件。",
         sections: [
-          { title: "读取与筛选", steps: ["无线连接进入设备的“日志”页；串口连接直接进入历史记录工作区。", "点击刷新读取记录。若页面提供筛选项，可按关键词、日期、级别等条件筛选，并通过翻页查看结果。", "没有匹配记录时，清除筛选后重试。注射泵历史页不提供筛选项。"] },
+          { title: "读取与筛选", steps: ["无线连接进入设备的“日志”页；串口连接直接进入历史记录工作区。", "点击刷新读取记录。若页面提供筛选项，可按日期、级别、模块和事件筛选，并通过翻页查看结果。", "没有匹配记录时，清除筛选后重试。注射泵历史页不提供筛选项。"] },
           { title: "导出文件", steps: ["点击“导出”，选择 CSV、TXT 或 XLSX，再选择保存位置。", "提供筛选的页面会导出当前条件下的完整设备历史，而不是仅导出当前页；无筛选的页面导出该设备全部日志。", "保持设备连接，等待显示“导出完成”。进度面板可最小化，点击后可再次展开。"] },
           { title: "暂停、中断与失败", paragraphs: ["需要稍后继续时，点击“暂停”，等待当前记录块处理完成，再使用“继续”。断开连接后，需要重新连接同一设备，再手动继续导出。", "若提示设备日志发生变化，需要重新导出；若无法写入文件，检查保存位置权限和磁盘空间。", "“设置”中的“软件日志”是应用诊断信息，与设备历史记录不同。删除应用缓存不会删除设备中的历史记录。"] },
         ],
@@ -132,7 +132,7 @@ export const helpContent: Record<Locale, HelpContent> = {
       history: {
         title: "History and export", intro: "Read device history and save it as CSV, TXT, or Excel (XLSX).",
         sections: [
-          { title: "Read and filter", steps: ["For wireless devices, open Logs in the device workspace. Serial connections open history directly.", "Refresh to read records. Where filters are available, use keywords, dates, severity, or other conditions, then page through the results.", "If nothing matches, clear the filters and retry. Syringe pump history does not offer filters."] },
+          { title: "Read and filter", steps: ["For wireless devices, open Logs in the device workspace. Serial connections open history directly.", "Refresh to read records. Where filters are available, use dates, severity, modules, or events, then page through the results.", "If nothing matches, clear the filters and retry. Syringe pump history does not offer filters."] },
           { title: "Export a file", steps: ["Choose Export, select CSV, TXT, or XLSX, then choose a save location.", "Pages with filters export the complete device history matching those conditions, not just the current page. Pages without filters export all logs for that device.", "Keep the device connected until Export complete appears. You can minimize the progress panel and click it to expand it again."] },
           { title: "Pauses, interruptions, and failures", paragraphs: ["Choose Pause to stop after the current record block, then Resume when ready. If disconnected, reconnect the same device and resume manually.", "If device history changes during export, start a new export. For file write failures, check folder permissions and free disk space.", "Application logs in Settings contain app diagnostics, separate from device history. Deleting the app cache does not delete history stored on the device."] },
         ],

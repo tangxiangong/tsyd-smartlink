@@ -179,6 +179,17 @@ impl Session {
         if !self.history_request_is_current(request.request_id) {
             return Err("日志查询已被新的请求取消".to_string());
         }
+        if (request.count_only || request.skip_records > 0)
+            && (!crate::history_date::has_date_buckets(profile_id)
+                || !matches!(request.filters.level.as_str(), "" | "all")
+                || request.filters.module_id.is_some()
+                || request.filters.event_code.is_some()
+                || (request.count_only && request.cursor.is_some()))
+        {
+            return Err("目录定位仅支持日期筛选，目录计数必须从头开始".to_string());
+        }
+        let mut skip_records = request.skip_records;
+        let mut counted_records = request.count_only.then_some(0u32);
         let page_size = request.page_size.clamp(1, 50);
         let scan_size = request.scan_size.clamp(1, HISTORY_SCAN_BATCH_MAX);
         let mut cursor = request.cursor.unwrap_or_default();
@@ -240,14 +251,46 @@ impl Session {
             if !day.valid {
                 break;
             }
+            // The day directory already supplies the date: do not fetch records
+            // that cannot match the requested range.
+            if crate::history_date::has_date_buckets(profile_id)
+                && crate::history_date::past_start(day.date_yyyymmdd, &request.filters.start_date)
+            {
+                break;
+            }
+            if crate::history_date::has_date_buckets(profile_id)
+                && !crate::history_date::matches(
+                    day.date_yyyymmdd,
+                    &request.filters.start_date,
+                    &request.filters.end_date,
+                )
+            {
+                cursor.day_index = cursor.day_index.saturating_add(1);
+                cursor.record_offset = 0;
+                cursor.date_yyyymmdd = None;
+                cursor.snapshot_record_count = None;
+                cursor.before_date_yyyymmdd = Some(day.date_yyyymmdd);
+                continue;
+            }
             if cursor.date_yyyymmdd.is_none() {
                 cursor.date_yyyymmdd = Some(day.date_yyyymmdd);
                 cursor.snapshot_record_count = Some(day.record_count);
             }
             let snapshot_record_count = cursor.snapshot_record_count.unwrap_or(day.record_count);
-            if day.record_count < snapshot_record_count {
+            if day.record_count < snapshot_record_count
+                || cursor.record_offset > snapshot_record_count
+            {
                 return Err("日志日期内容已变化，请重新查询".to_string());
             }
+            if let Some(count) = counted_records.as_mut() {
+                *count = count
+                    .checked_add(snapshot_record_count)
+                    .ok_or_else(|| "日志总数超出支持范围".to_string())?;
+                cursor.record_offset = snapshot_record_count;
+            }
+            let skipped = skip_records.min(snapshot_record_count - cursor.record_offset);
+            skip_records -= skipped;
+            cursor.record_offset += skipped;
             while cursor.record_offset < snapshot_record_count {
                 if !self.history_request_is_current(request.request_id) {
                     return Err("日志查询已被新的请求取消".to_string());
@@ -282,6 +325,7 @@ impl Session {
                             records,
                             next_cursor: (cursor.day_index < total_days).then_some(cursor),
                             scanned_records,
+                            counted_records,
                         });
                     }
                 }
@@ -297,6 +341,7 @@ impl Session {
                         records,
                         next_cursor: (cursor.day_index < total_days).then_some(cursor),
                         scanned_records,
+                        counted_records,
                     });
                 }
             }
@@ -310,6 +355,7 @@ impl Session {
             records,
             next_cursor: None,
             scanned_records,
+            counted_records,
         })
     }
 }

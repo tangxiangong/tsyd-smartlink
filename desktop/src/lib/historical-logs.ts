@@ -2,14 +2,14 @@ import { injectionLogModule, injectionLogEvent, injectionLogSummary } from "./in
 import type { HistoricalLogRecord, HistoryCursor, HistoryFilters, MachineLog } from "./types";
 
 export type MatchingHistoryChunk = {
+  countedRecords?: number | null;
   logs: MachineLog[];
   nextCursor: HistoryCursor | null;
 };
 
 export function historyFiltersActive(filters: HistoryFilters): boolean {
   return Boolean(
-    filters.query.trim()
-    || filters.startDate
+    filters.startDate
     || filters.endDate
     || (filters.level && filters.level !== "all")
     || filters.moduleId !== undefined
@@ -75,16 +75,6 @@ export function formatLogTimestamp(log: Pick<MachineLog, "date" | "time">): stri
   return [date, time].filter((part) => part && part !== "--").join(" ") || "--";
 }
 
-/** 按用户当前看到的本地化字段匹配关键词，避免英文界面仍用中文后端文案筛选。 */
-export function machineLogMatchesKeyword(log: MachineLog, query: string): boolean {
-  const normalized = query.trim().toLowerCase();
-  if (!normalized) return true;
-  return [log.date, log.time, log.level, log.module, log.event, log.summary, log.integrity]
-    .join(" ")
-    .toLowerCase()
-    .includes(normalized);
-}
-
 export async function loadMatchingHistoryPage(
   cursor: HistoryCursor | null,
   pageSize: number,
@@ -104,15 +94,39 @@ export async function loadMatchingHistoryPage(
 
 export async function countMatchingHistoryRecords(
   loadChunk: (cursor: HistoryCursor | null) => Promise<MatchingHistoryChunk>,
+  initialPage?: MatchingHistoryChunk,
 ): Promise<number> {
-  let cursor: HistoryCursor | null = null;
-  let count = 0;
+  let cursor = initialPage?.nextCursor ?? null;
+  let count = initialPage?.logs.length ?? 0;
+  if (initialPage && cursor === null) return count;
 
   do {
     const chunk = await loadChunk(cursor);
-    count += chunk.logs.length;
+    count += chunk.countedRecords ?? chunk.logs.length;
     cursor = chunk.nextCursor;
   } while (cursor !== null);
 
   return count;
+}
+
+/** Choose only aggregates actually exposed by the firmware's log interfaces. */
+export function historyCountSource(filters: HistoryFilters, profileId: number): "days" | "modules" | "records" {
+  if (profileId !== 1 && profileId !== 2 || filters.level !== "all" || filters.eventCode !== undefined) return "records";
+  if (filters.moduleId === undefined) return "days";
+  return !filters.startDate && !filters.endDate ? "modules" : "records";
+}
+
+/** Continue from the nearest known page boundary, preserving its device snapshot. */
+export function historyPageStart(
+  cursors: ReadonlyArray<HistoryCursor | null | undefined>,
+  targetIndex: number,
+  pageSize: number,
+): { cursor: HistoryCursor | null; skipRecords: number } {
+  for (let index = Math.min(targetIndex, cursors.length - 1); index >= 0; index -= 1) {
+    const cursor = cursors[index];
+    if (cursor === undefined) continue;
+    if (index > 0 && cursor === null) throw new Error("History page cursor unavailable");
+    return { cursor, skipRecords: (targetIndex - index) * pageSize };
+  }
+  throw new Error("History page cursor unavailable");
 }

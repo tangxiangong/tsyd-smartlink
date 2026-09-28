@@ -165,9 +165,11 @@ export function loadBleHistoryPage(
   filters: HistoryFilters,
   pageSize = 10,
   scanSize = pageSize,
+  countOnly = false,
+  skipRecords = 0,
 ): Promise<HistoryPage> {
   return diagnosticInvoke<HistoryPage>("ble_load_history_page", {
-    request: { peripheralId, requestId, cursor, filters, pageSize, scanSize },
+    request: { peripheralId, requestId, cursor, filters, pageSize, scanSize, countOnly, skipRecords },
   });
 }
 

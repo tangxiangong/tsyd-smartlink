@@ -196,13 +196,14 @@ export type HistoryCursor = {
   beforeDateYyyymmdd?: number | null;
 };
 export type HistoryFilters = {
-  query: string; startDate: string; endDate: string; level: string;
+  startDate: string; endDate: string; level: string;
   moduleId?: number; eventCode?: number;
 };
 export type HistoryPage = {
   records: HistoricalLogRecord[];
   nextCursor: HistoryCursor | null;
   scannedRecords: number;
+  countedRecords?: number | null;
 };
 
 /** 设备日志分区占用的原始上报值；字节换算与分段留给 `log-storage.ts`。 */

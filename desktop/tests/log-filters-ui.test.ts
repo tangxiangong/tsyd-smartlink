@@ -9,5 +9,7 @@ describe("log filters", () => {
     expect(source).toContain("aria-expanded={filtersOpen}");
     expect(source).toContain("onClick={() => setFiltersOpen((open) => !open)}");
     expect(source).toContain("{filtersOpen && (");
+    expect(source).not.toContain('type="search"');
+    expect(source).not.toContain("setQuery");
   });
 });

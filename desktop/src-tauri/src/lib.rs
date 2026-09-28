@@ -4,6 +4,7 @@ mod desktop_serial;
 mod desktop_wifi;
 pub mod device_protocol;
 mod diagnostic_log;
+mod history_date;
 mod host_capabilities;
 mod host_wifi;
 mod network_interfaces;

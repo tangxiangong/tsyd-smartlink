@@ -1206,7 +1206,7 @@ impl StoredLogPayload {
                 && read_u16_le(payload, 10) <= 7
                 && (read_u32_le(payload, 0) < 86400 || read_u32_le(payload, 0) == u32::MAX)
         } else if profile_id == INFUSION_PROFILE_ID {
-            matches!(code, 0x0102 | 0x0105..=0x0107 | 0x0109..=0x010A | 0x0201..=0x0214)
+            matches!(code, 0x0101..=0x0102 | 0x0105..=0x0107 | 0x0109..=0x010A | 0x0201..=0x0214)
                 && matches!(module, 1 | 2)
         } else {
             (1..=7).contains(&module) && SUPPORTED_LOG_EVENT_CODES.contains(&code)
@@ -2755,6 +2755,14 @@ mod tests {
     }
 
     #[test]
+    fn profile_two_power_on_golden_record_is_valid() {
+        let payload = [0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0];
+        let log = StoredLogPayload::decode_for_profile(INFUSION_PROFILE_ID, &payload).unwrap();
+        assert_eq!(log.code, 0x0101);
+        assert_eq!(log.event_label_for_profile(INFUSION_PROFILE_ID), "开机");
+    }
+
+    #[test]
     fn profile_two_stored_actions_and_alarms_use_infusion_catalog() {
         let mut action = [0u8; STORED_LOG_PAYLOAD_LEN];
         action[STORED_LOG_MODULE_OFFSET] = 1;
@@ -2816,7 +2824,7 @@ mod tests {
 
         payload[STORED_LOG_MODULE_OFFSET] = 1;
         payload[STORED_LOG_CODE_OFFSET..STORED_LOG_CODE_OFFSET + 2]
-            .copy_from_slice(&0x0101u16.to_le_bytes());
+            .copy_from_slice(&0x0103u16.to_le_bytes());
         assert_eq!(
             StoredLogPayload::decode_for_profile(INFUSION_PROFILE_ID, &payload),
             Err(ProtocolError::InvalidPayload)

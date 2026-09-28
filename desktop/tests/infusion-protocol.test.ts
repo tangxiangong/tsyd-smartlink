@@ -7,6 +7,7 @@ import {
   infusionAlarmName,
   infusionStoredEventName,
   INFUSION_PROFILE_ID,
+  SUPPORTED_INFUSION_STORED_LOG_CODES,
 } from "../src/lib/infusion-protocol";
 import { AlarmLifecycle } from "../src/lib/types";
 
@@ -116,6 +117,8 @@ describe("infusion profile 0x0002", () => {
 
   test("maps stored action and alarm codes without CPR semantics", () => {
     expect(infusionStoredEventName(0x0102)).toBe("关机");
+    expect(SUPPORTED_INFUSION_STORED_LOG_CODES).toContain(0x0101);
+    expect(infusionStoredEventName(0x0101)).toBe("开机");
     expect(infusionStoredEventName(0x010a)).toBe("停止 Bolus");
     expect(infusionStoredEventName(0x0210)).toBe("下压力传感器故障");
     expect(infusionStoredEventName(0x0214)).toBe("长时间未操作");

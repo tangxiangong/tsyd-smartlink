@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { localizeCprLog } from "../src/lib/cpr-log-i18n";
 import {
   countMatchingHistoryRecords,
   formatLogTimestamp,
   historicalLogToMachineLog,
   historyFiltersActive,
+  historyCountSource,
+  historyPageStart,
   loadMatchingHistoryPage,
-  machineLogMatchesKeyword,
 } from "../src/lib/historical-logs";
 import type { MachineLog } from "../src/lib/types";
 
@@ -22,7 +22,7 @@ const storedLog: MachineLog = {
   deviceEvent: { code: 0x0602, arg0: 0, arg1: 0 },
 };
 
-describe("stored history keyword filtering", () => {
+describe("stored history display", () => {
   test("keeps injection events visible with unknown RTC fields", () => {
     const record = {
       dateYyyymmdd: 0, recordIndex: 0, timestampSec: 0xffffffff,
@@ -92,10 +92,6 @@ describe("stored history keyword filtering", () => {
     }, 2).time).toBe("00:00:00");
   });
 
-  test("matches the Chinese fields shown in the interface", () => {
-    expect(machineLogMatchesKeyword(localizeCprLog(storedLog, "zh-CN"), "设备已开机")).toBe(true);
-  });
-
   test("preserves pump time when its stored calendar was unavailable", () => {
     const record = {
       dateYyyymmdd: 0, recordIndex: 1, timestampSec: 9898,
@@ -112,20 +108,12 @@ describe("stored history keyword filtering", () => {
     expect(historicalLogToMachineLog(record, 1).time).toBe("--");
   });
 
-  test("matches the English fields shown after localization", () => {
-    const localized = localizeCprLog(storedLog, "en");
-
-    expect(machineLogMatchesKeyword(localized, "powered on")).toBe(true);
-    expect(machineLogMatchesKeyword(localized, "system")).toBe(true);
-    expect(machineLogMatchesKeyword(localized, "设备已开机")).toBe(false);
-  });
 });
 
 describe("filtered history pagination", () => {
-  test("detects every user-visible filter, including keyword search", () => {
-    expect(historyFiltersActive({ query: "", startDate: "", endDate: "", level: "all" })).toBe(false);
-    expect(historyFiltersActive({ query: "电池", startDate: "", endDate: "", level: "all" })).toBe(true);
-    expect(historyFiltersActive({ query: "", startDate: "", endDate: "", level: "WARN" })).toBe(true);
+  test("detects date and severity filters", () => {
+    expect(historyFiltersActive({ startDate: "", endDate: "", level: "all" })).toBe(false);
+    expect(historyFiltersActive({ startDate: "", endDate: "", level: "WARN" })).toBe(true);
   });
 
   test("fills a visible page across sparse device chunks and counts all matches", async () => {
@@ -141,4 +129,56 @@ describe("filtered history pagination", () => {
     expect(page.nextCursor).toBeNull();
     await expect(countMatchingHistoryRecords(load)).resolves.toBe(3);
   });
+});
+
+test("metadata count returns the device total without loading record pages", async () => {
+  let requests = 0;
+  const count = await countMatchingHistoryRecords(async (cursor) => {
+    requests += 1;
+    expect(cursor).toBeNull();
+    return { logs: [], nextCursor: null, countedRecords: 30000 };
+  });
+  expect(count).toBe(30000);
+  expect(requests).toBe(1);
+  await expect(countMatchingHistoryRecords(async () => ({
+    logs: [], nextCursor: null, countedRecords: 0,
+  }))).resolves.toBe(0);
+});
+
+test("content-filter counts continue after the displayed page without rereading it", async () => {
+  const nextCursor = { dayIndex: 0, recordOffset: 10 };
+  const count = await countMatchingHistoryRecords(async (cursor) => {
+    expect(cursor).toEqual(nextCursor);
+    return { logs: [storedLog], nextCursor: null };
+  }, { logs: [storedLog, storedLog], nextCursor });
+  expect(count).toBe(3);
+  expect(await countMatchingHistoryRecords(async () => {
+    throw new Error("a complete first page must not be read again");
+  }, { logs: [storedLog], nextCursor: null })).toBe(1);
+});
+
+test("counting uses only aggregates actually exposed by each firmware", () => {
+  const filters = { startDate: "", endDate: "", level: "all" as const };
+  const cases = [
+    [filters, 1, "days"],
+    [{ ...filters, startDate: "2026-09-28" }, 2, "days"],
+    [{ ...filters, moduleId: 1 }, 2, "modules"],
+    [{ ...filters, moduleId: 1, startDate: "2026-09-28" }, 2, "records"],
+    [{ ...filters, eventCode: 0x0101 }, 2, "records"],
+    [{ ...filters, level: "WARN" }, 1, "records"],
+    [filters, 3, "records"],
+  ] as const;
+  for (const [filter, profile, expected] of cases) {
+    expect(historyCountSource(filter, profile)).toBe(expected);
+  }
+});
+
+
+test("page jumps select an earlier cached snapshot across gaps", () => {
+  const second = { dayIndex: 0, recordOffset: 10, dateYyyymmdd: 20260928, snapshotRecordCount: 100 };
+  const sixth = { ...second, recordOffset: 50 };
+  const cursors = [null, second, undefined, undefined, undefined, sixth];
+  expect(historyPageStart(cursors, 3, 10)).toEqual({ cursor: second, skipRecords: 20 });
+  expect(historyPageStart(cursors, 6, 10)).toEqual({ cursor: sixth, skipRecords: 10 });
+  expect(() => historyPageStart([null, null], 3, 10)).toThrow();
 });

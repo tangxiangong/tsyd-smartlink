@@ -55,6 +55,8 @@ describe("reduceCprState", () => {
   });
 
   test("derives the visible log page total from device storage records", () => {
+    expect(historyTotalPages(null)).toBeNull();
+    expect(historyTotalPages(undefined)).toBeNull();
     expect(historyTotalPages(0)).toBe(1);
     expect(historyTotalPages(10)).toBe(1);
     expect(historyTotalPages(11)).toBe(2);
