@@ -40,14 +40,25 @@ html[data-platform="windows"] .app-shell[data-theme="cpr-dark"] {
 }
 /* Both chrome regions share one tint and one backing surface, including the
    gutter around the rounded workspace. Floating panels keep their own material. */
-html .app-shell[data-theme],
-html[data-native-window-material] .app-shell[data-theme] {
+html .app-shell[data-theme] {
   background: var(--chrome-surface);
 }
 .app-shell :is(.liquid-topbar, .liquid-tab-rail),
 html[data-native-window-material] :is(.liquid-topbar, .liquid-tab-rail) {
   background: var(--chrome-fill);
   border-color: transparent;
+}
+/* Tint the native material once across both chrome regions and the gutter. */
+html[data-native-window-material] .app-shell[data-theme] {
+  --chrome-native-opacity: 78%;
+  --chrome-fill: transparent;
+  background: color-mix(in srgb, var(--chrome-surface) var(--chrome-native-opacity), transparent);
+}
+html[data-native-window-material] .app-shell[data-theme="cpr-dark"] {
+  --chrome-native-opacity: 84%;
+}
+html[data-native-window-material] .liquid-topbar {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--material-edge) 25%, transparent);
 }
 /* Keep severity legible over either theme; color is also stated in the text. */
 .app-shell .alert { color: var(--color-base-content); }
@@ -75,5 +86,6 @@ html[data-native-window-material] :is(.liquid-topbar, .liquid-tab-rail) {
     --material-filter: none;
     --material-edge: var(--color-base-300);
     --material-shadow: none;
+    background: var(--chrome-surface);
   }
 }
