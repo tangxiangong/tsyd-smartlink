@@ -124,7 +124,6 @@
 
 .filter-panel-title text {
   word-break: keep-all;
-  overflow-wrap: normal;
   white-space: nowrap;
 }
 
@@ -198,11 +197,11 @@
   height: 26rpx;
 }
 
-.clear-button:active .clear-button-visual {
+.clear-button.is-pressed .clear-button-visual {
   background: var(--base-200);
 }
 
-.clear-button[disabled] {
+.clear-button.is-disabled {
   opacity: 0.4;
 }
 
@@ -317,7 +316,7 @@
   height: 30rpx;
 }
 
-.export-button[disabled] {
+.export-button.is-disabled {
   opacity: 0.5;
 }
 
@@ -426,7 +425,7 @@
   font-size: 24rpx;
   line-height: 34rpx;
   font-weight: 650;
-  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
   white-space: nowrap;
 }
 
@@ -437,7 +436,7 @@
   font-size: 27rpx;
   line-height: 38rpx;
   font-weight: 800;
-  overflow-wrap: anywhere;
+  word-break: break-all;
 }
 
 .log-module {
@@ -457,7 +456,7 @@
   color: rgba(18, 36, 38, 0.78);
   font-size: 24rpx;
   line-height: 36rpx;
-  overflow-wrap: anywhere;
+  word-break: break-all;
 }
 
 .theme-dark .log-summary {
@@ -517,7 +516,7 @@
   color: #fff;
 }
 
-.page-button[disabled] {
+.page-button.is-disabled {
   color: var(--muted);
   opacity: 0.45;
 }
@@ -531,11 +530,7 @@
   text-align: center;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .query-state-spinner {
-    animation: none;
-  }
-}
+
 
 /* Numbered device pages need their own row on narrow screens. */
 .remote-log-pagination {

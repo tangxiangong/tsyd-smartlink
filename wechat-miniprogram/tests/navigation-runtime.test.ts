@@ -6,7 +6,7 @@ function setup() {
   const calls: string[] = [];
   let finish!: () => void;
   let fail!: (error: Error) => void;
-  let routes = ["pages/overview/overview", "pages/device/device", "pages/injection-logs/injection-logs"];
+  let routes = ["pages/overview/overview", "workspace/device/device", "workspace/injection-logs/injection-logs"];
   const navigation = createNavigator({
     routes: () => routes,
     back: async () => {
@@ -23,7 +23,7 @@ function setup() {
 
 test("selects another device only after the old log page has unloaded", async () => {
   const s = setup();
-  const pending = s.navigation.navigate("/pages/device/device?tab=device", () => s.calls.push("selected"));
+  const pending = s.navigation.navigate("/workspace/device/device?tab=device", () => s.calls.push("selected"));
   await Promise.resolve();
   assert.deepEqual(s.calls, ["back"]);
   s.finish(); await pending;
@@ -32,8 +32,8 @@ test("selects another device only after the old log page has unloaded", async ()
 
 test("duplicate clicks neither navigate twice nor overwrite the accepted selection", async () => {
   const s = setup();
-  const first = s.navigation.navigate("/pages/device/device", () => s.calls.push("first"));
-  const second = s.navigation.navigate("/pages/device/device", () => s.calls.push("second"));
+  const first = s.navigation.navigate("/workspace/device/device", () => s.calls.push("first"));
+  const second = s.navigation.navigate("/workspace/device/device", () => s.calls.push("second"));
   assert.equal(first, second);
   await Promise.resolve(); s.finish(); await first;
   assert.deepEqual(s.calls, ["back", "unloaded", "first"]);
@@ -41,10 +41,10 @@ test("duplicate clicks neither navigate twice nor overwrite the accepted selecti
 
 test("a failed transition keeps selection and tab unchanged and permits retry", async () => {
   const s = setup();
-  const first = s.navigation.navigate("/pages/device/device?tab=device", () => s.calls.push("selected"));
+  const first = s.navigation.navigate("/workspace/device/device?tab=device", () => s.calls.push("selected"));
   await Promise.resolve(); s.fail(); await assert.rejects(first);
   assert.deepEqual(s.calls, ["back"]);
-  const retry = s.navigation.navigate("/pages/device/device?tab=monitor");
+  const retry = s.navigation.navigate("/workspace/device/device?tab=monitor");
   await Promise.resolve(); s.finish(); await retry;
   assert.deepEqual(s.calls, ["back", "back", "unloaded", "monitor"]);
 });

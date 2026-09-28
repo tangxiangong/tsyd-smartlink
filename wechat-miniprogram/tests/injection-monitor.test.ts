@@ -113,7 +113,7 @@ test("shared connection cards track injection state and live channel reconnectio
       assert.equal(createInjectionCurrentAlarms(session().injectionTelemetry, "12:00:00").length, connected ? 1 : 0);
     }
   } finally { removeSession(profile.sessionId); }
-  const view = readFileSync("miniprogram/pages/device/injection-pump-workspace.tsx", "utf8");
+  const view = readFileSync("miniprogram/workspace/device/injection-pump-workspace.tsx", "utf8");
   assert.match(view, /state\?\.channels\[index\]\?\.live\?\.connected \? <Channel/);
   assert.match(view, /setInterval\(\(\) => void poll\(\), 5000\)/);
   assert.doesNotMatch(view, /className="injection-alarm"/);

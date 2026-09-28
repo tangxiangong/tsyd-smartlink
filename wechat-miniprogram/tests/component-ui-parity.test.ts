@@ -60,7 +60,7 @@ test("all icon and text buttons keep one horizontal Skyline layout", () => {
   const iconLabelCss = read("miniprogram/components/icon-label/icon-label.css");
   const appCss = read("miniprogram/app.css");
   const overviewCss = read("miniprogram/pages/overview/overview.css");
-  const logsCss = read("miniprogram/pages/logs/logs.css");
+  const logsCss = read("miniprogram/workspace/logs/logs.css");
   const exportCss = read("miniprogram/components/log-export-overlay/log-export-overlay.css");
   const chromeCss = read("miniprogram/components/app-chrome/app-chrome.css");
 
@@ -260,12 +260,12 @@ test("overview uses semantic signal and complete trust and pairing actions", () 
 });
 
 test("device workspace exposes desktop tabs, alarms, auxiliary readings and truthful empty values", () => {
-  const source = read("miniprogram/pages/device/device.tsx");
+  const source = read("miniprogram/workspace/device/device.tsx");
   const alarmSource = read("miniprogram/components/realtime-alarm-center/realtime-alarm-center.tsx");
   const workspaceSource = `${source}\n${alarmSource}\n${read("miniprogram/components/device-version-info/device-version-info.tsx")}`;
   const header = read("miniprogram/components/device-workspace-header/device-workspace-header.tsx");
   const headerCss = read("miniprogram/components/device-workspace-header/device-workspace-header.css");
-  const css = read("miniprogram/pages/device/device.css");
+  const css = read("miniprogram/workspace/device/device.css");
   const chart = read("miniprogram/components/metric-chart/metric-chart.tsx");
 
   for (const label of [
@@ -326,7 +326,8 @@ test("device workspace exposes desktop tabs, alarms, auxiliary readings and trut
   assert.match(css, /\.metric-card\s*\{[^}]*min-width:\s*160rpx;[^}]*flex:\s*1 1 160rpx;[^}]*min-height:\s*142rpx/s);
   assert.doesNotMatch(css, /@media \(max-width:\s*340px\)\s*\{[^}]*\.metric-card/s);
   assert.match(css, /\.version-item\s*\{[^}]*width:\s*50%;[^}]*flex:\s*0 0 50%/s);
-  assert.match(css, /@media \(max-width:\s*340px\)/);
+  assert.match(css, /\.compact-window \.version-item\s*\{[^}]*width:\s*100%/s);
+  assert.match(read("miniprogram/components/app-chrome/app-chrome.tsx"), /layout\.windowWidth <= 340 \? "compact-window"/);
   assert.match(css, /\.battery-page-header\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*justify-content:\s*space-between/s);
   assert.match(workspaceSource, /className="version-panel-heading"/);
   assert.match(css, /\.version-panel-heading\s*\{[^}]*gap:\s*22rpx/s);
@@ -346,15 +347,15 @@ test("device workspace exposes desktop tabs, alarms, auxiliary readings and trut
 });
 
 test("logs render only desktop list fields and keep filters and storage meaning visible", () => {
-  const source = read("miniprogram/pages/logs/logs.tsx");
-  const css = read("miniprogram/pages/logs/logs.css");
+  const source = read("miniprogram/workspace/logs/logs.tsx");
+  const css = read("miniprogram/workspace/logs/logs.css");
   const storage = read("miniprogram/components/log-storage-bar/log-storage-bar.tsx");
   const storageCss = read("miniprogram/components/log-storage-bar/log-storage-bar.css");
   const refresh = read("miniprogram/components/log-refresh-button/log-refresh-button.tsx");
   const refreshCss = read("miniprogram/components/log-refresh-button/log-refresh-button.css");
   const diagnostics = read("miniprogram/transports/log-protocol-diagnostics.ts");
   const chrome = read("miniprogram/components/app-chrome/app-chrome.tsx");
-  const device = read("miniprogram/pages/device/device.tsx");
+  const device = read("miniprogram/workspace/device/device.tsx");
 
   assert.match(source, /日志筛选/);
   assert.match(source, /refreshDeviceLogs/);
@@ -373,7 +374,7 @@ test("logs render only desktop list fields and keep filters and storage meaning 
   assert.match(source, /清除筛选/);
   assert.match(source, /<DeviceWorkspaceHeader[\s\S]*activeTab="logs"/);
   assert.match(source, /onSelectTab=\{selectWorkspaceTab\}/);
-  assert.match(source, /\/pages\/device\/device\?tab=\$\{tab\}/);
+  assert.match(source, /\/workspace\/device\/device\?tab=\$\{tab\}/);
   assert.match(source, /className="logs-section-heading"><Text>日志<\/Text>/);
   assert.doesNotMatch(source, /logs-device-context|logs-device-open/);
   assert.match(device, /<DeviceWorkspaceHeader/);
@@ -416,7 +417,7 @@ test("logs render only desktop list fields and keep filters and storage meaning 
 
 test("fixed overlays leave room for the persistent device rail", () => {
   const exportCss = read("miniprogram/components/log-export-overlay/log-export-overlay.css");
-  const deviceCss = read("miniprogram/pages/device/device.css");
+  const deviceCss = read("miniprogram/workspace/device/device.css");
   const alarmCss = read("miniprogram/components/realtime-alarm-center/realtime-alarm-center.css");
   assert.match(alarmCss, /bottom:\s*calc\(68PX/);
   assert.match(exportCss, /\.log-export-float\.with-device-rail\s*\{[^}]*bottom:\s*calc\(68PX/s);

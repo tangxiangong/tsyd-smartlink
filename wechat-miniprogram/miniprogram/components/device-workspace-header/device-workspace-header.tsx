@@ -1,5 +1,6 @@
 import { injectionBatteryPercent } from "../../protocol/injection-protocol";
-import { Button, Text, View } from "@tarojs/components";
+import { Text, View } from "@tarojs/components";
+import { Button } from "../app-button/app-button";
 import type { BatteryChargeState, DeviceSession } from "../../services/types";
 import { AppIcon } from "../app-icon/app-icon";
 import "./device-workspace-header.css";

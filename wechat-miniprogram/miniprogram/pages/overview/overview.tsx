@@ -1,7 +1,8 @@
 import { navigateApp } from "../../services/navigation";
 import { createInjectionCurrentAlarm, createInjectionCurrentAlarms } from "../../services/injection-pump";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Button, Image, Input, ScrollView, Text, View } from "@tarojs/components";
+import { Image, Input, ScrollView, Text, View } from "@tarojs/components";
+import { Button } from "../../components/app-button/app-button";
 import Taro, { useDidShow } from "@tarojs/taro";
 import { AppChrome } from "../../components/app-chrome/app-chrome";
 import { AppIcon, type AppIconName } from "../../components/app-icon/app-icon";
@@ -554,7 +555,7 @@ export default function OverviewPage() {
     // This page stays in the navigation stack; discard transient credentials.
     setPairingPin("");
     setWifiPassword("");
-    await navigateApp("/pages/device/device");
+    await navigateApp("/workspace/device/device");
   }
 
   function openSession(sessionId: string): void {
@@ -957,7 +958,7 @@ export default function OverviewPage() {
 
         <View className="device-section active-section">
           {online.length === 0 ? (
-            <View className="overview-empty mobile-card" role="button" aria-label="添加设备" onClick={openConnection}>
+            <View className="overview-empty mobile-card" hoverClass="is-pressed" role="button" aria-label="添加设备" onClick={openConnection}>
               <View className="overview-empty-icon">
                 <AppIcon name="devices" tone="muted" />
               </View>
@@ -990,7 +991,7 @@ export default function OverviewPage() {
                   const runState = getSessionRunState(session);
                   return (
                     <View key={session.profile.sessionId} className="session-card mobile-card">
-                      <View className="session-card-main" role="button" aria-label={`打开 ${presentation.displayName}`} onClick={() => openSession(session.profile.sessionId)}>
+                      <View className="session-card-main" hoverClass="is-pressed" role="button" aria-label={`打开 ${presentation.displayName}`} onClick={() => openSession(session.profile.sessionId)}>
                         <View className="session-icon">
                           <AppIcon name={deviceTypeIcon(presentation.type)} tone="muted" />
                         </View>
@@ -1225,6 +1226,7 @@ export default function OverviewPage() {
                         <View
                           key={method}
                           className={`method-card ${wifiMethod === method ? "is-active" : ""} ${method === "softap" && softApUnavailable ? "is-disabled" : ""}`}
+                          hoverClass={method === "softap" && softApUnavailable ? "none" : "is-pressed"}
                           role="radio"
                           aria-checked={wifiMethod === method}
                           aria-disabled={method === "softap" && softApUnavailable}
@@ -1358,6 +1360,7 @@ export default function OverviewPage() {
                       </View>
                       <View
                         className={`trust-device-row ${rememberTrust ? "is-checked" : ""}`}
+                        hoverClass={busy ? "none" : "is-pressed"}
                         role="checkbox"
                         aria-checked={rememberTrust}
                         onClick={() => !busy && setRememberTrust((value) => !value)}
@@ -1392,6 +1395,7 @@ export default function OverviewPage() {
                       </View>
                       <View
                         className={`open-network-row ${openNetwork ? "is-checked" : ""}`}
+                        hoverClass={busy ? "none" : "is-pressed"}
                         role="checkbox"
                         aria-checked={openNetwork}
                         onClick={() => !busy && setOpenNetwork((value) => !value)}
@@ -1449,6 +1453,7 @@ export default function OverviewPage() {
             </View>
             <View
               className={`trust-device-row ${rememberTrust ? "is-checked" : ""}`}
+              hoverClass={busy ? "none" : "is-pressed"}
               role="checkbox"
               aria-checked={rememberTrust}
               onClick={() => !busy && setRememberTrust((value) => !value)}
@@ -1519,6 +1524,7 @@ export default function OverviewPage() {
                 </View>
                 <View
                   className={`trust-device-row ${rememberTrust ? "is-checked" : ""}`}
+                  hoverClass={busy ? "none" : "is-pressed"}
                   role="checkbox"
                   aria-checked={rememberTrust}
                   onClick={() => !busy && setRememberTrust((value) => !value)}

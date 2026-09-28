@@ -56,8 +56,8 @@ function alarmEntry(
 
 test("production mini-program contains no infusion mock session or preview entry", () => {
   const overview = readFileSync("miniprogram/pages/overview/overview.tsx", "utf8");
-  const device = readFileSync("miniprogram/pages/device/device.tsx", "utf8");
-  const workspace = readFileSync("miniprogram/pages/device/infusion-pump-workspace.tsx", "utf8");
+  const device = readFileSync("miniprogram/workspace/device/device.tsx", "utf8");
+  const workspace = readFileSync("miniprogram/workspace/device/infusion-pump-workspace.tsx", "utf8");
   const store = readFileSync("miniprogram/state/app-store.ts", "utf8");
   const service = readFileSync("miniprogram/services/infusion-pump.ts", "utf8");
   for (const source of [overview, device, workspace, store, service]) {
@@ -70,7 +70,7 @@ test("production mini-program contains no infusion mock session or preview entry
 });
 
 test("infusion monitor and logs retain the shared battery indicator", () => {
-  for (const file of ["miniprogram/pages/device/infusion-pump-workspace.tsx", "miniprogram/pages/logs/logs.tsx"]) {
+  for (const file of ["miniprogram/workspace/device/infusion-pump-workspace.tsx", "miniprogram/workspace/logs/logs.tsx"]) {
     const source = readFileSync(file, "utf8");
     assert.match(source, /DeviceWorkspaceHeader/);
     assert.doesNotMatch(source, /showBattery=/);
@@ -337,10 +337,10 @@ test("program mode totals stages supplied by the device", () => {
 });
 
 test("infusion workspace keeps desktop boundaries while using Skyline-safe mobile layout", () => {
-  const workspace = readFileSync("miniprogram/pages/device/infusion-pump-workspace.tsx", "utf8");
-  const styles = readFileSync("miniprogram/pages/device/infusion-pump-workspace.css", "utf8");
-  const logs = readFileSync("miniprogram/pages/infusion-logs/infusion-logs.tsx", "utf8");
-  const device = readFileSync("miniprogram/pages/device/device.tsx", "utf8");
+  const workspace = readFileSync("miniprogram/workspace/device/infusion-pump-workspace.tsx", "utf8");
+  const styles = readFileSync("miniprogram/workspace/device/infusion-pump-workspace.css", "utf8");
+  const logs = readFileSync("miniprogram/workspace/infusion-logs/infusion-logs.tsx", "utf8");
+  const device = readFileSync("miniprogram/workspace/device/device.tsx", "utf8");
   const alarms = readFileSync("miniprogram/components/realtime-alarm-center/realtime-alarm-center.tsx", "utf8");
 
   assert.match(device, /deviceType === "infusionPump"/);
@@ -356,7 +356,7 @@ test("infusion workspace keeps desktop boundaries while using Skyline-safe mobil
   assert.match(alarms, /alarm\.alarmLifecycle === AlarmLifecycle\.Transient/);
   assert.doesNotMatch(alarms, /persistent/);
   const overview = readFileSync("miniprogram/pages/overview/overview.tsx", "utf8");
-  const logsPage = readFileSync("miniprogram/pages/logs/logs.tsx", "utf8");
+  const logsPage = readFileSync("miniprogram/workspace/logs/logs.tsx", "utf8");
   assert.match(overview, /sources=\{alarmSources\}/);
   assert.match(overview, /showDeviceName/);
   assert.match(overview, /deviceName: session\.profile\.alias/);

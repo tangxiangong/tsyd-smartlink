@@ -23,6 +23,8 @@ bun run build:weapp
 
 使用微信开发者工具打开当前目录。项目入口由 `project.config.json` 指向 Taro 产物目录 `dist/`；该目录由构建生成，不提交到 Git。开发时运行 `bun run dev:weapp`，实际设备调试需要系统蓝牙、局域网权限和受支持的微信基础库。
 
+主包保留设备首页，设备监护与三类日志页位于 `miniprogram/workspace/` 分包。Excel 编码库在生成 XLSX 文件时通过微信 `require.async` 按需加载，跨页面导出进度与恢复状态仍由主包管理。`bun run build:weapp` 会校验分包页面注册、样式引用、异步依赖与主包体积；代码质量扫描和上传前请先执行此生产构建，项目已开启 JS 压缩。
+
 可信设备的六位配对码仅通过微信异步 `setStorage/getStorage` 的 `encrypt: true` 模式保存，不写入同步存储。该能力要求微信基础库不低于 2.21.3。
 
 模拟器和自动化测试不能替代真机验收。BLE、Wi-Fi 配网、局域网权限、加密存储、前后台恢复和最终 UI 必须在受支持的微信真机上验证。

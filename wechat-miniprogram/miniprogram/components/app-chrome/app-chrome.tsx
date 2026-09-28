@@ -1,7 +1,8 @@
 import { PageVisibilityContext } from "./page-visibility";
 import { navigateApp, goBack } from "../../services/navigation";
 import { useEffect, useState, type PropsWithChildren } from "react";
-import { Button, Image, ScrollView, Text, View } from "@tarojs/components";
+import { Image, ScrollView, Text, View } from "@tarojs/components";
+import { Button } from "../app-button/app-button";
 import Taro, { useDidHide, useDidShow } from "@tarojs/taro";
 import { clearSessionNotice, setActiveSession } from "../../state/app-store";
 import { useAppStore } from "../../state/use-app-store";
@@ -66,13 +67,13 @@ export function AppChrome({ children, page }: PropsWithChildren<{ page: AppPage 
   }
 
   function openSession(sessionId: string): void {
-    void navigateApp("/pages/device/device", () => setActiveSession(sessionId));
+    void navigateApp("/workspace/device/device", () => setActiveSession(sessionId));
   }
 
   return (
     <PageVisibilityContext.Provider value={visible}>
     <AppThemeContext.Provider value={dark}>
-    <View className={`app-frame platform-${layout.platform} ${dark ? "theme-dark" : ""} ${snapshot.sessionNotice ? "has-session-notice" : ""}`}>
+    <View className={`app-frame platform-${layout.platform} ${layout.windowWidth <= 340 ? "compact-window" : ""} ${dark ? "theme-dark" : ""} ${snapshot.sessionNotice ? "has-session-notice" : ""}`}>
       <View className="topbar" style={{ paddingTop: `${layout.statusBarHeight}px` }}>
         {page === "overview" ? (
           <View className="topbar-brand" style={{ minHeight: `${layout.navigationHeight}px`, paddingRight: `${layout.capsuleInset}px` }} role="button" aria-label="返回设备总览" onClick={() => navigate("/pages/overview/overview")}>

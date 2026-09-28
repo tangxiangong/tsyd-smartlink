@@ -4,7 +4,8 @@ import { navigateApp } from "../../services/navigation";
 import { FixedDeviceWorkspace } from "../../components/device-workspace-header/fixed-device-workspace";
 import { DeviceVersionInfo } from "../../components/device-version-info/device-version-info";
 import { useEffect, useMemo, useState } from "react";
-import { Button, Image, Text, View } from "@tarojs/components";
+import { Image, Text, View } from "@tarojs/components";
+import { Button } from "../../components/app-button/app-button";
 import Taro from "@tarojs/taro";
 import { AppIcon } from "../../components/app-icon/app-icon";
 import {
@@ -65,7 +66,7 @@ export function InfusionPumpWorkspace({ session }: { session: DeviceSession }) {
 
   function selectWorkspaceTab(tab: DeviceWorkspaceTab): void {
     if (tab === "logs") {
-      void navigateApp("/pages/infusion-logs/infusion-logs");
+      void navigateApp("/workspace/infusion-logs/infusion-logs");
       return;
     }
     setActiveTab(tab);

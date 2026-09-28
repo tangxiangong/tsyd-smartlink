@@ -5,7 +5,8 @@ import { FixedDeviceWorkspace } from "../../components/device-workspace-header/f
 import { DeviceVersionInfo } from "../../components/device-version-info/device-version-info";
 import { InjectionPumpWorkspace } from "./injection-pump-workspace";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Button, Text, View } from "@tarojs/components";
+import { Text, View } from "@tarojs/components";
+import { Button } from "../../components/app-button/app-button";
 import Taro from "@tarojs/taro";
 import { AppChrome } from "../../components/app-chrome/app-chrome";
 import { AppIcon } from "../../components/app-icon/app-icon";
@@ -169,7 +170,7 @@ function DeviceWorkspace({ session }: { session: DeviceSession }) {
 
   function selectWorkspaceTab(tab: DeviceWorkspaceTab): void {
     if (tab === "logs") {
-      void navigateApp("/pages/logs/logs");
+      void navigateApp("/workspace/logs/logs");
       return;
     }
     setActiveTab(tab);
@@ -275,7 +276,7 @@ function MonitorContent({
             {metric.target !== null && (
               <View className="metric-target-row"><Text>目标</Text><Text className="metric-target">{formatValue(metric.target)} {metric.unit}</Text></View>
             )}
-            <View className={`metric-reading-row ${metric.target !== null ? "with-target" : ""}`}>
+            <View className={`metric-reading-row ${metric.target !== null ? "with-target" : "without-target"}`}>
               {metric.target !== null && <Text className="actual-label">实际</Text>}
               <Text className="metric-reading"><Text className="metric-value">{formatValue(metric.value)}</Text><Text className="metric-unit">{metric.unit}</Text></Text>
             </View>

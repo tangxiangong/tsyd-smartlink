@@ -672,7 +672,7 @@
 .about-contact-value {
   min-width: 0;
   flex: 1;
-  overflow-wrap: anywhere;
+  word-break: normal;
   color: var(--base-content);
   font-size: 28rpx;
   line-height: 40rpx;
@@ -1078,15 +1078,15 @@
   box-shadow: 0 6rpx 16rpx rgba(14, 130, 125, 0.18);
 }
 
-.scan-button[disabled] {
+.scan-button.is-disabled {
   opacity: 1;
   background: var(--primary);
   color: #fff;
   box-shadow: none;
 }
 
-.scan-button[disabled] text,
-.scan-button[disabled] .app-icon {
+.scan-button.is-disabled text,
+.scan-button.is-disabled .app-icon {
   opacity: 1;
   color: #fff;
 }
@@ -1552,9 +1552,9 @@
 }
 /* Desktop liquid-scan-pending light-theme colors, resolved to RGBA for Skyline. */
 .trusted-refresh.liquid-scan-pending,
-.trusted-refresh.liquid-scan-pending[disabled],
+.trusted-refresh.liquid-scan-pending.is-disabled,
 .scan-button.is-scanning,
-.scan-button.is-scanning[disabled] {
+.scan-button.is-scanning.is-disabled {
   opacity: 1 !important;
   border: 0 !important;
   background-color: var(--button-surface, #e9e9ee) !important;
@@ -1610,7 +1610,6 @@
 .trusted-last-seen-text {
   overflow: visible;
   word-break: normal;
-  overflow-wrap: normal;
   text-overflow: clip;
   white-space: normal;
 }
@@ -1764,15 +1763,14 @@
 .overview-empty {
   min-height: 240rpx;
   height: auto;
-  cursor: pointer;
 }
 
-.overview-empty:active,
-.device-option-select:active,
-.method-card:active,
-.open-network-row:active,
-.trust-device-row:active,
-.session-card-main:active {
+.overview-empty.is-pressed,
+.device-option-select.is-pressed,
+.method-card.is-pressed,
+.open-network-row.is-pressed,
+.trust-device-row.is-pressed,
+.session-card-main.is-pressed {
   opacity: 0.72;
 }
 
@@ -2048,10 +2046,4 @@
 .forget-confirm-button {
   background: var(--error);
   color: #fff;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .inline-spinner {
-    animation-duration: 1.6s;
-  }
 }

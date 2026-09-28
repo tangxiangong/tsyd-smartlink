@@ -106,7 +106,7 @@
   font-size: 25rpx;
   line-height: 34rpx;
   font-weight: 800;
-  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
   text-align: right;
   white-space: nowrap;
 }
@@ -168,7 +168,7 @@
   font-size: 24rpx;
   line-height: 34rpx;
   font-weight: 600;
-  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
 }
 
 .log-export-actions {

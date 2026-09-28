@@ -4,7 +4,8 @@ import { createInjectionCurrentAlarms } from "../../services/injection-pump";
 import { INJECTION_LOG_CODES, injectionLogModule, injectionLogEvent } from "../../protocol/injection-log";
 import { injectionModel } from "../../protocol/injection-protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button, Input, Picker, Text, View } from "@tarojs/components";
+import { Input, Picker, Text, View } from "@tarojs/components";
+import { Button } from "../../components/app-button/app-button";
 import Taro from "@tarojs/taro";
 import { AppChrome } from "../../components/app-chrome/app-chrome";
 import { AppIcon } from "../../components/app-icon/app-icon";
@@ -439,7 +440,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
 
   function selectWorkspaceTab(tab: DeviceWorkspaceTab): void {
     if (tab === "logs") return;
-    void navigateApp(`/pages/device/device?tab=${tab}`);
+    void navigateApp(`/workspace/device/device?tab=${tab}`);
   }
 
   async function handleDisconnect(): Promise<void> {

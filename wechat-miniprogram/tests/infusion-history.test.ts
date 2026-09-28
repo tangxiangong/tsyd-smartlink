@@ -90,8 +90,8 @@ test("Profile 2 history filters accept its independent catalog without CPR colli
 });
 
 test("infusion log page reuses remote cursor pagination and resumable export", () => {
-  const wrapper = readFileSync("miniprogram/pages/infusion-logs/infusion-logs.tsx", "utf8");
-  const shared = readFileSync("miniprogram/pages/logs/logs.tsx", "utf8");
+  const wrapper = readFileSync("miniprogram/workspace/infusion-logs/infusion-logs.tsx", "utf8");
+  const shared = readFileSync("miniprogram/workspace/logs/logs.tsx", "utf8");
   const transport = readFileSync("miniprogram/transports/ble-transport.ts", "utf8");
   const wifiTransport = readFileSync("miniprogram/transports/wifi-transport.ts", "utf8");
   const storageBar = readFileSync("miniprogram/components/log-storage-bar/log-storage-bar.tsx", "utf8");

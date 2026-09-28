@@ -1,10 +1,17 @@
 export default defineAppConfig({
   pages: [
     "pages/overview/overview",
-    "pages/device/device",
-    "pages/logs/logs",
-    "pages/infusion-logs/infusion-logs",
-    "pages/injection-logs/injection-logs",
+  ],
+  subPackages: [
+    {
+      root: "workspace",
+      pages: [
+        "device/device",
+        "logs/logs",
+        "infusion-logs/infusion-logs",
+        "injection-logs/injection-logs",
+      ],
+    },
   ],
   window: {
     navigationBarTextStyle: "black",

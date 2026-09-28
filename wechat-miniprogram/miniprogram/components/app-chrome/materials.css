@@ -74,19 +74,3 @@
 .app-frame .modal-backdrop,
 .app-frame .pairing-backdrop,
 .app-frame .forget-backdrop { backdrop-filter: none; }
-@media (prefers-reduced-transparency: reduce) {
-  .app-frame {
-    --material-fill: var(--base-100);
-    --material-error: var(--base-100);
-    --material-warning: var(--base-100);
-    --material-filter: none;
-  }
-  .app-frame.theme-dark,
-  .app-frame.platform-android,
-  .app-frame.platform-android.theme-dark {
-    --material-fill: var(--base-100);
-    --material-error: var(--base-100);
-    --material-warning: var(--base-100);
-    --material-filter: none;
-  }
-}

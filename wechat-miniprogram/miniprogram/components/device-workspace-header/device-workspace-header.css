@@ -136,7 +136,7 @@
   to { transform: rotate(360deg); }
 }
 
-.workspace-disconnect-button[disabled] {
+.workspace-disconnect-button.is-disabled {
   opacity: 0.55;
 }
 
@@ -217,12 +217,4 @@
 
 .battery-state-complete {
   animation: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .battery-charging .battery-fill,
-  .battery-state-mark,
-  .workspace-inline-spinner {
-    animation: none;
-  }
 }

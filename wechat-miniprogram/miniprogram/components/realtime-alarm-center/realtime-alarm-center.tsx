@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Button, Text, View } from "@tarojs/components";
+import { Text, View } from "@tarojs/components";
+import { Button } from "../app-button/app-button";
 import { AlarmLifecycle, type MachineLog } from "../../services/types";
 import { connectionAlarmHistory, selectActiveAlarms, type AlarmEntry } from "./alarm-aggregation";
 import "./realtime-alarm-center.css";

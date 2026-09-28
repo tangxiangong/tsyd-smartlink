@@ -20,12 +20,13 @@ test("Taro React is the mini-program runtime and desktop remains the declared ba
 
 test("app routes expose desktop information architecture through React pages", () => {
   const appConfig = readFileSync("miniprogram/app.config.ts", "utf8");
-  for (const route of ["overview", "device", "logs"]) {
-    assert.match(appConfig, new RegExp(`pages/${route}/${route}`));
+  assert.match(appConfig, /pages\/overview\/overview/);
+  assert.match(appConfig, /root:\s*"workspace"/);
+  for (const route of ["device", "logs", "infusion-logs", "injection-logs"]) {
+    assert.match(appConfig, new RegExp(`"${route}/${route}"`));
   }
-  assert.match(appConfig, /pages\/infusion-logs\/infusion-logs/);
   assert.doesNotMatch(appConfig, /pages\/settings\/settings/);
-  const source = globSync("miniprogram/pages/**/*.tsx")
+  const source = globSync("miniprogram/{pages,workspace}/**/*.tsx")
     .map((file) => readFileSync(file, "utf8"))
     .join("\n");
   for (const label of ["设备", "日志", "关键监护指标", "辅助监护传感器"]) {
@@ -62,7 +63,7 @@ test("every page chrome mounts the global resumable export overlay", () => {
 });
 
 test("migration has no native page templates or stale legacy protocol service", () => {
-  assert.deepEqual(globSync("miniprogram/pages/**/*.{wxml,wxss,json}"), []);
+  assert.deepEqual(globSync("miniprogram/{pages,workspace}/**/*.{wxml,wxss,json}"), []);
   assert.equal(globSync("miniprogram/services/ble-protocol.ts").length, 0);
 });
 
@@ -84,7 +85,7 @@ test("runtime code avoids TextEncoder and TextDecoder unavailable on some device
 
 test("protocol UI preserves unknown data instead of inventing zero", () => {
   const protocol = readFileSync("miniprogram/protocol/cpr-protocol.ts", "utf8");
-  const device = readFileSync("miniprogram/pages/device/device.tsx", "utf8");
+  const device = readFileSync("miniprogram/workspace/device/device.tsx", "utf8");
   assert.match(protocol, /batteryPercent: battery === 0xff \? null/);
   assert.match(protocol, /chargeState/);
   assert.match(device, /return "--"/);

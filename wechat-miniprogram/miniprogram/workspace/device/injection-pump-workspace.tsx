@@ -52,7 +52,7 @@ export function InjectionPumpWorkspace({ session }: { session: DeviceSession }) 
   }
   const mismatch = model && state?.status && model.channels !== state.status.channelCount;
   return <FixedDeviceWorkspace className="workspace injection-workspace" header={
-      <DeviceWorkspaceHeader session={session} activeTab={tab} modelName={model?.model} disconnecting={disconnecting} onSelectTab={(next) => { if (next === "logs") void navigateApp("/pages/injection-logs/injection-logs"); else setTab(next); }} onDisconnect={() => void disconnect()} />
+      <DeviceWorkspaceHeader session={session} activeTab={tab} modelName={model?.model} disconnecting={disconnecting} onSelectTab={(next) => { if (next === "logs") void navigateApp("/workspace/injection-logs/injection-logs"); else setTab(next); }} onDisconnect={() => void disconnect()} />
     }>
     {error && <View className="disconnect-error" role="alert">{error}</View>}
     {tab === "device" ? <DeviceVersionInfo session={session} modelName={model?.model ?? "--"} />

@@ -26,7 +26,7 @@ page {
   background: var(--base-200);
   color: var(--base-content);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
 }
 
 button {

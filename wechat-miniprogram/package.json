@@ -7,7 +7,7 @@
   "scripts": {
     "generate:icons": "node scripts/generate-icon-variants.mjs",
     "dev:weapp": "bun run generate:icons && taro build --type weapp --watch",
-    "build:weapp": "bun run generate:icons && taro build --type weapp",
+    "build:weapp": "bun run generate:icons && taro build --type weapp && node scripts/check-subpackages.mjs",
     "check": "tsc --noEmit",
     "test": "bun test"
   },

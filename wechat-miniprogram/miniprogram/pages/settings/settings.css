@@ -71,7 +71,7 @@
 .contact-value {
   min-width: 0;
   flex: 1;
-  overflow-wrap: anywhere;
+  word-break: break-all;
   color: var(--base-content);
   font-size: 24rpx;
   line-height: 34rpx;

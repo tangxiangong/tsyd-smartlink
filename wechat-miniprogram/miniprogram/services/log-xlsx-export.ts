@@ -1,5 +1,4 @@
 import Papa from "papaparse";
-import * as XLSX from "xlsx";
 import { decodeUtf8, encodeUtf8 } from "../protocol/utf8";
 import type { MachineLog } from "./types";
 
@@ -107,16 +106,17 @@ export class LogXlsxExporter implements StreamingLogExporter {
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line) as string[]);
-    const worksheet = XLSX.utils.aoa_to_sheet([HEADERS, ...rows], { dense: true });
+    const { utils, write } = await import("xlsx");
+    const worksheet = utils.aoa_to_sheet([HEADERS, ...rows], { dense: true });
     worksheet["!cols"] = [
       { wch: 18 }, { wch: 20 }, { wch: 20 }, { wch: 10 }, { wch: 12 }, { wch: 22 },
       { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 30 }, { wch: 12 }, { wch: 12 },
       { wch: 18 }, { wch: 12 }, { wch: 12 }, { wch: 10 }, { wch: 10 }, { wch: 16 },
       { wch: 12 }, { wch: 18 }, { wch: 12 }, { wch: 12 }, { wch: 48 }, { wch: 12 },
     ];
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, "设备日志");
-    const output = XLSX.write(workbook, {
+    const workbook = utils.book_new();
+    utils.book_append_sheet(workbook, worksheet, "设备日志");
+    const output = write(workbook, {
       bookType: "xlsx",
       type: "array",
       compression: true,

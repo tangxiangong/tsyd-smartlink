@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { Button, Text, View } from "@tarojs/components";
+import { Text, View } from "@tarojs/components";
+import { Button } from "../app-button/app-button";
 import Taro from "@tarojs/taro";
 import { logExportDeviceKey } from "../../services/log-export-progress";
 import { logExportTask, type LogExportTaskSnapshot } from "../../services/log-export-task";

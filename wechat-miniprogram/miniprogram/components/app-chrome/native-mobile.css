@@ -118,21 +118,21 @@
 .app-frame .primary-button.scan-button { height: var(--touch-height); }
 .app-frame .trusted-refresh { height: var(--touch-height); margin-top: 0; transform: translateY(-50%); }
 .app-frame .ghost-button { font-weight: 500; background: transparent; }
-.app-frame .primary-button:active,
-.app-frame .add-button:active,
-.app-frame .trusted-connect:active,
-.app-frame .export-button:active { opacity: 0.65; }
-.app-frame .primary-button[disabled],
-.app-frame .trusted-connect[disabled],
-.app-frame .export-button[disabled] { opacity: 0.45; }
-.app-frame .primary-button[aria-disabled="true"] { opacity: 1; }
+.app-frame .primary-button.is-pressed,
+.app-frame .add-button.is-pressed,
+.app-frame .trusted-connect.is-pressed,
+.app-frame .export-button.is-pressed { opacity: 0.65; }
+.app-frame .primary-button.is-disabled,
+.app-frame .trusted-connect.is-disabled,
+.app-frame .export-button.is-disabled { opacity: 0.45; }
+.app-frame .primary-button.is-aria-disabled { opacity: 1; }
 
 .app-frame.platform-android .primary-button,
 .app-frame.platform-android .add-button,
 .app-frame.platform-android .trusted-connect,
 .app-frame.platform-android .export-button { border-radius: 24PX; }
-.app-frame.platform-android .primary-button:active,
-.app-frame.platform-android .add-button:active { background: var(--base-300); opacity: 1; }
+.app-frame.platform-android .primary-button.is-pressed,
+.app-frame.platform-android .add-button.is-pressed { background: var(--base-300); opacity: 1; }
 
 .app-frame .field-input,
 .app-frame .filter-input-shell {
@@ -243,9 +243,9 @@
   border-radius: 3PX 3PX 0 0;
   background: var(--primary);
 }
-.app-frame.platform-android .workspace-tab:active,
-.app-frame.platform-android .ghost-button:active,
-.app-frame.platform-android .device-tab-button:active { background: var(--button-surface); }
+.app-frame.platform-android .workspace-tab.is-pressed,
+.app-frame.platform-android .ghost-button.is-pressed,
+.app-frame.platform-android .device-tab-button.is-pressed { background: var(--button-surface); }
 .app-frame.platform-android .field-input { border-radius: 4PX 4PX 0 0; border-bottom: 1PX solid var(--muted); }
 .app-frame.platform-android .topbar-back .app-icon { transform: rotate(180deg); }
 

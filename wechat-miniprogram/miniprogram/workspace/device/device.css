@@ -287,7 +287,7 @@
   white-space: nowrap;
 }
 
-.metric-reading-row:not(.with-target) {
+.metric-reading-row.without-target {
   justify-content: center;
 }
 
@@ -519,8 +519,8 @@
   box-sizing: border-box;
 }
 
-.version-item:nth-child(odd) { border-right: 1rpx solid var(--base-300); }
-.version-item:nth-child(-n + 4) { border-bottom: 1rpx solid var(--base-300); }
+.version-item.is-left-column { border-right: 1rpx solid var(--base-300); }
+.version-item.is-bordered { border-bottom: 1rpx solid var(--base-300); }
 
 .version-label {
   flex: 0 0 auto;
@@ -542,19 +542,17 @@
   white-space: nowrap;
 }
 
-@media (max-width: 340px) {
-  .version-item {
-    width: 100%;
-    flex-basis: 100%;
-  }
+.compact-window .version-item {
+  width: 100%;
+  flex-basis: 100%;
+}
 
-  .version-item:nth-child(odd) {
-    border-right: 0;
-  }
+.compact-window .version-item.is-left-column {
+  border-right: 0;
+}
 
-  .version-item:not(:last-child) {
-    border-bottom: 1rpx solid var(--base-300);
-  }
+.compact-window .version-item.is-bordered {
+  border-bottom: 1rpx solid var(--base-300);
 }
 
 .battery-page {
@@ -1026,13 +1024,7 @@
   background-color: var(--base-100);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .battery-charging .battery-fill,
-  .battery-state-mark,
-  .button-spinner {
-    animation: none;
-  }
-}
+
 
 .warning-panel {
   border-color: var(--warning);

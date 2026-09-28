@@ -1,4 +1,6 @@
 import { defineConfig, type UserConfigExport } from "@tarojs/cli";
+import { workspaceChunks } from "./workspace-chunks";
+import { skylineStyles } from "./skyline-styles";
 
 export default defineConfig<"vite">({
   projectName: "tsyd-smartlink-miniprogram",
@@ -7,7 +9,7 @@ export default defineConfig<"vite">({
   sourceRoot: "miniprogram",
   outputRoot: "dist",
   framework: "react",
-  compiler: "vite",
+  compiler: { type: "vite", vitePlugins: [workspaceChunks(), skylineStyles()] },
   defineConstants: {
     __APP_VERSION__: JSON.stringify("0.4.2"),
   },

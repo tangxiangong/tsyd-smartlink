@@ -79,7 +79,7 @@
   96.832% { transform: translate(49.606rpx, 70.778rpx); }
   100.000% { transform: translate(53.000rpx, 71.000rpx); }
 }
-@media (prefers-reduced-motion: reduce) { .injection-syringe * { animation: none !important; } .injection-pressure-fill { transition: none; } }
+
 
 
 .injection-liquid { transition: left 1s linear; }

@@ -35,7 +35,7 @@
   font-size: 24rpx;
   line-height: 34rpx;
   font-weight: 650;
-  overflow-wrap: anywhere;
+  word-break: break-all;
 }
 
 .storage-usage-total.is-failed {
@@ -84,7 +84,7 @@
   color: var(--muted);
   font-size: 24rpx;
   line-height: 30rpx;
-  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -183,13 +183,11 @@
   line-height: 34rpx;
   box-sizing: border-box;
   word-break: keep-all;
-  overflow-wrap: normal;
   white-space: nowrap;
 }
 
 .storage-legend-item text {
   word-break: keep-all;
-  overflow-wrap: normal;
   white-space: nowrap;
 }
 
@@ -225,9 +223,3 @@
 .usage-5 { background: var(--usage-5); }
 .usage-6 { background: var(--usage-6); }
 .usage-7 { background: var(--usage-7); }
-
-@media (prefers-reduced-motion: reduce) {
-  .storage-bar-loading {
-    animation: none;
-  }
-}

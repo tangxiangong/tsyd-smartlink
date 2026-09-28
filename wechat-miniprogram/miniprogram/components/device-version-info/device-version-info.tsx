@@ -20,7 +20,7 @@ export function DeviceVersionInfo({ session, modelName }: { session: DeviceSessi
         <Text className="version-panel-name">{session.profile.advertisedName || session.profile.alias}</Text>
       </View>
       <View className="version-list">
-        {fields.map(([label, value], index) => <View key={label} className={`version-item ${index < 4 ? "is-bordered" : ""}`}><Text className="version-label">{label}</Text><Text className="version-value">{value}</Text></View>)}
+        {fields.map(([label, value], index) => <View key={label} className={`version-item ${index < 4 ? "is-bordered" : ""} ${index % 2 === 0 ? "is-left-column" : ""}`}><Text className="version-label">{label}</Text><Text className="version-value">{value}</Text></View>)}
       </View>
     </View>
   );

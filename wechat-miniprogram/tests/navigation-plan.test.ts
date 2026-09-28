@@ -1,7 +1,7 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { DEVICE_ROUTE as device, OVERVIEW_ROUTE as home, planNavigation } from "../miniprogram/services/navigation-plan";
-const logs = "pages/logs/logs";
+const logs = "workspace/logs/logs";
 describe("native page history", () => {
   test("pushes device and logs while preserving the parent", () => {
     assert.deepEqual(planNavigation([home], `/${device}`), { kind: "push", url: `/${device}` });
@@ -13,7 +13,7 @@ describe("native page history", () => {
     assert.deepEqual(planNavigation([home, device], `/${device}`), { kind: "stay" });
   });
   test("replaces a sibling log route and supplies a root for direct entry", () => {
-    const next = "/pages/injection-logs/injection-logs";
+    const next = "/workspace/injection-logs/injection-logs";
     assert.deepEqual(planNavigation([home, device, logs], next), { kind: "replace", url: next });
     assert.deepEqual(planNavigation([logs], `/${device}?tab=device`), { kind: "replace", url: `/${device}?tab=device` });
     assert.deepEqual(planNavigation([logs], `/${home}`), { kind: "root", url: `/${home}` });

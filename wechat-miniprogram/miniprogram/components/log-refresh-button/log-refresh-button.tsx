@@ -1,4 +1,4 @@
-import { Button } from "@tarojs/components";
+import { Button } from "../app-button/app-button";
 import { IconLabel } from "../icon-label/icon-label";
 import "./log-refresh-button.css";
 
