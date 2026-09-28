@@ -1335,7 +1335,7 @@ export default function App() {
       <StatusBar sessions={visibleSessions} onNavigate={navigate} />
       <div className="flex min-h-0 flex-1">
         <DeviceTabRail onOpenSettings={() => setActivePage("settings")} sessions={visibleSessions} activePage={activePage} activeSessionId={activeSessionId} onOpenHome={() => setActivePage("overview")} onSelectSession={openSession} />
-        <main id="main-content" className="app-main min-h-0 min-w-0 flex-1 overflow-y-auto px-3 py-3 sm:px-5 sm:py-5" aria-live="polite">
+        <main id="main-content" tabIndex={-1} className="app-main min-h-0 min-w-0 flex-1 overflow-y-auto px-3 py-3 sm:px-5 sm:py-5">
           {sessionNotice && (
             <div className="alert alert-info mx-auto mb-3 w-full max-w-7xl text-sm font-semibold" role="status">
               {sessionNotice}

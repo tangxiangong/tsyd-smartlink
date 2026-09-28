@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { useI18n } from "$lib/i18n-react";
 import { plainBadge, surface } from "$lib/ui";
@@ -35,6 +35,8 @@ function alarmSeverityLabel(
 export default function RealtimeAlarmCenter({ sources, showDeviceName = false, notificationPlacement = "viewport" }: Props) {
   const anchoredNotifications = notificationPlacement === "before-actions";
   const { t } = useI18n();
+  const historyId = useId();
+  const historyTrigger = useRef<HTMLButtonElement>(null);
   const [activeAlarmKeys, setActiveAlarmKeys] = useState<string[]>([]);
   const [seenAlarmKeys, setSeenAlarmKeys] = useState<string[]>(() =>
     sources.flatMap((source) => source.logs
@@ -44,6 +46,14 @@ export default function RealtimeAlarmCenter({ sources, showDeviceName = false, n
   const [clearedAlarmKeys, setClearedAlarmKeys] = useState<string[]>([]);
   const [alarmHistoryOpen, setAlarmHistoryOpen] = useState(false);
   const alarmTimersRef = useRef(new Map<string, number>());
+
+  useEffect(() => {
+    if (alarmHistoryOpen) document.getElementById(historyId)?.focus();
+  }, [alarmHistoryOpen, historyId]);
+
+  function restoreHistoryFocus() {
+    queueMicrotask(() => (historyTrigger.current ?? document.getElementById("main-content"))?.focus());
+  }
 
   const alarmHistory = useMemo(() => {
     return sources.flatMap((source) => {
@@ -94,6 +104,7 @@ export default function RealtimeAlarmCenter({ sources, showDeviceName = false, n
     connectionAlarmHistory.clear(displayedAlarmHistory.filter((entry) => entry.key === key));
     setClearedAlarmKeys((current) => Array.from(new Set([...current, key])));
     dismissAlarm(key);
+    restoreHistoryFocus();
   }
 
   function clearAllAlarms() {
@@ -103,6 +114,7 @@ export default function RealtimeAlarmCenter({ sources, showDeviceName = false, n
     );
     setActiveAlarmKeys([]);
     setAlarmHistoryOpen(false);
+    restoreHistoryFocus();
   }
 
   useEffect(() => {
@@ -156,7 +168,6 @@ export default function RealtimeAlarmCenter({ sources, showDeviceName = false, n
       {activeAlarms.length > 0 && (
         <div
           className={anchoredNotifications ? "alarm-anchored-region" : "pointer-events-none fixed inset-x-3 top-[3.8rem] z-[60] sm:inset-x-auto sm:right-5 sm:w-[min(22rem,36vw)]"}
-          aria-live="assertive"
         >
           {activeAlarms.map((entry, index) => (
             <div
@@ -208,9 +219,17 @@ export default function RealtimeAlarmCenter({ sources, showDeviceName = false, n
       )}
 
       {displayedAlarmHistory.length > 0 && (
-        <div className="alarm-history-shell">
+        <div className="alarm-history-shell" onKeyDown={(event) => {
+          if (event.key === "Escape" && alarmHistoryOpen) {
+            event.stopPropagation();
+            setAlarmHistoryOpen(false);
+            historyTrigger.current?.focus();
+          }
+        }}>
           {alarmHistoryOpen && (
             <section
+              id={historyId}
+              tabIndex={-1}
               className={`alarm-history-panel grid min-h-0 w-full min-w-0 gap-2.5 overflow-hidden p-3 shadow-2xl ${surface}`}
               aria-label={t("realtime.connectionAlerts")}
             >
@@ -273,9 +292,11 @@ export default function RealtimeAlarmCenter({ sources, showDeviceName = false, n
           )}
 
           <button
+            ref={historyTrigger}
             className="liquid-alarm-capsule inline-flex min-h-10 items-center gap-1.5 rounded-full px-2.5 font-extrabold transition-transform hover:-translate-y-0.5"
             type="button"
             aria-expanded={alarmHistoryOpen}
+            aria-controls={alarmHistoryOpen ? historyId : undefined}
             aria-label={t("realtime.showAlarmInfo", {
               warning: warningAlarmCount,
               error: errorAlarmCount,

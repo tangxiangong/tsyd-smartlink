@@ -251,7 +251,7 @@ export default function DesktopSettings({ active, onOpen, sessions, themeMode, o
             </>}
             {updater.downloading && <div className="settings-update-progress">
               <span>{t(updater.progress.finished ? "update.installing" : "update.downloading")}{updater.progress.percent !== null ? ` ${updater.progress.percent}%` : ""}</span>
-              <progress className="progress progress-primary w-full" max={100} value={updater.progress.percent ?? undefined} />
+              <progress aria-label={t(updater.progress.finished ? "update.installing" : "update.downloading")} className="progress progress-primary w-full" max={100} value={updater.progress.percent ?? undefined} />
             </div>}
             {updater.installFailed && <p className="text-error">{t("update.installFailed")}</p>}
           </div>

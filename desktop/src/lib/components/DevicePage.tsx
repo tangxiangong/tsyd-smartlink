@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { useId, type CSSProperties } from "react";
 import type { DeviceProfile } from "$lib/device-kernel";
 import { useI18n } from "$lib/i18n-react";
 import type { BatteryDetails } from "$lib/types";
@@ -22,6 +22,7 @@ function healthPresentation(percent: number | null, t: ReturnType<typeof useI18n
 }
 
 export default function DevicePage({ profile, details, loading, error, onRefresh }: Props) {
+  const batteryTitleId = useId();
   const { locale, t } = useI18n();
   const visibleError = error ? userFacingErrorText(locale, error, "batteryRead") : null;
   const health = details?.stateOfHealthPercent ?? null;
@@ -40,13 +41,13 @@ export default function DevicePage({ profile, details, loading, error, onRefresh
     >
       <DeviceVersionInfo profile={profile} />
 
-      <section aria-labelledby="battery-section-title">
+      <section aria-labelledby={batteryTitleId}>
         <header className="liquid-battery-header flex flex-wrap items-center justify-between gap-4 border-b border-base-300 px-4 py-4 sm:px-5">
           <div className="flex items-center gap-3">
             <span className="grid size-9 place-items-center rounded-xl bg-primary/10 text-primary">
               <AppIcon name="device" className="size-4" />
             </span>
-            <h2 id="battery-section-title" className="m-0 text-base font-extrabold">
+            <h2 id={batteryTitleId} className="m-0 text-base font-extrabold">
               {t("battery.title")}
             </h2>
           </div>

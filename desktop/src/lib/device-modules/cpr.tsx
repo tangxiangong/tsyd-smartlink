@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useId, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import RealtimePage from "$lib/components/RealtimePage";
 import DeviceHistoryView from "$lib/components/DeviceHistoryView";
 import DevicePage from "$lib/components/DevicePage";
+import DeviceTabPanel from "$lib/components/DeviceTabPanel";
 import DeviceWorkspaceHeader from "$lib/components/DeviceWorkspaceHeader";
 import { localizeCprLog } from "$lib/cpr-log-i18n";
 import { useI18n } from "$lib/i18n-react";
@@ -361,6 +362,7 @@ function CprView({
   disconnecting,
 }: DeviceModuleViewProps) {
   const { locale, t } = useI18n();
+  const tabGroupId = useId();
   const [activeTab, setActiveTab] = useState<"monitor" | "device" | "logs">("monitor");
   const [batteryDetails, setBatteryDetails] = useState<BatteryDetails | null>(null);
   const [batteryLoading, setBatteryLoading] = useState(false);
@@ -456,10 +458,10 @@ function CprView({
       <DeviceWorkspaceHeader
         alias={profile.alias} modelName={CPR_MODEL_NAME}
         batteryPercent={state.status?.batteryPercent ?? null} chargeState={state.status?.chargeState ?? null}
-        activeTab={activeTab} onSelectTab={setActiveTab}
+        tabGroupId={tabGroupId} activeTab={activeTab} onSelectTab={setActiveTab}
         disconnecting={disconnecting} onDisconnect={onDisconnect}
       />
-      <div className={activeTab === "monitor" ? "" : "hidden"} aria-hidden={activeTab !== "monitor"}>
+      <DeviceTabPanel groupId={tabGroupId} name="monitor" activeTab={activeTab}>
         <RealtimePage
           realtime={realtime}
           points={state.points}
@@ -469,17 +471,19 @@ function CprView({
           spo2Percent={state.sample?.spo2Percent ?? null}
           pulseRateBpm={state.sample?.pulseRateBpm ?? null}
         />
-      </div>
-      {activeTab === "device" && (
-        <DevicePage
-          profile={profile}
-          details={batteryDetails}
-          loading={batteryLoading}
-          error={batteryError}
-          onRefresh={() => void loadBattery()}
-        />
-      )}
-      <div className={activeTab === "logs" ? "" : "hidden"} aria-hidden={activeTab !== "logs"}>
+      </DeviceTabPanel>
+      <DeviceTabPanel groupId={tabGroupId} name="device" activeTab={activeTab}>
+        {activeTab === "device" && (
+          <DevicePage
+            profile={profile}
+            details={batteryDetails}
+            loading={batteryLoading}
+            error={batteryError}
+            onRefresh={() => void loadBattery()}
+          />
+        )}
+      </DeviceTabPanel>
+      <DeviceTabPanel groupId={tabGroupId} name="logs" activeTab={activeTab}>
         <DeviceHistoryView
           profile={profile}
           active={activeTab === "logs"}
@@ -487,7 +491,7 @@ function CprView({
           initialStorage={state.logStorage}
           initialStorageStatus={state.logStorageStatus}
         />
-      </div>
+      </DeviceTabPanel>
     </div>
   );
 }

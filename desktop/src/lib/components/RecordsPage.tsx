@@ -11,7 +11,7 @@ export default function RecordsPage({ logs }: Props) {
   const { t } = useI18n();
 
   return (
-    <section className={pageShell} aria-labelledby="records-title">
+    <section className={pageShell} aria-label={t("logs.title")}>
       <div>
         <p className={eyebrow}>{t("logs.title")}</p>
       </div>

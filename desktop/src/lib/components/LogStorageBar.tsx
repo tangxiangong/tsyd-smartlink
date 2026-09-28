@@ -91,7 +91,7 @@ export default function LogStorageBar({ storage, status = "ready", error = null,
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="text-xs font-semibold text-base-content/60">{t("logs.storageTitle")}</span>
         <div className="flex items-center gap-3">
-          {headerNote()}
+          <span role="status">{headerNote()}</span>
           {onRefresh && (
             <LogRefreshButton
               loading={status === "loading"}
@@ -137,11 +137,13 @@ export default function LogStorageBar({ storage, status = "ready", error = null,
                 role="group"
                 aria-label={t("logs.storageComposition")}
                 onPointerLeave={() => setActiveSegmentIndex(null)}
+                onKeyDown={(event) => { if (event.key === "Escape") setActiveSegmentIndex(null); }}
               >
                 {activeSegment && (
                   <span
                     className="storage-segment-tooltip"
                     role="tooltip"
+                    aria-hidden="true"
                   >
                     {segmentTip(activeSegment)}
                   </span>
@@ -157,6 +159,7 @@ export default function LogStorageBar({ storage, status = "ready", error = null,
                       flexGrow: segment.shareOfUsed,
                     }}
                     tabIndex={0}
+                    role="img"
                     aria-label={segmentTip(segment)}
                     onPointerEnter={() => setActiveSegmentIndex(segment.colorIndex)}
                     onFocus={() => setActiveSegmentIndex(segment.colorIndex)}

@@ -1,9 +1,10 @@
 import { PressureIndicator } from "./infusion-pump";
+import DeviceTabPanel from "$lib/components/DeviceTabPanel";
 import DeviceWorkspaceHeader from "$lib/components/DeviceWorkspaceHeader";
 import { injectionVisualization } from "$lib/injection-visualization";
 import "./injection-pump.css";
 import DeviceHistoryView from "$lib/components/DeviceHistoryView";
-import { useState, type CSSProperties } from "react";
+import { useId, useState, type CSSProperties } from "react";
 import type { DeviceModule, DeviceModuleViewProps, DeviceModuleUpdate } from "$lib/device-kernel";
 import DeviceVersionInfo from "$lib/components/DeviceVersionInfo";
 import { useI18n } from "$lib/i18n-react";
@@ -26,6 +27,7 @@ export function InjectionPumpView({ profile, state: raw, onDisconnect, disconnec
   const state = raw as InjectionState;
   const { locale } = useI18n();
   const en = locale !== "zh-CN";
+  const tabGroupId = useId();
   const [tab, setTab] = useState<"monitor" | "device" | "logs">("monitor");
   const model = injectionModel(profile.productNumber ?? profile.advertisedName);
   const mismatch = model && state.status && model.channels !== state.status.channelCount;
@@ -33,15 +35,22 @@ export function InjectionPumpView({ profile, state: raw, onDisconnect, disconnec
     <DeviceWorkspaceHeader
         alias={profile.alias} modelName={model?.model ?? profile.advertisedName}
         batteryPercent={injectionBatteryPercent(state)} chargeState={(["notCharging", "charging", "complete"] as const)[state.status?.chargeState ?? -1] ?? null}
-        activeTab={tab} onSelectTab={setTab}
+        tabGroupId={tabGroupId} activeTab={tab} onSelectTab={setTab}
         disconnecting={disconnecting} onDisconnect={onDisconnect}
       />
-    {tab === "logs" ? null : tab === "device" ? <div className="liquid-detail-panel liquid-surface overflow-hidden rounded-box border border-base-300 shadow-sm"><DeviceVersionInfo profile={profile} modelName={model?.model} /></div>
-      : !model || mismatch ? <div role="alert" className="alert alert-warning">{en ? "Model and channel information could not be verified." : "型号与通道信息不匹配，无法显示监护数据。"}</div>
-      : <div className={`injection-channel-grid is-${model.channels}`}>
-        {state.channels.slice(0, model.channels).map((channel, index) => connectionState === "connected" && channel.live?.connected ? <ChannelCard key={index} channel={channel} index={index} en={en} online /> : null)}
-      </div>}
-    <div className={tab === "logs" ? "" : "hidden"}><DeviceHistoryView profile={profile} active={tab === "logs" && connectionState === "connected"} connected={connectionState === "connected"} /></div>
+    <DeviceTabPanel groupId={tabGroupId} name="device" activeTab={tab}>
+      {tab === "device" && <div className="liquid-detail-panel liquid-surface overflow-hidden rounded-box border border-base-300 shadow-sm"><DeviceVersionInfo profile={profile} modelName={model?.model} /></div>}
+    </DeviceTabPanel>
+    <DeviceTabPanel groupId={tabGroupId} name="monitor" activeTab={tab}>
+      {tab === "monitor" && (!model || mismatch
+        ? <div role="alert" className="alert alert-warning">{en ? "Model and channel information could not be verified." : "型号与通道信息不匹配，无法显示监护数据。"}</div>
+        : <div className={`injection-channel-grid is-${model.channels}`}>
+          {state.channels.slice(0, model.channels).map((channel, index) => connectionState === "connected" && channel.live?.connected ? <ChannelCard key={index} channel={channel} index={index} en={en} online /> : null)}
+        </div>)}
+    </DeviceTabPanel>
+    <DeviceTabPanel groupId={tabGroupId} name="logs" activeTab={tab}>
+      <DeviceHistoryView profile={profile} active={tab === "logs" && connectionState === "connected"} connected={connectionState === "connected"} />
+    </DeviceTabPanel>
   </div>;
 }
 function ChannelCard({ channel, index, en, online }: { channel?: InjectionChannel; index: number; en: boolean; online: boolean }) {

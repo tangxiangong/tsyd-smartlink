@@ -1,7 +1,7 @@
 import { logRuntime, logError } from "$lib/runtime-log";
 import DesktopDialog from "./DesktopDialog";
 import { INJECTION_LOG_CODES, INJECTION_LOG_MODULES, injectionLogEvent } from "$lib/injection-log";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { listen } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -101,6 +101,7 @@ export default function LogsPage({
   remoteHistory,
 }: Props) {
   const { locale, t } = useI18n();
+  const filtersId = useId();
   const [query, setQuery] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -716,7 +717,7 @@ export default function LogsPage({
   }, [currentPage, logPage.page]);
 
   return (
-    <section className={`liquid-logs-page ${pageShell}`} aria-labelledby="logs-title">
+    <section className={`liquid-logs-page ${pageShell}`} aria-label={t("logs.title")}>
       {showHeading && (
         <div className={pageHeading}>
           <div>
@@ -742,6 +743,7 @@ export default function LogsPage({
             className="flex min-h-8 min-w-0 flex-1 items-center gap-2.5 text-left"
             type="button"
             aria-expanded={filtersOpen}
+            aria-controls={filtersOpen ? filtersId : undefined}
             aria-label={t("logs.filters")}
             onClick={() => setFiltersOpen((open) => !open)}
           >
@@ -767,7 +769,7 @@ export default function LogsPage({
         </div>
 
         {filtersOpen && (
-        <div className="grid grid-cols-12 items-end gap-3">
+        <div id={filtersId} className="grid grid-cols-12 items-end gap-3">
           <label className={`${fieldLabel} col-span-12 md:col-span-4 xl:col-span-2`}>
             <span className={fieldLabelText}>{t("logs.keyword")}</span>
             <span className="relative block">
@@ -1138,6 +1140,7 @@ export default function LogsPage({
             </div>
             {exportProgress && (
               <progress
+                aria-label={t("logs.export")}
                 className="progress progress-primary h-1.5 w-full"
                 value={exportProgressDeterminate ? exportProgress.percent : undefined}
                 max="100"

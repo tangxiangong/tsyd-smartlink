@@ -219,7 +219,7 @@ export default function MetricChart({ label, unit, tone, times, values, targetVa
   }, [times, values, targetValues, tone, uplotReady, hasValues, hasTargets, t]);
 
   return (
-    <div
+    <section
       className="grid min-w-0 grid-cols-1 gap-1.5 sm:grid-cols-[4.8rem_minmax(0,1fr)] sm:items-center sm:gap-2"
       aria-label={t("trend.chartLabel", { label })}
     >
@@ -228,6 +228,7 @@ export default function MetricChart({ label, unit, tone, times, values, targetVa
         <div
           className="h-24 min-w-0 overflow-hidden rounded-field border border-base-300 bg-base-200 [&_.u-legend]:hidden [&_.u-title]:hidden [&_.uplot]:w-full [&_canvas]:block"
           ref={hostRef}
+          aria-hidden="true"
         />
       ) : (
         <div
@@ -237,6 +238,27 @@ export default function MetricChart({ label, unit, tone, times, values, targetVa
           {t("trend.noReadings")}
         </div>
       )}
-    </div>
+      {times.length > 0 && (
+        <table className="sr-only">
+          <caption>{t("trend.chartLabel", { label })}</caption>
+          <thead>
+            <tr>
+              <th scope="col">{t("trend.time")}</th>
+              <th scope="col">{t("trend.reading")} ({unit})</th>
+              {hasTargets && <th scope="col">{t("realtime.targetLabel")} ({unit})</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {times.map((time, index) => (
+              <tr key={index}>
+                <th scope="row">{time}</th>
+                <td>{Number.isFinite(values[index]) ? values[index] : "--"}</td>
+                {hasTargets && <td>{Number.isFinite(targetValues[index]) ? targetValues[index] : "--"}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
   );
 }

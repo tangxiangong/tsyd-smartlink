@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useId, useEffect, useMemo, useState, type CSSProperties } from "react";
+import DeviceTabPanel from "$lib/components/DeviceTabPanel";
 import DeviceWorkspaceHeader from "$lib/components/DeviceWorkspaceHeader";
 import DeviceVersionInfo from "$lib/components/DeviceVersionInfo";
 import DeviceHistoryView from "$lib/components/DeviceHistoryView";
@@ -780,6 +781,7 @@ function InfusionAnimation({
 }) {
   const { locale, t } = useI18n();
   const isStandby = telemetry.runState === "idle";
+  const bottleClipId = useId();
   const resolvedRemainingTime = resolveInfusionRemainingTime(telemetry);
   const remainingTime = useInfusionCountdown(
     resolvedRemainingTime,
@@ -855,7 +857,7 @@ function InfusionAnimation({
         >
           <svg className="infusion-bottle-visual" viewBox="0 0 320 170" aria-hidden="true">
             <defs>
-              <clipPath id="infusion-bottle-liquid-clip">
+              <clipPath id={bottleClipId}>
                 <path d="M108 29 Q108 20 117 20 H163 Q172 20 172 29 L176 94 Q177 108 165 116 L156 122 L153 133 H127 L124 122 L115 116 Q103 108 104 94 Z" />
               </clipPath>
             </defs>
@@ -869,7 +871,7 @@ function InfusionAnimation({
                   y={bottleLiquidTop}
                   width="72"
                   height={bottleLiquidHeight}
-                  clipPath="url(#infusion-bottle-liquid-clip)"
+                  clipPath={`url(#${bottleClipId})`}
                 />
               )}
               <path className="infusion-bottle-highlight" d="M117 31 Q111 64 116 100" />
@@ -991,6 +993,8 @@ export function PressureIndicator({
 
 function ProgramStageTimeline({ telemetry }: { telemetry: InfusionPumpTelemetry }) {
   const { t } = useI18n();
+  const tooltipId = useId();
+  const [dismissedStage, setDismissedStage] = useState<number | null>(null);
   const stages = telemetry.programStages.map((stage) => ({
     ...stage,
     state: stage.id < telemetry.currentStage
@@ -1028,13 +1032,17 @@ function ProgramStageTimeline({ telemetry }: { telemetry: InfusionPumpTelemetry 
               className={`program-stage is-${stage.state}`}
               aria-current={stage.state === "current" ? "step" : undefined}
               aria-label={`${t("infusion.program.stageNumber", { stage: stage.id })} · ${t(`infusion.program.${stage.state}` as I18nKey)}`}
-              aria-describedby={stage.state === "current" ? undefined : `program-stage-tooltip-${stage.id}`}
+              aria-describedby={stage.state === "current" ? undefined : `${tooltipId}-${stage.id}`}
               tabIndex={stage.state === "current" ? undefined : 0}
+              data-tooltip-dismissed={dismissedStage === stage.id || undefined}
+              onPointerEnter={() => setDismissedStage(null)}
+              onFocus={() => setDismissedStage(null)}
+              onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setDismissedStage(stage.id); } }}
             >
               <div className="program-stage-marker" aria-hidden="true"><span>{stage.id}</span></div>
               {stage.state !== "current" && (
                 <span
-                  id={`program-stage-tooltip-${stage.id}`}
+                  id={`${tooltipId}-${stage.id}`}
                   className="program-stage-tooltip"
                   role="tooltip"
                 >
@@ -1224,6 +1232,7 @@ function InfusionPumpView({
   const { locale, t } = useI18n();
   const state = isInfusionPumpState(rawState) ? rawState : initialState();
   const isLocalSession = profile.sessionId === INFUSION_PUMP_LOCAL_SESSION_ID;
+  const tabGroupId = useId();
   const [activeTab, setActiveTab] = useState<"monitor" | "device" | "logs">("monitor");
   const [manualMode, setManualMode] = useState<InfusionMode>(state.telemetry.mode);
   const [manualSpecialState, setManualSpecialState] = useState<InfusionSpecialState | null>(state.telemetry.specialState);
@@ -1299,11 +1308,11 @@ function InfusionPumpView({
       <DeviceWorkspaceHeader
         alias={profile.alias} modelName={modelName}
         batteryPercent={telemetry.batteryPercent} chargeState={telemetry.chargeState}
-        activeTab={activeTab} onSelectTab={setActiveTab}
+        tabGroupId={tabGroupId} activeTab={activeTab} onSelectTab={setActiveTab}
         disconnecting={disconnecting} onDisconnect={onDisconnect}
       />
 
-      <div className={activeTab === "monitor" ? "" : "hidden"} aria-hidden={activeTab !== "monitor"}>
+      <DeviceTabPanel groupId={tabGroupId} name="monitor" activeTab={activeTab}>
         <InfusionMonitor
           mode={mode}
           onModeChange={setManualMode}
@@ -1312,19 +1321,20 @@ function InfusionPumpView({
           onSpecialStateChange={changeManualSpecialState}
           onRunStateChange={changeManualRunState}
         />
-      </div>
+      </DeviceTabPanel>
 
-      {activeTab === "device" && (
-        <section className="liquid-detail-panel liquid-surface overflow-hidden rounded-box border border-base-300 shadow-sm" aria-label={t("device.deviceTab")}>
-          <DeviceVersionInfo
-            profile={profile}
-            modelName={modelName}
-            connectionLabel={profile.sessionId === INFUSION_PUMP_LOCAL_SESSION_ID ? t("infusion.protocolPending") : undefined}
-          />
-        </section>
-      )}
-
-      <div className={activeTab === "logs" ? "" : "hidden"} aria-hidden={activeTab !== "logs"}>
+      <DeviceTabPanel groupId={tabGroupId} name="device" activeTab={activeTab}>
+        {activeTab === "device" && (
+          <section className="liquid-detail-panel liquid-surface overflow-hidden rounded-box border border-base-300 shadow-sm" aria-label={t("device.deviceTab")}>
+            <DeviceVersionInfo
+              profile={profile}
+              modelName={modelName}
+              connectionLabel={profile.sessionId === INFUSION_PUMP_LOCAL_SESSION_ID ? t("infusion.protocolPending") : undefined}
+            />
+          </section>
+        )}
+      </DeviceTabPanel>
+      <DeviceTabPanel groupId={tabGroupId} name="logs" activeTab={activeTab}>
         <DeviceHistoryView
           profile={profile}
           active={activeTab === "logs"}
@@ -1333,7 +1343,7 @@ function InfusionPumpView({
           initialStorageStatus={state.logStorageStatus}
           localLogs={isLocalSession ? logs : undefined}
         />
-      </div>
+      </DeviceTabPanel>
     </div>
   );
 }

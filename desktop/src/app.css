@@ -20,7 +20,7 @@
   --color-base-300: #d9e4e6;
   --color-base-content: #122426;
 
-  --color-primary: #0e827d;
+  --color-primary: #0a6f6a;
   --color-primary-content: #ffffff;
   --color-secondary: #0a6f6a;
   --color-secondary-content: #ffffff;
@@ -29,11 +29,11 @@
   --color-neutral: #1b3033;
   --color-neutral-content: #eef4f5;
 
-  --color-info: #2563eb;
+  --color-info: #1d4ed8;
   --color-info-content: #ffffff;
-  --color-success: #15803d;
+  --color-success: #126c34;
   --color-success-content: #ffffff;
-  --color-warning: #b7791f;
+  --color-warning: #855600;
   --color-warning-content: #ffffff;
   --color-error: #c0271a;
   --color-error-content: #ffffff;
@@ -92,17 +92,17 @@
      gradient surfaces. Kept in hex so canvas strokeStyle is always valid. */
   [data-theme="cpr-light"] {
     --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-    --accent: #0e827d;
+    --accent: #0a6f6a;
     --accent-strong: #0a6f6a;
     --app-ink: #122426;
     --app-muted: #5d6f73;
     --app-border: #cdd9db;
     --surface: #f7fafa;
     --surface-2: #eaf1f2;
-    --ok: #15803d;
-    --warn: #b7791f;
+    --ok: #126c34;
+    --warn: #855600;
     --danger: #c0271a;
-    --info: #2563eb;
+    --info: #1d4ed8;
     --glass-surface: #ffffff;
     --glass-surface-strong: #ffffff;
     --glass-surface-muted: #f0f5f5;
@@ -536,7 +536,7 @@ html[data-native-window-material] .app-main {
 }
 
 .infusion-countdown span {
-  color: color-mix(in srgb, var(--color-base-content) 50%, transparent);
+  color: var(--app-muted);
   font-size: 0.65rem;
   font-weight: 800;
   letter-spacing: 0.08em;
@@ -561,7 +561,7 @@ html[data-native-window-material] .app-main {
 }
 
 .infusion-set-brand span {
-  color: color-mix(in srgb, var(--color-base-content) 50%, transparent);
+  color: var(--app-muted);
   font-size: 0.65rem;
   font-weight: 800;
 }
@@ -580,7 +580,7 @@ html[data-native-window-material] .app-main {
 
 .infusion-live-readout > span,
 .infusion-volume-readouts span {
-  color: color-mix(in srgb, var(--color-base-content) 50%, transparent);
+  color: var(--app-muted);
   font-size: 0.67rem;
   font-weight: 800;
   letter-spacing: 0.08em;
@@ -598,7 +598,7 @@ html[data-native-window-material] .app-main {
 .infusion-live-readout em,
 .infusion-volume-readouts em {
   margin-left: 0.22rem;
-  color: color-mix(in srgb, var(--color-base-content) 48%, transparent);
+  color: var(--app-muted);
   font-size: 0.58rem;
   font-style: normal;
   font-weight: 800;
@@ -878,7 +878,7 @@ html[data-native-window-material] .app-main {
 }
 
 .infusion-detail-item > span {
-  color: color-mix(in srgb, var(--color-base-content) 50%, transparent);
+  color: var(--app-muted);
   font-size: 0.65rem;
   font-weight: 800;
   letter-spacing: 0.06em;
@@ -896,7 +896,7 @@ html[data-native-window-material] .app-main {
 
 .infusion-detail-item > strong em {
   margin-left: 0.22rem;
-  color: color-mix(in srgb, var(--color-base-content) 48%, transparent);
+  color: var(--app-muted);
   font-size: 0.58rem;
   font-style: normal;
   font-weight: 700;
@@ -950,7 +950,7 @@ html[data-native-window-material] .app-main {
 }
 
 .infusion-temperature-readings span {
-  color: color-mix(in srgb, var(--color-base-content) 50%, transparent);
+  color: var(--app-muted);
   font-size: 0.65rem;
   font-weight: 800;
 }
@@ -967,7 +967,7 @@ html[data-native-window-material] .app-main {
 }
 
 .infusion-temperature-readings em {
-  color: color-mix(in srgb, var(--color-base-content) 48%, transparent);
+  color: var(--app-muted);
   font-size: 0.58rem;
   font-style: normal;
   font-weight: 700;
@@ -1041,7 +1041,7 @@ html[data-native-window-material] .app-main {
   display: flex;
   justify-content: space-between;
   padding-inline: 0.12rem;
-  color: color-mix(in srgb, var(--color-base-content) 42%, transparent);
+  color: var(--app-muted);
   font-size: 0.62rem;
   font-weight: 800;
   letter-spacing: 0.08em;
@@ -1126,7 +1126,7 @@ html[data-native-window-material] .app-main {
 }
 
 .program-stage-delay span {
-  color: color-mix(in srgb, var(--color-base-content) 50%, transparent);
+  color: var(--app-muted);
   font-size: 0.65rem;
   font-weight: 800;
   letter-spacing: 0.06em;
@@ -1190,7 +1190,7 @@ html[data-native-window-material] .app-main {
   border: 2px solid var(--color-base-300);
   border-radius: 999px;
   background: var(--color-base-100);
-  color: color-mix(in srgb, var(--color-base-content) 52%, transparent);
+  color: var(--app-muted);
   font-size: 0.75rem;
   font-weight: 900;
 }
@@ -1252,9 +1252,13 @@ html[data-native-window-material] .app-main {
 }
 
 .program-stage-tooltip > span {
-  color: color-mix(in srgb, var(--color-base-content) 52%, transparent);
+  color: var(--app-muted);
   font-size: 0.65rem;
   font-weight: 800;
+}
+
+.program-stage[data-tooltip-dismissed] .program-stage-tooltip {
+  opacity: 0;
 }
 
 .program-stage-tooltip dl,
@@ -1274,7 +1278,7 @@ html[data-native-window-material] .app-main {
 
 .program-stage-tooltip dt,
 .program-current-stage-parameters dt {
-  color: color-mix(in srgb, var(--color-base-content) 50%, transparent);
+  color: var(--app-muted);
   font-size: 0.65rem;
   font-weight: 700;
 }
@@ -1780,9 +1784,20 @@ html[data-native-window-material] .app-main {
   padding-right: 2.5rem;
 }
 
-.app-shell :is(button, summary, a, input, select, textarea):focus-visible {
+.app-shell :is(button, summary, a, input, select, textarea, [tabindex]):focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 3px;
+}
+
+/* Secondary copy must remain readable on both native and translucent surfaces. */
+.app-shell :is(.text-base-content\/35, .text-base-content\/40, .text-base-content\/45,
+  .text-base-content\/50, .text-base-content\/55, .text-base-content\/60) {
+  color: var(--app-muted);
+}
+
+.app-shell .badge-soft.badge-neutral {
+  color: var(--app-muted);
+  background: color-mix(in srgb, var(--color-base-content) 8%, var(--color-base-100));
 }
 
 .app-shell .menu button {
@@ -1905,7 +1920,7 @@ html[data-platform="windows"] .app-shell .btn-primary:not(.btn-square):not(.btn-
   font-size: 0.875rem;
 }
 
-html[data-platform="windows"] .app-shell :is(button, summary, a, input, select, textarea):focus-visible {
+html[data-platform="windows"] .app-shell :is(button, summary, a, input, select, textarea, [tabindex]):focus-visible {
   outline: 2px solid var(--color-base-content);
   outline-offset: 2px;
 }

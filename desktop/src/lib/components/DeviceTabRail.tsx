@@ -109,7 +109,7 @@ export default function DeviceTabRail({ sessions, activePage, activeSessionId, o
               className="device-sidebar-row"
               type="button"
               title={session.profile.alias}
-              aria-label={session.profile.alias}
+              aria-label={`${session.profile.alias} · ${t(online ? "status.connected" : "status.disconnected")}${online && session.profile.transport !== "serial" ? ` · ${t(`device.state.${session.summary.runState}`)}` : ""}`}
               aria-current={selected ? "page" : undefined}
               onClick={() => onSelectSession(session.profile.sessionId)}
             >

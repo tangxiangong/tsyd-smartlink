@@ -63,7 +63,7 @@ export default function DateField({ className = "", label, ariaLabel, value, onC
     }}>
       <span className={fieldLabelText}>{label}</span>
       <button ref={trigger} className={`liquid-date-trigger ${inputBase} flex items-center justify-between text-left tabular-nums`}
-        type="button" aria-label={ariaLabel} aria-expanded={open} aria-haspopup="dialog" aria-controls={open ? id : undefined}
+        type="button" aria-label={`${ariaLabel}: ${value || "--"}`} aria-expanded={open} aria-haspopup="dialog" aria-controls={open ? id : undefined}
         disabled={disabled} onClick={() => {
           if (open) close();
           else { focusDay(formatIsoDate(parseIsoDate(value) ?? new Date())); setOpen(true); }

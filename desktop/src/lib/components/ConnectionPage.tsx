@@ -585,11 +585,12 @@ export default function ConnectionPage(props: Props) {
         </button>
       </header>
 
-      <div className="grid grid-cols-3 border-b border-base-300 bg-base-200/45 p-1.5">
+      <div className="grid grid-cols-3 border-b border-base-300 bg-base-200/45 p-1.5" role="group" aria-label={t("connection.kind")}>
         <button
           className={`btn border-0 shadow-none ${bluetoothAvailable ? "" : "h-auto flex-col gap-0 py-1.5"} ${props.connectionKind === "bluetooth" ? "bg-base-100 text-primary" : "btn-ghost"}`}
           type="button"
           disabled={isBusy || !bluetoothAvailable}
+          aria-pressed={props.connectionKind === "bluetooth"}
           title={
             bluetoothAvailable
               ? undefined
@@ -611,12 +612,13 @@ export default function ConnectionPage(props: Props) {
           className={`btn border-0 shadow-none ${props.connectionKind === "wifi" ? "bg-base-100 text-primary" : "btn-ghost"}`}
           type="button"
           disabled={isBusy}
+          aria-pressed={props.connectionKind === "wifi"}
           onClick={() => props.onKindChange("wifi")}
         >
           <AppIcon name="wifi" className="size-5" />
           Wi-Fi
         </button>
-        <button className={`btn border-0 shadow-none ${props.connectionKind === "serial" ? "bg-base-100 text-primary" : "btn-ghost"}`} type="button" disabled={isBusy} onClick={()=>props.onKindChange("serial")}>{t("serial.label")}</button>
+        <button className={`btn border-0 shadow-none ${props.connectionKind === "serial" ? "bg-base-100 text-primary" : "btn-ghost"}`} type="button" disabled={isBusy} aria-pressed={props.connectionKind === "serial"} onClick={()=>props.onKindChange("serial")}>{t("serial.label")}</button>
       </div>
 
       {unavailableInterfaceNotice && (
@@ -636,7 +638,7 @@ export default function ConnectionPage(props: Props) {
         </div>
       )}
       {onboarding.phase === "waitingForNetworkRestore" && (
-        <div className="alert alert-warning mx-5 mt-4 items-start text-sm">
+        <div className="alert alert-warning mx-5 mt-4 items-start text-sm" role="status">
           <AppIcon name="wifi" className="mt-0.5 size-5 shrink-0" />
           <div className="min-w-0 flex-1">
             <strong className="block font-extrabold">
@@ -769,7 +771,18 @@ export default function ConnectionPage(props: Props) {
               {t("connection.wifiProvisionNewDevice")}
             </div>
             <section className="grid gap-2" aria-label="Wi-Fi">
-              <div className="grid grid-cols-2 gap-2" role="radiogroup">
+              <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t("connection.provisionMethod")} onKeyDown={(event) => {
+                const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)'));
+                const index = options.indexOf(event.target as HTMLButtonElement);
+                if (index < 0) return;
+                const next = event.key === "ArrowRight" || event.key === "ArrowDown" ? (index + 1) % options.length
+                  : event.key === "ArrowLeft" || event.key === "ArrowUp" ? (index + options.length - 1) % options.length
+                  : event.key === "Home" ? 0 : event.key === "End" ? options.length - 1 : null;
+                if (next === null) return;
+                event.preventDefault();
+                options[next].focus();
+                options[next].click();
+              }}>
                 {(
                   [
                     {
@@ -797,6 +810,8 @@ export default function ConnectionPage(props: Props) {
                       type="button"
                       role="radio"
                       aria-checked={selected}
+                      tabIndex={selected || (onboarding.capabilities?.methods[wifiProvisionMethod]?.available === false
+                        && method.id === (["softap", "ble"] as const).find((id) => onboarding.capabilities?.methods[id]?.available !== false)) ? 0 : -1}
                       disabled={
                         isBusy ||
                         listIsRefreshing ||
@@ -1035,6 +1050,8 @@ export default function ConnectionPage(props: Props) {
                     type="password"
                     inputMode="numeric"
                     autoComplete="one-time-code"
+                    autoFocus={!aliasRequired}
+                    disabled={isBusy}
                     onChange={(event) =>
                       setPairingPinDraft(event.target.value)
                     }

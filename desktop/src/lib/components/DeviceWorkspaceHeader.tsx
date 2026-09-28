@@ -11,14 +11,20 @@ type Props = {
   /** Omit to hide the battery indicator (e.g. serial sessions without telemetry). */
   batteryPercent?: number | null;
   chargeState?: BatteryChargeState | null;
-  /** Omit both to hide the tab switcher (e.g. log-only serial sessions). */
-  activeTab?: DeviceWorkspaceTab;
-  onSelectTab?: (tab: DeviceWorkspaceTab) => void;
   disconnecting: boolean;
   onDisconnect: () => void;
-};
+} & ({
+  activeTab: DeviceWorkspaceTab;
+  tabGroupId: string;
+  onSelectTab: (tab: DeviceWorkspaceTab) => void;
+} | {
+  /** Log-only serial sessions do not have tabs. */
+  activeTab?: undefined;
+  tabGroupId?: undefined;
+  onSelectTab?: undefined;
+});
 
-export default function DeviceWorkspaceHeader({ alias, modelName, batteryPercent, chargeState, activeTab, onSelectTab, disconnecting, onDisconnect }: Props) {
+export default function DeviceWorkspaceHeader({ alias, modelName, batteryPercent, chargeState, activeTab, tabGroupId, onSelectTab, disconnecting, onDisconnect }: Props) {
   const { t } = useI18n();
   return (
     <header className="liquid-workspace-header liquid-surface overflow-hidden rounded-box border border-base-300 shadow-sm">
@@ -32,9 +38,9 @@ export default function DeviceWorkspaceHeader({ alias, modelName, batteryPercent
         <div className="flex flex-wrap items-center justify-end gap-3">
           {batteryPercent !== undefined && <BatteryIndicator percent={batteryPercent} chargeState={chargeState ?? null} />}
           {activeTab && onSelectTab && (
-            <div role="tablist" className="liquid-tab-switcher grid min-w-[21rem] grid-cols-3 rounded-xl p-1">
+            <div role="tablist" aria-label={alias} className="liquid-tab-switcher grid min-w-[21rem] grid-cols-3 rounded-xl p-1">
               {(["monitor", "device", "logs"] as const).map((tab) => (
-                <button key={tab} role="tab" className={`liquid-tab-button min-h-10 rounded-lg px-4 text-sm font-bold ${activeTab === tab ? "liquid-tab-button-active text-primary" : "text-base-content/55 hover:text-base-content"}`} aria-selected={activeTab === tab} tabIndex={activeTab === tab ? 0 : -1} onKeyDown={(event) => {
+                <button key={tab} role="tab" id={`${tabGroupId}-tab-${tab}`} aria-controls={`${tabGroupId}-panel-${tab}`} className={`liquid-tab-button min-h-10 rounded-lg px-4 text-sm font-bold ${activeTab === tab ? "liquid-tab-button-active text-primary" : "text-base-content/55 hover:text-base-content"}`} aria-selected={activeTab === tab} tabIndex={activeTab === tab ? 0 : -1} onKeyDown={(event) => {
                   const tabs = ["monitor", "device", "logs"] as const;
                   const index = tabs.indexOf(tab);
                   const next = event.key === "ArrowRight" ? (index + 1) % 3 : event.key === "ArrowLeft" ? (index + 2) % 3
