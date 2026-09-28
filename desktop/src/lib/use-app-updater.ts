@@ -29,7 +29,7 @@ export function shouldOpenUpdateDialog(
   return currentOpen || manual || updateAvailable;
 }
 
-export function useAppUpdater(version: string | null) {
+export function useAppUpdater(version: string | null, onAutomaticUpdate?: (result: UpdateCheckResult) => void) {
   const [state, setState] = useState<AppUpdaterState>({
     checking: false,
     downloading: false,
@@ -39,7 +39,11 @@ export function useAppUpdater(version: string | null) {
     progress: initialDownloadProgress,
     result: null,
   });
-  const checkingRef = useRef(false);
+  const checkPromise = useRef<Promise<UpdateCheckResult | null> | null>(null);
+  const manualCheck = useRef(false);
+  const installing = useRef(false);
+  const automaticUpdate = useRef(onAutomaticUpdate);
+  automaticUpdate.current = onAutomaticUpdate;
   const resultRef = useRef<UpdateCheckResult | null>(null);
 
   const replaceResult = useCallback((next: UpdateCheckResult | null) => {
@@ -50,44 +54,34 @@ export function useAppUpdater(version: string | null) {
     }
   }, []);
 
-  const checkNow = useCallback(async (manual: boolean) => {
-    if (!version || checkingRef.current) return;
-    checkingRef.current = true;
-    if (manual) {
-      setState((current) => ({
-        ...current,
-        checking: true,
-        failed: false,
-        installFailed: false,
-        open: true,
-        progress: initialDownloadProgress,
-      }));
-    }
-
-    try {
-      const result = await checkForUpdates(version);
-      replaceResult(result);
-      setState((current) => ({
-        ...current,
-        checking: false,
-        failed: false,
-        open: shouldOpenUpdateDialog(current.open, manual, result.updateAvailable),
-        result,
-      }));
-    } catch (error) {
-      void recordUiErrorDiagnosticEvent("updateCheck", error);
-      if (manual) {
-        replaceResult(null);
-        setState((current) => ({
-          ...current,
-          checking: false,
-          failed: true,
-          result: null,
-        }));
+  const checkNow = useCallback((manual: boolean): Promise<UpdateCheckResult | null> => {
+    if (!version || installing.current) return Promise.resolve(null);
+    manualCheck.current ||= manual;
+    setState((current) => ({ ...current, checking: true,
+      failed: manual ? false : current.failed, installFailed: manual ? false : current.installFailed,
+      open: current.open || manual, progress: manual ? initialDownloadProgress : current.progress }));
+    if (checkPromise.current) return checkPromise.current;
+    checkPromise.current = (async () => {
+      try {
+        const result = await checkForUpdates(version);
+        replaceResult(result);
+        setState((current) => ({ ...current, checking: false, failed: false,
+          open: shouldOpenUpdateDialog(current.open, manualCheck.current, result.updateAvailable), result }));
+        if (!manualCheck.current && result.updateAvailable) automaticUpdate.current?.(result);
+        return result;
+      } catch (error) {
+        void recordUiErrorDiagnosticEvent("updateCheck", error);
+        const failed = manualCheck.current;
+        if (failed) replaceResult(null);
+        setState((current) => ({ ...current, checking: false,
+          failed: failed || current.failed, result: failed ? null : current.result }));
+        return null;
+      } finally {
+        checkPromise.current = null;
+        manualCheck.current = false;
       }
-    } finally {
-      checkingRef.current = false;
-    }
+    })();
+    return checkPromise.current;
   }, [replaceResult, version]);
 
   const close = useCallback(() => {
@@ -96,9 +90,10 @@ export function useAppUpdater(version: string | null) {
     setState((current) => ({ ...current, open: false, result: null }));
   }, [replaceResult, state.downloading]);
 
-  const install = useCallback(async () => {
+  const install = useCallback(async (expected?: UpdateCheckResult): Promise<boolean> => {
     const update = resultRef.current?.update;
-    if (!update) return;
+    if (!update || installing.current || checkPromise.current || (expected && expected !== resultRef.current)) return false;
+    installing.current = true;
 
     setState((current) => ({
       ...current,
@@ -110,6 +105,7 @@ export function useAppUpdater(version: string | null) {
       await downloadInstallAndRestart(update, (progress) => {
         setState((current) => ({ ...current, progress }));
       });
+      return true;
     } catch (error) {
       void recordUiErrorDiagnosticEvent("updateInstall", error);
       setState((current) => ({
@@ -117,7 +113,8 @@ export function useAppUpdater(version: string | null) {
         downloading: false,
         installFailed: true,
       }));
-    }
+      return false;
+    } finally { installing.current = false; }
   }, []);
 
   useEffect(() => {

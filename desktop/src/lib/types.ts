@@ -1,6 +1,6 @@
 import type { InjectionLogDetail } from "./injection-log";
 
-export type PageKey = 'overview' | 'device';
+export type PageKey = 'overview' | 'device' | 'settings';
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type ConnectionKind = 'wifi' | 'bluetooth' | 'serial';
 export type ConnectionState = 'disconnected' | 'discovering' | 'connecting' | 'connected' | 'failed';

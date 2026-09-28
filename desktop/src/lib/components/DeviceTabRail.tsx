@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import type { DeviceSession } from "$lib/device-kernel";
 import { identifyDevice } from "$lib/device-identification";
 import { useI18n } from "$lib/i18n-react";
-import { desktopPlatform, isSidebarShortcut, sidebarShortcut } from "$lib/desktop-platform";
+import { desktopPlatform, isSidebarShortcut, sidebarShortcut, SIDEBAR_TOGGLE_EVENT } from "$lib/desktop-platform";
 import type { PageKey } from "$lib/types";
 import AppIcon from "./AppIcon";
 import DeviceTypeIcon from "./DeviceTypeIcon";
 
 type Props = {
+  onOpenSettings: () => void;
   sessions: DeviceSession[];
   activePage: PageKey;
   activeSessionId: string | null;
@@ -15,7 +16,7 @@ type Props = {
   onSelectSession: (sessionId: string) => void;
 };
 
-export default function DeviceTabRail({ sessions, activePage, activeSessionId, onOpenHome, onSelectSession }: Props) {
+export default function DeviceTabRail({ sessions, activePage, activeSessionId, onOpenHome, onSelectSession, onOpenSettings }: Props) {
   const { locale, t } = useI18n();
   const [collapsed, setCollapsed] = useState(true);
   const [width, setWidth] = useState(200);
@@ -49,12 +50,19 @@ export default function DeviceTabRail({ sessions, activePage, activeSessionId, o
 
   useEffect(() => {
     function toggleWithShortcut(event: KeyboardEvent) {
+      if (platform === "macos" && document.documentElement.dataset.nativeMenuReady) return;
+      if (document.querySelector("dialog[open]")) return;
       if (!isSidebarShortcut(event, platform)) return;
       event.preventDefault();
       setCollapsed((value) => !value);
     }
+    const toggle = () => setCollapsed((value) => !value);
+    window.addEventListener(SIDEBAR_TOGGLE_EVENT, toggle);
     window.addEventListener("keydown", toggleWithShortcut);
-    return () => window.removeEventListener("keydown", toggleWithShortcut);
+    return () => {
+      window.removeEventListener(SIDEBAR_TOGGLE_EVENT, toggle);
+      window.removeEventListener("keydown", toggleWithShortcut);
+    };
   }, [platform]);
 
   return (
@@ -111,6 +119,12 @@ export default function DeviceTabRail({ sessions, activePage, activeSessionId, o
             </button>
           );
         })}
+      </div>
+      <div className="device-sidebar-footer">
+        <button className="device-sidebar-row" type="button" title={t("settings.title")} aria-label={t("settings.title")} aria-current={activePage === "settings" ? "page" : undefined} onClick={onOpenSettings}>
+          <AppIcon name="settings" className="size-4 shrink-0" />
+          {!collapsed && <span>{t("settings.title")}</span>}
+        </button>
       </div>
       {!collapsed && (
         <div

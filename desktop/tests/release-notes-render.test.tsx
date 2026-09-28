@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ReleaseNotesPanel } from "../src/lib/components/StatusBar";
+import { ReleaseNotesPanel } from "../src/lib/components/DesktopSettings";
 
 test("release notes render a level-one Markdown heading without its marker", () => {
   const markup = renderToStaticMarkup(

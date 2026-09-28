@@ -5,6 +5,7 @@ import { I18nProvider } from "$lib/i18n-react";
 import { desktopPlatform } from "$lib/desktop-platform";
 import "./app.css";
 import "./materials.css";
+import "./native-controls.css";
 
 // macOS and Windows configure a native material behind the WebView.
 const platform = desktopPlatform();

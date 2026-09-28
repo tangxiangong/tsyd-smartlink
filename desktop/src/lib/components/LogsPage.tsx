@@ -1,3 +1,4 @@
+import DesktopDialog from "./DesktopDialog";
 import { INJECTION_LOG_CODES, INJECTION_LOG_MODULES, injectionLogEvent } from "$lib/injection-log";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -1164,8 +1165,8 @@ export default function LogsPage({
       )}
 
       {exportFormatOpen && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/45 p-4" role="presentation" onMouseDown={() => setExportFormatOpen(false)}>
-          <section className={`liquid-export-panel grid w-full max-w-sm gap-3 p-5 shadow-2xl ${surface}`} role="dialog" aria-modal="true" aria-labelledby="log-export-format-title" onMouseDown={(event) => event.stopPropagation()}>
+        <DesktopDialog label={t("logs.exportFormatTitle")} onDismiss={() => setExportFormatOpen(false)}>
+          <section className={`modal-box liquid-export-panel grid w-full max-w-sm gap-3 p-5 ${surface}`}>
             <div>
               <h2 id="log-export-format-title" className="m-0 text-lg font-extrabold">{t("logs.exportFormatTitle")}</h2>
               <p className="m-0 mt-1 text-sm text-base-content/55">
@@ -1188,7 +1189,8 @@ export default function LogsPage({
             ))}
             <button className={buttonBase} type="button" onClick={() => setExportFormatOpen(false)}>{t("common.cancel")}</button>
           </section>
-        </div>
+          <button className="modal-backdrop" type="button" aria-label={t("common.cancel")} onClick={() => setExportFormatOpen(false)} />
+        </DesktopDialog>
       )}
     </section>
   );

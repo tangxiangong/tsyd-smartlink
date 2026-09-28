@@ -1,3 +1,4 @@
+import DesktopSettings from "$lib/components/DesktopSettings";
 import { connectSerial, disconnectSerial, listenSerialConnection, type SerialConnectInput } from "$lib/serial-client";
 import { decodeInjectionFrame, decodeInjectionLogFrame } from "$lib/injection-protocol";
 import { injectionPumpModelName } from "$lib/device-identification";
@@ -152,7 +153,7 @@ export default function App() {
       };
     });
   }, [locale, visibleSessions]);
-  const alarmSources = useMemo(() => activePage === "overview"
+  const alarmSources = useMemo(() => activePage !== "device"
     ? allAlarmSources
     : allAlarmSources.filter((source) => source.id === activeSessionId),
   [activePage, activeSessionId, allAlarmSources]);
@@ -247,7 +248,7 @@ export default function App() {
     // Windows 10's Acrylic does not tint itself to match the app theme.
     // Windows 11's system backdrop ignores this tint and follows setTheme.
     void getCurrentWindow().setEffects({
-      effects: [Effect.Acrylic],
+      effects: [Effect.Mica, Effect.Acrylic],
       color: effectiveTheme === "cpr-dark" ? [32, 32, 32, 220] : [243, 243, 243, 210],
     }).catch((error) => recordUiErrorDiagnosticEvent("general", error));
   }, [effectiveTheme]);
@@ -1330,15 +1331,16 @@ export default function App() {
   return (
     <div className="app-shell flex min-h-dvh flex-col text-base-content" data-theme={effectiveTheme}>
       <a href="#main-content" className="skip-link btn btn-primary btn-sm">{t("app.skipToMain")}</a>
-      <StatusBar sessions={visibleSessions} themeMode={themeMode} onThemeChange={setThemeMode} onNavigate={navigate} />
+      <StatusBar sessions={visibleSessions} onNavigate={navigate} />
       <div className="flex min-h-0 flex-1">
-        <DeviceTabRail sessions={visibleSessions} activePage={activePage} activeSessionId={activeSessionId} onOpenHome={() => setActivePage("overview")} onSelectSession={openSession} />
+        <DeviceTabRail onOpenSettings={() => setActivePage("settings")} sessions={visibleSessions} activePage={activePage} activeSessionId={activeSessionId} onOpenHome={() => setActivePage("overview")} onSelectSession={openSession} />
         <main id="main-content" className="app-main min-h-0 min-w-0 flex-1 overflow-y-auto px-3 py-3 sm:px-5 sm:py-5" aria-live="polite">
           {sessionNotice && (
             <div className="alert alert-info mx-auto mb-3 w-full max-w-7xl text-sm font-semibold" role="status">
               {sessionNotice}
             </div>
           )}
+          <DesktopSettings active={activePage === "settings"} onOpen={() => setActivePage("settings")} sessions={visibleSessions} themeMode={themeMode} onThemeChange={setThemeMode} />
           {activePage === "overview" && (
             <div className="page-enter mx-auto w-full max-w-7xl">
               <OverviewPage

@@ -1,3 +1,4 @@
+import DesktopDialog from "./DesktopDialog";
 import type { SerialConnectInput } from "$lib/serial-client";
 import { useEffect, useMemo, useState } from "react";
 import type { BleConnectAttemptResult } from "$lib/ble-client";
@@ -611,7 +612,7 @@ export default function OverviewPage(props: Props) {
       )}
 
       {adding && (
-        <dialog className="connection-dialog modal modal-open">
+        <DesktopDialog className="connection-dialog" label={t("overview.addDevice")} onDismiss={closeConnectionPage} dismissDisabled={props.isConnecting || props.isWifiProvisioning || wifiOnboardingBusy}>
           <div className="connection-dialog-box modal-box p-0">
             <ConnectionPage
               onConnectSerial={async input => { const ok=await props.onConnectSerial(input); if(ok) closeConnectionPage(); return ok; }}
@@ -652,11 +653,11 @@ export default function OverviewPage(props: Props) {
             />
           </div>
           <button className="modal-backdrop cursor-default" type="button" disabled={props.isConnecting || props.isWifiProvisioning || wifiOnboardingBusy} aria-label={t("connection.close")} onClick={closeConnectionPage} />
-        </dialog>
+        </DesktopDialog>
       )}
 
       {forgetCandidate && (
-        <dialog className="modal modal-open" aria-labelledby="forget-device-title">
+        <DesktopDialog label={t("device.forgetTitle")} dismissDisabled={isForgetting} onDismiss={() => { setForgetCandidate(null); if (forgetCandidate.reopenDevices) openConnectionPage(); }}>
           <div className="modal-box max-w-md">
             <span className="grid size-12 place-items-center rounded-2xl bg-error/10 text-error">
               <AppIcon name="trash" className="size-6" />
@@ -722,7 +723,7 @@ export default function OverviewPage(props: Props) {
               if (forgetCandidate.reopenDevices) openConnectionPage();
             }}
           />
-        </dialog>
+        </DesktopDialog>
       )}
     </section>
   );

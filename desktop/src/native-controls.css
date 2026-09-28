@@ -1,0 +1,107 @@
+/* Platform controls share behavior and device semantics, with native density. */
+.app-shell { font-size: 0.8125rem; }
+.app-shell :is(.font-extrabold, .font-black) { font-weight: 600; }
+.app-shell .tabular-nums.font-black { font-weight: 700; }
+.app-shell h1 { font-size: 1.25rem; letter-spacing: normal; }
+.app-shell .liquid-workspace-header h1 { font-size: 1.125rem; color: var(--color-base-content); }
+.app-shell .liquid-workspace-header > div { padding-block: 0.75rem; }
+.app-shell :is(.liquid-filter-input, .liquid-filter-select, .liquid-date-trigger) {
+  min-height: 2rem;
+  height: 2rem;
+  font-size: 0.8125rem;
+  font-weight: 400;
+  border-radius: var(--radius-field);
+}
+.app-shell .liquid-tab-switcher { min-width: 15rem; padding: 2px; border-radius: 7px; }
+.app-shell .liquid-tab-button {
+  position: relative;
+  min-height: 1.75rem;
+  padding-inline: 0.75rem;
+  border-radius: 5px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.app-shell .modal-box { border-radius: 12px; }
+.app-shell .modal-box :is(h2, h3) { font-size: 1rem; font-weight: 600; }
+.app-shell .modal-action .btn-primary {
+  --control-bg: var(--color-primary);
+  --control-fg: var(--color-primary-content);
+  --control-border: var(--color-primary);
+}
+html[data-platform="windows"] .app-shell { font-size: 0.875rem; }
+html[data-platform="windows"] .app-shell .modal-box { border-radius: 8px; }
+html[data-platform="windows"] .app-shell .liquid-tab-switcher {
+  gap: 1rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+html[data-platform="windows"] .app-shell .liquid-tab-button {
+  min-height: 2.25rem;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 0.875rem;
+  color: var(--app-muted);
+}
+html[data-platform="windows"] .app-shell .liquid-tab-button-active { color: var(--color-base-content); }
+html[data-platform="windows"] .app-shell .liquid-tab-button-active::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 20%;
+  right: 20%;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--color-primary);
+}
+html[data-platform="windows"] .app-shell .liquid-tab-button:hover {
+  background: color-mix(in srgb, var(--color-base-content) 5%, transparent);
+}
+.app-shell .liquid-date-popover { width: 18rem; }
+.app-shell .liquid-calendar-day:focus-visible { outline-offset: -2px; }
+html[data-platform="macos"] .app-shell {
+  --color-base-100: #ffffff;
+  --color-base-200: #f2f2f7;
+  --color-base-300: #d8d8dc;
+  --color-base-content: #1c1c1e;
+  --app-ink: #1c1c1e;
+  --app-muted: #636366;
+  --surface: #ffffff;
+  --surface-2: #f2f2f7;
+}
+html[data-platform="macos"] .app-shell[data-theme="cpr-dark"] {
+  --color-base-100: #1c1c1e;
+  --color-base-200: #242426;
+  --color-base-300: #48484a;
+  --color-base-content: #f2f2f7;
+  --app-ink: #f2f2f7;
+  --app-muted: #aeaeb2;
+  --surface: #1c1c1e;
+  --surface-2: #242426;
+}
+
+.device-sidebar-footer { margin-top: 0.75rem; padding-top: 0.5rem; border-top: 1px solid var(--color-base-300); flex-shrink: 0; }
+.app-shell .desktop-settings { width: 100%; max-width: 44rem; margin-inline: auto; }
+.settings-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+.settings-heading h1 { margin: 0; }
+.settings-group { background: var(--color-base-100); border: 1px solid var(--color-base-300); border-radius: 8px; overflow: hidden; margin-top: 1rem; }
+.settings-row { display: flex; align-items: center; justify-content: space-between; gap: 1.5rem; min-height: 3.5rem; padding: 0.75rem 1rem; }
+.settings-row + .settings-row { border-top: 1px solid var(--color-base-300); }
+.settings-copy { display: grid; gap: 0.25rem; min-width: 0; }
+.settings-copy small, .settings-version, .settings-cache-size { color: var(--app-muted); font-size: 0.75rem; }
+.settings-cache-actions { display: flex; align-items: center; gap: 0.75rem; flex-shrink: 0; }
+.settings-select { min-height: 1.875rem; min-width: 9rem; max-width: 60%; padding: 0.25rem 0.5rem; border: 1px solid var(--color-base-300); border-radius: var(--radius-field); background: var(--color-base-100); color: var(--color-base-content); font: inherit; color-scheme: inherit; }
+.settings-notice { margin: 0; padding: 0 1rem 0.75rem; font-size: 0.75rem; }
+html[data-platform="windows"] .settings-group { border-radius: 4px; }
+html[data-platform="windows"] .settings-row { min-height: 3.75rem; }
+
+.settings-card-body { padding: 0 1rem 1rem; }
+.settings-card-body:empty { display: none; }
+.settings-card-body p { margin: 0.5rem 0; font-size: 0.8125rem; }
+.settings-update-progress { display: grid; gap: 0.5rem; margin-top: 0.75rem; }
+.settings-contact-list { margin: 0; padding: 0 1rem 1rem; font-size: 0.8125rem; }
+.settings-contact-list > div { display: grid; grid-template-columns: 5rem minmax(0, 1fr); gap: 1rem; padding: 0.4rem 0; }
+.settings-contact-list dt { color: var(--app-muted); }
+.settings-contact-list dd { margin: 0; overflow-wrap: anywhere; user-select: text; }

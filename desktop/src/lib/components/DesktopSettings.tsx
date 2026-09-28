@@ -1,0 +1,218 @@
+import { useEffect, useRef, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
+import { invoke } from "@tauri-apps/api/core";
+import { ask, message } from "@tauri-apps/plugin-dialog";
+import { recordUiErrorDiagnosticEvent } from "$lib/tauri-commands";
+import { useI18n } from "$lib/i18n-react";
+import type { DeviceSession } from "$lib/device-kernel";
+import type { ThemeMode } from "$lib/types";
+import { useAppUpdater } from "$lib/use-app-updater";
+import { releaseNotesForDisplay, type UpdateCheckResult } from "$lib/update-check";
+import { formatBytes } from "$lib/log-storage";
+import { useNativeMenu } from "$lib/use-native-menu";
+import AppIcon from "./AppIcon";
+
+type Props = {
+  active: boolean;
+  onOpen: () => void;
+  sessions: DeviceSession[];
+  themeMode: ThemeMode;
+  onThemeChange: (theme: ThemeMode) => void;
+};
+const companyContact = { phone: "4006-373-006", website: "https://tsydmed.com/", email: "tsydmed@126.com" };
+
+export function ReleaseNotesPanel({
+  emptyText,
+  notes,
+  title,
+  version,
+}: {
+  emptyText: string;
+  notes: string | null;
+  title: string;
+  version: string;
+}) {
+  const lines = (notes || emptyText).split("\n");
+  return (
+    <section className="mt-4 overflow-hidden rounded-box border border-base-300 bg-base-200/45">
+      <header className="flex items-center justify-between gap-3 border-b border-base-300 bg-base-100/70 px-4 py-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+            <AppIcon name="update" className="size-4" />
+          </span>
+          <h3 className="m-0 truncate text-sm font-extrabold">{title}</h3>
+        </div>
+        <span className="badge badge-sm badge-outline shrink-0 font-bold tabular-nums">
+          v{version}
+        </span>
+      </header>
+      <div className="max-h-56 overflow-y-auto px-4 py-3 text-sm leading-6 text-base-content/75">
+        {lines.map((line, index) => {
+          if (line.startsWith("# ")) {
+            return <h4 key={index} className="mb-1 mt-3 first:mt-0 text-base font-extrabold text-base-content">{line.slice(2)}</h4>;
+          }
+          if (line.startsWith("## ")) {
+            return <h4 key={index} className="mb-1 mt-3 first:mt-0 text-sm font-extrabold text-base-content">{line.slice(3)}</h4>;
+          }
+          if (line.startsWith("- ")) {
+            return (
+              <p key={index} className="m-0 flex gap-2 py-0.5">
+                <span aria-hidden="true" className="mt-[0.62rem] size-1.5 shrink-0 rounded-full bg-primary/70" />
+                <span>{line.slice(2)}</span>
+              </p>
+            );
+          }
+          if (/^https?:\/\//.test(line)) {
+            return <a key={index} className="link link-primary break-all font-semibold" href={line} target="_blank" rel="noreferrer">{line}</a>;
+          }
+          if (!line) return <div key={index} className="h-2" />;
+          return <p key={index} className="m-0">{line}</p>;
+        })}
+      </div>
+    </section>
+  );
+}
+
+export default function DesktopSettings({ active, onOpen, sessions, themeMode, onThemeChange }: Props) {
+  const { locale, setLocale, t } = useI18n();
+  const [version, setVersion] = useState<string | null>(null);
+  const nativeUpdateBusy = useRef(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const connected = sessions.filter((session) => session.connectionState === "connected").length;
+  const connectedRef = useRef(connected);
+  connectedRef.current = connected;
+  const updater = useAppUpdater(version, (result) => {
+    if (!active) void checkNativeUpdate(result);
+  });
+  const [cacheBytes, setCacheBytes] = useState<number | null>(null);
+  const [clearing, setClearing] = useState(false);
+  const [cacheNotice, setCacheNotice] = useState<"readFailed" | "clearFailed" | "cleared" | null>(null);
+  useNativeMenu({ locale, version, onSettings: onOpen, onCheckUpdates: () => void checkNativeUpdate() });
+
+  useEffect(() => { void getVersion().then(setVersion).catch(() => undefined); }, []);
+  useEffect(() => {
+    if (!active) return;
+    headingRef.current?.closest("main")?.scrollTo({ top: 0 });
+    headingRef.current?.focus({ preventScroll: true });
+    let cancelled = false;
+    setCacheBytes(null);
+    setCacheNotice(null);
+    void invoke<number>("diagnostic_cache_bytes").then((bytes) => {
+      if (!cancelled) setCacheBytes(bytes);
+    }).catch(() => { if (!cancelled) setCacheNotice("readFailed"); });
+    return () => { cancelled = true; };
+  }, [active]);
+
+  async function checkNativeUpdate(automaticResult?: UpdateCheckResult) {
+    if (nativeUpdateBusy.current || updater.downloading) return;
+    nativeUpdateBusy.current = true;
+    const title = t("toolbar.checkUpdates");
+    try {
+      const result = automaticResult ?? await updater.checkNow(true);
+      if (!result) {
+        await message(t("update.failed"), { title, kind: "error" });
+      } else if (!result.updateAvailable) {
+        await message(`${t("update.latest")}\nv${result.latestVersion}`, { title, kind: "info" });
+      } else if (connectedRef.current > 0) {
+        await message(`${t("update.available")} · v${result.latestVersion}\n\n${t("update.disconnectFirst", { count: connectedRef.current })}`, { title, kind: "info" });
+      } else {
+        const notes = releaseNotesForDisplay(result.notes, result.currentVersion, locale) || t("update.noReleaseNotes");
+        const install = await ask(`${t("update.available")}\nv${result.currentVersion} → v${result.latestVersion}\n\n${notes}`, {
+          title, kind: "info", okLabel: t("update.downloadAndInstall"), cancelLabel: t("update.later"),
+        });
+        if (install && connectedRef.current > 0) {
+          await message(t("update.disconnectFirst", { count: connectedRef.current }), { title, kind: "info" });
+        } else if (install && !await updater.install(result)) {
+          await message(t("update.installFailed"), { title, kind: "error" });
+        }
+      }
+    } catch (error) {
+      void recordUiErrorDiagnosticEvent("updateCheck", error);
+    } finally { nativeUpdateBusy.current = false; }
+  }
+
+  async function clearCache() {
+    if (clearing) return;
+    setClearing(true);
+    setCacheNotice(null);
+    try {
+      setCacheBytes(await invoke<number>("clear_diagnostic_cache"));
+      setCacheNotice("cleared");
+    } catch {
+      setCacheNotice("clearFailed");
+      // A partial filesystem failure must not leave the old size on screen.
+      try { setCacheBytes(await invoke<number>("diagnostic_cache_bytes")); }
+      catch { setCacheBytes(null); }
+    } finally { setClearing(false); }
+  }
+
+  return active ? (
+      <section className="desktop-settings page-enter" aria-labelledby="settings-title">
+        <header className="settings-heading">
+          <h1 ref={headingRef} id="settings-title" tabIndex={-1}>{t("settings.title")}</h1>
+        </header>
+        <section className="settings-group" aria-label={t("settings.general")}>
+          <label className="settings-row">
+            <span>{t("toolbar.language")}</span>
+            <select className="settings-select" value={locale} onChange={(event) => setLocale(event.target.value as "zh-CN" | "en")}>
+              <option value="zh-CN">简体中文</option><option value="en">English</option>
+            </select>
+          </label>
+          <label className="settings-row">
+            <span>{t("toolbar.theme")}</span>
+            <select className="settings-select" value={themeMode} onChange={(event) => onThemeChange(event.target.value as ThemeMode)}>
+              <option value="system">{t("toolbar.themeSystem")}</option><option value="light">{t("toolbar.themeLight")}</option><option value="dark">{t("toolbar.themeDark")}</option>
+            </select>
+          </label>
+        </section>
+        <section className="settings-group" aria-label={t("settings.cache")}>
+          <div className="settings-row">
+            <div className="settings-copy"><span>{t("settings.cache")}</span><small>{t("settings.cacheHint")}</small></div>
+            <div className="settings-cache-actions">
+              <span className="settings-cache-size tabular-nums" aria-live="polite">{cacheBytes === null ? "--" : formatBytes(cacheBytes)}</span>
+              <button className="btn btn-sm text-error" type="button" disabled={clearing || cacheBytes === null || cacheBytes === 0} aria-busy={clearing} onClick={() => void clearCache()}>
+                {clearing ? t("settings.clearing") : t("settings.clearCache")}
+              </button>
+            </div>
+          </div>
+          {cacheNotice && <p className={`settings-notice ${cacheNotice === "cleared" ? "" : "text-error"}`} role="status">{t(`settings.${cacheNotice}`)}</p>}
+        </section>
+        <section className="settings-group settings-update-card" aria-label={t("settings.updates")}>
+          <div className="settings-row">
+            <div className="settings-copy"><span>{t("settings.updates")}</span><small>v{version ?? "--"}</small></div>
+            <button className="btn btn-sm" type="button" disabled={!version || updater.checking || updater.downloading} onClick={() => void updater.checkNow(true)}>
+              {updater.checking ? t("update.checking") : t("toolbar.checkUpdates")}
+            </button>
+          </div>
+          <div className="settings-card-body" aria-live="polite">
+            {updater.failed && <p className="text-error">{t("update.failed")}</p>}
+            {updater.result && <>
+              <p>{t(updater.result.updateAvailable ? "update.available" : "update.latest")} · v{updater.result.latestVersion}</p>
+              <ReleaseNotesPanel emptyText={t("update.noReleaseNotes")} notes={releaseNotesForDisplay(updater.result.notes, updater.result.currentVersion, locale)} title={t("update.releaseNotes")} version={updater.result.latestVersion} />
+              {updater.result.updateAvailable && <>
+                {connected > 0 && <p>{t("update.disconnectFirst", { count: connected })}</p>}
+                <button className="btn btn-primary btn-sm mt-3" type="button" disabled={connected > 0 || updater.checking || updater.downloading} onClick={() => void updater.install(updater.result ?? undefined)}>
+                  {updater.downloading ? t("update.updating") : t("update.downloadAndInstall")}
+                </button>
+              </>}
+            </>}
+            {updater.downloading && <div className="settings-update-progress">
+              <span>{t(updater.progress.finished ? "update.installing" : "update.downloading")}{updater.progress.percent !== null ? ` ${updater.progress.percent}%` : ""}</span>
+              <progress className="progress progress-primary w-full" max={100} value={updater.progress.percent ?? undefined} />
+            </div>}
+            {updater.installFailed && <p className="text-error">{t("update.installFailed")}</p>}
+          </div>
+        </section>
+        <section className="settings-group settings-about-card" aria-label={t("toolbar.about")}>
+          <div className="settings-row"><div className="settings-copy"><span>{t("toolbar.about")}</span><small>{t("app.name")} · v{version ?? "--"}</small></div>
+            <img className="h-9 w-20 object-contain" src="/logo.png" alt={t("app.logoAlt")} />
+          </div>
+          <dl className="settings-contact-list">
+            <div><dt>{t("about.phone")}</dt><dd>{companyContact.phone}</dd></div>
+            <div><dt>{t("about.website")}</dt><dd>{companyContact.website}</dd></div>
+            <div><dt>{t("about.email")}</dt><dd>{companyContact.email}</dd></div>
+          </dl>
+        </section>
+      </section>
+  ) : null;
+}

@@ -23,3 +23,5 @@ export function isSidebarShortcut(event: ShortcutEvent, platform: DesktopPlatfor
     ? event.metaKey && !event.ctrlKey
     : event.ctrlKey && !event.metaKey;
 }
+
+export const SIDEBAR_TOGGLE_EVENT = "smartlink:toggle-sidebar";

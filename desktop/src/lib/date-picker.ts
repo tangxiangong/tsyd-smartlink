@@ -57,3 +57,21 @@ export function buildCalendarDays(monthDate: Date): CalendarDay[] {
     };
   });
 }
+
+/** Calendar navigation preserves the day where possible, clamping short months. */
+export function moveCalendarDate(value: string, key: string): string | null {
+  const date = parseIsoDate(value);
+  if (!date) return null;
+  const offsets: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
+  if (key in offsets) date.setDate(date.getDate() + offsets[key]);
+  else if (key === "Home") date.setDate(date.getDate() - date.getDay());
+  else if (key === "End") date.setDate(date.getDate() + 6 - date.getDay());
+  else if (key === "PageUp" || key === "PageDown") {
+    const day = date.getDate();
+    date.setDate(1);
+    date.setMonth(date.getMonth() + (key === "PageUp" ? -1 : 1));
+    const lastDay = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+    date.setDate(Math.min(day, lastDay));
+  } else return null;
+  return formatIsoDate(date);
+}

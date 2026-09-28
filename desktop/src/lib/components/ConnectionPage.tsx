@@ -1,3 +1,4 @@
+import DesktopDialog from "./DesktopDialog";
 import SerialConnectionForm from "./SerialConnectionForm";
 import type { SerialConnectInput } from "$lib/serial-client";
 import { useEffect, useRef, useState } from "react";
@@ -941,9 +942,10 @@ export default function ConnectionPage(props: Props) {
         onboarding.phase !== "waitingForNetworkRestore" &&
         typeof document !== "undefined" &&
         createPortal(
-          <dialog
-            className="modal modal-open"
-            aria-labelledby="device-pairing-title"
+          <DesktopDialog
+            label={pendingLanDevice ? t("connection.wifiLanPairingTitle") : props.connectionKind === "wifi" ? t("connection.wifiPairConnect") : t("connection.bluetoothPairConnect")}
+            onDismiss={closePairingDialog}
+            dismissDisabled={isBusy}
           >
             <form
               className="modal-box grid max-h-[calc(100dvh-2rem)] w-[min(28rem,calc(100vw-2rem))] max-w-none gap-4 overflow-y-auto p-5 sm:p-6"
@@ -1098,7 +1100,7 @@ export default function ConnectionPage(props: Props) {
               aria-label={t("connection.close")}
               onClick={closePairingDialog}
             />
-          </dialog>,
+          </DesktopDialog>,
           document.querySelector(".app-shell") ?? document.body,
         )}
     </section>

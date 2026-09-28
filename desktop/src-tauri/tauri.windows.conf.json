@@ -11,7 +11,7 @@
         "transparent": true,
         "decorations": true,
         "windowEffects": {
-          "effects": ["acrylic"],
+          "effects": ["mica", "acrylic"],
           "color": [243, 243, 243, 210]
         }
       }

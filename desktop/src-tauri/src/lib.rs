@@ -200,6 +200,20 @@ struct UiErrorDiagnosticEventRequest {
 }
 
 #[tauri::command]
+async fn diagnostic_cache_bytes() -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(diagnostic_log::cache_bytes)
+        .await
+        .map_err(|error| format!("read diagnostic cache: {error}"))?
+}
+
+#[tauri::command]
+async fn clear_diagnostic_cache() -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(diagnostic_log::clear_cache)
+        .await
+        .map_err(|error| format!("clear diagnostic cache: {error}"))?
+}
+
+#[tauri::command]
 fn record_telemetry_diagnostic_event(
     request: TelemetryDiagnosticEventRequest,
 ) -> Result<(), String> {
@@ -850,6 +864,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            diagnostic_cache_bytes,
+            clear_diagnostic_cache,
             desktop_serial::serial_ports,
             desktop_serial::serial_connect,
             desktop_serial::serial_disconnect,

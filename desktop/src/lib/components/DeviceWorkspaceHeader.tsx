@@ -34,7 +34,16 @@ export default function DeviceWorkspaceHeader({ alias, modelName, batteryPercent
           {activeTab && onSelectTab && (
             <div role="tablist" className="liquid-tab-switcher grid min-w-[21rem] grid-cols-3 rounded-xl p-1">
               {(["monitor", "device", "logs"] as const).map((tab) => (
-                <button key={tab} role="tab" className={`liquid-tab-button min-h-10 rounded-lg px-4 text-sm font-bold ${activeTab === tab ? "liquid-tab-button-active text-primary" : "text-base-content/55 hover:text-base-content"}`} aria-selected={activeTab === tab} onClick={() => onSelectTab(tab)}>
+                <button key={tab} role="tab" className={`liquid-tab-button min-h-10 rounded-lg px-4 text-sm font-bold ${activeTab === tab ? "liquid-tab-button-active text-primary" : "text-base-content/55 hover:text-base-content"}`} aria-selected={activeTab === tab} tabIndex={activeTab === tab ? 0 : -1} onKeyDown={(event) => {
+                  const tabs = ["monitor", "device", "logs"] as const;
+                  const index = tabs.indexOf(tab);
+                  const next = event.key === "ArrowRight" ? (index + 1) % 3 : event.key === "ArrowLeft" ? (index + 2) % 3
+                    : event.key === "Home" ? 0 : event.key === "End" ? 2 : null;
+                  if (next === null) return;
+                  event.preventDefault();
+                  event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("[role=tab]")[next]?.focus();
+                  onSelectTab(tabs[next]);
+                }} onClick={() => onSelectTab(tab)}>
                   {t(tab === "monitor" ? "device.monitorTab" : tab === "device" ? "device.deviceTab" : "device.logsTab")}
                 </button>
               ))}
