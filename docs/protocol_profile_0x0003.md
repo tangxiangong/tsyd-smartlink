@@ -1,6 +1,6 @@
 # Profile 3 injection-pump history
 
-Injection history is a physical storage-order stream. No date index, sorting,
+Injection history is a physical storage-order stream. No date index, date sorting,
 startup scan, or background history scan is required. Record indices increase
 from the first Flash record through the unflushed RAM records. Flushing RAM does
 not change these indices. RTC changes do not affect the order.
@@ -71,9 +71,13 @@ The updated Profile 3 firmware and clients must be deployed together; older
 16-byte Profile 3 records are rejected.
 
 Clients snapshot the total count when starting a query/export, request indices
-0 through snapshotCount-1, and preserve that order in lists and exports. New
-records appear on refresh. Pagination and resumable export keep the absolute
-record offset; they must not sort dates or reverse the physical indices.
+snapshotCount-1 down through 0, matching the pump screen with newest physical
+records first in lists and exports. New records appear on refresh. Pagination
+and resumable export store the number of records scanned from the snapshot end;
+the requested physical index is snapshotCount-1-offset. RTC rollback or missing
+dates must not change this order. This applies to desktop serial, BLE and Wi-Fi,
+and mini-program BLE and Wi-Fi. Older ascending-order export checkpoints cannot
+resume under the new order; start a new export.
 
 ## Realtime alarms and battery display
 

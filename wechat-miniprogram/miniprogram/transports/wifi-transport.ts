@@ -239,7 +239,7 @@ export async function loadWifiHistory(endpoint: string, limit = 50): Promise<His
       totalDays = day.totalDays;
       if (!day.valid) break;
       for (let offset = 0; offset < day.recordCount && logs.length < targetLimit; offset += 1) {
-        const index = session.profileId === 3 ? offset : day.recordCount - 1 - offset;
+        const index = day.recordCount - 1 - offset;
         const payload = new Uint8Array(8);
         payload.set(u32Le(day.dateYyyymmdd));
         payload.set(u32Le(index), 4);

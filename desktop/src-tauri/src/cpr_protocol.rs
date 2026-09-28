@@ -1003,13 +1003,9 @@ impl StoredLogLevel {
     }
 }
 
-/// Profile 3 reads physical storage from first to last, independently of RTC dates.
-pub fn stored_log_index(profile_id: u16, record_count: u32, offset: u32) -> u32 {
-    if profile_id == INJECTION_PROFILE_ID {
-        offset
-    } else {
-        record_count - 1 - offset
-    }
+/// Read newest physical records first, matching the pump screen even after RTC changes.
+pub fn stored_log_index(record_count: u32, offset: u32) -> u32 {
+    record_count - 1 - offset
 }
 
 /// Profile 3 record values shown on the pump's record detail page.
@@ -2093,21 +2089,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn injection_pages_follow_storage_offsets_even_across_rtc_rollback() {
+    fn injection_pages_match_screen_order_even_across_rtc_rollback() {
         let dates = [20260912, 20260910, 20260912, 0];
-        let indices: Vec<_> = (0..4)
-            .map(|offset| stored_log_index(INJECTION_PROFILE_ID, 4, offset))
-            .collect();
-        assert_eq!(indices, [0, 1, 2, 3]);
+        let indices: Vec<_> = (0..4).map(|offset| stored_log_index(4, offset)).collect();
+        assert_eq!(indices, [3, 2, 1, 0]);
         assert_eq!(
             indices
                 .iter()
                 .map(|&i| dates[i as usize])
                 .collect::<Vec<_>>(),
-            dates
+            [0, 20260912, 20260910, 20260912]
         );
-        assert_eq!(stored_log_index(INJECTION_PROFILE_ID, 40000, 39999), 39999);
-        assert_eq!(stored_log_index(INFUSION_PROFILE_ID, 4, 0), 3);
+        assert_eq!(stored_log_index(40000, 39999), 0);
+        assert_eq!(stored_log_index(4, 0), 3);
     }
 
     #[test]

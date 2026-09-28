@@ -382,7 +382,7 @@ export async function loadBleHistory(
       if (!day.valid) break;
 
       for (let offset = 0; offset < day.recordCount && logs.length < targetLimit; offset += 1) {
-        const index = session.profileId === 3 ? offset : day.recordCount - 1 - offset;
+        const index = day.recordCount - 1 - offset;
         const payload = new Uint8Array(8);
         payload.set(u32Le(day.dateYyyymmdd), 0);
         payload.set(u32Le(index), 4);

@@ -84,7 +84,7 @@ test("a newer history request cancels stale work", async () => {
   );
 });
 
-test("injection pages preserve physical order and their snapshot across RTC rollback and appends", async () => {
+test("injection pages preserve screen order and their snapshot across RTC rollback and appends", async () => {
   const dates = [20260912, 20260910, 20260912, 0, 20260911];
   const requested: number[] = [];
   const source = {
@@ -98,14 +98,14 @@ test("injection pages preserve physical order and their snapshot across RTC roll
   };
   const request = { requestId: 100, profileId: 3, cursor: null, filters: noFilters, pageSize: 2, scanSize: 2 };
   const first = await loadDeviceHistoryPage(request, source);
-  assert.deepEqual(first.records.map((r) => r.dateYyyymmdd), [20260912, 20260910]);
-  assert.deepEqual(requested, [0, 1]);
+  assert.deepEqual(first.records.map((r) => r.dateYyyymmdd), [20260911, 0]);
+  assert.deepEqual(requested, [4, 3]);
   dates.push(20260913);
   const second = await loadDeviceHistoryPage({ ...request, cursor: first.nextCursor }, source);
   const last = await loadDeviceHistoryPage({ ...request, cursor: second.nextCursor }, source);
-  assert.deepEqual(requested, [0, 1, 2, 3, 4]);
-  assert.deepEqual(second.records.map((r) => r.dateYyyymmdd), [20260912, 0]);
-  assert.equal(last.records[0].dateYyyymmdd, 20260911);
+  assert.deepEqual(requested, [4, 3, 2, 1, 0]);
+  assert.deepEqual(second.records.map((r) => r.dateYyyymmdd), [20260912, 20260910]);
+  assert.equal(last.records[0].dateYyyymmdd, 20260912);
   assert.equal(last.nextCursor, null);
 });
 
@@ -235,7 +235,7 @@ test("injection's physical stream is not treated as a calendar bucket", async ()
     requestDay: async () => ({ totalDays: 1, valid: true, dateYyyymmdd: 0, recordCount: 3 }),
     requestRecord: async (_date, index) => ({ ...record(dates[index]!, index), profileId: 3 }),
   });
-  assert.deepEqual(page.records.map((item) => item.recordIndex), [0, 2]);
+  assert.deepEqual(page.records.map((item) => item.recordIndex), [2, 0]);
   await assert.rejects(loadDeviceHistoryPage({
     requestId: 2, cursor: null, profileId: 3, filters: noFilters, countOnly: true,
   }, {
@@ -243,6 +243,38 @@ test("injection's physical stream is not treated as a calendar bucket", async ()
     requestDay: async () => { throw new Error("unexpected device I/O"); },
     requestRecord: async () => { throw new Error("unexpected device I/O"); },
   }), /目录计数/);
+});
+
+test("injection pages keep screen order and record fields across appends and RTC rollback", async () => {
+  const dates = [20260928, 20260926, 20260927, 0, 20260929];
+  let count = 4;
+  const reads: number[] = [];
+  const source = {
+    isCurrent: () => true,
+    requestDay: async () => ({ totalDays: 1, valid: true, dateYyyymmdd: 0, recordCount: count }),
+    requestRecord: async (_date: number, index: number) => {
+      reads.push(index);
+      return {
+        ...record(dates[index]!, index, 0x0103), profileId: 3,
+        timestampSec: 36000 + index,
+        injection: { rate: 100, vtbd: 5000, total: 120 + index, dose: 0,
+          syringeSize: 6, pressureLevel: 0, doseUnit: 0, stage: 0, stageCount: 0, brand: "平安" },
+      };
+    },
+  };
+  const request = { requestId: 1, cursor: null, profileId: 3, filters: noFilters, pageSize: 2, scanSize: 2 };
+  const first = await loadDeviceHistoryPage(request, source);
+  count = 5;
+  const second = await loadDeviceHistoryPage({ ...request, cursor: first.nextCursor }, source);
+  assert.deepEqual(reads, [3, 2, 1, 0]);
+  assert.equal(second.nextCursor, null);
+  assert.deepEqual([...first.records, ...second.records].map((r) =>
+    [r.recordIndex, r.dateYyyymmdd, r.timestampSec, r.injection?.total]), [
+    [3, 0, 36003, 123], [2, 20260927, 36002, 122],
+    [1, 20260926, 36001, 121], [0, 20260928, 36000, 120],
+  ]);
+  const refreshed = await loadDeviceHistoryPage(request, source);
+  assert.deepEqual(refreshed.records.map((r) => r.recordIndex), [4, 3]);
 });
 
 test("metadata traversal stops when superseded without issuing another request", async () => {

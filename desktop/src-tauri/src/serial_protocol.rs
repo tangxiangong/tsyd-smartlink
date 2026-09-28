@@ -218,6 +218,8 @@ mod tests {
         }
         raw[42..50].copy_from_slice(&[12, 0xAA, 0xAA, 12, 1, 6, 0xAA, 0]);
         let log = decode_record(3, 0, &raw).unwrap();
+        assert_eq!(log.date_yyyymmdd, Some(20260925));
+        assert_eq!(log.timestamp_sec, 10 * 3600 + 30 * 60);
         let detail = log.injection.unwrap();
         assert_eq!(
             (detail.rate, detail.vtbd, detail.total, detail.dose),

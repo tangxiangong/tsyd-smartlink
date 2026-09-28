@@ -6,6 +6,7 @@ export type LogExportCheckpointStatus = "running" | "paused" | "interrupted";
 
 export type LogExportCheckpoint = {
   version: 1;
+  recordOrder?: "newest-first";
   operationId?: string;
   deviceKey: string;
   path: string;
@@ -43,7 +44,10 @@ export function saveLogExportCheckpoint(
   checkpoint: LogExportCheckpoint,
   storage: LogExportCheckpointStorage = window.localStorage,
 ): void {
-  storage.setItem(storageKey(checkpoint.deviceKey), JSON.stringify(checkpoint));
+  storage.setItem(storageKey(checkpoint.deviceKey), JSON.stringify({
+    ...checkpoint,
+    ...(checkpoint.context.profileId === 3 ? { recordOrder: "newest-first" } : {}),
+  }));
   notifyCheckpointChanged(checkpoint.deviceKey);
 }
 
@@ -93,6 +97,7 @@ function isCheckpoint(value: unknown): value is LogExportCheckpoint {
     isFilters(checkpoint.filters) &&
     (checkpoint.locale === "zh-CN" || checkpoint.locale === "en") &&
     isContext(checkpoint.context) &&
+    (checkpoint.context.profileId !== 3 || checkpoint.recordOrder === "newest-first") &&
     ["running", "paused", "interrupted"].includes(checkpoint.status ?? "")
   );
 }

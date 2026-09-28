@@ -118,3 +118,17 @@ test("rejects an export checkpoint that used the removed keyword filter", () => 
   }));
   expect(loadLogExportCheckpoint(value.deviceKey, storage)).toBeNull();
 });
+
+test("injection exports resume only checkpoints recorded in screen order", () => {
+  const storage = new MemoryStorage();
+  const value = checkpoint();
+  value.context = { ...context, profileId: 3 };
+  const key = `tsyd-smartlink.log-export.v1:${encodeURIComponent(value.deviceKey)}`;
+  storage.setItem(key, JSON.stringify(value));
+  expect(loadLogExportCheckpoint(value.deviceKey, storage)).toBeNull();
+
+  saveLogExportCheckpoint(value, storage);
+  expect(loadLogExportCheckpoint(value.deviceKey, storage)).toEqual({
+    ...value, recordOrder: "newest-first",
+  });
+});

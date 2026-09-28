@@ -123,8 +123,8 @@ export async function loadDeviceHistoryPage(
     cursor.recordOffset += skipped;
     while (cursor.recordOffset < snapshotRecordCount) {
       ensureCurrent(source);
-      const recordIndex = request.profileId === INJECTION_PROFILE_ID
-        ? cursor.recordOffset : snapshotRecordCount - 1 - cursor.recordOffset;
+      // Match the pump screen by physical index, including records after RTC rollback.
+      const recordIndex = snapshotRecordCount - 1 - cursor.recordOffset;
       const record = await source.requestRecord(day.dateYyyymmdd, recordIndex);
       ensureCurrent(source);
       cursor.recordOffset += 1;

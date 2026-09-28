@@ -39,6 +39,7 @@ export interface LogExportTaskSnapshot {
 
 interface LogExportCheckpoint {
   version: 1;
+  recordOrder?: "newest-first";
   deviceKey: string;
   filePath: string;
   format: LogExportFormat;
@@ -415,7 +416,10 @@ function storageKey(deviceKey: string): string {
 }
 
 function saveCheckpoint(checkpoint: LogExportCheckpoint): void {
-  wx.setStorageSync(storageKey(checkpoint.deviceKey), checkpoint);
+  wx.setStorageSync(storageKey(checkpoint.deviceKey), {
+    ...checkpoint,
+    ...(checkpoint.context.profileId === 3 ? { recordOrder: "newest-first" } : {}),
+  });
 }
 
 function loadCheckpoint(deviceKey: string): LogExportCheckpoint | null {
@@ -452,6 +456,7 @@ function isCheckpoint(value: unknown): value is LogExportCheckpoint {
     isNonNegativeInteger(checkpoint.activeElapsedMs) &&
     isFilters(checkpoint.filters) &&
     isContext(checkpoint.context) &&
+    (checkpoint.context.profileId !== 3 || checkpoint.recordOrder === "newest-first") &&
     ["running", "paused", "interrupted"].includes(checkpoint.status ?? "")
   );
 }

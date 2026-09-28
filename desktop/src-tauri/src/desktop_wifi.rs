@@ -1012,8 +1012,7 @@ impl DesktopWifiSession {
             }
 
             for offset in 0..day.record_count {
-                let record_index =
-                    crate::cpr_protocol::stored_log_index(profile_id, day.record_count, offset);
+                let record_index = crate::cpr_protocol::stored_log_index(day.record_count, offset);
                 if logs.len() >= limit {
                     break;
                 }
@@ -1161,7 +1160,6 @@ impl DesktopWifiSession {
                     return Err("日志查询已被新的请求取消".to_string());
                 }
                 let record_index = crate::cpr_protocol::stored_log_index(
-                    profile_id,
                     snapshot_record_count,
                     cursor.record_offset,
                 );
