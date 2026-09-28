@@ -17,18 +17,18 @@ function initialLocale(): Locale {
   return normalizeLocale(window.localStorage.getItem(storageKey) ?? window.navigator.language);
 }
 
-export function I18nProvider({ children }: { children: ReactNode }) {
+export function I18nProvider({ children, windowTitle }: { children: ReactNode; windowTitle?: (locale: Locale) => string }) {
   const [locale, setLocale] = useState<Locale>(initialLocale);
 
   useEffect(() => {
-    const title = translate(locale, "app.title");
+    const title = windowTitle?.(locale) ?? translate(locale, "app.title");
     window.localStorage.setItem(storageKey, locale);
     document.documentElement.lang = locale === "zh-CN" ? "zh-Hans-CN" : "en";
     document.title = title;
     if (isTauri()) {
       void getCurrentWindow().setTitle(title).catch(() => undefined);
     }
-  }, [locale]);
+  }, [locale, windowTitle]);
 
   const value = useMemo<I18nContextValue>(
     () => ({

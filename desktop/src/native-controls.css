@@ -86,6 +86,18 @@ html[data-platform="macos"] .app-shell[data-theme="cpr-dark"] {
 .app-shell .desktop-settings { width: 100%; max-width: 44rem; margin-inline: auto; }
 .settings-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
 .settings-heading h1 { margin: 0; }
+/* Every scroll container keeps its geometry while its idle thumb is hidden. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.scrollbar-active {
+  scrollbar-color: color-mix(in srgb, currentColor 45%, transparent) transparent;
+}
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: transparent; border: 2px solid transparent; border-radius: 4px; background-clip: padding-box; }
+.scrollbar-active::-webkit-scrollbar-thumb { background-color: color-mix(in srgb, currentColor 45%, transparent); }
 .settings-group { background: var(--color-base-100); border: 1px solid var(--color-base-300); border-radius: 8px; overflow: hidden; margin-top: 1rem; }
 .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 1.5rem; min-height: 3.5rem; padding: 0.75rem 1rem; }
 .settings-row + .settings-row { border-top: 1px solid var(--color-base-300); }

@@ -12,6 +12,8 @@ import { releaseNotesForDisplay, type UpdateCheckResult } from "$lib/update-chec
 import { formatBytes } from "$lib/log-storage";
 import { useNativeMenu } from "$lib/use-native-menu";
 import AppIcon from "./AppIcon";
+import { companyContact, helpContent, type HelpTopicId } from "$lib/help-content";
+import { openHelpWindow, syncHelpWindow } from "$lib/help-window";
 
 type Props = {
   active: boolean;
@@ -20,7 +22,6 @@ type Props = {
   themeMode: ThemeMode;
   onThemeChange: (theme: ThemeMode) => void;
 };
-const companyContact = { phone: "4006-373-006", website: "https://tsydmed.com/", email: "tsydmed@126.com" };
 
 export function ReleaseNotesPanel({
   emptyText,
@@ -91,7 +92,17 @@ export default function DesktopSettings({ active, onOpen, sessions, themeMode, o
   const [debugBusy, setDebugBusy] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [cacheNotice, setCacheNotice] = useState<"readFailed" | "clearFailed" | "cleared" | "openFailed" | "debugFailed" | null>(null);
-  useNativeMenu({ locale, version, onSettings: onOpen, onCheckUpdates: () => void checkNativeUpdate() });
+  const help = helpContent[locale];
+  const openHelp = (topic: HelpTopicId) => {
+    void openHelpWindow({ locale, theme: themeMode, topic }).catch(error => {
+      void recordUiErrorDiagnosticEvent("general", error);
+      void message(locale === "zh-CN" ? "无法打开帮助窗口，请重试。" : "Could not open Help. Please try again.", { title: help.title, kind: "error" });
+    });
+  };
+  useNativeMenu({ locale, version, onSettings: onOpen, onCheckUpdates: () => void checkNativeUpdate(), onHelp: openHelp });
+  useEffect(() => {
+    void syncHelpWindow({ locale, theme: themeMode }).catch(error => recordUiErrorDiagnosticEvent("general", error));
+  }, [locale, themeMode]);
 
   useEffect(() => { void getVersion().then(setVersion).catch(() => undefined); }, []);
   useEffect(() => {
@@ -243,6 +254,15 @@ export default function DesktopSettings({ active, onOpen, sessions, themeMode, o
               <progress className="progress progress-primary w-full" max={100} value={updater.progress.percent ?? undefined} />
             </div>}
             {updater.installFailed && <p className="text-error">{t("update.installFailed")}</p>}
+          </div>
+        </section>
+        <section className="settings-group" aria-label={help.title}>
+          <div className="settings-row"><span>{help.title}</span></div>
+          <div className="settings-help-actions">
+            {(["start", "troubleshooting", "support"] as const).map(topic => <button key={topic} className="btn btn-sm"
+              type="button" onClick={() => openHelp(topic)}>
+              {topic === "start" ? help.title : help.topics[topic].title}
+            </button>)}
           </div>
         </section>
         <section className="settings-group settings-about-card" aria-label={t("toolbar.about")}>

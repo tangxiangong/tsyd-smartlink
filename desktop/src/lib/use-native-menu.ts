@@ -7,8 +7,9 @@ import { Menu, MenuItem, PredefinedMenuItem, Submenu } from "@tauri-apps/api/men
 import { desktopPlatform, SIDEBAR_TOGGLE_EVENT } from "./desktop-platform";
 import { recordUiErrorDiagnosticEvent } from "./tauri-commands";
 import type { Locale } from "./i18n";
+import { helpContent, type HelpTopicId } from "./help-content";
 
-type Options = { locale: Locale; version: string | null; onSettings: () => void; onCheckUpdates: () => void };
+type Options = { locale: Locale; version: string | null; onSettings: () => void; onCheckUpdates: () => void; onHelp: (topic: HelpTopicId) => void };
 
 // Serialize rebuilds when the language changes during an IPC request.
 let menuQueue = Promise.resolve();
@@ -71,6 +72,16 @@ export function useNativeMenu(options: Options) {
             const sidebar = keep(await MenuItem.new({ id: id("sidebar"), text: zh ? "显示／隐藏侧栏" : "Toggle Sidebar", accelerator: "Cmd+B",
               action: whenAvailable(() => window.dispatchEvent(new Event(SIDEBAR_TOGGLE_EVENT))) }));
             await submenu.prepend(sidebar);
+          }
+          if (title === "Help") {
+            const copy = helpContent[options.locale];
+            for (const topic of ["start", "troubleshooting", "support"] as const) {
+              await submenu.append(keep(await MenuItem.new({
+                id: id(`help-${topic}`),
+                text: topic === "start" ? copy.title : copy.topics[topic].title,
+                action: () => actions.current.onHelp(topic),
+              })));
+            }
           }
           if (zh && titles[title]) await submenu.setText(titles[title]);
           if (zh) {
