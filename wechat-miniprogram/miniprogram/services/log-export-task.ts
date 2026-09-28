@@ -116,7 +116,7 @@ class LogExportTaskManager {
     const checkpoint: LogExportCheckpoint = {
       version: 1,
       deviceKey: logExportDeviceKey(profile),
-      filePath: logExportFilePath(profile.alias, format),
+      filePath: logExportFilePath(context, format),
       format,
       cursor: null,
       committedBytes: 0,

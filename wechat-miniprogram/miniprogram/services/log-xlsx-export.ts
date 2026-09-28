@@ -1,3 +1,4 @@
+import { CPR_MODEL_NAME, CPR_PROFILE_ID, injectionPumpModelName, infusionPumpModelName } from "./device-identification";
 import Papa from "papaparse";
 import { decodeUtf8, encodeUtf8 } from "../protocol/utf8";
 import type { MachineLog } from "./types";
@@ -195,9 +196,21 @@ export class LogTextExporter implements StreamingLogExporter {
   }
 }
 
-export function logExportFilePath(alias: string, format: LogExportFormat): string {
-  const safeAlias = alias.trim().replace(/[\\/:*?"<>|\s]+/g, "-").replace(/^-+|-+$/g, "") || "device";
-  return `${wx.env.USER_DATA_PATH}/TSYD-SmartLink-${safeAlias}-日志.${format}`;
+export function logExportFilePath(context: Pick<LogExportContext, "productNumber" | "advertisedName" | "profileId">, format: LogExportFormat): string {
+  const number = context.productNumber?.trim() || "未编号";
+  const model = context.profileId === CPR_PROFILE_ID
+    ? CPR_MODEL_NAME
+    : injectionPumpModelName(number) ?? infusionPumpModelName(number)
+      ?? injectionPumpModelName(context.advertisedName) ?? infusionPumpModelName(context.advertisedName)
+      ?? (context.advertisedName.trim().toUpperCase().startsWith(CPR_MODEL_NAME) ? CPR_MODEL_NAME : "未知型号");
+  const serial = number.toUpperCase().startsWith(model.toUpperCase())
+    ? number.slice(model.length).replace(/^[-_\s]+/, "") || "未编号"
+    : number;
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const timestamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  const name = `${model}_${serial}_${timestamp}.${format}`.replace(/[\\/:*?"<>|\x00-\x1f]/g, "-");
+  return `${wx.env.USER_DATA_PATH}/${name}`;
 }
 
 export function wechatBinaryFileWriter(): BinaryFileWriter {

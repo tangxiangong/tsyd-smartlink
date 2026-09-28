@@ -1,3 +1,4 @@
+import { recognizedDeviceModelName } from "../device-identification";
 import { logRuntime, logError } from "$lib/runtime-log";
 import DesktopDialog from "./DesktopDialog";
 import { INJECTION_LOG_CODES, INJECTION_LOG_MODULES, injectionLogEvent } from "$lib/injection-log";
@@ -280,12 +281,17 @@ export default function LogsPage({
   }
 
   function defaultExportName(format: LogExportFormat) {
-    const start = startDate.replaceAll("-", "");
-    const end = endDate.replaceAll("-", "");
-    if (!start && !end) return `tsyd-smartlink-logs-latest.${format}`;
-    return start === end
-      ? `tsyd-smartlink-logs-${start}.${format}`
-      : `tsyd-smartlink-logs-${start || "start"}-${end || "end"}.${format}`;
+    const number = exportContext?.productNumber?.trim() || "未编号";
+    const model = recognizedDeviceModelName(number, exportContext?.profileId)
+      ?? recognizedDeviceModelName(exportContext?.advertisedName ?? "", exportContext?.profileId)
+      ?? "未知型号";
+    const serial = number.toUpperCase().startsWith(model.toUpperCase())
+      ? number.slice(model.length).replace(/^[-_\s]+/, "") || "未编号"
+      : number;
+    const now = new Date();
+    const pad = (value: number) => String(value).padStart(2, "0");
+    const timestamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    return `${model}_${serial}_${timestamp}.${format}`.replace(/[\\/:*?"<>|\x00-\x1f]/g, "-");
   }
 
   function fileName(path: string) {

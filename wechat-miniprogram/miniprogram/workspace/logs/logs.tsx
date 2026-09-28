@@ -502,7 +502,6 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
         return;
       }
 
-      const filePath = logExportFilePath("设备日志", format);
       const exportContext = {
         deviceAlias: "",
         productNumber: null,
@@ -513,6 +512,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
         firmware: "",
         protocolVersion: "",
       };
+      const filePath = logExportFilePath(exportContext, format);
       const exporter = format === "xlsx"
         ? new LogXlsxExporter(filePath, exportContext)
         : new LogTextExporter(filePath, format, exportContext);
