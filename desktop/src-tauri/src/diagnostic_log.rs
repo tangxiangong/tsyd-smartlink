@@ -677,7 +677,10 @@ impl Store {
     fn sync(&self) -> Result<u64, String> {
         let _lock = self.lock()?;
         for (path, _) in log_files(&self.directory)? {
-            File::open(path)
+            // Windows requires write access for FlushFileBuffers; preserve existing contents.
+            OpenOptions::new()
+                .write(true)
+                .open(path)
                 .and_then(|file| file.sync_all())
                 .map_err(|e| e.to_string())?;
         }
@@ -854,6 +857,25 @@ mod tests {
                     .is_ok()
             );
         }
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn sync_preserves_active_and_archived_logs() {
+        let dir = directory();
+        let store = store(&dir);
+        let date = "2026-09-28";
+        store.write(&record_at(date, "before.rotation")).unwrap();
+        rotate(&dir, date).unwrap();
+        store.write(&record_at(date, "after.rotation")).unwrap();
+        let active = log_path(&dir, date, None);
+        let archived = log_path(&dir, date, Some(1));
+        let active_before = fs::read(&active).unwrap();
+        let archived_before = fs::read(&archived).unwrap();
+
+        store.sync().unwrap();
+
+        assert_eq!(fs::read(active).unwrap(), active_before);
+        assert_eq!(fs::read(archived).unwrap(), archived_before);
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]
