@@ -16,13 +16,13 @@
   --material-warning: rgba(57, 45, 24, 0.94);
 }
 .app-frame.platform-android {
-  --material-fill: rgba(250, 250, 252, 0.92);
-  --material-filter: blur(16PX);
+  --material-fill: var(--base-100);
+  --material-filter: none;
   --material-edge: rgba(110, 110, 120, 0.2);
   --material-shadow: 0 4PX 16PX rgba(0, 0, 0, 0.16);
 }
 .app-frame.platform-android.theme-dark {
-  --material-fill: rgba(32, 33, 36, 0.94);
+  --material-fill: var(--base-100);
   --material-edge: rgba(255, 255, 255, 0.14);
 }
 

@@ -1,7 +1,8 @@
+import { navigateApp } from "../../services/navigation";
 import { createInjectionCurrentAlarm, createInjectionCurrentAlarms } from "../../services/injection-pump";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Image, Input, ScrollView, Text, View } from "@tarojs/components";
-import Taro from "@tarojs/taro";
+import Taro, { useDidShow } from "@tarojs/taro";
 import { AppChrome } from "../../components/app-chrome/app-chrome";
 import { AppIcon, type AppIconName } from "../../components/app-icon/app-icon";
 import { IconLabel } from "../../components/icon-label/icon-label";
@@ -185,17 +186,16 @@ export default function OverviewPage() {
     } as const;
   });
 
-  useEffect(() => {
+  useDidShow(() => {
     void loadTrustedDeviceCredentials()
       .then((records) => {
         setTrustedDevices(records);
         setTrustedDeviceError("");
       })
       .catch((error) => setTrustedDeviceError(userFacingErrorText(error, "general")));
-    // Presence needs a LAN sweep, so only the stored list loads on mount.
+    // Refresh stored trust after returning from a retained device page; do not scan the LAN.
     void reloadTrustedWifiDevices();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  });
 
   useEffect(() => {
     if (adding && snapshot.connectionKind === "wifi") {
@@ -306,7 +306,7 @@ export default function OverviewPage() {
       const profile = await reconnectTrustedWifiDevice(trusted);
       setActiveSession(profile.sessionId);
       setAdding(false);
-      await Taro.redirectTo({ url: "/pages/device/device" });
+      await openDeviceWorkspace();
     } catch (error) {
       if (error instanceof PairingPinRequiredError) {
         await reloadTrustedWifiDevices();
@@ -333,7 +333,7 @@ export default function OverviewPage() {
       setPendingLanDevice(null);
       setAdding(false);
       await reloadTrustedWifiDevices();
-      await Taro.redirectTo({ url: "/pages/device/device" });
+      await openDeviceWorkspace();
     } catch {
       // The store already carries the actionable pairing or transport error.
     } finally {
@@ -423,7 +423,7 @@ export default function OverviewPage() {
       setActiveSession(profile.sessionId);
       setPendingDevice(null);
       setAdding(false);
-      await Taro.redirectTo({ url: "/pages/device/device" });
+      await openDeviceWorkspace();
     } catch (error) {
       if (error instanceof PairingPinRequiredError) {
         setPendingDevice(device);
@@ -494,7 +494,7 @@ export default function OverviewPage() {
     setActiveSession(profile.sessionId);
     setPendingHandoff(null);
     setAdding(false);
-    await Taro.redirectTo({ url: "/pages/device/device" });
+    await openDeviceWorkspace();
   }
 
   async function resumeAfterNetworkRestore(): Promise<void> {
@@ -550,9 +550,16 @@ export default function OverviewPage() {
     setRememberTrust(false);
   }
 
+  async function openDeviceWorkspace(): Promise<void> {
+    // This page stays in the navigation stack; discard transient credentials.
+    setPairingPin("");
+    setWifiPassword("");
+    await navigateApp("/pages/device/device");
+  }
+
   function openSession(sessionId: string): void {
     setActiveSession(sessionId);
-    void Taro.redirectTo({ url: "/pages/device/device" });
+    void openDeviceWorkspace();
   }
 
   async function quickConnectTrusted(
@@ -571,7 +578,7 @@ export default function OverviewPage() {
         true,
       );
       setActiveSession(profile.sessionId);
-      await Taro.redirectTo({ url: "/pages/device/device" });
+      await openDeviceWorkspace();
     } catch (error) {
       if (error instanceof PairingPinRequiredError) {
         setPendingDevice({ ...scannedDevice, trusted: true, alias: trustedDevice.alias });
@@ -629,7 +636,7 @@ export default function OverviewPage() {
         () => attempt !== wifiScanAttempt.current,
       );
       setActiveSession(profile.sessionId);
-      await Taro.redirectTo({ url: "/pages/device/device" });
+      await openDeviceWorkspace();
     } catch (error) {
       if (error instanceof PairingPinRequiredError) {
         // The stored PIN is gone; onboarding is the only way back.

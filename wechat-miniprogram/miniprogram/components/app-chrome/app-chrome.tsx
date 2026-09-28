@@ -1,6 +1,8 @@
+import { PageVisibilityContext } from "./page-visibility";
+import { navigateApp, goBack } from "../../services/navigation";
 import { useEffect, useState, type PropsWithChildren } from "react";
 import { Button, Image, ScrollView, Text, View } from "@tarojs/components";
-import Taro from "@tarojs/taro";
+import Taro, { useDidHide, useDidShow } from "@tarojs/taro";
 import { clearSessionNotice, setActiveSession } from "../../state/app-store";
 import { useAppStore } from "../../state/use-app-store";
 import { deviceTypeIcon, identifyDevice } from "../../services/device-identification";
@@ -23,11 +25,15 @@ const pageTitles: Record<AppPage, string> = {
 
 export function AppChrome({ children, page }: PropsWithChildren<{ page: AppPage }>) {
   const snapshot = useAppStore();
+  const [visible, setVisible] = useState(true);
+  useDidShow(() => setVisible(true));
+  useDidHide(() => setVisible(false));
   const [layout, setLayout] = useState(readMobileLayout);
   const [systemTheme, setSystemTheme] = useState(getSystemTheme);
   const dark = systemTheme === "dark";
   const activeSessionId = snapshot.activeSessionId;
-  const deviceRailContentWidth = 73 + snapshot.sessions.length * 56;
+  const activeDeviceIndex = snapshot.sessions.findIndex((session) => session.profile.sessionId === activeSessionId);
+  const deviceRailContentWidth = 73 + snapshot.sessions.length * 156;
   const deviceRailViewportWidth = Math.min(layout.windowWidth - 32, deviceRailContentWidth);
 
   useEffect(() => {
@@ -56,26 +62,15 @@ export function AppChrome({ children, page }: PropsWithChildren<{ page: AppPage 
   }, [snapshot.sessionNotice]);
 
   function navigate(url: string): void {
-    void Taro.redirectTo({ url });
-  }
-
-  function goBack(): void {
-    if (page === "device" || page === "settings" || page === "logs") {
-      navigate("/pages/overview/overview");
-      return;
-    }
-    void Taro.navigateBack({
-      delta: 1,
-      fail: () => navigate("/pages/overview/overview"),
-    });
+    void navigateApp(url);
   }
 
   function openSession(sessionId: string): void {
-    setActiveSession(sessionId);
-    navigate("/pages/device/device");
+    void navigateApp("/pages/device/device", () => setActiveSession(sessionId));
   }
 
   return (
+    <PageVisibilityContext.Provider value={visible}>
     <AppThemeContext.Provider value={dark}>
     <View className={`app-frame platform-${layout.platform} ${dark ? "theme-dark" : ""} ${snapshot.sessionNotice ? "has-session-notice" : ""}`}>
       <View className="topbar" style={{ paddingTop: `${layout.statusBarHeight}px` }}>
@@ -86,8 +81,8 @@ export function AppChrome({ children, page }: PropsWithChildren<{ page: AppPage 
           </View>
         ) : (
         <View className="topbar-context" style={{ minHeight: `${layout.navigationHeight}px`, paddingRight: `${layout.capsuleInset}px`, paddingLeft: layout.platform === "android" ? "56px" : `${layout.capsuleInset}px` }}>
-          <Button className="topbar-back" size="mini" aria-label="返回" onClick={goBack}>
-            <AppIcon name="chevron-left" tone="content" />
+          <Button className="topbar-back" size="mini" aria-label="返回" onClick={() => void goBack(page)}>
+            <AppIcon name={layout.platform === "android" ? "arrow" : "chevron-left"} tone="content" />
           </Button>
           <Text className="topbar-page-title">{pageTitles[page]}</Text>
         </View>
@@ -107,15 +102,18 @@ export function AppChrome({ children, page }: PropsWithChildren<{ page: AppPage 
           className="device-tab-rail"
           style={{ width: `${deviceRailViewportWidth}px` }}
           scrollX
+          scrollIntoView={page === "overview" ? "switcher-home" : `switcher-device-${activeDeviceIndex}`}
           enhanced
           showScrollbar={false}
           aria-label="设备切换"
         >
           <View
             className="device-tab-rail-inner"
+            role="group"
             style={{ width: `${deviceRailContentWidth}px` }}
           >
             <Button
+              id="switcher-home"
               className="device-tab-button device-tab-home"
               size="mini"
               aria-label="设备"
@@ -133,10 +131,11 @@ export function AppChrome({ children, page }: PropsWithChildren<{ page: AppPage 
                 const runState = session.infusionTelemetry?.runState ?? session.status?.state;
                 const fault = runState === "fault";
                 const online = session.connectionState === "connected";
-                const label = session.profile.productNumber || session.profile.alias || `设备 ${index + 1}`;
+                const label = session.profile.alias || session.profile.productNumber || `设备 ${index + 1}`;
                 return (
                   <Button
-                    className="device-tab-button"
+                    id={`switcher-device-${index}`}
+                    className={`device-tab-button device-tab-named ${selected ? "device-tab-named-selected" : ""}`}
                     size="mini"
                     key={session.profile.sessionId}
                     aria-label={`${index + 1}，${label}`}
@@ -154,6 +153,7 @@ export function AppChrome({ children, page }: PropsWithChildren<{ page: AppPage 
                       />
                       <View className={`device-tab-state ${fault ? "device-tab-fault" : online ? "device-tab-online" : "device-tab-offline"}`} />
                     </View>
+                    <Text className="device-tab-name">{label}</Text>
                   </Button>
                 );
               })}
@@ -164,6 +164,7 @@ export function AppChrome({ children, page }: PropsWithChildren<{ page: AppPage 
       <LogExportOverlay />
     </View>
     </AppThemeContext.Provider>
+    </PageVisibilityContext.Provider>
   );
 }
 

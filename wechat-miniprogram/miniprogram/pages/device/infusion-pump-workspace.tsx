@@ -1,3 +1,6 @@
+import { usePageVisible } from "../../components/app-chrome/page-visibility";
+import { useWorkspaceTab } from "../../services/use-workspace-tab";
+import { navigateApp } from "../../services/navigation";
 import { FixedDeviceWorkspace } from "../../components/device-workspace-header/fixed-device-workspace";
 import { DeviceVersionInfo } from "../../components/device-version-info/device-version-info";
 import { useEffect, useMemo, useState } from "react";
@@ -32,10 +35,7 @@ import { userFacingErrorText } from "../../services/user-facing-error";
 import "./infusion-pump-workspace.css";
 
 export function InfusionPumpWorkspace({ session }: { session: DeviceSession }) {
-  const routeTab = Taro.getCurrentInstance().router?.params.tab;
-  const [activeTab, setActiveTab] = useState<"monitor" | "device">(
-    routeTab === "device" ? "device" : "monitor",
-  );
+  const [activeTab, setActiveTab] = useWorkspaceTab();
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectError, setDisconnectError] = useState("");
   const telemetry = session.infusionTelemetry;
@@ -55,7 +55,7 @@ export function InfusionPumpWorkspace({ session }: { session: DeviceSession }) {
     setDisconnectError("");
     try {
       await disconnectSession(session.profile);
-      await Taro.redirectTo({ url: "/pages/overview/overview" });
+      await navigateApp("/pages/overview/overview");
     } catch (error) {
       setDisconnectError(userFacingErrorText(error, "deviceDisconnect"));
     } finally {
@@ -65,7 +65,7 @@ export function InfusionPumpWorkspace({ session }: { session: DeviceSession }) {
 
   function selectWorkspaceTab(tab: DeviceWorkspaceTab): void {
     if (tab === "logs") {
-      void Taro.redirectTo({ url: "/pages/infusion-logs/infusion-logs" });
+      void navigateApp("/pages/infusion-logs/infusion-logs");
       return;
     }
     setActiveTab(tab);
@@ -210,13 +210,14 @@ function InfusionApparatus({
   running: boolean;
   showLiquid: boolean;
 }) {
+  const visible = usePageVisible();
   const [motionTimeMs, setMotionTimeMs] = useState(() => Date.now());
 
   useEffect(() => {
-    if (!running) return;
+    if (!running || !visible) return;
     const timer = setInterval(() => setMotionTimeMs(Date.now()), 50);
     return () => clearInterval(timer);
-  }, [running]);
+  }, [running, visible]);
 
   const periodMs = Math.max(80, dropIntervalSeconds * 1_000);
   const dropPhase = (motionTimeMs % periodMs) / periodMs;

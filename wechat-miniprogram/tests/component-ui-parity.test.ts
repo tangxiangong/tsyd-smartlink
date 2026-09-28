@@ -35,10 +35,11 @@ test("global chrome keeps page navigation and device switching without a second 
   assert.doesNotMatch(chromeCss, /\.topbar-page\s*\{/);
   assert.doesNotMatch(chrome, /<IconLabel/);
   assert.match(chrome, /device-tab-divider/);
+  assert.match(chrome, /device-tab-name">\{label\}/);
   assert.match(chrome, /device-tab-index">\{index \+ 1\}/);
   assert.match(chrome, /device-tab-fault[\s\S]*device-tab-online[\s\S]*device-tab-offline/);
   assert.match(chromeCss, /\.device-tab-button\s*\{[^}]*width:\s*84rpx;[^}]*flex:\s*0 0 84rpx/s);
-  assert.match(chrome, /const deviceRailContentWidth = 73 \+ snapshot\.sessions\.length \* 56/);
+  assert.match(chrome, /const deviceRailContentWidth = 73 \+ snapshot\.sessions\.length \* 156/);
   assert.match(chrome, /const deviceRailViewportWidth = Math\.min\(layout\.windowWidth - 32, deviceRailContentWidth\)/);
   assert.match(chrome, /style=\{\{ width: `\$\{deviceRailViewportWidth\}px` \}\}/);
   assert.match(chrome, /style=\{\{ width: `\$\{deviceRailContentWidth\}px` \}\}/);
@@ -376,7 +377,8 @@ test("logs render only desktop list fields and keep filters and storage meaning 
   assert.match(source, /className="logs-section-heading"><Text>日志<\/Text>/);
   assert.doesNotMatch(source, /logs-device-context|logs-device-open/);
   assert.match(device, /<DeviceWorkspaceHeader/);
-  assert.match(device, /routeTab === "device" \? "device" : "monitor"/);
+  assert.match(device, /useWorkspaceTab\(\)/);
+  assert.match(read("miniprogram/services/use-workspace-tab.ts"), /params.tab === "device" \? "device" : "monitor"/);
   assert.match(chrome, /logs:\s*"日志"/);
   assert.doesNotMatch(chrome, /page === "logs" && activeSessionId/);
   assert.match(source, /todayIsoDate\(\)/);

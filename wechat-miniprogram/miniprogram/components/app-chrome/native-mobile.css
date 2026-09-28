@@ -183,3 +183,149 @@
 .app-frame .device-tab-divider { width: 1PX; height: 28PX; margin: 0 8PX; flex: 0 0 1PX; }
 .app-frame .device-tab-surface .app-icon { width: 24PX; height: 24PX; }
 .app-frame .device-tab-index { font-size: 10PX; line-height: 12PX; }
+
+/* Readable text roles do not shrink with the width of the device. */
+.app-frame { font-size: 15PX; line-height: 1.45; }
+.app-frame .workspace-alias { font-size: 20PX; line-height: 28PX; font-weight: 600; }
+.app-frame .workspace-model { font-size: 12PX; font-weight: 500; }
+.app-frame .workspace-tab {
+  min-height: var(--touch-height);
+  font-size: 14PX;
+  font-weight: 500;
+}
+.app-frame .workspace-disconnect-button {
+  width: var(--touch-height);
+  min-width: var(--touch-height);
+  max-width: var(--touch-height);
+  min-height: var(--touch-height);
+}
+.app-frame .workspace-disconnect-visual { width: 36PX; min-width: 36PX; max-width: 36PX; height: 36PX; }
+.app-frame .workspace-tabs { padding: 3PX; border-radius: 10PX; gap: 3PX; }
+.app-frame .workspace-tab { border-radius: 8PX; }
+.app-frame .workspace-tab-active { color: var(--base-content); box-shadow: 0 1PX 3PX rgba(0, 0, 0, 0.1); }
+.app-frame .badge { font-size: 12PX; line-height: 18PX; font-weight: 500; }
+.app-frame .section-title,
+.app-frame .logs-section-heading,
+.app-frame .filter-panel-title { font-size: 14PX; line-height: 20PX; font-weight: 600; letter-spacing: 0; }
+.app-frame .overview-subtitle,
+.app-frame .stat-label,
+.app-frame .trusted-meta,
+.app-frame .filter-label,
+.app-frame .log-meta,
+.app-frame .log-time { font-size: 13PX; line-height: 19PX; font-weight: 400; }
+.app-frame .modal-title,
+.app-frame .pairing-title,
+.app-frame .about-title { font-size: 18PX; line-height: 26PX; }
+.app-frame .field-input { font-size: 16PX; line-height: 24PX; }
+.app-frame .log-summary { font-size: 15PX; line-height: 22PX; font-weight: 400; }
+.app-frame.platform-android .workspace-tabs {
+  padding: 0;
+  gap: 0;
+  border: 0;
+  border-bottom: 1PX solid var(--base-300);
+  border-radius: 0;
+  background: transparent;
+}
+.app-frame.platform-android .workspace-tab {
+  position: relative;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.app-frame.platform-android .workspace-tab-active { color: var(--primary); }
+.app-frame.platform-android .workspace-tab-active::after {
+  content: "";
+  position: absolute;
+  left: 24%;
+  right: 24%;
+  bottom: 0;
+  height: 3PX;
+  border-radius: 3PX 3PX 0 0;
+  background: var(--primary);
+}
+.app-frame.platform-android .workspace-tab:active,
+.app-frame.platform-android .ghost-button:active,
+.app-frame.platform-android .device-tab-button:active { background: var(--button-surface); }
+.app-frame.platform-android .field-input { border-radius: 4PX 4PX 0 0; border-bottom: 1PX solid var(--muted); }
+.app-frame.platform-android .topbar-back .app-icon { transform: rotate(180deg); }
+
+/* Device names make this a recognizable switcher, including identical models. */
+.app-frame .device-tab-named {
+  width: 148PX;
+  min-width: 148PX;
+  max-width: 148PX;
+  flex: 0 0 148PX;
+  justify-content: flex-start;
+  padding-right: 8PX;
+  gap: 6PX;
+  border-radius: 12PX;
+}
+.app-frame .device-tab-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--base-content);
+  font-size: 13PX;
+  line-height: 20PX;
+  font-weight: 500;
+}
+.app-frame .device-tab-named-selected { background: var(--button-surface); }
+.app-frame.platform-android .device-tab-rail { border-radius: 0; border-top: 1PX solid var(--base-300); }
+.app-frame.platform-android .device-tab-named { border-radius: 24PX; }
+
+.app-frame .trusted-name,
+.app-frame .session-name,
+.app-frame .device-option-name,
+.app-frame .current-wifi-name,
+.app-frame .selected-softap-name,
+.app-frame .trusted-empty-title,
+.app-frame .overview-empty-title,
+.app-frame .query-state-title,
+.app-frame .fault-title,
+.app-frame .sensor-title,
+.app-frame .trend-title,
+.app-frame .version-panel-title,
+.app-frame .battery-page-title,
+.app-frame .alarm-history-title {
+  font-size: 15PX;
+  line-height: 22PX;
+  font-weight: 600;
+}
+.app-frame .trusted-empty-detail,
+.app-frame .overview-empty-detail,
+.app-frame .forget-description,
+.app-frame .trust-device-hint,
+.app-frame .method-intro,
+.app-frame .select-device-help,
+.app-frame .softap-description,
+.app-frame .method-detail,
+.app-frame .field-label,
+.app-frame .current-wifi-label,
+.app-frame .run-summary,
+.app-frame .runtime-label,
+.app-frame .fault-detail,
+.app-frame .metric-label,
+.app-frame .version-label,
+.app-frame .battery-detail-label,
+.app-frame .alarm-history-time {
+  font-size: 13PX;
+  line-height: 20PX;
+  font-weight: 400;
+}
+.app-frame .method-title,
+.app-frame .select-device-title,
+.app-frame .softap-title,
+.app-frame .method-label,
+.app-frame .trust-device-label,
+.app-frame .restore-title,
+.app-frame .forget-device-name,
+.app-frame .version-panel-name { font-size: 14PX; line-height: 21PX; font-weight: 500; }
+.app-frame .logs-empty,
+.app-frame .trend-empty,
+.app-frame .alarm-toast-summary,
+.app-frame .alarm-history-summary { font-size: 14PX; line-height: 21PX; font-weight: 400; }
+
+/* Include pagination, dismiss and alarm controls in the platform hit target. */
+.app-frame button { min-width: var(--touch-height); min-height: var(--touch-height); }

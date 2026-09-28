@@ -1,3 +1,4 @@
+import { usePageVisible } from "../app-chrome/page-visibility";
 import { useEffect, useId } from "react";
 import { Canvas, Text, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
@@ -21,13 +22,14 @@ export function MetricChart({ title, unit, valueKey, targetKey, tone, points }: 
   const reactId = useId();
   const canvasId = `metric-${valueKey}-${reactId.replace(/[^a-zA-Z0-9]/g, "")}`;
   const dark = useAppDarkTheme();
+  const visible = usePageVisible();
   const hasValues = points.some((point) => isNumber(point[valueKey]));
 
   useEffect(() => {
-    if (!hasValues) return;
+    if (!visible || !hasValues) return;
     const timer = setTimeout(() => draw(canvasId, points, valueKey, targetKey, tone, dark), 0);
     return () => clearTimeout(timer);
-  }, [canvasId, dark, hasValues, points, targetKey, tone, valueKey]);
+  }, [visible, canvasId, dark, hasValues, points, targetKey, tone, valueKey]);
 
   return (
     <View className={`chart-card chart-${tone}`}>

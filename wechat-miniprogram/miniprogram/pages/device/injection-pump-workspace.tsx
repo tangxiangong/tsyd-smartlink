@@ -1,3 +1,6 @@
+import { usePageVisible } from "../../components/app-chrome/page-visibility";
+import { useWorkspaceTab } from "../../services/use-workspace-tab";
+import { navigateApp } from "../../services/navigation";
 import { FixedDeviceWorkspace } from "../../components/device-workspace-header/fixed-device-workspace";
 import { DeviceVersionInfo } from "../../components/device-version-info/device-version-info";
 import { PressureBar } from "./infusion-pump-workspace";
@@ -18,12 +21,14 @@ import "./infusion-pump-workspace.css";
 import "./injection-pump-workspace.css";
 
 export function InjectionPumpWorkspace({ session }: { session: DeviceSession }) {
-  const [tab, setTab] = useState<DeviceWorkspaceTab>(Taro.getCurrentInstance().router?.params.tab === "device" ? "device" : "monitor");
+  const visible = usePageVisible();
+  const [tab, setTab] = useWorkspaceTab();
   const [disconnecting, setDisconnecting] = useState(false);
   const [error, setError] = useState("");
   const state = session.injectionTelemetry;
   const model = injectionModel(session.profile.productNumber ?? session.profile.advertisedName);
   useEffect(() => {
+    if (!visible) return;
     let active = true, pending = false;
     const poll = async () => {
       if (!active || pending) return;
@@ -37,17 +42,17 @@ export function InjectionPumpWorkspace({ session }: { session: DeviceSession }) 
     void poll();
     const timer = setInterval(() => void poll(), 5000);
     return () => { active = false; clearInterval(timer); };
-  }, [session.profile.sessionId, session.profile.address, session.profile.transport]);
+  }, [visible, session.profile.sessionId, session.profile.address, session.profile.transport]);
   async function disconnect() {
     if (disconnecting) return;
     setDisconnecting(true); setError("");
-    try { await disconnectSession(session.profile); await Taro.redirectTo({ url: "/pages/overview/overview" }); }
+    try { await disconnectSession(session.profile); await navigateApp("/pages/overview/overview"); }
     catch (cause) { setError(userFacingErrorText(cause, "deviceDisconnect")); }
     finally { setDisconnecting(false); }
   }
   const mismatch = model && state?.status && model.channels !== state.status.channelCount;
   return <FixedDeviceWorkspace className="workspace injection-workspace" header={
-      <DeviceWorkspaceHeader session={session} activeTab={tab} modelName={model?.model} disconnecting={disconnecting} onSelectTab={(next) => { if (next === "logs") void Taro.redirectTo({ url: "/pages/injection-logs/injection-logs" }); else setTab(next); }} onDisconnect={() => void disconnect()} />
+      <DeviceWorkspaceHeader session={session} activeTab={tab} modelName={model?.model} disconnecting={disconnecting} onSelectTab={(next) => { if (next === "logs") void navigateApp("/pages/injection-logs/injection-logs"); else setTab(next); }} onDisconnect={() => void disconnect()} />
     }>
     {error && <View className="disconnect-error" role="alert">{error}</View>}
     {tab === "device" ? <DeviceVersionInfo session={session} modelName={model?.model ?? "--"} />

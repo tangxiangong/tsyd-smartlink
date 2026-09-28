@@ -1,3 +1,4 @@
+import { navigateApp } from "../../services/navigation";
 import { FixedDeviceWorkspace } from "../../components/device-workspace-header/fixed-device-workspace";
 import { createInjectionCurrentAlarms } from "../../services/injection-pump";
 import { INJECTION_LOG_CODES, injectionLogModule, injectionLogEvent } from "../../protocol/injection-log";
@@ -438,7 +439,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
 
   function selectWorkspaceTab(tab: DeviceWorkspaceTab): void {
     if (tab === "logs") return;
-    void Taro.redirectTo({ url: `/pages/device/device?tab=${tab}` });
+    void navigateApp(`/pages/device/device?tab=${tab}`);
   }
 
   async function handleDisconnect(): Promise<void> {
@@ -447,7 +448,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
     setDisconnectError("");
     try {
       await disconnectSession(storageSession.profile);
-      await Taro.redirectTo({ url: "/pages/overview/overview" });
+      await navigateApp("/pages/overview/overview");
     } catch (error) {
       setDisconnectError(userFacingErrorText(error, "deviceDisconnect"));
     } finally {
@@ -533,7 +534,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
             <Text className="logs-no-session-title">
               {requiredProfileId === 2 ? "未选择输液泵" : "未选择设备"}
             </Text>
-            <Button className="primary-button logs-no-session-action" onClick={() => void Taro.redirectTo({ url: "/pages/overview/overview" })}>
+            <Button className="primary-button logs-no-session-action" onClick={() => void navigateApp("/pages/overview/overview")}>
               设备
             </Button>
           </View>

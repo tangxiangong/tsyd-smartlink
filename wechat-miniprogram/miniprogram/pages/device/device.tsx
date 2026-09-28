@@ -1,3 +1,6 @@
+import { usePageVisible } from "../../components/app-chrome/page-visibility";
+import { useWorkspaceTab } from "../../services/use-workspace-tab";
+import { navigateApp } from "../../services/navigation";
 import { FixedDeviceWorkspace } from "../../components/device-workspace-header/fixed-device-workspace";
 import { DeviceVersionInfo } from "../../components/device-version-info/device-version-info";
 import { InjectionPumpWorkspace } from "./injection-pump-workspace";
@@ -72,7 +75,7 @@ function EmptyWorkspace() {
     <View className="empty-workspace surface">
       <View className="empty-workspace-icon"><AppIcon name="devices" tone="primary" /></View>
       <Text className="empty-workspace-title">未选择设备</Text>
-      <Button className="primary-button empty-workspace-action" onClick={() => void Taro.redirectTo({ url: "/pages/overview/overview" })}>
+      <Button className="primary-button empty-workspace-action" onClick={() => void navigateApp("/pages/overview/overview")}>
         设备
       </Button>
     </View>
@@ -86,10 +89,8 @@ function DeviceWorkspace({ session }: { session: DeviceSession }) {
   const runState = status?.state ?? "idle";
   const showRunDetails = runState !== "idle";
   const showComparison = shouldShowCprComparison(runState);
-  const routeTab = Taro.getCurrentInstance().router?.params.tab;
-  const [activeTab, setActiveTab] = useState<"monitor" | "device">(
-    routeTab === "device" ? "device" : "monitor",
-  );
+  const visible = usePageVisible();
+  const [activeTab, setActiveTab] = useWorkspaceTab();
   const [batteryDetails, setBatteryDetails] = useState<BatteryDetails | null>(null);
   const [batteryLoading, setBatteryLoading] = useState(false);
   const [batteryError, setBatteryError] = useState<string | null>(null);
@@ -145,12 +146,12 @@ function DeviceWorkspace({ session }: { session: DeviceSession }) {
   }, [session.profile.address, session.profile.transport]);
 
   useEffect(() => {
-    if (activeTab !== "device") return;
+    if (!visible || activeTab !== "device") return;
     void loadBattery();
     return () => {
       batteryRequestGeneration.current += 1;
     };
-  }, [activeTab, loadBattery]);
+  }, [visible, activeTab, loadBattery]);
 
   async function handleDisconnect(): Promise<void> {
     if (disconnecting) return;
@@ -158,7 +159,7 @@ function DeviceWorkspace({ session }: { session: DeviceSession }) {
     setDisconnectError("");
     try {
       await disconnectSession(session.profile);
-      await Taro.redirectTo({ url: "/pages/overview/overview" });
+      await navigateApp("/pages/overview/overview");
     } catch (error) {
       setDisconnectError(userFacingErrorText(error, "deviceDisconnect"));
     } finally {
@@ -168,7 +169,7 @@ function DeviceWorkspace({ session }: { session: DeviceSession }) {
 
   function selectWorkspaceTab(tab: DeviceWorkspaceTab): void {
     if (tab === "logs") {
-      void Taro.redirectTo({ url: "/pages/logs/logs" });
+      void navigateApp("/pages/logs/logs");
       return;
     }
     setActiveTab(tab);
