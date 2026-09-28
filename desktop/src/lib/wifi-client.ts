@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { diagnosticInvoke } from "./runtime-log";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   BatteryDetails,
@@ -44,7 +44,7 @@ function mapWifiPairingError(error: unknown): Error {
 
 export async function connectWifiDevice(input: WifiConnectInput): Promise<WifiConnectedDevice> {
   try {
-    return await invoke<WifiConnectedDevice>("wifi_connect", { request: input });
+    return await diagnosticInvoke<WifiConnectedDevice>("wifi_connect", { request: input });
   } catch (error) {
     throw mapWifiPairingError(error);
   }
@@ -52,7 +52,7 @@ export async function connectWifiDevice(input: WifiConnectInput): Promise<WifiCo
 
 export async function connectTrustedWifiDevice(deviceId: string): Promise<WifiConnectedDevice> {
   try {
-    return await invoke<WifiConnectedDevice>("wifi_connect_trusted", {
+    return await diagnosticInvoke<WifiConnectedDevice>("wifi_connect_trusted", {
       request: { deviceId },
     });
   } catch (error) {
@@ -61,16 +61,16 @@ export async function connectTrustedWifiDevice(deviceId: string): Promise<WifiCo
 }
 
 export function scanLanWifiDevices(): Promise<LanWifiDevice[]> {
-  return invoke<LanWifiDevice[]>("wifi_scan_lan");
+  return diagnosticInvoke<LanWifiDevice[]>("wifi_scan_lan");
 }
 
 /** Device ids of the trusted WiFi devices reachable at their saved address. */
 export function scanTrustedWifiPresence(): Promise<string[]> {
-  return invoke<string[]>("wifi_trusted_presence");
+  return diagnosticInvoke<string[]>("wifi_trusted_presence");
 }
 
 export function loadTrustedWifiDevices(): Promise<TrustedWifiDevice[]> {
-  return invoke<TrustedWifiDevice[]>("wifi_trusted_devices");
+  return diagnosticInvoke<TrustedWifiDevice[]>("wifi_trusted_devices");
 }
 
 export function trustWifiDevice(input: {
@@ -83,23 +83,23 @@ export function trustWifiDevice(input: {
   lastConnectedAt: string;
   pairingPin?: string;
 }): Promise<TrustedWifiDevice> {
-  return invoke<TrustedWifiDevice>("wifi_trust_device", { request: input });
+  return diagnosticInvoke<TrustedWifiDevice>("wifi_trust_device", { request: input });
 }
 
 export function forgetTrustedWifiDevice(deviceId: string): Promise<void> {
-  return invoke<void>("wifi_forget_trusted_device", { request: { deviceId } });
+  return diagnosticInvoke<void>("wifi_forget_trusted_device", { request: { deviceId } });
 }
 
 export function disconnectWifiDevice(endpoint: string): Promise<void> {
-  return invoke<void>("wifi_disconnect", { request: { endpoint } });
+  return diagnosticInvoke<void>("wifi_disconnect", { request: { endpoint } });
 }
 
 export function startWifiStream(endpoint: string): Promise<void> {
-  return invoke<void>("wifi_start_stream", { request: { endpoint } });
+  return diagnosticInvoke<void>("wifi_start_stream", { request: { endpoint } });
 }
 
 export function stopWifiStream(endpoint: string): Promise<void> {
-  return invoke<void>("wifi_stop_stream", { request: { endpoint } });
+  return diagnosticInvoke<void>("wifi_stop_stream", { request: { endpoint } });
 }
 
 export type WifiTelemetrySessionDeps = {
@@ -186,18 +186,18 @@ async function establishConnectedWifiSession(
 }
 
 export function getWifiStatus(endpoint: string): Promise<BleStatusEvent | null> {
-  return invoke<BleStatusEvent | null>("wifi_get_status", { request: { endpoint } });
+  return diagnosticInvoke<BleStatusEvent | null>("wifi_get_status", { request: { endpoint } });
 }
 
 export function getWifiBattery(endpoint: string): Promise<BatteryDetails> {
-  return invoke<BatteryDetails>("wifi_get_battery", { request: { endpoint } });
+  return diagnosticInvoke<BatteryDetails>("wifi_get_battery", { request: { endpoint } });
 }
 
 export function loadWifiHistory(
   endpoint: string,
   limit = 50,
 ): Promise<HistoricalLogRecord[]> {
-  return invoke<HistoricalLogRecord[]>("wifi_load_history", {
+  return diagnosticInvoke<HistoricalLogRecord[]>("wifi_load_history", {
     request: { endpoint, limit },
   });
 }
@@ -210,13 +210,13 @@ export function loadWifiHistoryPage(
   pageSize = 10,
   scanSize = pageSize,
 ): Promise<HistoryPage> {
-  return invoke<HistoryPage>("wifi_load_history_page", {
+  return diagnosticInvoke<HistoryPage>("wifi_load_history_page", {
     request: { endpoint, requestId, cursor, filters, pageSize, scanSize },
   });
 }
 
 export function loadWifiLogStorage(endpoint: string): Promise<LogStorageInfo> {
-  return invoke<LogStorageInfo>("wifi_load_log_storage", { request: { endpoint } });
+  return diagnosticInvoke<LogStorageInfo>("wifi_load_log_storage", { request: { endpoint } });
 }
 
 export function listenWifiConnectionState(

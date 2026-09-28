@@ -31,6 +31,7 @@ use std::{
 use rust_xlsxwriter::{Format, Workbook};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::UpdaterExt;
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -172,31 +173,67 @@ struct LatestReleaseInfo {
     published_at: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct TelemetryDiagnosticEventRequest {
-    endpoint: String,
-    attempt: u8,
-    max_attempts: u8,
-    outcome: String,
-    raw_error: Option<String>,
+struct RuntimeDiagnosticRequest {
+    level: String,
+    event: String,
+    #[serde(default)]
+    context: diagnostic_log::Context,
+    #[serde(default)]
+    fields: serde_json::Value,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct WifiSampleDiagnosticEventRequest {
-    session_id: String,
-    stage: String,
-    routed: Option<bool>,
-    spo2_percent: Option<u8>,
-    pulse_rate_bpm: Option<u16>,
+#[tauri::command]
+fn record_runtime_diagnostic(request: RuntimeDiagnosticRequest) -> Result<(), String> {
+    if !matches!(request.level.as_str(), "DEBUG" | "INFO" | "WARN" | "ERROR")
+        || request.event.len() > 128
+        || !request.event.starts_with("ui.")
+        || !request
+            .event
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_')
+        || request.fields.to_string().len() > 32768
+    {
+        return Err("invalid diagnostic event".into());
+    }
+    diagnostic_log::record_context(
+        &request.level,
+        &request.event,
+        request.fields,
+        request.context,
+    );
+    Ok(())
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct UiErrorDiagnosticEventRequest {
-    context: String,
-    raw_error: String,
+#[tauri::command]
+fn diagnostic_health() -> diagnostic_log::Health {
+    diagnostic_log::health()
+}
+
+#[tauri::command]
+fn set_diagnostic_debug(enabled: bool) -> Result<(), String> {
+    diagnostic_log::set_debug(enabled)
+}
+
+#[tauri::command]
+async fn flush_diagnostics() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(diagnostic_log::flush)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn open_diagnostic_folder(app: AppHandle) -> Result<(), String> {
+    let directory = app.path().app_log_dir().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+        app.opener()
+            .open_path(directory.to_string_lossy(), None::<&str>)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -211,107 +248,6 @@ async fn clear_diagnostic_cache() -> Result<u64, String> {
     tauri::async_runtime::spawn_blocking(diagnostic_log::clear_cache)
         .await
         .map_err(|error| format!("clear diagnostic cache: {error}"))?
-}
-
-#[tauri::command]
-fn record_telemetry_diagnostic_event(
-    request: TelemetryDiagnosticEventRequest,
-) -> Result<(), String> {
-    if request.attempt == 0
-        || request.attempt > request.max_attempts
-        || !matches!(request.outcome.as_str(), "started" | "succeeded" | "failed")
-    {
-        return Err("invalid telemetry diagnostic event".to_string());
-    }
-    diagnostic_log::event(
-        if request.outcome == "failed" {
-            "ERROR"
-        } else {
-            "INFO"
-        },
-        "telemetry.retry",
-        &format!(
-            "endpoint={} attempt={} max_attempts={} outcome={} raw_error={:?}",
-            request.endpoint,
-            request.attempt,
-            request.max_attempts,
-            request.outcome,
-            request.raw_error
-        ),
-    );
-    Ok(())
-}
-
-#[tauri::command]
-fn record_wifi_sample_diagnostic_event(
-    request: WifiSampleDiagnosticEventRequest,
-) -> Result<(), String> {
-    if !request.session_id.starts_with("wifi:")
-        || !matches!(request.stage.as_str(), "received" | "stale-cleared")
-        || request.spo2_percent.is_some_and(|value| value > 100)
-        || request.pulse_rate_bpm.is_some_and(|value| value > 300)
-    {
-        return Err("invalid WiFi sample diagnostic event".to_string());
-    }
-    diagnostic_log::event(
-        if request.routed == Some(false) {
-            "WARN"
-        } else {
-            "INFO"
-        },
-        "telemetry.wifi.sample.frontend",
-        &format!(
-            "session_id={} stage={} routed={:?} spo2_percent={:?} pulse_rate_bpm={:?}",
-            request.session_id,
-            request.stage,
-            request.routed,
-            request.spo2_percent,
-            request.pulse_rate_bpm
-        ),
-    );
-    Ok(())
-}
-
-#[tauri::command]
-fn record_ui_error_diagnostic_event(request: UiErrorDiagnosticEventRequest) -> Result<(), String> {
-    const CONTEXTS: &[&str] = &[
-        "general",
-        "bluetoothScan",
-        "bluetoothConnect",
-        "wifiScan",
-        "wifiPresence",
-        "wifiNetwork",
-        "wifiConnect",
-        "batteryRead",
-        "logStorage",
-        "logHistory",
-        "logExport",
-        "deviceDisconnect",
-        "deviceForget",
-        "updateCheck",
-        "updateInstall",
-    ];
-    if !CONTEXTS.contains(&request.context.as_str()) {
-        return Err("invalid UI error diagnostic context".to_string());
-    }
-    let raw_error: String = request
-        .raw_error
-        .chars()
-        .take(2_048)
-        .map(|character| {
-            if matches!(character, '\r' | '\n' | '\t') {
-                ' '
-            } else {
-                character
-            }
-        })
-        .collect();
-    diagnostic_log::event(
-        "ERROR",
-        "ui.operation.error",
-        &format!("context={} raw_error={raw_error:?}", request.context),
-    );
-    Ok(())
 }
 
 pub fn trusted_device_store(
@@ -363,69 +299,118 @@ async fn latest_release_info(app: AppHandle) -> Result<LatestReleaseInfo, String
 fn export_machine_logs(
     app: AppHandle,
     request: ExportLogsRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<ExportLogsResult, String> {
-    let total = request.logs.len();
-    emit_export_progress(&app, ExportPhase::Preparing, 0, total, &request.path)?;
-    create_export_file(&request.path, &request.locale, request.format)?;
-    if let Err(error) = append_export_records(
-        &request.path,
-        &request.logs,
-        &request.locale,
-        request.format,
-        &request.context,
+    crate::diagnostic_log::operation_sync("export_machine_logs", diagnostic_context, false, || {
+        let total = request.logs.len();
+        emit_export_progress(&app, ExportPhase::Preparing, 0, total, &request.path)?;
+        create_export_file(&request.path, &request.locale, request.format)?;
+        if let Err(error) = append_export_records(
+            &request.path,
+            &request.logs,
+            &request.locale,
+            request.format,
+            &request.context,
+        )
+        .and_then(|()| finish_export_file(&request.path, request.format))
+        {
+            return match abort_export_file(&request.path, request.format) {
+                Ok(()) => Err(error),
+                Err(cleanup) => Err(format!("{error}；{cleanup}")),
+            };
+        }
+        emit_export_progress(&app, ExportPhase::Writing, total, total, &request.path)?;
+
+        emit_export_progress(&app, ExportPhase::Finished, total, total, &request.path)?;
+
+        Ok(ExportLogsResult {
+            path: request.path,
+            record_count: total,
+        })
+    })
+}
+
+#[tauri::command]
+fn start_machine_log_export(
+    request: ExportStartRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
+) -> Result<u64, String> {
+    crate::diagnostic_log::operation_sync(
+        "start_machine_log_export",
+        diagnostic_context,
+        false,
+        || {
+            create_export_file(&request.path, &request.locale, request.format)?;
+            export_file_length(&request.path, request.format)
+        },
     )
-    .and_then(|()| finish_export_file(&request.path, request.format))
-    {
-        return match abort_export_file(&request.path, request.format) {
-            Ok(()) => Err(error),
-            Err(cleanup) => Err(format!("{error}；{cleanup}")),
-        };
-    }
-    emit_export_progress(&app, ExportPhase::Writing, total, total, &request.path)?;
-
-    emit_export_progress(&app, ExportPhase::Finished, total, total, &request.path)?;
-
-    Ok(ExportLogsResult {
-        path: request.path,
-        record_count: total,
-    })
 }
 
 #[tauri::command]
-fn start_machine_log_export(request: ExportStartRequest) -> Result<u64, String> {
-    create_export_file(&request.path, &request.locale, request.format)?;
-    export_file_length(&request.path, request.format)
+fn append_machine_log_export(
+    request: ExportAppendRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
+) -> Result<u64, String> {
+    crate::diagnostic_log::operation_sync(
+        "append_machine_log_export",
+        diagnostic_context,
+        true,
+        || {
+            append_export_records(
+                &request.path,
+                &request.logs,
+                &request.locale,
+                request.format,
+                &request.context,
+            )?;
+            export_file_length(&request.path, request.format)
+        },
+    )
 }
 
 #[tauri::command]
-fn append_machine_log_export(request: ExportAppendRequest) -> Result<u64, String> {
-    append_export_records(
-        &request.path,
-        &request.logs,
-        &request.locale,
-        request.format,
-        &request.context,
-    )?;
-    export_file_length(&request.path, request.format)
+fn finish_machine_log_export(
+    request: ExportFinishRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
+) -> Result<ExportLogsResult, String> {
+    crate::diagnostic_log::operation_sync(
+        "finish_machine_log_export",
+        diagnostic_context,
+        false,
+        || {
+            finish_export_file(&request.path, request.format)?;
+            Ok(ExportLogsResult {
+                path: request.path,
+                record_count: request.record_count,
+            })
+        },
+    )
 }
 
 #[tauri::command]
-fn finish_machine_log_export(request: ExportFinishRequest) -> Result<ExportLogsResult, String> {
-    finish_export_file(&request.path, request.format)?;
-    Ok(ExportLogsResult {
-        path: request.path,
-        record_count: request.record_count,
-    })
+fn abort_machine_log_export(
+    request: ExportAbortRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
+) -> Result<(), String> {
+    crate::diagnostic_log::operation_sync(
+        "abort_machine_log_export",
+        diagnostic_context,
+        false,
+        || abort_export_file(&request.path, request.format),
+    )
 }
 
 #[tauri::command]
-fn abort_machine_log_export(request: ExportAbortRequest) -> Result<(), String> {
-    abort_export_file(&request.path, request.format)
-}
-
-#[tauri::command]
-fn truncate_machine_log_export(request: ExportTruncateRequest) -> Result<(), String> {
-    truncate_export_file(&request.path, request.format, request.committed_bytes)
+fn truncate_machine_log_export(
+    request: ExportTruncateRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
+) -> Result<(), String> {
+    crate::diagnostic_log::operation_sync(
+        "truncate_machine_log_export",
+        diagnostic_context,
+        true,
+        || truncate_export_file(&request.path, request.format, request.committed_bytes),
+    )
 }
 
 fn create_export_file(path: &str, locale: &str, format: ExportFormat) -> Result<(), String> {
@@ -838,8 +823,14 @@ fn csv_safe_cell(value: &str) -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    diagnostic_log::install_panic_hook();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -849,22 +840,31 @@ pub fn run() {
         .manage(wifi_onboarding::WifiOnboardingState::default())
         .manage(wifi_provisioning::WifiProvisioningState::default())
         .setup(|app| {
-            let log_dir = app
+            if let Err(error) = app
                 .path()
                 .app_log_dir()
-                .map_err(|error| format!("resolve app_log_dir: {error}"))?;
-            diagnostic_log::initialize(log_dir)?;
+                .map_err(|e| e.to_string())
+                .and_then(diagnostic_log::initialize)
+            {
+                eprintln!("Unable to initialize application logs: {error}");
+            }
+            diagnostic_log::record("INFO", "app.ready", serde_json::json!({}));
             let app_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let state = app_handle.state::<wifi_provisioning::WifiProvisioningState>();
                 if let Err(error) = wifi_provisioning::cleanup_stale_profiles_once(&state).await {
-                    eprintln!("Unable to clean stale SoftAP profiles: {error}");
+                    diagnostic_log::event("ERROR", "app.network_cleanup.failed", &error);
                 }
             });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             diagnostic_cache_bytes,
+            record_runtime_diagnostic,
+            diagnostic_health,
+            set_diagnostic_debug,
+            flush_diagnostics,
+            open_diagnostic_folder,
             clear_diagnostic_cache,
             desktop_serial::serial_ports,
             desktop_serial::serial_connect,
@@ -878,9 +878,6 @@ pub fn run() {
             finish_machine_log_export,
             abort_machine_log_export,
             truncate_machine_log_export,
-            record_telemetry_diagnostic_event,
-            record_wifi_sample_diagnostic_event,
-            record_ui_error_diagnostic_event,
             desktop_ble::ble_scan,
             desktop_ble::ble_trusted_devices,
             desktop_ble::ble_connect,
@@ -921,7 +918,11 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
     app.run(|app_handle, event| {
+        if matches!(event, tauri::RunEvent::Exit) {
+            diagnostic_log::shutdown();
+        }
         if let tauri::RunEvent::ExitRequested { api, .. } = event {
+            diagnostic_log::record("INFO", "app.exit.requested", serde_json::json!({}));
             let state = app_handle.state::<wifi_provisioning::WifiProvisioningState>();
             if state.begin_exit_cleanup() {
                 api.prevent_exit();
@@ -932,7 +933,7 @@ pub fn run() {
                         wifi_provisioning::restore_on_exit(&state).await
                     };
                     if let Err(error) = restore_result {
-                        eprintln!("Unable to restore WiFi before exit: {error}");
+                        diagnostic_log::event("ERROR", "app.network_restore.failed", &error);
                     }
                     app_handle.exit(0);
                 });

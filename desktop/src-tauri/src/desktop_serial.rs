@@ -71,20 +71,25 @@ struct ConnectionEvent {
     state: &'static str,
 }
 #[tauri::command]
-pub async fn serial_ports() -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        tokio_serial::available_ports()
-            .map(|ports| {
-                ports
-                    .into_iter()
-                    .map(|port| port.port_name)
-                    .filter(|port_name| !is_hidden_serial_port(port_name))
-                    .collect()
-            })
-            .map_err(|e| format!("无法枚举串口：{e}"))
+pub async fn serial_ports(
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
+) -> Result<Vec<String>, String> {
+    crate::diagnostic_log::operation("serial_ports", diagnostic_context, false, async {
+        tauri::async_runtime::spawn_blocking(|| {
+            tokio_serial::available_ports()
+                .map(|ports| {
+                    ports
+                        .into_iter()
+                        .map(|port| port.port_name)
+                        .filter(|port_name| !is_hidden_serial_port(port_name))
+                        .collect()
+                })
+                .map_err(|e| format!("无法枚举串口：{e}"))
+        })
+        .await
+        .map_err(|e| e.to_string())?
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 #[cfg(target_os = "macos")]
@@ -94,7 +99,10 @@ fn is_hidden_serial_port(port_name: &str) -> bool {
     };
     device_name == "tty"
         || device_name.starts_with("tty.")
-        || matches!(device_name, "cu.debug-console" | "cu.Bluetooth-Incoming-Port")
+        || matches!(
+            device_name,
+            "cu.debug-console" | "cu.Bluetooth-Incoming-Port"
+        )
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -103,6 +111,11 @@ fn is_hidden_serial_port(_port_name: &str) -> bool {
 }
 impl Session {
     fn failed(&self) {
+        crate::diagnostic_log::record(
+            "WARN",
+            "serial.disconnected",
+            serde_json::json!({"session_id": self.id, "port": self.port_name, "reason": "request_failed"}),
+        );
         if self.alive.swap(false, Ordering::SeqCst) {
             let _ = self.app.emit(
                 "serial-connection-state",
@@ -122,7 +135,15 @@ impl Session {
         if op != 3 && !self.alive.load(Ordering::SeqCst) {
             return Err("串口已断开".into());
         }
+        let started = std::time::Instant::now();
         let result = exchange(port, self.profile, op, payload).await;
+        if let Err(error) = &result {
+            crate::diagnostic_log::record(
+                "ERROR",
+                "serial.request.failed",
+                serde_json::json!({"session_id": self.id, "port": self.port_name, "profile_id": self.profile, "op": op, "seq": port.seq, "elapsed_ms": started.elapsed().as_millis(), "error": error}),
+            );
+        }
         if result.is_err() {
             *guard = None;
             self.failed();
@@ -297,79 +318,89 @@ pub async fn serial_connect(
     app: AppHandle,
     state: State<'_, DesktopSerialState>,
     request: ConnectRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<Connected, String> {
-    let baud = match request.profile_id {
-        2 => 115200,
-        3 => 9600,
-        _ => return Err("只支持输液泵和注射泵".into()),
-    };
-    if request.pairing_pin.len() != 6 || !request.pairing_pin.bytes().all(|b| b.is_ascii_digit()) {
-        return Err("PIN_INVALID".into());
-    }
-    let mut sessions = state.sessions.lock().await;
-    if sessions
-        .values()
-        .any(|s| s.port_name == request.port_name && s.alive.load(Ordering::SeqCst))
-    {
-        return Err("该串口已经连接".into());
-    }
-    sessions.retain(|_, s| s.alive.load(Ordering::SeqCst));
-    let stream = tokio_serial::new(&request.port_name, baud)
-        .data_bits(tokio_serial::DataBits::Eight)
-        .parity(tokio_serial::Parity::None)
-        .stop_bits(tokio_serial::StopBits::One)
-        .flow_control(tokio_serial::FlowControl::None)
-        .open_native_async()
-        .map_err(|e| format!("无法打开串口：{e}"))?;
-    let id = uuid::Uuid::new_v4().to_string();
-    let session = Arc::new(Session {
-        port: Mutex::new(Some(Port { stream, seq: 0 })),
-        profile: request.profile_id,
-        port_name: request.port_name.clone(),
-        id: id.clone(),
-        app,
-        alive: AtomicBool::new(true),
-        generation: AtomicU64::new(0),
-        operation: Mutex::new(()),
-    });
-    // Let the pump expire any partial legacy debug command before AUTH.
-    // Its receive parser uses a 500 ms inter-byte timeout. Wait even when
-    // another type is selected: the physical device may still be an infusion pump.
-    tokio::time::sleep(Duration::from_millis(550)).await;
-    let identity = session.request(1, request.pairing_pin.as_bytes()).await?;
-    if identity.len() < 4 {
-        return Err("串口设备身份格式不正确".into());
-    }
-    let product_number = std::str::from_utf8(&identity[3..])
-        .map_err(|_| "串口设备编号格式不正确")?
-        .to_string();
-    if product_number.len() > 24
-        || !product_number.starts_with("TS-")
-        || !product_number
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    {
-        return Err("串口设备编号格式不正确".into());
-    }
-    let result = Connected {
-        id: id.clone(),
-        port_name: request.port_name.clone(),
-        profile_id: session.profile,
-        firmware: format!("{}.{}.{}", identity[0], identity[1], identity[2]),
-        product_number,
-    };
-    sessions.insert(id, session.clone());
-    let weak = Arc::downgrade(&session);
-    tauri::async_runtime::spawn(async move {
-        loop {
-            tokio::time::sleep(Duration::from_secs(3)).await;
-            let Some(session) = weak.upgrade() else { break };
-            if !session.alive.load(Ordering::SeqCst) || session.request(2, &[]).await.is_err() {
-                break;
-            }
+    crate::diagnostic_log::operation("serial_connect", diagnostic_context, false, async {
+        let baud = match request.profile_id {
+            2 => 115200,
+            3 => 9600,
+            _ => return Err("只支持输液泵和注射泵".into()),
+        };
+        if request.pairing_pin.len() != 6
+            || !request.pairing_pin.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Err("PIN_INVALID".into());
         }
-    });
-    Ok(result)
+        let mut sessions = state.sessions.lock().await;
+        if sessions
+            .values()
+            .any(|s| s.port_name == request.port_name && s.alive.load(Ordering::SeqCst))
+        {
+            return Err("该串口已经连接".into());
+        }
+        sessions.retain(|_, s| s.alive.load(Ordering::SeqCst));
+        crate::diagnostic_log::record("INFO", "serial.port.opening", serde_json::json!({"port": request.port_name, "baud": baud, "profile_id": request.profile_id}));
+        let stream = tokio_serial::new(&request.port_name, baud)
+            .data_bits(tokio_serial::DataBits::Eight)
+            .parity(tokio_serial::Parity::None)
+            .stop_bits(tokio_serial::StopBits::One)
+            .flow_control(tokio_serial::FlowControl::None)
+            .open_native_async()
+            .map_err(|e| format!("无法打开串口：{e}"))?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let session = Arc::new(Session {
+            port: Mutex::new(Some(Port { stream, seq: 0 })),
+            profile: request.profile_id,
+            port_name: request.port_name.clone(),
+            id: id.clone(),
+            app,
+            alive: AtomicBool::new(true),
+            generation: AtomicU64::new(0),
+            operation: Mutex::new(()),
+        });
+        // Let the pump expire any partial legacy debug command before AUTH.
+        // Its receive parser uses a 500 ms inter-byte timeout. Wait even when
+        // another type is selected: the physical device may still be an infusion pump.
+        tokio::time::sleep(Duration::from_millis(550)).await;
+        crate::diagnostic_log::record("INFO", "serial.auth.started", serde_json::json!({"session_id": session.id}));
+        let identity = session.request(1, request.pairing_pin.as_bytes()).await?;
+        if identity.len() < 4 {
+            return Err("串口设备身份格式不正确".into());
+        }
+        let product_number = std::str::from_utf8(&identity[3..])
+            .map_err(|_| "串口设备编号格式不正确")?
+            .to_string();
+        if product_number.len() > 24
+            || !product_number.starts_with("TS-")
+            || !product_number
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return Err("串口设备编号格式不正确".into());
+        }
+        let result = Connected {
+            id: id.clone(),
+            port_name: request.port_name.clone(),
+            profile_id: session.profile,
+            firmware: format!("{}.{}.{}", identity[0], identity[1], identity[2]),
+            product_number,
+        };
+        crate::diagnostic_log::record("INFO", "serial.connected", serde_json::json!({"session_id": session.id, "port": session.port_name, "firmware": result.firmware, "product_number": result.product_number}));
+        sessions.insert(id, session.clone());
+        let weak = Arc::downgrade(&session);
+        let context = crate::diagnostic_log::current_context();
+        tauri::async_runtime::spawn(crate::diagnostic_log::with_context(context, async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                let Some(session) = weak.upgrade() else { break };
+                if !session.alive.load(Ordering::SeqCst) || session.request(2, &[]).await.is_err() {
+                    break;
+                }
+            }
+        }));
+        Ok(result)
+    })
+    .await
 }
 async fn session(state: &DesktopSerialState, id: &str) -> Result<Arc<Session>, String> {
     state
@@ -384,32 +415,50 @@ async fn session(state: &DesktopSerialState, id: &str) -> Result<Arc<Session>, S
 pub async fn serial_disconnect(
     state: State<'_, DesktopSerialState>,
     id: String,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<(), String> {
-    let removed = state.sessions.lock().await.remove(&id);
-    if let Some(session) = removed {
-        session.alive.store(false, Ordering::SeqCst);
-        let _ = session.request(3, &[]).await;
-        *session.port.lock().await = None;
-    }
-    Ok(())
+    crate::diagnostic_log::operation("serial_disconnect", diagnostic_context, false, async {
+        let removed = state.sessions.lock().await.remove(&id);
+        if let Some(session) = removed {
+            session.alive.store(false, Ordering::SeqCst);
+            let _ = session.request(3, &[]).await;
+            *session.port.lock().await = None;
+            crate::diagnostic_log::record("INFO", "serial.disconnected", serde_json::json!({"session_id": session.id, "port": session.port_name, "reason": "user_requested"}));
+        }
+        Ok(())
+    })
+    .await
 }
 #[tauri::command]
 pub async fn serial_load_history_page(
     state: State<'_, DesktopSerialState>,
     request: WifiHistoryPageRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<HistoryPageDto, String> {
-    let session = session(&state, &request.endpoint).await?;
-    session
-        .generation
-        .fetch_max(request.request_id, Ordering::SeqCst);
-    session.load_history_page(request).await
+    crate::diagnostic_log::operation(
+        "serial_load_history_page",
+        diagnostic_context,
+        true,
+        async {
+            let session = session(&state, &request.endpoint).await?;
+            session
+                .generation
+                .fetch_max(request.request_id, Ordering::SeqCst);
+            session.load_history_page(request).await
+        },
+    )
+    .await
 }
 #[tauri::command]
 pub async fn serial_load_log_storage(
     state: State<'_, DesktopSerialState>,
     id: String,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<LogStorageDto, String> {
-    session(&state, &id).await?.load_log_storage().await
+    crate::diagnostic_log::operation("serial_load_log_storage", diagnostic_context, true, async {
+        session(&state, &id).await?.load_log_storage().await
+    })
+    .await
 }
 
 async fn exchange(

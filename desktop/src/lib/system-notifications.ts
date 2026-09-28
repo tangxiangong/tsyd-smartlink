@@ -1,3 +1,4 @@
+import { logError, logRuntime } from "./runtime-log";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { requestPermission } from "@tauri-apps/plugin-notification";
 import type { RealtimeAlarmSource } from "./components/RealtimeAlarmCenter";
@@ -23,13 +24,15 @@ export function createSystemNotifier(backend: NotificationBackend) {
         if (!permissionRequest && permissionRequested) return;
         permissionRequest ??= backend.request().then((result) => {
           permissionRequested = true;
+          logRuntime("notification.permission", { result });
           return result === "granted";
         }).finally(() => { permissionRequest = undefined; });
         if (!await permissionRequest) return;
       }
       await backend.send(notification);
+      logRuntime("notification.submitted");
     } catch (error) {
-      console.warn("Unable to send system notification", error);
+      logError("notification.failed", error);
     }
   };
 }

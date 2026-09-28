@@ -222,7 +222,11 @@ fn platform_current_wifi_is_24ghz(expected_ssid: &str) -> Result<bool, String> {
         .ok_or_else(|| "macOS 无法读取当前 WiFi 信道".to_string())?;
     let channel_number = unsafe { channel.channelNumber() };
     let band = unsafe { channel.channelBand() }.0;
-    eprintln!("[WiFi] 当前信道：{channel_number}，CoreWLAN 频段：{band}");
+    crate::diagnostic_log::record(
+        "DEBUG",
+        "host.wifi.band",
+        serde_json::json!({"channel": channel_number, "band": band}),
+    );
     Ok((1..=14).contains(&channel_number))
 }
 

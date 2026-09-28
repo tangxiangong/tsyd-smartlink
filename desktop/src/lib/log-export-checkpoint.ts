@@ -6,6 +6,7 @@ export type LogExportCheckpointStatus = "running" | "paused" | "interrupted";
 
 export type LogExportCheckpoint = {
   version: 1;
+  operationId?: string;
   deviceKey: string;
   path: string;
   format: LogExportFormat;
@@ -77,6 +78,7 @@ function isCheckpoint(value: unknown): value is LogExportCheckpoint {
   const checkpoint = value as Partial<LogExportCheckpoint>;
   return (
     checkpoint.version === 1 &&
+    (checkpoint.operationId === undefined || (typeof checkpoint.operationId === "string" && checkpoint.operationId.length <= 128)) &&
     typeof checkpoint.deviceKey === "string" &&
     typeof checkpoint.path === "string" && checkpoint.path.length > 0 &&
     ["csv", "txt", "xlsx"].includes(checkpoint.format ?? "") &&

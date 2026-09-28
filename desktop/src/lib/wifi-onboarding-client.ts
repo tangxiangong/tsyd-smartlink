@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { diagnosticInvoke } from "./runtime-log";
 
 export type WifiOnboardingMethod = "ble" | "softap";
 
@@ -208,6 +208,7 @@ export function normalizeWifiOnboardingError(
   fallbackCode: WifiOnboardingErrorCode = "internal",
 ): WifiOnboardingClientError {
   if (error instanceof WifiOnboardingClientError) return error;
+  if (error instanceof Error && isRecord(error.cause) && errorCodes.has(error.cause.code as WifiOnboardingErrorCode)) return normalizeWifiOnboardingError(error.cause, fallbackCode);
 
   if (isRecord(error) && errorCodes.has(error.code as WifiOnboardingErrorCode)) {
     const field =
@@ -243,7 +244,7 @@ async function invokeNormalized<T>(
 }
 
 export function createWifiOnboardingClient(
-  invokeCommand: WifiOnboardingInvoke = invoke as WifiOnboardingInvoke,
+  invokeCommand: WifiOnboardingInvoke = diagnosticInvoke as WifiOnboardingInvoke,
 ): WifiOnboardingClient {
   return {
     capabilities: (request) =>

@@ -1,3 +1,4 @@
+import { diagnosticInvoke } from "./runtime-log";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
@@ -55,23 +56,23 @@ export function normalizeBleConnectError(error: unknown): unknown {
 }
 
 export function scanBleDevices(): Promise<BleDevice[]> {
-  return invoke<BleDevice[]>("ble_scan");
+  return diagnosticInvoke<BleDevice[]>("ble_scan");
 }
 
 export function loadTrustedBleDevices(): Promise<TrustedBleDevice[]> {
-  return invoke<TrustedBleDevice[]>("ble_trusted_devices");
+  return diagnosticInvoke<TrustedBleDevice[]>("ble_trusted_devices");
 }
 
 export async function connectBleDevice(input: BleConnectInput): Promise<BleConnectedDevice> {
   try {
-    return await invoke<BleConnectedDevice>("ble_connect", { request: input });
+    return await diagnosticInvoke<BleConnectedDevice>("ble_connect", { request: input });
   } catch (error) {
     throw normalizeBleConnectError(error);
   }
 }
 
 export function scanWifiOverBle(peripheralId: string): Promise<BleWifiNetwork[]> {
-  return invoke<BleWifiNetwork[]>("ble_wifi_scan", { request: { peripheralId } });
+  return diagnosticInvoke<BleWifiNetwork[]>("ble_wifi_scan", { request: { peripheralId } });
 }
 
 export function getCurrentWifiNetwork(): Promise<CurrentWifiNetwork> {
@@ -125,34 +126,34 @@ export async function establishBleTelemetrySession(
 }
 
 export function disconnectBleDevice(peripheralId: string): Promise<void> {
-  return invoke<void>("ble_disconnect", { request: { peripheralId } });
+  return diagnosticInvoke<void>("ble_disconnect", { request: { peripheralId } });
 }
 
 export function forgetBleDevice(peripheralId: string): Promise<void> {
-  return invoke<void>("ble_forget", { request: { peripheralId } });
+  return diagnosticInvoke<void>("ble_forget", { request: { peripheralId } });
 }
 
 export function startBleStream(peripheralId: string): Promise<void> {
-  return invoke<void>("ble_start_stream", { request: { peripheralId } });
+  return diagnosticInvoke<void>("ble_start_stream", { request: { peripheralId } });
 }
 
 export function stopBleStream(peripheralId: string): Promise<void> {
-  return invoke<void>("ble_stop_stream", { request: { peripheralId } });
+  return diagnosticInvoke<void>("ble_stop_stream", { request: { peripheralId } });
 }
 
 export function getBleStatus(peripheralId: string): Promise<BleStatusEvent | null> {
-  return invoke<BleStatusEvent | null>("ble_get_status", { request: { peripheralId } });
+  return diagnosticInvoke<BleStatusEvent | null>("ble_get_status", { request: { peripheralId } });
 }
 
 export function getBleBattery(peripheralId: string): Promise<BatteryDetails> {
-  return invoke<BatteryDetails>("ble_get_battery", { request: { peripheralId } });
+  return diagnosticInvoke<BatteryDetails>("ble_get_battery", { request: { peripheralId } });
 }
 
 export function loadBleHistory(
   peripheralId: string,
   limit = 50,
 ): Promise<HistoricalLogRecord[]> {
-  return invoke<HistoricalLogRecord[]>("ble_load_history", {
+  return diagnosticInvoke<HistoricalLogRecord[]>("ble_load_history", {
     request: { peripheralId, limit },
   });
 }
@@ -165,13 +166,13 @@ export function loadBleHistoryPage(
   pageSize = 10,
   scanSize = pageSize,
 ): Promise<HistoryPage> {
-  return invoke<HistoryPage>("ble_load_history_page", {
+  return diagnosticInvoke<HistoryPage>("ble_load_history_page", {
     request: { peripheralId, requestId, cursor, filters, pageSize, scanSize },
   });
 }
 
 export function loadBleLogStorage(peripheralId: string): Promise<LogStorageInfo> {
-  return invoke<LogStorageInfo>("ble_load_log_storage", { request: { peripheralId } });
+  return diagnosticInvoke<LogStorageInfo>("ble_load_log_storage", { request: { peripheralId } });
 }
 
 export function listenBleStatus(listener: (event: BleStatusEvent) => void): Promise<UnlistenFn> {

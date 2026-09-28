@@ -1,3 +1,4 @@
+import { logRuntime, flushRuntimeLogs, logError } from "./runtime-log";
 import { invoke } from "@tauri-apps/api/core";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
@@ -266,10 +267,21 @@ export async function downloadInstallAndRestart(
   update: Update,
   onProgress: (progress: DownloadProgress) => void,
 ) {
+  const context = { operationId: crypto.randomUUID() };
+  const started = performance.now();
+  logRuntime("update.install.started", { currentVersion: update.currentVersion, version: update.version }, context);
   let progress = initialDownloadProgress;
-  await update.downloadAndInstall((event) => {
-    progress = reduceDownloadProgress(progress, event);
-    onProgress(progress);
-  }, { timeout: DOWNLOAD_TIMEOUT_MS });
-  await relaunch();
+  try {
+    await update.downloadAndInstall((event) => {
+      progress = reduceDownloadProgress(progress, event);
+      onProgress(progress);
+    }, { timeout: DOWNLOAD_TIMEOUT_MS });
+    logRuntime("update.install.succeeded", { version: update.version, elapsedMs: Math.round(performance.now() - started) }, context);
+    logRuntime("update.restart.requested", { version: update.version }, context);
+    await flushRuntimeLogs().catch(() => undefined);
+    await relaunch();
+  } catch (error) {
+    logError("update.install.failed", error, context);
+    throw error;
+  }
 }

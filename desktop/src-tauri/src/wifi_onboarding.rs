@@ -570,82 +570,92 @@ fn validate_generation(generation: u64) -> Result<(), WifiOnboardingErrorDto> {
 pub async fn wifi_onboarding_capabilities(
     app: AppHandle,
     request: WifiOnboardingGenerationRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<WifiOnboardingCapabilitiesDto, WifiOnboardingErrorDto> {
-    validate_generation(request.generation)?;
-    let (bluetooth_adapter_available, current_wifi_ssid) = future::join(
-        timeout(CAPABILITY_PROBE_TIMEOUT, bluetooth_adapter_available()),
-        timeout(
-            CAPABILITY_PROBE_TIMEOUT,
-            host_wifi::current_wifi_ssid_optional(&app),
-        ),
-    )
-    .await;
-    // 超时表示探测结果未知，不等同于“没有适配器”。保持现有 BLE 辅助入口可尝试，
-    // 真实操作仍会由 BLE 后端返回准确的适配器错误。
-    let bluetooth_adapter_available = bluetooth_adapter_available.unwrap_or(true);
-    let current_wifi_ssid = current_wifi_ssid.ok().and_then(Result::ok).flatten();
-    let wifi_adapter_available =
-        tokio::task::spawn_blocking(network_interfaces::wifi_adapter_available)
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .unwrap_or(false);
-    let softap_platform_service_available =
-        tokio::task::spawn_blocking(softap_platform_service_available)
-            .await
-            .unwrap_or(false);
-    let interfaces = tokio::task::spawn_blocking(network_interfaces::enumerate_ipv4_interfaces)
-        .await
-        .map_err(|_| WifiOnboardingErrorDto::internal())?
-        .map_err(|_| {
-            WifiOnboardingErrorDto::new(
-                WifiOnboardingErrorCode::InterfaceUnavailable,
-                Some(WifiOnboardingErrorField::Interface),
-                true,
+    crate::diagnostic_log::operation(
+        "wifi_onboarding_capabilities",
+        diagnostic_context,
+        true,
+        async {
+            validate_generation(request.generation)?;
+            let (bluetooth_adapter_available, current_wifi_ssid) = future::join(
+                timeout(CAPABILITY_PROBE_TIMEOUT, bluetooth_adapter_available()),
+                timeout(
+                    CAPABILITY_PROBE_TIMEOUT,
+                    host_wifi::current_wifi_ssid_optional(&app),
+                ),
             )
-        })?;
-    let already_on_product_softap = current_wifi_ssid
-        .as_deref()
-        .is_some_and(|ssid| softap_onboarding::parse_softap_product_suffix(ssid).is_some());
-    let softap_route_conflict = !already_on_product_softap
-        && interfaces.iter().any(|interface| {
-            network_interfaces::subnet_overlaps(
-                interface.address,
-                interface.prefix_length,
-                Ipv4Addr::new(192, 168, 240, 1),
-                24,
-            )
-            .unwrap_or(true)
-        });
-    let softap_reason = if !softap_platform_service_available {
-        Some(WifiOnboardingUnavailableReasonCode::NetworkManagerUnavailable)
-    } else if !wifi_adapter_available {
-        Some(WifiOnboardingUnavailableReasonCode::WifiAdapterUnavailable)
-    } else if softap_route_conflict {
-        Some(WifiOnboardingUnavailableReasonCode::SoftApRouteConflict)
-    } else {
-        None
-    };
-    Ok(WifiOnboardingCapabilitiesDto {
-        generation: request.generation,
-        bluetooth_adapter_available,
-        wifi_adapter_available,
-        current_wifi_ssid,
-        methods: WifiOnboardingMethodsDto {
-            ble: WifiOnboardingMethodCapabilityDto {
-                available: bluetooth_adapter_available,
-                reason_code: if !bluetooth_adapter_available {
-                    Some(WifiOnboardingUnavailableReasonCode::BluetoothAdapterUnavailable)
-                } else {
-                    None
+            .await;
+            // 超时表示探测结果未知，不等同于“没有适配器”。保持现有 BLE 辅助入口可尝试，
+            // 真实操作仍会由 BLE 后端返回准确的适配器错误。
+            let bluetooth_adapter_available = bluetooth_adapter_available.unwrap_or(true);
+            let current_wifi_ssid = current_wifi_ssid.ok().and_then(Result::ok).flatten();
+            let wifi_adapter_available =
+                tokio::task::spawn_blocking(network_interfaces::wifi_adapter_available)
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .unwrap_or(false);
+            let softap_platform_service_available =
+                tokio::task::spawn_blocking(softap_platform_service_available)
+                    .await
+                    .unwrap_or(false);
+            let interfaces =
+                tokio::task::spawn_blocking(network_interfaces::enumerate_ipv4_interfaces)
+                    .await
+                    .map_err(|_| WifiOnboardingErrorDto::internal())?
+                    .map_err(|_| {
+                        WifiOnboardingErrorDto::new(
+                            WifiOnboardingErrorCode::InterfaceUnavailable,
+                            Some(WifiOnboardingErrorField::Interface),
+                            true,
+                        )
+                    })?;
+            let already_on_product_softap = current_wifi_ssid
+                .as_deref()
+                .is_some_and(|ssid| softap_onboarding::parse_softap_product_suffix(ssid).is_some());
+            let softap_route_conflict = !already_on_product_softap
+                && interfaces.iter().any(|interface| {
+                    network_interfaces::subnet_overlaps(
+                        interface.address,
+                        interface.prefix_length,
+                        Ipv4Addr::new(192, 168, 240, 1),
+                        24,
+                    )
+                    .unwrap_or(true)
+                });
+            let softap_reason = if !softap_platform_service_available {
+                Some(WifiOnboardingUnavailableReasonCode::NetworkManagerUnavailable)
+            } else if !wifi_adapter_available {
+                Some(WifiOnboardingUnavailableReasonCode::WifiAdapterUnavailable)
+            } else if softap_route_conflict {
+                Some(WifiOnboardingUnavailableReasonCode::SoftApRouteConflict)
+            } else {
+                None
+            };
+            Ok(WifiOnboardingCapabilitiesDto {
+                generation: request.generation,
+                bluetooth_adapter_available,
+                wifi_adapter_available,
+                current_wifi_ssid,
+                methods: WifiOnboardingMethodsDto {
+                    ble: WifiOnboardingMethodCapabilityDto {
+                        available: bluetooth_adapter_available,
+                        reason_code: if !bluetooth_adapter_available {
+                            Some(WifiOnboardingUnavailableReasonCode::BluetoothAdapterUnavailable)
+                        } else {
+                            None
+                        },
+                    },
+                    softap: WifiOnboardingMethodCapabilityDto {
+                        available: softap_reason.is_none(),
+                        reason_code: softap_reason,
+                    },
                 },
-            },
-            softap: WifiOnboardingMethodCapabilityDto {
-                available: softap_reason.is_none(),
-                reason_code: softap_reason,
-            },
+            })
         },
-    })
+    )
+    .await
 }
 
 #[tauri::command]
@@ -655,59 +665,60 @@ pub async fn wifi_onboarding_start(
     platform_state: State<'_, wifi_provisioning::WifiProvisioningState>,
     desktop_ble_state: State<'_, crate::desktop_ble::DesktopBleState>,
     request: WifiOnboardingStartRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<WifiOnboardingStartResultDto, WifiOnboardingErrorDto> {
-    let generation = request.generation();
-    crate::diagnostic_log::event(
-        "INFO",
-        "onboarding.start.requested",
-        &format!("generation={generation} method={:?}", request.method()),
-    );
-    let _operation = onboarding_state.try_operation()?;
-    onboarding_state.prepare(generation, request.method())?;
-    onboarding_state.set_phase(generation, WifiOnboardingPhase::Provisioning)?;
-    let operation = async {
-        match &request {
-            WifiOnboardingStartRequest::Ble {
-                peripheral_id,
-                advertised_name,
-                ..
-            } => match desktop_ble_state
-                .wifi_provision_current(&app, peripheral_id)
-                .await
-            {
-                Ok(endpoint) => {
-                    let endpoint = WifiOnboardingEndpointDto {
-                        host: endpoint.host,
-                        port: endpoint.port,
-                    };
-                    onboarding_state
-                        .set_phase(generation, WifiOnboardingPhase::WaitingForDeviceNetwork)?;
-                    Ok(WifiOnboardingStartResultDto {
-                        generation,
-                        method: WifiOnboardingMethod::Ble,
-                        endpoint,
-                        device_session_id: None,
-                        advertised_name: advertised_name.clone(),
-                        source_peripheral_id: Some(peripheral_id.clone()),
-                        network_recovery: WifiOnboardingNetworkRecovery::NotRequired,
-                    })
-                }
-                Err(raw_error) => {
-                    crate::diagnostic_log::event(
-                        "ERROR",
-                        "onboarding.ble.provision.failed",
-                        &format!("generation={generation} raw_error={raw_error:?}"),
-                    );
-                    Err(raw_error.into_onboarding_error())
-                }
-            },
-            WifiOnboardingStartRequest::Softap {
-                soft_ap_ssid,
-                pairing_pin,
-                ..
-            } => {
-                let target_credentials =
-                    host_wifi::current_wifi_credentials(&app)
+    crate::diagnostic_log::operation("wifi_onboarding_start", diagnostic_context, false, async {
+        let generation = request.generation();
+        crate::diagnostic_log::event(
+            "INFO",
+            "onboarding.start.requested",
+            &format!("generation={generation} method={:?}", request.method()),
+        );
+        let _operation = onboarding_state.try_operation()?;
+        onboarding_state.prepare(generation, request.method())?;
+        onboarding_state.set_phase(generation, WifiOnboardingPhase::Provisioning)?;
+        let operation = async {
+            match &request {
+                WifiOnboardingStartRequest::Ble {
+                    peripheral_id,
+                    advertised_name,
+                    ..
+                } => match desktop_ble_state
+                    .wifi_provision_current(&app, peripheral_id)
+                    .await
+                {
+                    Ok(endpoint) => {
+                        let endpoint = WifiOnboardingEndpointDto {
+                            host: endpoint.host,
+                            port: endpoint.port,
+                        };
+                        onboarding_state
+                            .set_phase(generation, WifiOnboardingPhase::WaitingForDeviceNetwork)?;
+                        Ok(WifiOnboardingStartResultDto {
+                            generation,
+                            method: WifiOnboardingMethod::Ble,
+                            endpoint,
+                            device_session_id: None,
+                            advertised_name: advertised_name.clone(),
+                            source_peripheral_id: Some(peripheral_id.clone()),
+                            network_recovery: WifiOnboardingNetworkRecovery::NotRequired,
+                        })
+                    }
+                    Err(raw_error) => {
+                        crate::diagnostic_log::event(
+                            "ERROR",
+                            "onboarding.ble.provision.failed",
+                            &format!("generation={generation} raw_error={raw_error:?}"),
+                        );
+                        Err(raw_error.into_onboarding_error())
+                    }
+                },
+                WifiOnboardingStartRequest::Softap {
+                    soft_ap_ssid,
+                    pairing_pin,
+                    ..
+                } => {
+                    let target_credentials = host_wifi::current_wifi_credentials(&app)
                         .await
                         .map_err(|raw_error| {
                             crate::diagnostic_log::event(
@@ -728,7 +739,7 @@ pub async fn wifi_onboarding_start(
                                 true,
                             )
                         })?;
-                if !host_wifi::current_wifi_is_24ghz(&target_credentials.ssid)
+                    if !host_wifi::current_wifi_is_24ghz(&target_credentials.ssid)
                     .await
                     .map_err(|raw_error| {
                         crate::diagnostic_log::event(
@@ -760,127 +771,135 @@ pub async fn wifi_onboarding_start(
                         false,
                     ));
                 }
-                softap_onboarding::run_softap_onboarding(
-                    &app,
-                    &onboarding_state,
-                    &platform_state,
-                    softap_onboarding::SoftApOnboardingRequest {
-                        generation,
-                        soft_ap_ssid,
-                        pairing_pin,
-                        target_ssid: target_credentials.ssid.as_str(),
-                        target_password: target_credentials.password.as_str(),
-                    },
-                )
-                .await
-            }
-        }
-    };
-    let result = if !onboarding_session_timeout_applies(request.method()) {
-        operation.await
-    } else {
-        match timeout(ONBOARDING_SESSION_TIMEOUT, operation).await {
-            Ok(result) => result,
-            Err(_) => Err(WifiOnboardingErrorDto::new(
-                WifiOnboardingErrorCode::TimedOut,
-                None,
-                true,
-            )),
-        }
-    };
-    match result {
-        Ok(result) => {
-            crate::diagnostic_log::event(
-                "INFO",
-                "onboarding.start.succeeded",
-                &format!(
-                    "generation={generation} method={:?} endpoint={}:{} network_recovery={:?}",
-                    result.method,
-                    result.endpoint.host,
-                    result.endpoint.port,
-                    result.network_recovery
-                ),
-            );
-            let peripheral_id = match &request {
-                WifiOnboardingStartRequest::Ble { peripheral_id, .. } => {
-                    Some(peripheral_id.clone())
+                    softap_onboarding::run_softap_onboarding(
+                        &app,
+                        &onboarding_state,
+                        &platform_state,
+                        softap_onboarding::SoftApOnboardingRequest {
+                            generation,
+                            soft_ap_ssid,
+                            pairing_pin,
+                            target_ssid: target_credentials.ssid.as_str(),
+                            target_password: target_credentials.password.as_str(),
+                        },
+                    )
+                    .await
                 }
-                _ => None,
-            };
-            if let Err(error) = onboarding_state.set_resources(
-                generation,
-                peripheral_id.clone(),
-                result.endpoint.clone(),
-            ) {
+            }
+        };
+        let result = if !onboarding_session_timeout_applies(request.method()) {
+            operation.await
+        } else {
+            match timeout(ONBOARDING_SESSION_TIMEOUT, operation).await {
+                Ok(result) => result,
+                Err(_) => Err(WifiOnboardingErrorDto::new(
+                    WifiOnboardingErrorCode::TimedOut,
+                    None,
+                    true,
+                )),
+            }
+        };
+        match result {
+            Ok(result) => {
+                crate::diagnostic_log::event(
+                    "INFO",
+                    "onboarding.start.succeeded",
+                    &format!(
+                        "generation={generation} method={:?} endpoint={}:{} network_recovery={:?}",
+                        result.method,
+                        result.endpoint.host,
+                        result.endpoint.port,
+                        result.network_recovery
+                    ),
+                );
+                let peripheral_id = match &request {
+                    WifiOnboardingStartRequest::Ble { peripheral_id, .. } => {
+                        Some(peripheral_id.clone())
+                    }
+                    _ => None,
+                };
+                if let Err(error) = onboarding_state.set_resources(
+                    generation,
+                    peripheral_id.clone(),
+                    result.endpoint.clone(),
+                ) {
+                    if let Some(peripheral_id) = peripheral_id {
+                        let _ = desktop_ble_state.disconnect(&peripheral_id).await;
+                    }
+                    let _ = onboarding_state.finish(generation);
+                    return Err(error);
+                }
                 if let Some(peripheral_id) = peripheral_id {
                     let _ = desktop_ble_state.disconnect(&peripheral_id).await;
                 }
-                let _ = onboarding_state.finish(generation);
-                return Err(error);
+                Ok(result)
             }
-            if let Some(peripheral_id) = peripheral_id {
-                let _ = desktop_ble_state.disconnect(&peripheral_id).await;
-            }
-            Ok(result)
-        }
-        Err(error) => {
-            crate::diagnostic_log::event(
-                "ERROR",
-                "onboarding.start.failed",
-                &format!(
-                    "generation={generation} method={:?} code={:?} field={:?} retryable={}",
-                    request.method(),
-                    error.code,
-                    error.field,
-                    error.retryable
-                ),
-            );
-            wifi_provisioning::cancel_platform_operation(&platform_state);
-            let restore_result =
-                wifi_provisioning::restore_onboarding_network(&platform_state).await;
-            let restore_failed = match &restore_result {
-                Ok(()) => {
-                    crate::diagnostic_log::event(
-                        "INFO",
-                        "onboarding.network_restore.after_failure.succeeded",
-                        &format!("generation={generation}"),
-                    );
-                    false
+            Err(error) => {
+                crate::diagnostic_log::event(
+                    "ERROR",
+                    "onboarding.start.failed",
+                    &format!(
+                        "generation={generation} method={:?} code={:?} field={:?} retryable={}",
+                        request.method(),
+                        error.code,
+                        error.field,
+                        error.retryable
+                    ),
+                );
+                wifi_provisioning::cancel_platform_operation(&platform_state);
+                let restore_result =
+                    wifi_provisioning::restore_onboarding_network(&platform_state).await;
+                let restore_failed = match &restore_result {
+                    Ok(()) => {
+                        crate::diagnostic_log::event(
+                            "INFO",
+                            "onboarding.network_restore.after_failure.succeeded",
+                            &format!("generation={generation}"),
+                        );
+                        false
+                    }
+                    Err(raw_error) => {
+                        crate::diagnostic_log::event(
+                            "ERROR",
+                            "onboarding.network_restore.after_failure.failed",
+                            &format!("generation={generation} raw_error={raw_error:?}"),
+                        );
+                        true
+                    }
+                };
+                if let WifiOnboardingStartRequest::Ble { peripheral_id, .. } = &request {
+                    let _ = desktop_ble_state.disconnect(peripheral_id).await;
                 }
-                Err(raw_error) => {
-                    crate::diagnostic_log::event(
-                        "ERROR",
-                        "onboarding.network_restore.after_failure.failed",
-                        &format!("generation={generation} raw_error={raw_error:?}"),
-                    );
-                    true
+                if restore_failed {
+                    let _ = onboarding_state
+                        .set_phase(generation, WifiOnboardingPhase::WaitingForNetworkRestore);
+                    Err(WifiOnboardingErrorDto::new(
+                        WifiOnboardingErrorCode::NetworkRestoreFailed,
+                        None,
+                        true,
+                    ))
+                } else {
+                    let _ = onboarding_state.finish(generation);
+                    Err(error)
                 }
-            };
-            if let WifiOnboardingStartRequest::Ble { peripheral_id, .. } = &request {
-                let _ = desktop_ble_state.disconnect(peripheral_id).await;
-            }
-            if restore_failed {
-                let _ = onboarding_state
-                    .set_phase(generation, WifiOnboardingPhase::WaitingForNetworkRestore);
-                Err(WifiOnboardingErrorDto::new(
-                    WifiOnboardingErrorCode::NetworkRestoreFailed,
-                    None,
-                    true,
-                ))
-            } else {
-                let _ = onboarding_state.finish(generation);
-                Err(error)
             }
         }
-    }
+    })
+    .await
 }
 
 #[tauri::command]
 pub fn wifi_onboarding_finalize(
     onboarding_state: State<'_, WifiOnboardingState>,
     request: WifiOnboardingGenerationRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<(), WifiOnboardingErrorDto> {
-    onboarding_state.finish(request.generation)
+    crate::diagnostic_log::operation_sync(
+        "wifi_onboarding_finalize",
+        diagnostic_context,
+        false,
+        || onboarding_state.finish(request.generation),
+    )
 }
 
 #[tauri::command]
@@ -888,22 +907,36 @@ pub async fn wifi_onboarding_restore_network(
     onboarding_state: State<'_, WifiOnboardingState>,
     platform_state: State<'_, wifi_provisioning::WifiProvisioningState>,
     request: WifiOnboardingGenerationRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<(), WifiOnboardingErrorDto> {
-    onboarding_state.ensure_current(request.generation)?;
-    let has_endpoint = onboarding_state
-        .active_cleanup(request.generation)?
-        .endpoint
-        .is_some();
-    wifi_provisioning::restore_onboarding_network(&platform_state)
-        .await
-        .map_err(|_| {
-            WifiOnboardingErrorDto::new(WifiOnboardingErrorCode::NetworkRestoreFailed, None, true)
-        })?;
-    if has_endpoint {
-        onboarding_state.set_phase(request.generation, WifiOnboardingPhase::ConnectingTelemetry)
-    } else {
-        onboarding_state.finish(request.generation)
-    }
+    crate::diagnostic_log::operation(
+        "wifi_onboarding_restore_network",
+        diagnostic_context,
+        false,
+        async {
+            onboarding_state.ensure_current(request.generation)?;
+            let has_endpoint = onboarding_state
+                .active_cleanup(request.generation)?
+                .endpoint
+                .is_some();
+            wifi_provisioning::restore_onboarding_network(&platform_state)
+                .await
+                .map_err(|_| {
+                    WifiOnboardingErrorDto::new(
+                        WifiOnboardingErrorCode::NetworkRestoreFailed,
+                        None,
+                        true,
+                    )
+                })?;
+            if has_endpoint {
+                onboarding_state
+                    .set_phase(request.generation, WifiOnboardingPhase::ConnectingTelemetry)
+            } else {
+                onboarding_state.finish(request.generation)
+            }
+        },
+    )
+    .await
 }
 
 #[tauri::command]
@@ -914,37 +947,41 @@ pub async fn wifi_onboarding_cancel(
     desktop_ble_state: State<'_, crate::desktop_ble::DesktopBleState>,
     desktop_wifi_state: State<'_, crate::desktop_wifi::DesktopWifiState>,
     request: WifiOnboardingGenerationRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<(), WifiOnboardingErrorDto> {
-    let cleanup = onboarding_state.active_cleanup(request.generation).ok();
-    onboarding_state.invalidate(request.generation)?;
-    wifi_provisioning::cancel_platform_operation(&platform_state);
-    if cleanup.as_ref().is_some_and(|cleanup| cleanup.scan_only)
-        && !wifi_provisioning::network_restore_pending(&platform_state)
-    {
-        return Ok(());
-    }
-    let _operation = onboarding_state.wait_for_operation().await;
-    let mut cleanup_failed = wifi_provisioning::restore_onboarding_network(&platform_state)
-        .await
-        .is_err();
-    if let Some(cleanup) = cleanup {
-        if let Some(peripheral_id) = cleanup.peripheral_id {
-            cleanup_failed |= desktop_ble_state.disconnect(&peripheral_id).await.is_err();
+    crate::diagnostic_log::operation("wifi_onboarding_cancel", diagnostic_context, false, async {
+        let cleanup = onboarding_state.active_cleanup(request.generation).ok();
+        onboarding_state.invalidate(request.generation)?;
+        wifi_provisioning::cancel_platform_operation(&platform_state);
+        if cleanup.as_ref().is_some_and(|cleanup| cleanup.scan_only)
+            && !wifi_provisioning::network_restore_pending(&platform_state)
+        {
+            return Ok(());
         }
-        if let Some(endpoint) = cleanup.endpoint {
-            let endpoint = format!("{}:{}", endpoint.host, endpoint.port);
-            cleanup_failed |= desktop_wifi_state.disconnect(app, &endpoint).await.is_err();
+        let _operation = onboarding_state.wait_for_operation().await;
+        let mut cleanup_failed = wifi_provisioning::restore_onboarding_network(&platform_state)
+            .await
+            .is_err();
+        if let Some(cleanup) = cleanup {
+            if let Some(peripheral_id) = cleanup.peripheral_id {
+                cleanup_failed |= desktop_ble_state.disconnect(&peripheral_id).await.is_err();
+            }
+            if let Some(endpoint) = cleanup.endpoint {
+                let endpoint = format!("{}:{}", endpoint.host, endpoint.port);
+                cleanup_failed |= desktop_wifi_state.disconnect(app, &endpoint).await.is_err();
+            }
         }
-    }
-    if cleanup_failed {
-        Err(WifiOnboardingErrorDto::new(
-            WifiOnboardingErrorCode::CancelFailed,
-            None,
-            true,
-        ))
-    } else {
-        Ok(())
-    }
+        if cleanup_failed {
+            Err(WifiOnboardingErrorDto::new(
+                WifiOnboardingErrorCode::CancelFailed,
+                None,
+                true,
+            ))
+        } else {
+            Ok(())
+        }
+    })
+    .await
 }
 
 pub(crate) async fn bluetooth_adapter_available() -> bool {

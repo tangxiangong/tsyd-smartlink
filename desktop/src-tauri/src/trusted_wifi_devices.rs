@@ -172,80 +172,99 @@ pub fn device_id(
 }
 
 #[tauri::command]
-pub fn wifi_trusted_devices(app: AppHandle) -> Result<Vec<TrustedWifiDeviceRecord>, String> {
-    crate::trusted_wifi_device_store(&app)?.list_trusted()
+pub fn wifi_trusted_devices(
+    app: AppHandle,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
+) -> Result<Vec<TrustedWifiDeviceRecord>, String> {
+    crate::diagnostic_log::operation_sync("wifi_trusted_devices", diagnostic_context, true, || {
+        crate::trusted_wifi_device_store(&app)?.list_trusted()
+    })
 }
 
 #[tauri::command]
 pub async fn wifi_trust_device(
     app: AppHandle,
     mut request: TrustWifiDeviceRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<TrustedWifiDeviceRecord, String> {
-    let device_id = device_id(
-        request.product_number.as_deref(),
-        request.device_id.as_deref(),
-        &request.advertised_name,
-    )?;
-    let record = TrustedWifiDeviceRecord {
-        device_id: device_id.clone(),
-        advertised_name: request.advertised_name.trim().to_string(),
-        alias: request.alias.trim().to_string(),
-        endpoint: request.endpoint.trim().to_string(),
-        product_number: request
-            .product_number
-            .take()
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty()),
-        profile_id: request.profile_id,
-        last_connected_at: std::mem::take(&mut request.last_connected_at),
-        trusted: true,
-    };
-    validate_record(&record)?;
+    crate::diagnostic_log::operation("wifi_trust_device", diagnostic_context, false, async {
+        let device_id = device_id(
+            request.product_number.as_deref(),
+            request.device_id.as_deref(),
+            &request.advertised_name,
+        )?;
+        let record = TrustedWifiDeviceRecord {
+            device_id: device_id.clone(),
+            advertised_name: request.advertised_name.trim().to_string(),
+            alias: request.alias.trim().to_string(),
+            endpoint: request.endpoint.trim().to_string(),
+            product_number: request
+                .product_number
+                .take()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty()),
+            profile_id: request.profile_id,
+            last_connected_at: std::mem::take(&mut request.last_connected_at),
+            trusted: true,
+        };
+        validate_record(&record)?;
 
-    let provided_pin = request.pairing_pin.as_deref().filter(|pin| !pin.is_empty());
-    let previous_pin = crate::trusted_wifi_credentials::load_pairing_pin(&device_id).await?;
-    if let Some(pin) = provided_pin {
-        validate_pairing_pin(pin)?;
-        crate::trusted_wifi_credentials::store_pairing_pin(&device_id, pin).await?;
-    } else if previous_pin.is_none() {
-        return Err("PAIRING_PIN_REQUIRED:此 App 尚未保存该设备的 WiFi PIN".to_string());
-    }
-
-    match crate::trusted_wifi_device_store(&app)?.upsert(record) {
-        Ok(record) => Ok(record),
-        Err(error) => {
-            if provided_pin.is_some() {
-                if let Some(previous_pin) = previous_pin {
-                    let _ = crate::trusted_wifi_credentials::store_pairing_pin(
-                        &device_id,
-                        previous_pin.as_str(),
-                    )
-                    .await;
-                } else {
-                    let _ = crate::trusted_wifi_credentials::delete_pairing_pin(&device_id).await;
-                }
-            }
-            Err(error)
+        let provided_pin = request.pairing_pin.as_deref().filter(|pin| !pin.is_empty());
+        let previous_pin = crate::trusted_wifi_credentials::load_pairing_pin(&device_id).await?;
+        if let Some(pin) = provided_pin {
+            validate_pairing_pin(pin)?;
+            crate::trusted_wifi_credentials::store_pairing_pin(&device_id, pin).await?;
+        } else if previous_pin.is_none() {
+            return Err("PAIRING_PIN_REQUIRED:此 App 尚未保存该设备的 WiFi PIN".to_string());
         }
-    }
+
+        match crate::trusted_wifi_device_store(&app)?.upsert(record) {
+            Ok(record) => Ok(record),
+            Err(error) => {
+                if provided_pin.is_some() {
+                    if let Some(previous_pin) = previous_pin {
+                        let _ = crate::trusted_wifi_credentials::store_pairing_pin(
+                            &device_id,
+                            previous_pin.as_str(),
+                        )
+                        .await;
+                    } else {
+                        let _ =
+                            crate::trusted_wifi_credentials::delete_pairing_pin(&device_id).await;
+                    }
+                }
+                Err(error)
+            }
+        }
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn wifi_forget_trusted_device(
     app: AppHandle,
     request: TrustedWifiDeviceRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<(), String> {
-    let device_id = request.device_id.trim();
-    let store = crate::trusted_wifi_device_store(&app)?;
-    let record = store.find_trusted(device_id)?;
-    store.remove(device_id)?;
-    match crate::trusted_wifi_credentials::delete_pairing_pin(device_id).await {
-        Ok(()) => Ok(()),
-        Err(credential) => match store.upsert(record) {
-            Ok(_) => Err(credential),
-            Err(metadata) => Err(format!("{credential}；恢复设备信任记录失败：{metadata}")),
+    crate::diagnostic_log::operation(
+        "wifi_forget_trusted_device",
+        diagnostic_context,
+        false,
+        async {
+            let device_id = request.device_id.trim();
+            let store = crate::trusted_wifi_device_store(&app)?;
+            let record = store.find_trusted(device_id)?;
+            store.remove(device_id)?;
+            match crate::trusted_wifi_credentials::delete_pairing_pin(device_id).await {
+                Ok(()) => Ok(()),
+                Err(credential) => match store.upsert(record) {
+                    Ok(_) => Err(credential),
+                    Err(metadata) => Err(format!("{credential}；恢复设备信任记录失败：{metadata}")),
+                },
+            }
         },
-    }
+    )
+    .await
 }
 
 fn validate_pairing_pin(pairing_pin: &str) -> Result<(), String> {

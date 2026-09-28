@@ -1284,15 +1284,22 @@ pub async fn wifi_connect(
     app: AppHandle,
     state: State<'_, DesktopWifiState>,
     request: WifiConnectRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<WifiConnectedDto, String> {
-    state.connect(app, request).await
+    crate::diagnostic_log::operation("wifi_connect", diagnostic_context, false, async {
+        state.connect(app, request).await
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn wifi_scan_lan(
     app: AppHandle,
     state: State<'_, DesktopWifiState>,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<Vec<LanWifiDeviceDto>, String> {
+    crate::diagnostic_log::operation("wifi_scan_lan", diagnostic_context, false, async {
+
     // 2939 只有一个活动客户端；发现、在线探测与连接必须共用生命周期锁。
     let _lifecycle = state.lifecycle.lock().await;
     let interfaces =
@@ -1357,6 +1364,7 @@ pub async fn wifi_scan_lan(
         ),
     );
     Ok(devices)
+    }).await
 }
 
 /// Reports which trusted WiFi devices answer right now, for the overview cards.
@@ -1369,132 +1377,136 @@ pub async fn wifi_scan_lan(
 pub async fn wifi_trusted_presence(
     app: AppHandle,
     state: State<'_, DesktopWifiState>,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<Vec<String>, String> {
-    let _lifecycle = state.lifecycle.lock().await;
-    let trusted = crate::trusted_wifi_device_store(&app)?.list_trusted()?;
-    let total = trusted.len();
-    let active_endpoints = state.session_endpoints().await;
-    // Records that a subnet sweep could still identify if the saved address fails.
-    let numbered: Vec<(String, String)> = trusted
-        .iter()
-        .filter_map(|record| {
-            let product_number = record.product_number.as_deref()?.trim();
-            (!product_number.is_empty())
-                .then(|| (product_number.to_string(), record.device_id.clone()))
-        })
-        .collect();
-    // One probe per trusted device, not a 254-address sweep, so it gets the same
-    // patience the trusted reconnect gives the saved address. The sweep timeout
-    // is tuned to fail fast on empty addresses and reports a real but slow-to-
-    // answer device as unreachable.
-    let mut reachable: Vec<String> = trusted
-        .iter()
-        .filter(|record| active_endpoints.contains(&record.endpoint))
-        .map(|record| record.device_id.clone())
-        .collect();
-    let mut probes = stream::iter(
-        trusted
-            .into_iter()
-            .filter(|record| !active_endpoints.contains(&record.endpoint)),
-    )
-    .map(|record| async move {
-        let Some(addr) = trusted_presence_saved_endpoint(&record) else {
-            crate::diagnostic_log::event(
-                "INFO",
-                "telemetry.trusted.presence.unreachable",
-                &format!(
-                    "device_id={} endpoint={} reason=invalid saved endpoint",
-                    record.device_id, record.endpoint
-                ),
-            );
-            return None;
-        };
-        match probe_presence_device(addr).await {
-            Ok(connected) if trusted_identity_matches(&record, &connected) => {
-                Some(record.device_id)
-            }
-            Ok(_) => {
-                crate::diagnostic_log::event(
-                    "WARN",
-                    "telemetry.trusted.presence.identity_mismatch",
-                    &format!(
-                        "device_id={} endpoint={}",
-                        record.device_id, record.endpoint
-                    ),
-                );
-                None
-            }
-            Err(error) => {
+    crate::diagnostic_log::operation("wifi_trusted_presence", diagnostic_context, true, async {
+        let _lifecycle = state.lifecycle.lock().await;
+        let trusted = crate::trusted_wifi_device_store(&app)?.list_trusted()?;
+        let total = trusted.len();
+        let active_endpoints = state.session_endpoints().await;
+        // Records that a subnet sweep could still identify if the saved address fails.
+        let numbered: Vec<(String, String)> = trusted
+            .iter()
+            .filter_map(|record| {
+                let product_number = record.product_number.as_deref()?.trim();
+                (!product_number.is_empty())
+                    .then(|| (product_number.to_string(), record.device_id.clone()))
+            })
+            .collect();
+        // One probe per trusted device, not a 254-address sweep, so it gets the same
+        // patience the trusted reconnect gives the saved address. The sweep timeout
+        // is tuned to fail fast on empty addresses and reports a real but slow-to-
+        // answer device as unreachable.
+        let mut reachable: Vec<String> = trusted
+            .iter()
+            .filter(|record| active_endpoints.contains(&record.endpoint))
+            .map(|record| record.device_id.clone())
+            .collect();
+        let mut probes = stream::iter(
+            trusted
+                .into_iter()
+                .filter(|record| !active_endpoints.contains(&record.endpoint)),
+        )
+        .map(|record| async move {
+            let Some(addr) = trusted_presence_saved_endpoint(&record) else {
                 crate::diagnostic_log::event(
                     "INFO",
                     "telemetry.trusted.presence.unreachable",
                     &format!(
-                        "device_id={} endpoint={} reason={error}",
+                        "device_id={} endpoint={} reason=invalid saved endpoint",
                         record.device_id, record.endpoint
                     ),
                 );
-                None
-            }
-        }
-    })
-    .buffer_unordered(TRUSTED_PROBE_CONCURRENCY);
-    while let Some(result) = probes.next().await {
-        if let Some(device_id) = result {
-            reachable.push(device_id);
-        }
-    }
-
-    // Second tier, mirroring `discover_trusted_device`: a numbered device whose
-    // lease moved is still connectable through a sweep, so presence has to find
-    // it too. Otherwise a disabled connect button would hide a working path.
-    let missing_numbered: Vec<_> = numbered
-        .into_iter()
-        .filter(|(_, device_id)| !reachable.contains(device_id))
-        .collect();
-    if !missing_numbered.is_empty() {
-        let interfaces =
-            tokio::task::spawn_blocking(crate::network_interfaces::enumerate_ipv4_interfaces)
-                .await
-                .map_err(|_| "无法枚举当前局域网".to_string())??;
-        let candidates = lan_discovery_candidates(&interfaces, DEVICE_TCP_PORT, None)
-            .into_iter()
-            .filter(|candidate| !active_endpoints.contains(&candidate.to_string()));
-        let wanted: HashMap<_, _> = missing_numbered.into_iter().collect();
-        let mut sweep = stream::iter(candidates)
-            .map(|candidate| async move {
-                probe_lan_device(
-                    candidate,
-                    Duration::from_millis(TRUSTED_PROBE_CONNECT_TIMEOUT_MS),
-                )
-                .await
-                .ok()
-            })
-            .buffer_unordered(TRUSTED_PROBE_CONCURRENCY);
-        while let Some(result) = sweep.next().await {
-            let Some(connected) = result else { continue };
-            let Some(product_number) = connected
-                .product_number
-                .as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-            else {
-                continue;
+                return None;
             };
-            if let Some(device_id) = wanted.get(product_number)
-                && !reachable.contains(device_id)
-            {
-                reachable.push(device_id.clone());
+            match probe_presence_device(addr).await {
+                Ok(connected) if trusted_identity_matches(&record, &connected) => {
+                    Some(record.device_id)
+                }
+                Ok(_) => {
+                    crate::diagnostic_log::event(
+                        "WARN",
+                        "telemetry.trusted.presence.identity_mismatch",
+                        &format!(
+                            "device_id={} endpoint={}",
+                            record.device_id, record.endpoint
+                        ),
+                    );
+                    None
+                }
+                Err(error) => {
+                    crate::diagnostic_log::event(
+                        "INFO",
+                        "telemetry.trusted.presence.unreachable",
+                        &format!(
+                            "device_id={} endpoint={} reason={error}",
+                            record.device_id, record.endpoint
+                        ),
+                    );
+                    None
+                }
+            }
+        })
+        .buffer_unordered(TRUSTED_PROBE_CONCURRENCY);
+        while let Some(result) = probes.next().await {
+            if let Some(device_id) = result {
+                reachable.push(device_id);
             }
         }
-    }
 
-    reachable.sort();
-    crate::diagnostic_log::event(
-        "INFO",
-        "telemetry.trusted.presence.finished",
-        &format!("trusted={total} reachable={}", reachable.len()),
-    );
-    Ok(reachable)
+        // Second tier, mirroring `discover_trusted_device`: a numbered device whose
+        // lease moved is still connectable through a sweep, so presence has to find
+        // it too. Otherwise a disabled connect button would hide a working path.
+        let missing_numbered: Vec<_> = numbered
+            .into_iter()
+            .filter(|(_, device_id)| !reachable.contains(device_id))
+            .collect();
+        if !missing_numbered.is_empty() {
+            let interfaces =
+                tokio::task::spawn_blocking(crate::network_interfaces::enumerate_ipv4_interfaces)
+                    .await
+                    .map_err(|_| "无法枚举当前局域网".to_string())??;
+            let candidates = lan_discovery_candidates(&interfaces, DEVICE_TCP_PORT, None)
+                .into_iter()
+                .filter(|candidate| !active_endpoints.contains(&candidate.to_string()));
+            let wanted: HashMap<_, _> = missing_numbered.into_iter().collect();
+            let mut sweep = stream::iter(candidates)
+                .map(|candidate| async move {
+                    probe_lan_device(
+                        candidate,
+                        Duration::from_millis(TRUSTED_PROBE_CONNECT_TIMEOUT_MS),
+                    )
+                    .await
+                    .ok()
+                })
+                .buffer_unordered(TRUSTED_PROBE_CONCURRENCY);
+            while let Some(result) = sweep.next().await {
+                let Some(connected) = result else { continue };
+                let Some(product_number) = connected
+                    .product_number
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                else {
+                    continue;
+                };
+                if let Some(device_id) = wanted.get(product_number)
+                    && !reachable.contains(device_id)
+                {
+                    reachable.push(device_id.clone());
+                }
+            }
+        }
+
+        reachable.sort();
+        crate::diagnostic_log::event(
+            "INFO",
+            "telemetry.trusted.presence.finished",
+            &format!("trusted={total} reachable={}", reachable.len()),
+        );
+        Ok(reachable)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1502,8 +1514,12 @@ pub async fn wifi_connect_trusted(
     app: AppHandle,
     state: State<'_, DesktopWifiState>,
     request: WifiTrustedConnectRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<WifiConnectedDto, String> {
-    state.connect_trusted(app, request).await
+    crate::diagnostic_log::operation("wifi_connect_trusted", diagnostic_context, false, async {
+        state.connect_trusted(app, request).await
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1511,68 +1527,100 @@ pub async fn wifi_disconnect(
     app: AppHandle,
     state: State<'_, DesktopWifiState>,
     request: WifiSessionRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<(), String> {
-    state.disconnect(app, &request.endpoint).await
+    crate::diagnostic_log::operation("wifi_disconnect", diagnostic_context, false, async {
+        state.disconnect(app, &request.endpoint).await
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn wifi_start_stream(
     state: State<'_, DesktopWifiState>,
     request: WifiSessionRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<(), String> {
-    state
-        .write_command(&request.endpoint, FrameType::StartStream)
-        .await
+    crate::diagnostic_log::operation("wifi_start_stream", diagnostic_context, false, async {
+        state
+            .write_command(&request.endpoint, FrameType::StartStream)
+            .await
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn wifi_get_status(
     state: State<'_, DesktopWifiState>,
     request: WifiSessionRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<Option<TelemetryStatusEvent>, String> {
-    state.get_status(&request.endpoint).await
+    crate::diagnostic_log::operation("wifi_get_status", diagnostic_context, true, async {
+        state.get_status(&request.endpoint).await
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn wifi_get_battery(
     state: State<'_, DesktopWifiState>,
     request: WifiSessionRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<TelemetryBatteryDetails, String> {
-    state.get_battery(&request.endpoint).await
+    crate::diagnostic_log::operation("wifi_get_battery", diagnostic_context, true, async {
+        state.get_battery(&request.endpoint).await
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn wifi_load_history(
     state: State<'_, DesktopWifiState>,
     request: WifiHistoryRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<Vec<HistoricalLogDto>, String> {
-    state.load_history(&request.endpoint, request.limit).await
+    crate::diagnostic_log::operation("wifi_load_history", diagnostic_context, false, async {
+        state.load_history(&request.endpoint, request.limit).await
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn wifi_load_history_page(
     state: State<'_, DesktopWifiState>,
     request: WifiHistoryPageRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<HistoryPageDto, String> {
-    state.load_history_page(request).await
+    crate::diagnostic_log::operation("wifi_load_history_page", diagnostic_context, true, async {
+        state.load_history_page(request).await
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn wifi_load_log_storage(
     state: State<'_, DesktopWifiState>,
     request: WifiSessionRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<LogStorageDto, String> {
-    state.load_log_storage(&request.endpoint).await
+    crate::diagnostic_log::operation("wifi_load_log_storage", diagnostic_context, true, async {
+        state.load_log_storage(&request.endpoint).await
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn wifi_stop_stream(
     state: State<'_, DesktopWifiState>,
     request: WifiSessionRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<(), String> {
-    state
-        .write_command(&request.endpoint, FrameType::StopStream)
-        .await
+    crate::diagnostic_log::operation("wifi_stop_stream", diagnostic_context, false, async {
+        state
+            .write_command(&request.endpoint, FrameType::StopStream)
+            .await
+    })
+    .await
 }
 
 fn endpoint(request: &WifiConnectRequest) -> Result<String, String> {
@@ -2053,7 +2101,8 @@ fn spawn_reader(
     responses: broadcast::Sender<DeviceFrame>,
     inner: Arc<Mutex<DesktopWifiInner>>,
 ) -> JoinHandle<()> {
-    tauri::async_runtime::spawn(async move {
+    let context = crate::diagnostic_log::current_context();
+    tauri::async_runtime::spawn(crate::diagnostic_log::with_context(context, async move {
         let mut parser = WifiEnvelopeParser::new();
         let mut pulse_ox_trace = PulseOxSampleTrace::default();
         let mut buf = [0u8; 256];
@@ -2145,7 +2194,7 @@ fn spawn_reader(
                 }
             }
         }
-    })
+    }))
 }
 
 async fn write_encoded_frame(
@@ -2246,7 +2295,10 @@ async fn wait_for_response_with_timeout(
                         );
                     }
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Lagged(count)) => {
+                    crate::diagnostic_log::record("WARN", "telemetry.wifi.responses.lagged", serde_json::json!({"dropped": count, "seq": seq, "profile_id": profile_id}));
+                    continue;
+                },
                 Err(broadcast::error::RecvError::Closed) => {
                     return Err("WiFi 响应通道已关闭".to_string());
                 }
@@ -2357,7 +2409,7 @@ async fn emit_decoded_frame(
                 let changed = pulse_ox_trace.changed(&event);
                 if changed {
                     crate::diagnostic_log::event(
-                        "INFO",
+                        "DEBUG",
                         "telemetry.wifi.sample.decoded",
                         &format!(
                             "endpoint={endpoint} seq={} payload_len={} flags=0x{:02X} spo2_percent={:?} pulse_rate_bpm={:?}",
@@ -2371,7 +2423,7 @@ async fn emit_decoded_frame(
                 }
                 match app.emit("wifi-stream-sample", event) {
                     Ok(()) if changed => crate::diagnostic_log::event(
-                        "INFO",
+                        "DEBUG",
                         "telemetry.wifi.sample.emitted",
                         &format!("endpoint={endpoint} seq={}", frame.seq()),
                     ),
@@ -2462,10 +2514,37 @@ async fn emit_decoded_frame(
 #[derive(Default)]
 struct PulseOxSampleTrace {
     last: Option<(Option<u8>, Option<u16>)>,
+    last_received: Option<std::time::Instant>,
+    summary_at: Option<std::time::Instant>,
+    samples: u64,
 }
 
 impl PulseOxSampleTrace {
     fn changed(&mut self, event: &TelemetryStreamSampleEvent) -> bool {
+        let now = std::time::Instant::now();
+        if self.last_received.is_none()
+            || self
+                .last_received
+                .is_some_and(|last| now.duration_since(last) >= Duration::from_secs(2))
+        {
+            crate::diagnostic_log::record(
+                "INFO",
+                "telemetry.wifi.stream.receiving",
+                serde_json::json!({"session_id": event.session_id, "first": self.last_received.is_none()}),
+            );
+        }
+        self.last_received = Some(now);
+        self.samples += 1;
+        let start = self.summary_at.get_or_insert(now);
+        if now.duration_since(*start) >= Duration::from_secs(60) {
+            crate::diagnostic_log::record(
+                "INFO",
+                "telemetry.wifi.stream.summary",
+                serde_json::json!({"session_id": event.session_id, "samples": self.samples, "elapsed_ms": now.duration_since(*start).as_millis()}),
+            );
+            self.samples = 0;
+            self.summary_at = Some(now);
+        }
         let current = (event.spo2_percent, event.pulse_rate_bpm);
         if self.last == Some(current) {
             return false;

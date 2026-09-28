@@ -1,7 +1,8 @@
-import { invoke } from "@tauri-apps/api/core";
+import { diagnosticInvoke, type DiagnosticContext } from "./runtime-log";
+import { errorDetails, wasRecorded, logRuntime } from "./runtime-log";
 import type { Locale } from "./i18n";
 import type { MachineLog } from "./types";
-import { rawErrorText, type UserFacingErrorContext } from "./user-facing-error";
+import { type UserFacingErrorContext } from "./user-facing-error";
 
 export type ExportPhase =
   | "querying"
@@ -60,7 +61,7 @@ export async function recordTelemetryDiagnosticEvent(request: {
   outcome: "started" | "succeeded" | "failed";
   rawError?: string;
 }): Promise<void> {
-  await invoke("record_telemetry_diagnostic_event", { request });
+  logRuntime("telemetry.retry", { attempt: request.attempt, maxAttempts: request.maxAttempts, outcome: request.outcome }, { deviceId: request.endpoint, transport: "wifi" }, request.outcome === "failed" ? "WARN" : "INFO");
 }
 
 export async function recordWifiSampleDiagnosticEvent(request: {
@@ -70,20 +71,14 @@ export async function recordWifiSampleDiagnosticEvent(request: {
   spo2Percent: number | null;
   pulseRateBpm: number | null;
 }): Promise<void> {
-  await invoke("record_wifi_sample_diagnostic_event", { request });
+  logRuntime("telemetry.sample", { stage: request.stage, routed: request.routed }, { sessionId: request.sessionId, transport: "wifi" }, request.routed === false ? "WARN" : request.stage === "stale-cleared" ? "INFO" : "DEBUG");
 }
 
 export async function recordUiErrorDiagnosticEvent(
   context: UserFacingErrorContext,
   error: unknown,
 ): Promise<void> {
-  try {
-    await invoke("record_ui_error_diagnostic_event", {
-      request: { context, rawError: rawErrorText(error) },
-    });
-  } catch {
-    console.warn("Unable to record UI error diagnostics");
-  }
+  if (!wasRecorded(error)) logRuntime("operation.error", { context, ...errorDetails(error) }, {}, "ERROR");
 }
 
 export async function exportMachineLogs(
@@ -92,8 +87,9 @@ export async function exportMachineLogs(
   locale: Locale,
   format: LogExportFormat,
   context: LogExportContext = emptyLogExportContext,
+  diagnosticContext?: DiagnosticContext,
 ): Promise<ExportLogsResult> {
-  return await invoke("export_machine_logs", {
+  return await diagnosticInvoke("export_machine_logs", {
     request: {
       path,
       logs,
@@ -101,15 +97,16 @@ export async function exportMachineLogs(
       format,
       context,
     }
-  });
+  }, diagnosticContext);
 }
 
 export async function startMachineLogExport(
   path: string,
   locale: Locale,
   format: LogExportFormat,
+  diagnosticContext?: DiagnosticContext,
 ): Promise<number> {
-  return await invoke<number>("start_machine_log_export", { request: { path, locale, format } });
+  return await diagnosticInvoke<number>("start_machine_log_export", { request: { path, locale, format } }, diagnosticContext);
 }
 
 export async function appendMachineLogExport(
@@ -118,35 +115,39 @@ export async function appendMachineLogExport(
   locale: Locale,
   format: LogExportFormat,
   context: LogExportContext = emptyLogExportContext,
+  diagnosticContext?: DiagnosticContext,
 ): Promise<number> {
-  return await invoke<number>("append_machine_log_export", {
+  return await diagnosticInvoke<number>("append_machine_log_export", {
     request: { path, logs, locale, format, context },
-  });
+  }, diagnosticContext);
 }
 
 export async function truncateMachineLogExport(
   path: string,
   format: LogExportFormat,
   committedBytes: number,
+  diagnosticContext?: DiagnosticContext,
 ): Promise<void> {
-  await invoke("truncate_machine_log_export", { request: { path, format, committedBytes } });
+  await diagnosticInvoke("truncate_machine_log_export", { request: { path, format, committedBytes } }, diagnosticContext);
 }
 
 export async function finishMachineLogExport(
   path: string,
   recordCount: number,
   format: LogExportFormat,
+  diagnosticContext?: DiagnosticContext,
 ): Promise<ExportLogsResult> {
-  return await invoke<ExportLogsResult>("finish_machine_log_export", {
+  return await diagnosticInvoke<ExportLogsResult>("finish_machine_log_export", {
     request: { path, recordCount, format },
-  });
+  }, diagnosticContext);
 }
 
 export async function abortMachineLogExport(
   path: string,
   format: LogExportFormat,
+  diagnosticContext?: DiagnosticContext,
 ): Promise<void> {
-  await invoke("abort_machine_log_export", {
+  await diagnosticInvoke("abort_machine_log_export", {
     request: { path, format },
-  });
+  }, diagnosticContext);
 }

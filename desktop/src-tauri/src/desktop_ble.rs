@@ -693,8 +693,7 @@ impl DesktopBleSession {
 
     pub async fn scan(&self, app: AppHandle) -> Result<Vec<BleDeviceDto>, String> {
         let _operation = self.lifecycle.lock().await;
-        #[cfg(debug_assertions)]
-        eprintln!("[desktop-ble] scan started");
+        crate::diagnostic_log::record("INFO", "ble.scan.started", serde_json::json!({}));
         self.remember_app(app.clone()).await;
 
         // CoreBluetooth keeps previously discovered peripherals for the lifetime of an adapter.
@@ -738,10 +737,10 @@ impl DesktopBleSession {
         }
         let _ = adapter.stop_scan().await;
 
-        #[cfg(debug_assertions)]
-        eprintln!(
-            "[desktop-ble] scan returned {} peripheral(s)",
-            discovered_ids.len()
+        crate::diagnostic_log::record(
+            "DEBUG",
+            "ble.scan.discovered",
+            serde_json::json!({"count": discovered_ids.len()}),
         );
 
         let trusted_devices = crate::trusted_device_store(&app)?.load()?.devices;
@@ -767,11 +766,7 @@ impl DesktopBleSession {
             ) else {
                 continue;
             };
-            #[cfg(debug_assertions)]
-            eprintln!(
-                "[desktop-ble] advertisement name: {:?}, cached local name: {:?}",
-                properties.advertisement_name, properties.local_name
-            );
+
             let Some(configured_name) = configured_advertising_name(advertised_name) else {
                 continue;
             };
@@ -799,8 +794,11 @@ impl DesktopBleSession {
                 .then_with(|| right.rssi.cmp(&left.rssi))
         });
 
-        #[cfg(debug_assertions)]
-        eprintln!("[desktop-ble] accepted {} device(s)", devices.len());
+        crate::diagnostic_log::record(
+            "INFO",
+            "ble.scan.finished",
+            serde_json::json!({"devices": devices.len()}),
+        );
 
         Ok(devices)
     }
@@ -994,184 +992,197 @@ impl DesktopBleSession {
             inner.generation
         };
 
-        let notify_task = tauri::async_runtime::spawn(async move {
-            let mut frame_decoder = DeviceFrameStreamDecoder::default();
-            let mut silent_intervals = 0u32;
-            let disconnect_message = loop {
-                let notification = match timeout(notification_idle_timeout, notifications.next())
+        let context = crate::diagnostic_log::current_context();
+        let notify_task = tauri::async_runtime::spawn(crate::diagnostic_log::with_context(
+            context,
+            async move {
+                let mut frame_decoder = DeviceFrameStreamDecoder::default();
+                let mut silent_intervals = 0u32;
+                let disconnect_message = loop {
+                    let notification = match timeout(
+                        notification_idle_timeout,
+                        notifications.next(),
+                    )
                     .await
-                {
-                    Ok(Some(notification)) => {
-                        silent_intervals = 0;
-                        notification
-                    }
-                    Ok(None) => {
-                        crate::diagnostic_log::event(
-                            "WARN",
-                            "telemetry.ble.notification_stream_ended",
-                            &format!("peripheral_id={notify_peripheral_id}"),
-                        );
-                        let connected =
-                            timeout(LINK_DISCONNECT_TIMEOUT, notify_peripheral.is_connected())
-                                .await;
-                        if matches!(connected, Ok(Ok(false))) {
-                            break "蓝牙设备已断开连接";
+                    {
+                        Ok(Some(notification)) => {
+                            silent_intervals = 0;
+                            notification
                         }
-
-                        let reopened = timeout(
-                            NOTIFICATION_SETUP_TIMEOUT,
-                            notify_peripheral.notifications(),
-                        )
-                        .await;
-                        match reopened {
-                            Ok(Ok(next_notifications)) => {
-                                notifications = next_notifications;
-                                frame_decoder = DeviceFrameStreamDecoder::default();
-                                crate::diagnostic_log::event(
-                                    "INFO",
-                                    "telemetry.ble.notification_stream_reopened",
-                                    &format!("peripheral_id={notify_peripheral_id}"),
-                                );
-                                match timeout(
-                                    NOTIFICATION_SETUP_TIMEOUT,
-                                    notify_peripheral.subscribe(&notify_tx_characteristic),
-                                )
-                                .await
-                                {
-                                    Ok(Ok(())) => crate::diagnostic_log::event(
-                                        "INFO",
-                                        "telemetry.ble.notification_resubscribed",
-                                        &format!("peripheral_id={notify_peripheral_id}"),
-                                    ),
-                                    Ok(Err(error)) => crate::diagnostic_log::event(
-                                        "WARN",
-                                        "telemetry.ble.notification_resubscribe_failed",
-                                        &format!(
-                                            "peripheral_id={notify_peripheral_id} raw_error={error:?}"
-                                        ),
-                                    ),
-                                    Err(_) => crate::diagnostic_log::event(
-                                        "WARN",
-                                        "telemetry.ble.notification_resubscribe_timeout",
-                                        &format!("peripheral_id={notify_peripheral_id}"),
-                                    ),
-                                }
-                            }
-                            Ok(Err(error)) => crate::diagnostic_log::event(
+                        Ok(None) => {
+                            crate::diagnostic_log::event(
                                 "WARN",
-                                "telemetry.ble.notification_reopen_failed",
-                                &format!(
-                                    "peripheral_id={notify_peripheral_id} raw_error={error:?}"
-                                ),
-                            ),
-                            Err(_) => crate::diagnostic_log::event(
-                                "WARN",
-                                "telemetry.ble.notification_reopen_timeout",
+                                "telemetry.ble.notification_stream_ended",
                                 &format!("peripheral_id={notify_peripheral_id}"),
-                            ),
-                        }
-                        tokio::time::sleep(Duration::from_secs(1)).await;
-                        continue;
-                    }
-                    Err(_) => {
-                        silent_intervals = silent_intervals.saturating_add(1);
-                        match timeout(LINK_DISCONNECT_TIMEOUT, notify_peripheral.is_connected())
-                            .await
-                        {
-                            Ok(Ok(true)) => {
-                                if silent_intervals == 1 || silent_intervals.is_multiple_of(5) {
-                                    crate::diagnostic_log::event(
-                                        "WARN",
-                                        "telemetry.ble.idle_but_connected",
-                                        &format!(
-                                            "peripheral_id={notify_peripheral_id} silent_ms={} intervals={silent_intervals}",
-                                            notification_idle_timeout.as_millis()
-                                        ),
-                                    );
-                                }
-                                continue;
-                            }
-                            Ok(Ok(false)) => {
+                            );
+                            let connected =
+                                timeout(LINK_DISCONNECT_TIMEOUT, notify_peripheral.is_connected())
+                                    .await;
+                            if matches!(connected, Ok(Ok(false))) {
                                 break "蓝牙设备已断开连接";
                             }
-                            Ok(Err(error)) => {
-                                crate::diagnostic_log::event(
+
+                            let reopened = timeout(
+                                NOTIFICATION_SETUP_TIMEOUT,
+                                notify_peripheral.notifications(),
+                            )
+                            .await;
+                            match reopened {
+                                Ok(Ok(next_notifications)) => {
+                                    notifications = next_notifications;
+                                    frame_decoder = DeviceFrameStreamDecoder::default();
+                                    crate::diagnostic_log::event(
+                                        "INFO",
+                                        "telemetry.ble.notification_stream_reopened",
+                                        &format!("peripheral_id={notify_peripheral_id}"),
+                                    );
+                                    match timeout(
+                                        NOTIFICATION_SETUP_TIMEOUT,
+                                        notify_peripheral.subscribe(&notify_tx_characteristic),
+                                    )
+                                    .await
+                                    {
+                                        Ok(Ok(())) => crate::diagnostic_log::event(
+                                            "INFO",
+                                            "telemetry.ble.notification_resubscribed",
+                                            &format!("peripheral_id={notify_peripheral_id}"),
+                                        ),
+                                        Ok(Err(error)) => crate::diagnostic_log::event(
+                                            "WARN",
+                                            "telemetry.ble.notification_resubscribe_failed",
+                                            &format!(
+                                                "peripheral_id={notify_peripheral_id} raw_error={error:?}"
+                                            ),
+                                        ),
+                                        Err(_) => crate::diagnostic_log::event(
+                                            "WARN",
+                                            "telemetry.ble.notification_resubscribe_timeout",
+                                            &format!("peripheral_id={notify_peripheral_id}"),
+                                        ),
+                                    }
+                                }
+                                Ok(Err(error)) => crate::diagnostic_log::event(
                                     "WARN",
-                                    "telemetry.ble.idle_probe_failed",
+                                    "telemetry.ble.notification_reopen_failed",
                                     &format!(
                                         "peripheral_id={notify_peripheral_id} raw_error={error:?}"
                                     ),
-                                );
-                                continue;
-                            }
-                            Err(_) => {
-                                crate::diagnostic_log::event(
+                                ),
+                                Err(_) => crate::diagnostic_log::event(
                                     "WARN",
-                                    "telemetry.ble.idle_probe_timeout",
+                                    "telemetry.ble.notification_reopen_timeout",
                                     &format!("peripheral_id={notify_peripheral_id}"),
+                                ),
+                            }
+                            tokio::time::sleep(Duration::from_secs(1)).await;
+                            continue;
+                        }
+                        Err(_) => {
+                            silent_intervals = silent_intervals.saturating_add(1);
+                            match timeout(LINK_DISCONNECT_TIMEOUT, notify_peripheral.is_connected())
+                                .await
+                            {
+                                Ok(Ok(true)) => {
+                                    if silent_intervals == 1 || silent_intervals.is_multiple_of(5) {
+                                        crate::diagnostic_log::event(
+                                            "WARN",
+                                            "telemetry.ble.idle_but_connected",
+                                            &format!(
+                                                "peripheral_id={notify_peripheral_id} silent_ms={} intervals={silent_intervals}",
+                                                notification_idle_timeout.as_millis()
+                                            ),
+                                        );
+                                    }
+                                    continue;
+                                }
+                                Ok(Ok(false)) => {
+                                    break "蓝牙设备已断开连接";
+                                }
+                                Ok(Err(error)) => {
+                                    crate::diagnostic_log::event(
+                                        "WARN",
+                                        "telemetry.ble.idle_probe_failed",
+                                        &format!(
+                                            "peripheral_id={notify_peripheral_id} raw_error={error:?}"
+                                        ),
+                                    );
+                                    continue;
+                                }
+                                Err(_) => {
+                                    crate::diagnostic_log::event(
+                                        "WARN",
+                                        "telemetry.ble.idle_probe_timeout",
+                                        &format!("peripheral_id={notify_peripheral_id}"),
+                                    );
+                                    continue;
+                                }
+                            }
+                        }
+                    };
+                    for decoded in frame_decoder.push(&notification.value) {
+                        match decoded {
+                            Ok(frame) => {
+                                let session_id = format!("ble:{}", notify_peripheral.id());
+                                let _ = notify_app.emit(
+                                    "device-frame",
+                                    DeviceFrameEvent::new(session_id, &frame),
                                 );
-                                continue;
+                                let _ = response_sender.send(frame.clone());
+                                match CprFrame::try_from(&frame) {
+                                    Ok(cpr_frame) => {
+                                        emit_decoded_frame(
+                                            &notify_app,
+                                            &notify_peripheral,
+                                            &notify_rx_characteristic,
+                                            rx_write_type,
+                                            &cpr_frame,
+                                        )
+                                        .await;
+                                    }
+                                    Err(crate::cpr_protocol::ProtocolError::BadProfile) => {}
+                                    Err(error) => {
+                                        let _ = emit_connection_state(
+                                            &notify_app,
+                                            "error",
+                                            Some(&notify_peripheral_id),
+                                            Some(&format!("无法解析 CPR 蓝牙数据：{error:?}")),
+                                        );
+                                    }
+                                }
+                            }
+                            Err(error) => {
+                                let _ = emit_connection_state(
+                                    &notify_app,
+                                    "error",
+                                    Some(&notify_peripheral_id),
+                                    Some(&format!("无法解码蓝牙帧：{error:?}")),
+                                );
                             }
                         }
                     }
                 };
-                for decoded in frame_decoder.push(&notification.value) {
-                    match decoded {
-                        Ok(frame) => {
-                            let session_id = format!("ble:{}", notify_peripheral.id());
-                            let _ = notify_app
-                                .emit("device-frame", DeviceFrameEvent::new(session_id, &frame));
-                            let _ = response_sender.send(frame.clone());
-                            match CprFrame::try_from(&frame) {
-                                Ok(cpr_frame) => {
-                                    emit_decoded_frame(
-                                        &notify_app,
-                                        &notify_peripheral,
-                                        &notify_rx_characteristic,
-                                        rx_write_type,
-                                        &cpr_frame,
-                                    )
-                                    .await;
-                                }
-                                Err(crate::cpr_protocol::ProtocolError::BadProfile) => {}
-                                Err(error) => {
-                                    let _ = emit_connection_state(
-                                        &notify_app,
-                                        "error",
-                                        Some(&notify_peripheral_id),
-                                        Some(&format!("无法解析 CPR 蓝牙数据：{error:?}")),
-                                    );
-                                }
-                            }
-                        }
-                        Err(error) => {
-                            let _ = emit_connection_state(
-                                &notify_app,
-                                "error",
-                                Some(&notify_peripheral_id),
-                                Some(&format!("无法解码蓝牙帧：{error:?}")),
-                            );
-                        }
-                    }
+
+                if clear_connection_if_current(&notify_inner, &notify_peripheral_id, generation)
+                    .await
+                {
+                    crate::diagnostic_log::event(
+                        "WARN",
+                        "telemetry.ble.disconnected",
+                        &format!(
+                            "peripheral_id={notify_peripheral_id} message={disconnect_message:?}"
+                        ),
+                    );
+                    disconnect_peripheral_bounded(&notify_peripheral).await;
+
+                    let _ = emit_connection_state(
+                        &notify_app,
+                        "disconnected",
+                        Some(&notify_peripheral_id),
+                        Some(disconnect_message),
+                    );
                 }
-            };
-
-            if clear_connection_if_current(&notify_inner, &notify_peripheral_id, generation).await {
-                crate::diagnostic_log::event(
-                    "WARN",
-                    "telemetry.ble.disconnected",
-                    &format!("peripheral_id={notify_peripheral_id} message={disconnect_message:?}"),
-                );
-                disconnect_peripheral_bounded(&notify_peripheral).await;
-
-                let _ = emit_connection_state(
-                    &notify_app,
-                    "disconnected",
-                    Some(&notify_peripheral_id),
-                    Some(disconnect_message),
-                );
-            }
-        });
+            },
+        ));
 
         {
             let mut inner = self.inner.lock().await;
@@ -2159,15 +2170,22 @@ fn wifi_provision_error_message(error_code: u16) -> &'static str {
 pub async fn ble_scan(
     app: AppHandle,
     state: State<'_, DesktopBleState>,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<Vec<BleDeviceDto>, String> {
-    state.scan(app).await
+    crate::diagnostic_log::operation("ble_scan", diagnostic_context, false, async {
+        state.scan(app).await
+    })
+    .await
 }
 
 #[tauri::command]
 pub fn ble_trusted_devices(
     app: AppHandle,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<Vec<crate::trusted_devices::TrustedDeviceRecord>, String> {
-    crate::trusted_device_store(&app)?.list_trusted()
+    crate::diagnostic_log::operation_sync("ble_trusted_devices", diagnostic_context, true, || {
+        crate::trusted_device_store(&app)?.list_trusted()
+    })
 }
 
 #[tauri::command]
@@ -2175,16 +2193,24 @@ pub async fn ble_connect(
     app: AppHandle,
     state: State<'_, DesktopBleState>,
     request: BleConnectRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<BleConnectedDto, String> {
-    state.connect(app, request).await
+    crate::diagnostic_log::operation("ble_connect", diagnostic_context, false, async {
+        state.connect(app, request).await
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn ble_disconnect(
     state: State<'_, DesktopBleState>,
     request: BleSessionRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<(), String> {
-    state.disconnect(&request.peripheral_id).await
+    crate::diagnostic_log::operation("ble_disconnect", diagnostic_context, false, async {
+        state.disconnect(&request.peripheral_id).await
+    })
+    .await
 }
 
 #[tauri::command]
@@ -2192,106 +2218,143 @@ pub async fn ble_forget(
     app: AppHandle,
     state: State<'_, DesktopBleState>,
     request: BleSessionRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<(), String> {
-    let mut errors = Vec::new();
+    crate::diagnostic_log::operation("ble_forget", diagnostic_context, false, async {
+        let mut errors = Vec::new();
 
-    if let Err(error) = state.disconnect(&request.peripheral_id).await {
-        errors.push(error);
-    }
-    match crate::trusted_device_store(&app) {
-        Ok(store) => {
-            if let Err(error) = store.remove(&request.peripheral_id) {
-                errors.push(error);
-            }
+        if let Err(error) = state.disconnect(&request.peripheral_id).await {
+            errors.push(error);
         }
-        Err(error) => errors.push(error),
-    }
-    if let Err(error) = crate::trusted_credentials::delete_pairing_pin(&request.peripheral_id).await
-    {
-        errors.push(error);
-    }
+        match crate::trusted_device_store(&app) {
+            Ok(store) => {
+                if let Err(error) = store.remove(&request.peripheral_id) {
+                    errors.push(error);
+                }
+            }
+            Err(error) => errors.push(error),
+        }
+        if let Err(error) =
+            crate::trusted_credentials::delete_pairing_pin(&request.peripheral_id).await
+        {
+            errors.push(error);
+        }
 
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(errors.join("；"))
-    }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("；"))
+        }
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn ble_wifi_scan(
     state: State<'_, DesktopBleState>,
     request: BleSessionRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<Vec<BleWifiNetworkDto>, String> {
-    state.wifi_scan(&request.peripheral_id).await
+    crate::diagnostic_log::operation("ble_wifi_scan", diagnostic_context, false, async {
+        state.wifi_scan(&request.peripheral_id).await
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn ble_start_stream(
     state: State<'_, DesktopBleState>,
     request: BleSessionRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<(), String> {
-    state
-        .write_command(
-            &request.peripheral_id,
-            crate::cpr_protocol::FrameType::StartStream,
-        )
-        .await
+    crate::diagnostic_log::operation("ble_start_stream", diagnostic_context, false, async {
+        state
+            .write_command(
+                &request.peripheral_id,
+                crate::cpr_protocol::FrameType::StartStream,
+            )
+            .await
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn ble_get_status(
     state: State<'_, DesktopBleState>,
     request: BleSessionRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<Option<BleStatusEvent>, String> {
-    state.get_status(&request.peripheral_id).await
+    crate::diagnostic_log::operation("ble_get_status", diagnostic_context, true, async {
+        state.get_status(&request.peripheral_id).await
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn ble_get_battery(
     state: State<'_, DesktopBleState>,
     request: BleSessionRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<BleBatteryDetails, String> {
-    state.get_battery(&request.peripheral_id).await
+    crate::diagnostic_log::operation("ble_get_battery", diagnostic_context, true, async {
+        state.get_battery(&request.peripheral_id).await
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn ble_load_history(
     state: State<'_, DesktopBleState>,
     request: BleHistoryRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<Vec<HistoricalLogDto>, String> {
-    state
-        .load_history(&request.peripheral_id, request.limit)
-        .await
+    crate::diagnostic_log::operation("ble_load_history", diagnostic_context, false, async {
+        state
+            .load_history(&request.peripheral_id, request.limit)
+            .await
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn ble_load_history_page(
     state: State<'_, DesktopBleState>,
     request: BleHistoryPageRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<HistoryPageDto, String> {
-    state.load_history_page(request).await
+    crate::diagnostic_log::operation("ble_load_history_page", diagnostic_context, true, async {
+        state.load_history_page(request).await
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn ble_load_log_storage(
     state: State<'_, DesktopBleState>,
     request: BleSessionRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<LogStorageDto, String> {
-    state.load_log_storage(&request.peripheral_id).await
+    crate::diagnostic_log::operation("ble_load_log_storage", diagnostic_context, true, async {
+        state.load_log_storage(&request.peripheral_id).await
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn ble_stop_stream(
     state: State<'_, DesktopBleState>,
     request: BleSessionRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<(), String> {
-    state
-        .write_command(
-            &request.peripheral_id,
-            crate::cpr_protocol::FrameType::StopStream,
-        )
-        .await
+    crate::diagnostic_log::operation("ble_stop_stream", diagnostic_context, false, async {
+        state
+            .write_command(
+                &request.peripheral_id,
+                crate::cpr_protocol::FrameType::StopStream,
+            )
+            .await
+    })
+    .await
 }
 
 async fn find_peripheral_by_id(
@@ -2446,7 +2509,14 @@ async fn wait_for_response(
                     );
                 }
             }
-            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(broadcast::error::RecvError::Lagged(count)) => {
+                crate::diagnostic_log::record(
+                    "WARN",
+                    "telemetry.ble.responses.lagged",
+                    serde_json::json!({"dropped": count, "seq": seq, "profile_id": profile_id}),
+                );
+                continue;
+            }
             Err(broadcast::error::RecvError::Closed) => {
                 return Err("蓝牙响应通道已关闭".to_string());
             }

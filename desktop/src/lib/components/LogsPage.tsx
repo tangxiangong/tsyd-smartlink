@@ -1,3 +1,4 @@
+import { logRuntime, logError } from "$lib/runtime-log";
 import DesktopDialog from "./DesktopDialog";
 import { INJECTION_LOG_CODES, INJECTION_LOG_MODULES, injectionLogEvent } from "$lib/injection-log";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -366,8 +367,17 @@ export default function LogsPage({
     return exportControlRef.current;
   }
 
+  function exportDiagnosticContext(checkpoint: LogExportCheckpoint) {
+    return { operationId: checkpoint.operationId, deviceId: checkpoint.deviceKey, transport: checkpoint.context.transport ?? undefined };
+  }
+
+  function exportDiagnostic(checkpoint: LogExportCheckpoint, phase: string, fields: Record<string, unknown> = {}) {
+    logRuntime(`export.${phase}`, { format: checkpoint.format, scanned: checkpoint.scanned, matched: checkpoint.matched, elapsedMs: checkpoint.activeElapsedMs, ...fields }, exportDiagnosticContext(checkpoint));
+  }
+
   async function cancelCheckpoint(checkpoint: LogExportCheckpoint): Promise<void> {
-    await abortMachineLogExport(checkpoint.path, checkpoint.format).catch(() => undefined);
+    await abortMachineLogExport(checkpoint.path, checkpoint.format, exportDiagnosticContext(checkpoint)).catch(error => logError("export.cleanup.failed", error, { operationId: checkpoint.operationId, deviceId: checkpoint.deviceKey }));
+    exportDiagnostic(checkpoint, "cancelled");
     clearLogExportCheckpoint(checkpoint.deviceKey);
     setExportCheckpoint(null);
     setExportProgress(null);
@@ -389,7 +399,8 @@ export default function LogsPage({
     setShowExportNotice(true);
     clearExportNoticeTimer();
 
-    let checkpoint: LogExportCheckpoint = { ...initialCheckpoint, status: "running" };
+    let checkpoint: LogExportCheckpoint = { ...initialCheckpoint, operationId: initialCheckpoint.operationId ?? crypto.randomUUID(), status: "running" };
+    exportDiagnostic(checkpoint, initialCheckpoint.status === "running" && initialCheckpoint.scanned === 0 ? "started" : "resumed");
     let stage: "reading" | "writing" | "finishing" = "reading";
     try {
       if (!checkpoint.readComplete) {
@@ -398,6 +409,7 @@ export default function LogsPage({
           checkpoint.path,
           checkpoint.format,
           checkpoint.committedBytes,
+          exportDiagnosticContext(checkpoint),
         );
       }
       persistCheckpoint(checkpoint);
@@ -410,6 +422,7 @@ export default function LogsPage({
         }
         if (currentExportControl() === "pause") {
           checkpoint = { ...stopActiveClock(checkpoint), status: "paused" };
+          exportDiagnostic(checkpoint, "paused");
           persistCheckpoint(checkpoint);
           setExportProgress(checkpointProgress(checkpoint, "paused"));
           setIsExporting(false);
@@ -436,6 +449,7 @@ export default function LogsPage({
             checkpoint.locale,
             checkpoint.format,
             checkpoint.context,
+            exportDiagnosticContext(checkpoint),
           );
         }
 
@@ -460,6 +474,7 @@ export default function LogsPage({
       }
       if (currentExportControl() === "pause") {
         checkpoint = { ...stopActiveClock(checkpoint), status: "paused" };
+          exportDiagnostic(checkpoint, "paused");
         persistCheckpoint(checkpoint);
         setExportProgress(checkpointProgress(checkpoint, "paused"));
         setIsExporting(false);
@@ -476,11 +491,12 @@ export default function LogsPage({
 
       stage = "finishing";
       setExportProgress(checkpointProgress(checkpoint, "finishing"));
-      await finishMachineLogExport(checkpoint.path, checkpoint.matched, checkpoint.format);
+      await finishMachineLogExport(checkpoint.path, checkpoint.matched, checkpoint.format, exportDiagnosticContext(checkpoint));
       if (currentExportControl() === "cancel") {
         await cancelCheckpoint(checkpoint);
         return;
       }
+      exportDiagnostic(stopActiveClock(checkpoint), "succeeded");
       clearLogExportCheckpoint(checkpoint.deviceKey);
       setExportCheckpoint(null);
       setExportEtaSeconds(0);
@@ -496,9 +512,11 @@ export default function LogsPage({
       return;
     } catch (error) {
       checkpoint = stopActiveClock(checkpoint);
+      logError("export.failed", error, { operationId: checkpoint.operationId, deviceId: checkpoint.deviceKey });
+      exportDiagnostic(checkpoint, "stopped", { stage });
       if (stage === "reading") {
         if (isNonResumableHistoryCursorError(error)) {
-          await abortMachineLogExport(checkpoint.path, checkpoint.format).catch(() => undefined);
+          await abortMachineLogExport(checkpoint.path, checkpoint.format, exportDiagnosticContext(checkpoint)).catch(() => undefined);
           clearLogExportCheckpoint(checkpoint.deviceKey);
           setExportCheckpoint(null);
           setExportError({ key: "logs.exportHistoryChanged" });
@@ -507,23 +525,24 @@ export default function LogsPage({
           return;
         }
         checkpoint = { ...checkpoint, status: "interrupted" };
+        exportDiagnostic(checkpoint, "interrupted", { stage });
         try {
           persistCheckpoint(checkpoint);
           setExportProgress(checkpointProgress(checkpoint, "interrupted"));
           setExportError(null);
         } catch (checkpointError) {
-          await abortMachineLogExport(checkpoint.path, checkpoint.format).catch(() => undefined);
+          logError("export.checkpoint.failed", checkpointError, { operationId: checkpoint.operationId, deviceId: checkpoint.deviceKey });
+          await abortMachineLogExport(checkpoint.path, checkpoint.format, exportDiagnosticContext(checkpoint)).catch(() => undefined);
           clearLogExportCheckpoint(checkpoint.deviceKey);
           setExportCheckpoint(null);
           setExportError(userFacingErrorText(locale, checkpointError, "logExport"));
         }
       } else {
-        await abortMachineLogExport(checkpoint.path, checkpoint.format).catch(() => undefined);
+        await abortMachineLogExport(checkpoint.path, checkpoint.format, exportDiagnosticContext(checkpoint)).catch(() => undefined);
         clearLogExportCheckpoint(checkpoint.deviceKey);
         setExportCheckpoint(null);
         setExportError(userFacingErrorText(locale, error, "logExport"));
       }
-      void recordUiErrorDiagnosticEvent("logExport", error);
       setIsExporting(false);
       setShowExportNotice(true);
     } finally {
@@ -556,6 +575,8 @@ export default function LogsPage({
   async function exportLogs(format: LogExportFormat) {
     setExportError(null);
     let uncheckpointedRemotePath: string | null = null;
+    const context = { operationId: crypto.randomUUID(), deviceId: exportContext ? logExportDeviceKey(exportContext) : undefined };
+    const started = performance.now();
 
     try {
       const selectedPath = await save({
@@ -563,7 +584,7 @@ export default function LogsPage({
         filters: [{ name: format.toUpperCase(), extensions: [format] }],
       });
 
-      if (!selectedPath) return;
+      if (!selectedPath) { logRuntime("export.dialog.cancelled", { format }, context); return; }
 
       setExportPath(selectedPath);
       setExportMinimized(false);
@@ -580,10 +601,11 @@ export default function LogsPage({
 
       if (remoteHistory) {
         if (!exportContext) throw new Error("日志导出缺少设备上下文");
-        const committedBytes = await startMachineLogExport(selectedPath, locale, format);
+        const committedBytes = await startMachineLogExport(selectedPath, locale, format, context);
         uncheckpointedRemotePath = selectedPath;
         const checkpoint: LogExportCheckpoint = {
           version: 1,
+          operationId: context.operationId,
           deviceKey: logExportDeviceKey(exportContext),
           path: selectedPath,
           format,
@@ -610,12 +632,14 @@ export default function LogsPage({
         setIsExporting(false);
         return;
       }
-      await exportMachineLogs(selectedPath, filteredLogs, locale, format, exportContext);
+      logRuntime("export.started", { format, records: filteredLogs.length }, context);
+      await exportMachineLogs(selectedPath, filteredLogs, locale, format, exportContext, context);
+      logRuntime("export.succeeded", { format, records: filteredLogs.length, elapsedMs: Math.round(performance.now() - started) }, context);
     } catch (error) {
       if (uncheckpointedRemotePath) {
         await abortMachineLogExport(uncheckpointedRemotePath, format).catch(() => undefined);
       }
-      void recordUiErrorDiagnosticEvent("logExport", error);
+      logError("export.failed", error, context);
       setExportError(userFacingErrorText(locale, error, "logExport"));
       setIsExporting(false);
       setShowExportNotice(true);
@@ -675,7 +699,7 @@ export default function LogsPage({
         else unlistenProgress = unlisten;
       } catch (error) {
         void recordUiErrorDiagnosticEvent("logExport", error);
-        console.warn("Log export progress listener unavailable");
+
       }
     })();
 

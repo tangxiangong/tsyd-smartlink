@@ -97,88 +97,97 @@ pub async fn wifi_onboarding_softap_scan(
     app: AppHandle,
     state: State<'_, WifiOnboardingState>,
     request: WifiOnboardingGenerationRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
 ) -> Result<Vec<SoftApCandidateDto>, WifiOnboardingErrorDto> {
-    let scan_started = std::time::Instant::now();
-    crate::diagnostic_log::event(
-        "INFO",
-        "softap.scan.started",
-        &format!("generation={}", request.generation),
-    );
-    state.prepare_scan(request.generation, WifiOnboardingMethod::Softap)?;
-    let _operation = state.try_operation()?;
-    state.set_phase(request.generation, WifiOnboardingPhase::Preparing)?;
-    let scan_result = tokio::time::timeout(SOFTAP_SCAN_TIMEOUT, async {
-        host_wifi::ensure_wifi_info_access(&app)
-            .await
-            .map_err(|error| SoftApScanFailure::Interface(error.to_string()))?;
-        state
-            .ensure_current(request.generation)
-            .map_err(|_| SoftApScanFailure::Cancelled)?;
-        let permit = PlatformScanPermit::try_acquire()?;
-        tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            platform_scan_softaps().map_err(SoftApScanFailure::Interface)
-        })
-        .await
-        .map_err(|error| SoftApScanFailure::Internal(error.to_string()))?
-    })
-    .await;
-    let networks = match scan_result {
-        Err(_) => Err(WifiOnboardingErrorDto::new(
-            WifiOnboardingErrorCode::TimedOut,
-            Some(WifiOnboardingErrorField::Timeout),
-            true,
-        )),
-        Ok(Err(SoftApScanFailure::Busy)) => Err(WifiOnboardingErrorDto::new(
-            WifiOnboardingErrorCode::OperationBusy,
-            Some(WifiOnboardingErrorField::Method),
-            true,
-        )),
-        Ok(Err(SoftApScanFailure::Cancelled)) => Err(WifiOnboardingErrorDto::cancelled()),
-        Ok(Err(SoftApScanFailure::Interface(raw_error))) => {
+    crate::diagnostic_log::operation(
+        "wifi_onboarding_softap_scan",
+        diagnostic_context,
+        false,
+        async {
+            let scan_started = std::time::Instant::now();
             crate::diagnostic_log::event(
-                "ERROR",
-                "softap.scan.interface_failed",
-                &format!("generation={} raw_error={raw_error:?}", request.generation),
+                "INFO",
+                "softap.scan.started",
+                &format!("generation={}", request.generation),
             );
-            Err(softap_scan_interface_error(&raw_error))
-        }
-        Ok(Err(SoftApScanFailure::Internal(raw_error))) => {
+            state.prepare_scan(request.generation, WifiOnboardingMethod::Softap)?;
+            let _operation = state.try_operation()?;
+            state.set_phase(request.generation, WifiOnboardingPhase::Preparing)?;
+            let scan_result = tokio::time::timeout(SOFTAP_SCAN_TIMEOUT, async {
+                host_wifi::ensure_wifi_info_access(&app)
+                    .await
+                    .map_err(|error| SoftApScanFailure::Interface(error.to_string()))?;
+                state
+                    .ensure_current(request.generation)
+                    .map_err(|_| SoftApScanFailure::Cancelled)?;
+                let permit = PlatformScanPermit::try_acquire()?;
+                tokio::task::spawn_blocking(move || {
+                    let _permit = permit;
+                    platform_scan_softaps().map_err(SoftApScanFailure::Interface)
+                })
+                .await
+                .map_err(|error| SoftApScanFailure::Internal(error.to_string()))?
+            })
+            .await;
+            let networks = match scan_result {
+                Err(_) => Err(WifiOnboardingErrorDto::new(
+                    WifiOnboardingErrorCode::TimedOut,
+                    Some(WifiOnboardingErrorField::Timeout),
+                    true,
+                )),
+                Ok(Err(SoftApScanFailure::Busy)) => Err(WifiOnboardingErrorDto::new(
+                    WifiOnboardingErrorCode::OperationBusy,
+                    Some(WifiOnboardingErrorField::Method),
+                    true,
+                )),
+                Ok(Err(SoftApScanFailure::Cancelled)) => Err(WifiOnboardingErrorDto::cancelled()),
+                Ok(Err(SoftApScanFailure::Interface(raw_error))) => {
+                    crate::diagnostic_log::event(
+                        "ERROR",
+                        "softap.scan.interface_failed",
+                        &format!("generation={} raw_error={raw_error:?}", request.generation),
+                    );
+                    Err(softap_scan_interface_error(&raw_error))
+                }
+                Ok(Err(SoftApScanFailure::Internal(raw_error))) => {
+                    crate::diagnostic_log::event(
+                        "ERROR",
+                        "softap.scan.internal_failed",
+                        &format!("generation={} raw_error={raw_error:?}", request.generation),
+                    );
+                    Err(WifiOnboardingErrorDto::internal())
+                }
+                Ok(Ok(networks)) => Ok(networks),
+            };
+            let networks = match networks {
+                Ok(networks) => networks,
+                Err(error) => {
+                    let _ = state.finish(request.generation);
+                    return Err(error);
+                }
+            };
+            state.ensure_current(request.generation)?;
+            state.set_phase(request.generation, WifiOnboardingPhase::WaitingForUserInput)?;
+            let candidates = normalize_softaps(networks);
+            let visible = candidates
+                .iter()
+                .map(|candidate| format!("{:?}@{}dBm", candidate.ssid, candidate.rssi))
+                .collect::<Vec<_>>()
+                .join(",");
             crate::diagnostic_log::event(
-                "ERROR",
-                "softap.scan.internal_failed",
-                &format!("generation={} raw_error={raw_error:?}", request.generation),
+                "INFO",
+                "softap.scan.completed",
+                &format!(
+                    "generation={} elapsed_ms={} candidate_count={} candidates=[{visible}]",
+                    request.generation,
+                    scan_started.elapsed().as_millis(),
+                    candidates.len()
+                ),
             );
-            Err(WifiOnboardingErrorDto::internal())
-        }
-        Ok(Ok(networks)) => Ok(networks),
-    };
-    let networks = match networks {
-        Ok(networks) => networks,
-        Err(error) => {
-            let _ = state.finish(request.generation);
-            return Err(error);
-        }
-    };
-    state.ensure_current(request.generation)?;
-    state.set_phase(request.generation, WifiOnboardingPhase::WaitingForUserInput)?;
-    let candidates = normalize_softaps(networks);
-    let visible = candidates
-        .iter()
-        .map(|candidate| format!("{:?}@{}dBm", candidate.ssid, candidate.rssi))
-        .collect::<Vec<_>>()
-        .join(",");
-    crate::diagnostic_log::event(
-        "INFO",
-        "softap.scan.completed",
-        &format!(
-            "generation={} elapsed_ms={} candidate_count={} candidates=[{visible}]",
-            request.generation,
-            scan_started.elapsed().as_millis(),
-            candidates.len()
-        ),
-    );
-    Ok(candidates)
+            Ok(candidates)
+        },
+    )
+    .await
 }
 
 /// SoftAP 终态发现依赖“广播发出、设备单播回复”。Windows 防火墙的

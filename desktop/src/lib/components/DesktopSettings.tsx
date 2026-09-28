@@ -1,3 +1,4 @@
+import { frontendLogUnavailable, logError, type DiagnosticHealth } from "$lib/runtime-log";
 import { useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
@@ -85,8 +86,11 @@ export default function DesktopSettings({ active, onOpen, sessions, themeMode, o
     if (!active) void checkNativeUpdate(result);
   });
   const [cacheBytes, setCacheBytes] = useState<number | null>(null);
+  const [opening, setOpening] = useState(false);
+  const [diagnosticHealth, setDiagnosticHealth] = useState<DiagnosticHealth | null>(null);
+  const [debugBusy, setDebugBusy] = useState(false);
   const [clearing, setClearing] = useState(false);
-  const [cacheNotice, setCacheNotice] = useState<"readFailed" | "clearFailed" | "cleared" | null>(null);
+  const [cacheNotice, setCacheNotice] = useState<"readFailed" | "clearFailed" | "cleared" | "openFailed" | "debugFailed" | null>(null);
   useNativeMenu({ locale, version, onSettings: onOpen, onCheckUpdates: () => void checkNativeUpdate() });
 
   useEffect(() => { void getVersion().then(setVersion).catch(() => undefined); }, []);
@@ -131,6 +135,37 @@ export default function DesktopSettings({ active, onOpen, sessions, themeMode, o
     } finally { nativeUpdateBusy.current = false; }
   }
 
+  useEffect(() => {
+    if (!active) return;
+    let disposed = false;
+    const refresh = () => {
+      void invoke<DiagnosticHealth>("diagnostic_health").then(value => { if (!disposed) setDiagnosticHealth(value); })
+        .catch(() => { if (!disposed) setDiagnosticHealth(null); });
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 3000);
+    return () => { disposed = true; window.clearInterval(timer); };
+  }, [active]);
+
+  async function openLogFolder() {
+    if (opening) return;
+    setOpening(true);
+    setCacheNotice(null);
+    try { await invoke("open_diagnostic_folder"); }
+    catch (error) { setCacheNotice("openFailed"); logError("logger.open_folder.failed", error); }
+    finally { setOpening(false); }
+  }
+
+  async function toggleDebug() {
+    if (debugBusy || !diagnosticHealth) return;
+    setDebugBusy(true);
+    try {
+      await invoke("set_diagnostic_debug", { enabled: !diagnosticHealth.debugEnabled });
+      setDiagnosticHealth(await invoke<DiagnosticHealth>("diagnostic_health"));
+    } catch (error) { setCacheNotice("debugFailed"); logError("logger.debug.failed", error); }
+    finally { setDebugBusy(false); }
+  }
+
   async function clearCache() {
     if (clearing) return;
     setClearing(true);
@@ -170,11 +205,18 @@ export default function DesktopSettings({ active, onOpen, sessions, themeMode, o
             <div className="settings-copy"><span>{t("settings.cache")}</span><small>{t("settings.cacheHint")}</small></div>
             <div className="settings-cache-actions">
               <span className="settings-cache-size tabular-nums" aria-live="polite">{cacheBytes === null ? "--" : formatBytes(cacheBytes)}</span>
+              <button className="btn btn-sm" type="button" disabled={opening} aria-busy={opening} onClick={() => void openLogFolder()}>{t("settings.openLogFolder")}</button>
               <button className="btn btn-sm text-error" type="button" disabled={clearing || cacheBytes === null || cacheBytes === 0} aria-busy={clearing} onClick={() => void clearCache()}>
                 {clearing ? t("settings.clearing") : t("settings.clearCache")}
               </button>
             </div>
           </div>
+          <div className="settings-row">
+            <div className="settings-copy"><span>{t("settings.debugLogs")}</span><small>{t("settings.debugLogsHint")}</small></div>
+            <input type="checkbox" className="toggle toggle-sm" aria-label={t("settings.debugLogs")} checked={diagnosticHealth?.debugEnabled ?? false} disabled={debugBusy || !diagnosticHealth} onChange={() => void toggleDebug()} />
+          </div>
+          {(!diagnosticHealth || !diagnosticHealth.available || frontendLogUnavailable()) && <p className="settings-notice text-error" role="status">{t("settings.logUnavailable")}</p>}
+          {diagnosticHealth && diagnosticHealth.droppedEvents > 0 && <p className="settings-notice text-error" role="status">{t("settings.logDropped", { count: diagnosticHealth.droppedEvents })}</p>}
           {cacheNotice && <p className={`settings-notice ${cacheNotice === "cleared" ? "" : "text-error"}`} role="status">{t(`settings.${cacheNotice}`)}</p>}
         </section>
         <section className="settings-group settings-update-card" aria-label={t("settings.updates")}>

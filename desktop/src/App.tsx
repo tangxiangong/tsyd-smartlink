@@ -1,3 +1,4 @@
+import { logError, logRuntime } from "$lib/runtime-log";
 import DesktopSettings from "$lib/components/DesktopSettings";
 import { connectSerial, disconnectSerial, listenSerialConnection, type SerialConnectInput } from "$lib/serial-client";
 import { decodeInjectionFrame, decodeInjectionLogFrame } from "$lib/injection-protocol";
@@ -313,7 +314,7 @@ export default function App() {
       }))
       .catch((error) => {
         void recordUiErrorDiagnosticEvent("logStorage", error);
-        console.warn(`Unable to load ${transportLabel} device log storage`);
+
         dispatch(sessionId, {
           type: "log-storage",
           payload: { status: "failed", info: null },
@@ -436,7 +437,7 @@ export default function App() {
     void startWifiStream(endpoint)
       .catch((error) => {
         void recordUiErrorDiagnosticEvent("wifiConnect", error);
-        console.warn("Unable to restart Wi-Fi telemetry stream");
+
       })
       .finally(() => wifiStreamHealthRef.current.finishRestart(sessionId));
   }
@@ -570,7 +571,7 @@ export default function App() {
               connectionState: reduceWifiConnectionState(session.connectionState, event),
             } : session));
             if (event.state === "warning") {
-              console.warn(event.message ?? "WiFi telemetry frame was ignored");
+              logRuntime("telemetry.frame.ignored", { message: event.message }, { sessionId, transport: "wifi" }, "WARN");
               return;
             }
             if (event.state === "error") {
@@ -591,7 +592,7 @@ export default function App() {
         else unlisteners.push(...listeners);
       } catch (error) {
         void recordUiErrorDiagnosticEvent("general", error);
-        console.warn("Device event listeners unavailable");
+
       }
     }
     void subscribe();
@@ -727,7 +728,7 @@ export default function App() {
     }).then(fn => {
       if (disposed) fn();
       else unlisten = fn;
-    }).catch(error => console.warn("Unable to listen for serial disconnects", error));
+    }).catch(error => logError("serial.listener.failed", error));
     return () => { disposed = true; unlisten?.(); };
   }, []);
 

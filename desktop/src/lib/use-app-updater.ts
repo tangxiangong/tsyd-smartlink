@@ -1,5 +1,5 @@
+import { logRuntime, logError } from "./runtime-log";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { recordUiErrorDiagnosticEvent } from "./tauri-commands";
 import {
   checkForUpdates,
   downloadInstallAndRestart,
@@ -62,15 +62,19 @@ export function useAppUpdater(version: string | null, onAutomaticUpdate?: (resul
       open: current.open || manual, progress: manual ? initialDownloadProgress : current.progress }));
     if (checkPromise.current) return checkPromise.current;
     checkPromise.current = (async () => {
+      const context = { operationId: crypto.randomUUID() };
+      const started = performance.now();
+      logRuntime("update.check.started", { currentVersion: version, manual }, context);
       try {
         const result = await checkForUpdates(version);
         replaceResult(result);
+        logRuntime("update.check.succeeded", { currentVersion: version, latestVersion: result.latestVersion, available: result.updateAvailable, elapsedMs: Math.round(performance.now() - started) }, context);
         setState((current) => ({ ...current, checking: false, failed: false,
           open: shouldOpenUpdateDialog(current.open, manualCheck.current, result.updateAvailable), result }));
         if (!manualCheck.current && result.updateAvailable) automaticUpdate.current?.(result);
         return result;
       } catch (error) {
-        void recordUiErrorDiagnosticEvent("updateCheck", error);
+        logError("update.check.failed", error, context);
         const failed = manualCheck.current;
         if (failed) replaceResult(null);
         setState((current) => ({ ...current, checking: false,
@@ -106,8 +110,8 @@ export function useAppUpdater(version: string | null, onAutomaticUpdate?: (resul
         setState((current) => ({ ...current, progress }));
       });
       return true;
-    } catch (error) {
-      void recordUiErrorDiagnosticEvent("updateInstall", error);
+    } catch {
+      // The installer records the failure with the same operation ID as its start.
       setState((current) => ({
         ...current,
         downloading: false,
