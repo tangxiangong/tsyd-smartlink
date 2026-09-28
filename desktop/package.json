@@ -1,6 +1,6 @@
 {
   "name": "tsyd-smartlink-desktop",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "TSYD SmartLink multi-device desktop workspace for connection, monitoring and logs",
   "type": "module",
   "scripts": {
@@ -24,6 +24,8 @@
     "@tauri-apps/plugin-updater": "^2.13.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "uplot": "^1.6.32"
   },
   "devDependencies": {

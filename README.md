@@ -6,7 +6,7 @@ TSYD SmartLink 是通盛易达设备的独立客户端仓库，包含桌面客�
 
 本次连接期间的报警历史可跨页面查看，报警解除或设备复位后仍保留，重新连接后开始新的连接报警历史。未知遥测数据保持为空，不生成模拟设备状态。
 
-更新说明： [桌面端 v0.5.0](desktop/release-notes/v0.5.0/zh-CN.md) · [微信小程序 v0.5.0](wechat-miniprogram/release-notes/v0.5.0/zh-CN.md)。
+更新说明： [桌面端 v0.5.2](desktop/release-notes/v0.5.2/zh-CN.md) · [微信小程序 v0.5.0](wechat-miniprogram/release-notes/v0.5.0/zh-CN.md)。
 
 ## 仓库结构
 

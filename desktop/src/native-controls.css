@@ -117,3 +117,61 @@ html[data-platform="windows"] .settings-row { min-height: 3.75rem; }
 .settings-contact-list > div { display: grid; grid-template-columns: 5rem minmax(0, 1fr); gap: 1rem; padding: 0.4rem 0; }
 .settings-contact-list dt { color: var(--app-muted); }
 .settings-contact-list dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
+
+/* Let the host WebView draw the progress control, including indeterminate state.
+   Do not apply DaisyUI progress classes: they replace the native appearance. */
+.app-shell .update-native-progress {
+  all: revert;
+  appearance: auto;
+  accent-color: auto;
+  color-scheme: light;
+  display: block;
+  width: 100%;
+  height: 6px;
+}
+.app-shell[data-theme="cpr-dark"] .update-native-progress { color-scheme: dark; }
+
+.app-shell .update-dialog .modal-action {
+  align-items: center;
+  gap: 8px;
+}
+.app-shell .update-dialog .update-action {
+  all: revert;
+  box-sizing: border-box;
+  appearance: auto;
+  color-scheme: light;
+  font: 400 13px/1.25 -apple-system, BlinkMacSystemFont, sans-serif;
+  min-width: 72px;
+  height: 28px;
+  padding: 0 14px;
+  cursor: default;
+}
+.app-shell[data-theme="cpr-dark"] .update-dialog .update-action { color-scheme: dark; }
+.app-shell .update-dialog .update-action:focus-visible {
+  outline: 3px solid Highlight;
+  outline-offset: 2px;
+}
+html[data-platform="windows"] .app-shell .update-dialog .update-action {
+  appearance: none;
+  height: 32px;
+  min-width: 80px;
+  padding-inline: 16px;
+  border: 1px solid var(--color-base-300);
+  border-bottom-color: color-mix(in srgb, var(--color-base-content) 28%, var(--color-base-100));
+  border-radius: 4px;
+  background: var(--glass-surface);
+  color: var(--color-base-content);
+  font: 400 14px/1.25 var(--font-ui);
+  box-shadow: none;
+}
+html[data-platform="windows"] .app-shell .update-dialog .update-action:hover:not(:disabled) { filter: brightness(0.96); }
+html[data-platform="windows"] .app-shell .update-dialog .update-action:active:not(:disabled) { filter: brightness(0.9); }
+html[data-platform="windows"] .app-shell .update-dialog .update-action:disabled {
+  background: var(--color-base-200);
+  color: var(--app-muted);
+  border-color: var(--color-base-300);
+}
+html[data-platform="windows"] .app-shell .update-dialog .update-action:focus-visible {
+  outline: 2px solid var(--color-base-content);
+  outline-offset: 2px;
+}

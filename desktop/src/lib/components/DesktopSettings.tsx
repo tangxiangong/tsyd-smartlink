@@ -2,16 +2,19 @@ import { frontendLogUnavailable, logError, type DiagnosticHealth } from "$lib/ru
 import { useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
-import { ask, message } from "@tauri-apps/plugin-dialog";
+import { message } from "@tauri-apps/plugin-dialog";
 import { recordUiErrorDiagnosticEvent } from "$lib/tauri-commands";
 import { useI18n } from "$lib/i18n-react";
 import type { DeviceSession } from "$lib/device-kernel";
 import type { ThemeMode } from "$lib/types";
 import { useAppUpdater } from "$lib/use-app-updater";
-import { releaseNotesForDisplay, type UpdateCheckResult } from "$lib/update-check";
+import { releaseNotesForDisplay, type DownloadProgress, type UpdateCheckResult } from "$lib/update-check";
 import { formatBytes } from "$lib/log-storage";
 import { useNativeMenu } from "$lib/use-native-menu";
 import AppIcon from "./AppIcon";
+import DesktopDialog from "./DesktopDialog";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { companyContact, helpContent, type HelpTopicId } from "$lib/help-content";
 import { openHelpWindow, syncHelpWindow } from "$lib/help-window";
 
@@ -34,7 +37,6 @@ export function ReleaseNotesPanel({
   title: string;
   version: string;
 }) {
-  const lines = (notes || emptyText).split("\n");
   return (
     <section className="mt-4 overflow-hidden rounded-box border border-base-300 bg-base-200/45">
       <header className="flex items-center justify-between gap-3 border-b border-base-300 bg-base-100/70 px-4 py-3">
@@ -49,30 +51,32 @@ export function ReleaseNotesPanel({
         </span>
       </header>
       <div className="max-h-56 overflow-y-auto px-4 py-3 text-sm leading-6 text-base-content/75">
-        {lines.map((line, index) => {
-          if (line.startsWith("# ")) {
-            return <h4 key={index} className="mb-1 mt-3 first:mt-0 text-base font-extrabold text-base-content">{line.slice(2)}</h4>;
-          }
-          if (line.startsWith("## ")) {
-            return <h4 key={index} className="mb-1 mt-3 first:mt-0 text-sm font-extrabold text-base-content">{line.slice(3)}</h4>;
-          }
-          if (line.startsWith("- ")) {
-            return (
-              <p key={index} className="m-0 flex gap-2 py-0.5">
-                <span aria-hidden="true" className="mt-[0.62rem] size-1.5 shrink-0 rounded-full bg-primary/70" />
-                <span>{line.slice(2)}</span>
-              </p>
-            );
-          }
-          if (/^https?:\/\//.test(line)) {
-            return <a key={index} className="link link-primary break-all font-semibold" href={line} target="_blank" rel="noreferrer">{line}</a>;
-          }
-          if (!line) return <div key={index} className="h-2" />;
-          return <p key={index} className="m-0">{line}</p>;
-        })}
+        <Markdown remarkPlugins={[remarkGfm]} skipHtml components={{
+          h1: ({ children }) => <h4 className="mb-1 mt-3 text-base font-extrabold text-base-content">{children}</h4>,
+          h2: ({ children }) => <h4 className="mb-1 mt-3 font-extrabold text-base-content">{children}</h4>,
+          h3: ({ children }) => <h5 className="mb-1 mt-3 font-bold">{children}</h5>,
+          p: ({ children }) => <p className="my-2">{children}</p>,
+          ul: ({ children }) => <ul className="my-2 list-disc pl-5">{children}</ul>,
+          ol: ({ children, start }) => <ol start={start} className="my-2 list-decimal pl-5">{children}</ol>,
+          a: ({ children, href }) => <a className="link link-primary break-all" href={href} target="_blank" rel="noreferrer">{children}</a>,
+          pre: ({ children }) => <pre className="my-2 overflow-x-auto rounded bg-base-200 p-2">{children}</pre>,
+          code: ({ children, className }) => <code className={`rounded bg-base-200 px-1 font-mono ${className ?? ""}`}>{children}</code>,
+          blockquote: ({ children }) => <blockquote className="my-2 border-l-2 border-primary pl-3">{children}</blockquote>,
+          table: ({ children }) => <div className="overflow-x-auto"><table className="table table-sm">{children}</table></div>,
+        }}>{notes || emptyText}</Markdown>
       </div>
     </section>
   );
+}
+
+export function UpdateDownloadProgress({ progress }: { progress: DownloadProgress }) {
+  const { t } = useI18n();
+  const label = t(progress.finished ? "update.installing" : "update.downloading");
+  return <div className="settings-update-progress" role="status">
+    <span>{label}{!progress.finished && progress.percent !== null ? ` ${progress.percent}%` : ""}</span>
+    <progress aria-label={label} className="update-native-progress" max={100} value={progress.finished ? undefined : progress.percent ?? undefined} />
+    <span>{formatBytes(progress.downloadedBytes)}{progress.totalBytes !== null ? ` / ${formatBytes(progress.totalBytes)}` : ""}</span>
+  </div>;
 }
 
 export default function DesktopSettings({ active, onOpen, sessions, themeMode, onThemeChange }: Props) {
@@ -81,8 +85,7 @@ export default function DesktopSettings({ active, onOpen, sessions, themeMode, o
   const nativeUpdateBusy = useRef(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const connected = sessions.filter((session) => session.connectionState === "connected").length;
-  const connectedRef = useRef(connected);
-  connectedRef.current = connected;
+  const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const updater = useAppUpdater(version, (result) => {
     if (!active) void checkNativeUpdate(result);
   });
@@ -119,7 +122,7 @@ export default function DesktopSettings({ active, onOpen, sessions, themeMode, o
   }, [active]);
 
   async function checkNativeUpdate(automaticResult?: UpdateCheckResult) {
-    if (nativeUpdateBusy.current || updater.downloading) return;
+    if (nativeUpdateBusy.current || updater.downloading || updateDialogOpen) return;
     nativeUpdateBusy.current = true;
     const title = t("toolbar.checkUpdates");
     try {
@@ -128,18 +131,8 @@ export default function DesktopSettings({ active, onOpen, sessions, themeMode, o
         await message(t("update.failed"), { title, kind: "error" });
       } else if (!result.updateAvailable) {
         await message(`${t("update.latest")}\nv${result.latestVersion}`, { title, kind: "info" });
-      } else if (connectedRef.current > 0) {
-        await message(`${t("update.available")} · v${result.latestVersion}\n\n${t("update.disconnectFirst", { count: connectedRef.current })}`, { title, kind: "info" });
       } else {
-        const notes = releaseNotesForDisplay(result.notes, result.currentVersion, locale) || t("update.noReleaseNotes");
-        const install = await ask(`${t("update.available")}\nv${result.currentVersion} → v${result.latestVersion}\n\n${notes}`, {
-          title, kind: "info", okLabel: t("update.downloadAndInstall"), cancelLabel: t("update.later"),
-        });
-        if (install && connectedRef.current > 0) {
-          await message(t("update.disconnectFirst", { count: connectedRef.current }), { title, kind: "info" });
-        } else if (install && !await updater.install(result)) {
-          await message(t("update.installFailed"), { title, kind: "error" });
-        }
+        setUpdateDialogOpen(true);
       }
     } catch (error) {
       void recordUiErrorDiagnosticEvent("updateCheck", error);
@@ -192,7 +185,22 @@ export default function DesktopSettings({ active, onOpen, sessions, themeMode, o
     } finally { setClearing(false); }
   }
 
-  return active ? (
+  return <>
+    {updateDialogOpen && updater.result && <DesktopDialog className="update-dialog" label={t("toolbar.checkUpdates")} onDismiss={() => setUpdateDialogOpen(false)} dismissDisabled={updater.downloading}>
+      <div className="modal-box max-w-2xl">
+        <h2 className="text-lg font-bold">{t(updater.result.updateAvailable ? "update.available" : "update.latest")} · v{updater.result.latestVersion}</h2>
+        <p className="text-sm text-base-content/70">v{updater.result.currentVersion} → v{updater.result.latestVersion}</p>
+        <ReleaseNotesPanel emptyText={t("update.noReleaseNotes")} notes={releaseNotesForDisplay(updater.result.notes, updater.result.currentVersion, locale)} title={t("update.releaseNotes")} version={updater.result.latestVersion} />
+        {connected > 0 && <p className="mt-3" role="status">{t("update.disconnectFirst", { count: connected })}</p>}
+        {updater.downloading && <UpdateDownloadProgress progress={updater.progress} />}
+        {updater.installFailed && <p className="mt-3 text-error" role="alert">{t("update.installFailed")}</p>}
+        <div className="modal-action">
+          <button className="update-action" disabled={updater.downloading} onClick={() => setUpdateDialogOpen(false)}>{t("update.later")}</button>
+          <button className="update-action" disabled={!updater.result?.updateAvailable || connected > 0 || updater.checking || updater.downloading} onClick={() => void updater.install(updater.result ?? undefined)}>{t(updater.downloading ? "update.updating" : "update.downloadAndInstall")}</button>
+        </div>
+      </div>
+    </DesktopDialog>}
+    {active ? (
       <section className="desktop-settings page-enter" aria-labelledby="settings-title">
         <header className="settings-heading">
           <h1 ref={headingRef} id="settings-title" tabIndex={-1}>{t("settings.title")}</h1>
@@ -244,15 +252,12 @@ export default function DesktopSettings({ active, onOpen, sessions, themeMode, o
               <ReleaseNotesPanel emptyText={t("update.noReleaseNotes")} notes={releaseNotesForDisplay(updater.result.notes, updater.result.currentVersion, locale)} title={t("update.releaseNotes")} version={updater.result.latestVersion} />
               {updater.result.updateAvailable && <>
                 {connected > 0 && <p>{t("update.disconnectFirst", { count: connected })}</p>}
-                <button className="btn btn-primary btn-sm mt-3" type="button" disabled={connected > 0 || updater.checking || updater.downloading} onClick={() => void updater.install(updater.result ?? undefined)}>
+                <button className="btn btn-primary btn-sm mt-3" type="button" disabled={!updater.result?.updateAvailable || connected > 0 || updater.checking || updater.downloading} onClick={() => void updater.install(updater.result ?? undefined)}>
                   {updater.downloading ? t("update.updating") : t("update.downloadAndInstall")}
                 </button>
               </>}
             </>}
-            {updater.downloading && <div className="settings-update-progress">
-              <span>{t(updater.progress.finished ? "update.installing" : "update.downloading")}{updater.progress.percent !== null ? ` ${updater.progress.percent}%` : ""}</span>
-              <progress aria-label={t(updater.progress.finished ? "update.installing" : "update.downloading")} className="progress progress-primary w-full" max={100} value={updater.progress.percent ?? undefined} />
-            </div>}
+            {updater.downloading && <UpdateDownloadProgress progress={updater.progress} />}
             {updater.installFailed && <p className="text-error">{t("update.installFailed")}</p>}
           </div>
         </section>
@@ -276,5 +281,6 @@ export default function DesktopSettings({ active, onOpen, sessions, themeMode, o
           </dl>
         </section>
       </section>
-  ) : null;
+  ) : null}
+  </>;
 }
