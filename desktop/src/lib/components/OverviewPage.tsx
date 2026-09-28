@@ -1,6 +1,6 @@
 import DesktopDialog from "./DesktopDialog";
 import type { SerialConnectInput } from "$lib/serial-client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { BleConnectAttemptResult } from "$lib/ble-client";
 import type { DeviceSession } from "$lib/device-kernel";
 import { identifyDevice } from "$lib/device-identification";
@@ -86,6 +86,8 @@ const stateTones = { idle: "muted", running: "ok", paused: "warn", fault: "dange
 export default function OverviewPage(props: Props) {
   const { locale, t } = useI18n();
   const [adding, setAdding] = useState(false);
+  const addDeviceTrigger = useRef<HTMLButtonElement>(null);
+  const forgetTrigger = useRef<HTMLButtonElement>(null);
   const [forgetCandidate, setForgetCandidate] = useState<ForgetCandidate | null>(null);
   const [isForgetting, setIsForgetting] = useState(false);
   const [forgetError, setForgetError] = useState("");
@@ -191,7 +193,7 @@ export default function OverviewPage(props: Props) {
       <header className="flex min-h-12 flex-wrap items-center justify-between gap-4">
         <h1 className="m-0 text-2xl font-extrabold tracking-[-0.03em]">{t("nav.connectShort")}</h1>
         <div className="relative flex flex-wrap items-center justify-end gap-2">
-          <button className="btn btn-primary gap-2 font-bold" type="button" onClick={openConnectionPage}>
+          <button ref={addDeviceTrigger} className="btn btn-primary gap-2 font-bold" type="button" onClick={openConnectionPage}>
             <AppIcon name="plus" className="size-4" />
             {t("overview.add")}
           </button>
@@ -334,7 +336,8 @@ export default function OverviewPage(props: Props) {
                         disabled={props.isConnecting}
                         aria-label={t("device.forget")}
                         title={t("device.forget")}
-                        onClick={() => {
+                        onClick={(event) => {
+                          forgetTrigger.current = event.currentTarget;
                           setForgetError("");
                           setForgetCandidate({
                             trustedDeviceId: trustedDevice.peripheralId,
@@ -476,7 +479,8 @@ export default function OverviewPage(props: Props) {
                         disabled={props.isConnecting}
                         aria-label={t("device.forget")}
                         title={t("device.forget")}
-                        onClick={() => {
+                        onClick={(event) => {
+                          forgetTrigger.current = event.currentTarget;
                           setForgetError("");
                           setForgetCandidate({
                             trustedDeviceId,
@@ -589,7 +593,8 @@ export default function OverviewPage(props: Props) {
                           className="btn btn-ghost btn-sm btn-square text-error hover:bg-error/10"
                           type="button"
                           aria-label={t("device.forget")}
-                          onClick={() => {
+                          onClick={(event) => {
+                            forgetTrigger.current = event.currentTarget;
                             setForgetError("");
                             setForgetCandidate({
                               trustedDeviceId,
@@ -612,7 +617,7 @@ export default function OverviewPage(props: Props) {
       )}
 
       {adding && (
-        <DesktopDialog className="connection-dialog" label={t("overview.addDevice")} onDismiss={closeConnectionPage} dismissDisabled={props.isConnecting || props.isWifiProvisioning || wifiOnboardingBusy}>
+        <DesktopDialog returnFocus={addDeviceTrigger} className="connection-dialog" label={t("overview.addDevice")} onDismiss={closeConnectionPage} dismissDisabled={props.isConnecting || props.isWifiProvisioning || wifiOnboardingBusy}>
           <div className="connection-dialog-box modal-box p-0">
             <ConnectionPage
               onConnectSerial={async input => { const ok=await props.onConnectSerial(input); if(ok) closeConnectionPage(); return ok; }}
@@ -640,6 +645,7 @@ export default function OverviewPage(props: Props) {
               }}
               onConnectBluetooth={props.onConnectBluetooth}
               onRequestForget={(device) => {
+                forgetTrigger.current = addDeviceTrigger.current;
                 closeConnectionPage();
                 setForgetError("");
                 setForgetCandidate({
@@ -657,7 +663,7 @@ export default function OverviewPage(props: Props) {
       )}
 
       {forgetCandidate && (
-        <DesktopDialog label={t("device.forgetTitle")} dismissDisabled={isForgetting} onDismiss={() => { setForgetCandidate(null); if (forgetCandidate.reopenDevices) openConnectionPage(); }}>
+        <DesktopDialog returnFocus={forgetTrigger} label={t("device.forgetTitle")} dismissDisabled={isForgetting} onDismiss={() => { setForgetCandidate(null); if (forgetCandidate.reopenDevices) openConnectionPage(); }}>
           <div className="modal-box max-w-md">
             <span className="grid size-12 place-items-center rounded-2xl bg-error/10 text-error">
               <AppIcon name="trash" className="size-6" />

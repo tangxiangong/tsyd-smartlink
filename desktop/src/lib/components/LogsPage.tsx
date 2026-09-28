@@ -114,6 +114,7 @@ export default function LogsPage({
   const [exportError, setExportError] = useState<LocalizedText | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [showExportNotice, setShowExportNotice] = useState(false);
+  const exportTrigger = useRef<HTMLButtonElement>(null);
   const [exportFormatOpen, setExportFormatOpen] = useState(false);
   const [exportCheckpoint, setExportCheckpoint] = useState<LogExportCheckpoint | null>(null);
   const [exportEtaSeconds, setExportEtaSeconds] = useState<number | null>(null);
@@ -897,6 +898,7 @@ export default function LogsPage({
             type="button"
             aria-busy={isExporting}
             disabled={exportLocked || remoteHistory?.counting}
+            ref={exportTrigger}
             onClick={() => setExportFormatOpen(true)}
           >
             {isExporting && <span className="loading loading-spinner loading-sm" />}
@@ -1168,7 +1170,7 @@ export default function LogsPage({
       )}
 
       {exportFormatOpen && (
-        <DesktopDialog label={t("logs.exportFormatTitle")} onDismiss={() => setExportFormatOpen(false)}>
+        <DesktopDialog returnFocus={exportTrigger} label={t("logs.exportFormatTitle")} onDismiss={() => setExportFormatOpen(false)}>
           <section className={`modal-box liquid-export-panel grid w-full max-w-sm gap-3 p-5 ${surface}`}>
             <div>
               <h2 id="log-export-format-title" className="m-0 text-lg font-extrabold">{t("logs.exportFormatTitle")}</h2>

@@ -1,3 +1,4 @@
+import { restoreControlFocus } from "$lib/focus-restoration";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { useI18n } from "$lib/i18n-react";
@@ -52,7 +53,7 @@ export default function RealtimeAlarmCenter({ sources, showDeviceName = false, n
   }, [alarmHistoryOpen, historyId]);
 
   function restoreHistoryFocus() {
-    queueMicrotask(() => (historyTrigger.current ?? document.getElementById("main-content"))?.focus());
+    queueMicrotask(() => restoreControlFocus(historyTrigger.current));
   }
 
   const alarmHistory = useMemo(() => {

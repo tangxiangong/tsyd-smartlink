@@ -106,6 +106,7 @@ function isControllerBusy(state: WifiOnboardingControllerState) {
 
 export default function ConnectionPage(props: Props) {
   const { locale, t } = useI18n();
+  const pairingTrigger = useRef<HTMLButtonElement>(null);
   const controllerRef = useRef<WifiOnboardingController | null>(null);
   if (controllerRef.current === null) {
     controllerRef.current = new WifiOnboardingController(
@@ -740,7 +741,7 @@ export default function ConnectionPage(props: Props) {
                         className="flex min-w-0 items-center gap-3 rounded-xl border border-base-300 p-3 text-left transition-colors hover:border-primary/50 disabled:opacity-50"
                         type="button"
                         disabled={isBusy || isScanningLan}
-                        onClick={() => void selectLanDevice(device)}
+                        onClick={(event) => { pairingTrigger.current = event.currentTarget; void selectLanDevice(device); }}
                       >
                         <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
                           <AppIcon name="wifi" className="size-5" />
@@ -911,7 +912,7 @@ export default function ConnectionPage(props: Props) {
                     className="flex min-w-0 flex-1 items-center gap-3 rounded-lg p-1 text-left disabled:cursor-not-allowed disabled:opacity-55"
                     type="button"
                     disabled={isBusy || methodCapability?.available === false}
-                    onClick={() => void selectDevice(device)}
+                    onClick={(event) => { pairingTrigger.current = event.currentTarget; void selectDevice(device); }}
                   >
                     <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
                       <DeviceTypeIcon type={presentation.type} />
@@ -958,6 +959,7 @@ export default function ConnectionPage(props: Props) {
         typeof document !== "undefined" &&
         createPortal(
           <DesktopDialog
+            returnFocus={pairingTrigger}
             label={pendingLanDevice ? t("connection.wifiLanPairingTitle") : props.connectionKind === "wifi" ? t("connection.wifiPairConnect") : t("connection.bluetoothPairConnect")}
             onDismiss={closePairingDialog}
             dismissDisabled={isBusy}

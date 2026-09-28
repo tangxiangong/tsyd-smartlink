@@ -1,3 +1,4 @@
+import { restoreControlFocus } from "$lib/focus-restoration";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 
 type Props = {
@@ -23,14 +24,7 @@ export default function DesktopDialog({ label, onDismiss, dismissDisabled = fals
       // Wait for removal of the dialog and any device row that opened it.
       queueMicrotask(() => {
         if (dialog?.open) return;
-        const target = returnFocus?.current ?? trigger.current;
-        if (target?.isConnected && target !== document.body && !target.closest('[hidden], .hidden') && !target.matches(':disabled')) {
-          target.focus();
-        } else {
-          const parentDialog = Array.from(document.querySelectorAll<HTMLDialogElement>('dialog[open]')).at(-1);
-          (parentDialog?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled), [tabindex="0"]')
-            ?? document.getElementById("main-content"))?.focus();
-        }
+        restoreControlFocus(returnFocus?.current ?? trigger.current);
       });
     };
   }, [returnFocus]);
