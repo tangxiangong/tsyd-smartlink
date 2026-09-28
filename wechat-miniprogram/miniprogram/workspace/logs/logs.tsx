@@ -4,7 +4,7 @@ import { createInjectionCurrentAlarms } from "../../services/injection-pump";
 import { INJECTION_LOG_CODES, injectionLogModule, injectionLogEvent } from "../../protocol/injection-log";
 import { injectionModel } from "../../protocol/injection-protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Input, Picker, Text, View } from "@tarojs/components";
+import { Picker, Text, View } from "@tarojs/components";
 import { Button } from "../../components/app-button/app-button";
 import Taro from "@tarojs/taro";
 import { AppChrome } from "../../components/app-chrome/app-chrome";
@@ -25,6 +25,8 @@ import { createInfusionCurrentAlarm } from "../../services/infusion-pump";
 import { createCprCurrentAlarm } from "../../services/cpr-alarm";
 import {
   countMatchingHistoryRecords,
+  historyCountSource,
+  historyPageStart,
   formatLogTimestamp,
   historyFiltersActive,
   historyTotalPages,
@@ -93,7 +95,6 @@ const levelOptions: Array<{ value: LevelFilter; label: string }> = [
 
 export default function LogsPage({ requiredProfileId }: { requiredProfileId?: number } = {}) {
   const snapshot = useAppStore();
-  const [query, setQuery] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [level, setLevel] = useState<LevelFilter>("all");
@@ -219,17 +220,15 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
     ],
     [module, profileId, supportedLogCodes],
   );
-  const normalizedQuery = query.trim().toLowerCase();
   const historyFilters = useMemo<HistoryFilters>(() => profileId === 3
-    ? { query: "", startDate: "", endDate: "", level: "all" }
+    ? { startDate: "", endDate: "", level: "all" }
     : ({
-    query: normalizedQuery,
     startDate,
     endDate,
     level,
     moduleId: module === "all" ? undefined : Number(module),
     eventCode: event === "all" ? undefined : Number(event),
-  }), [profileId, endDate, event, level, module, normalizedQuery, startDate]);
+  }), [profileId, endDate, event, level, module, startDate]);
   const logs = historyProfile ? historyLogs : localLogs;
   const filtered = useMemo(
     () => historyProfile ? logs :
@@ -244,7 +243,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
     : paginationItems(historyPage, historyTotalPageCount);
   const historyTotalPagesRef = useRef(historyTotalPageCount);
   historyTotalPagesRef.current = historyTotalPageCount;
-  const activeFilterCount = [normalizedQuery, startDate, endDate, level !== "all", module !== "all", event !== "all"]
+  const activeFilterCount = [startDate, endDate, level !== "all", module !== "all", event !== "all"]
     .filter(Boolean).length;
 
   const queryHistory = useCallback(async (
@@ -257,7 +256,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
     const targetPage = typeof action === "number"
       ? Math.max(1, Math.min(Math.trunc(action), historyTotalPagesRef.current ?? action))
       : action === "next"
-      ? currentPageValue + 1
+      ? Math.min(currentPageValue + 1, historyTotalPagesRef.current ?? currentPageValue + 1)
       : action === "previous"
         ? Math.max(1, currentPageValue - 1)
         : 1;
@@ -284,6 +283,9 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
       historyPageRef.current = 1;
       historyNextCursorRef.current = null;
     }
+    const countSource = historyCountSource(historyFilters, profile.profileId);
+    const metadataOnly = countSource === "days";
+    let skipRecords = 0;
     try {
       const loadPage = (cursor: HistoryCursor | null) => loadMatchingHistoryPage(
         cursor,
@@ -296,7 +298,9 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
             filters: historyFilters,
             pageSize: remaining,
             scanSize: 50,
+            skipRecords,
           };
+          skipRecords = 0;
           const chunk = profile.transport === "bluetooth"
             ? await loadBleHistoryPage(profile.address, request)
             : await loadWifiHistoryPage(profile.address, request);
@@ -304,7 +308,11 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
         },
       );
       let cursor = historyCursors.current[targetPage - 1];
-      if (cursor === undefined) {
+      if (cursor === undefined && metadataOnly) {
+        const start = historyPageStart(historyCursors.current, targetPage - 1, 10);
+        cursor = start.cursor;
+        skipRecords = start.skipRecords;
+      } else if (cursor === undefined) {
         let cachedPageIndex = historyCursors.current.length - 1;
         let walkingCursor = historyCursors.current[cachedPageIndex] ?? null;
         while (cachedPageIndex < targetPage - 1) {
@@ -317,7 +325,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
         }
         cursor = historyCursors.current[targetPage - 1];
       }
-      if (cursor === undefined || (targetPage > 1 && cursor === null)) {
+      if (cursor === undefined || (targetPage > 1 && cursor === null && skipRecords === 0)) {
         throw new Error("History page cursor unavailable");
       }
       const result = await loadPage(cursor);
@@ -332,20 +340,29 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
 
       if (action === "reset" && historyFiltersActive(historyFilters)) {
         setHistoryCountLoading(true);
-        const matchingRecords = await countMatchingHistoryRecords(async (chunkCursor) => {
-          if (historyGeneration.current !== generation) throw new Error("日志查询已被新的请求取消");
-          const request = {
-            requestId: allocateHistoryRequestId(),
-            cursor: chunkCursor,
-            filters: historyFilters,
-            pageSize: 50,
-            scanSize: 50,
-          };
-          const chunk = profile.transport === "bluetooth"
-            ? await loadBleHistoryPage(profile.address, request)
-            : await loadWifiHistoryPage(profile.address, request);
-          return { records: chunk.records, nextCursor: chunk.nextCursor };
-        });
+        let matchingRecords: number;
+        if (countSource === "modules") {
+          const info = profile.transport === "bluetooth"
+            ? await loadBleLogStorage(profile.address) : await loadWifiLogStorage(profile.address);
+          matchingRecords = info.moduleRecords[historyFilters.moduleId! - 1];
+          if (!Number.isInteger(matchingRecords) || matchingRecords < 0) throw new Error("日志模块统计无效");
+        } else {
+          matchingRecords = await countMatchingHistoryRecords(async (chunkCursor) => {
+            if (historyGeneration.current !== generation) throw new Error("日志查询已被新的请求取消");
+            const request = {
+              requestId: allocateHistoryRequestId(),
+              cursor: chunkCursor,
+              filters: historyFilters,
+              pageSize: 50,
+              scanSize: 50,
+              countOnly: metadataOnly,
+            };
+            const chunk = profile.transport === "bluetooth"
+              ? await loadBleHistoryPage(profile.address, request)
+              : await loadWifiHistoryPage(profile.address, request);
+            return { records: chunk.records, nextCursor: chunk.nextCursor, countedRecords: chunk.countedRecords };
+          }, metadataOnly ? undefined : result);
+        }
         if (historyGeneration.current !== generation) return;
         setHistoryTotalRecordCount(matchingRecords);
         setHistoryTotalPageCount(historyTotalPages(matchingRecords));
@@ -364,10 +381,14 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
   }, [historyFilters]);
 
   async function refreshDeviceLogs(): Promise<void> {
-    if (!historyProfileRef.current || refreshingLogs || exportLocked) return;
+    const profile = historyProfileRef.current;
+    if (!profile || refreshingLogs || exportLocked) return;
     setRefreshingLogs(true);
+    const generation = historyGeneration.current;
     try {
-      await queryHistory("reset");
+      const info = await refreshLogStorage(profile);
+      if (historyGeneration.current !== generation) return;
+      await queryHistory("reset", info?.totalRecords);
     } finally {
       setRefreshingLogs(false);
     }
@@ -429,7 +450,6 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
   }
 
   function clearFilters(): void {
-    setQuery("");
     setStartDate("");
     setEndDate("");
     setLevel("all");
@@ -475,7 +495,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
         setHistoryLoading(false);
         await logExportTask.start(
           profile,
-          exportOnly ? { query: "", startDate: "", endDate: "", level: "all" } : historyFilters,
+          exportOnly ? { startDate: "", endDate: "", level: "all" } : historyFilters,
           format,
           storageSession?.logStorage?.totalRecords ?? 0,
         );
@@ -579,22 +599,6 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
 
           {filtersOpen && (
           <View className="filter-panel-body">
-          <View className="filter-field filter-keyword-field">
-            <Text className="filter-label">关键词</Text>
-            <View className="filter-input-shell">
-              <AppIcon name="search" tone="muted" />
-              <Input
-                className="filter-input"
-                disabled={exportLocked}
-                value={query}
-                placeholder="搜索日志"
-                onInput={applyFilter((input: { detail: { value: string } }) =>
-                  setQuery(input.detail.value),
-                )}
-              />
-            </View>
-          </View>
-
           <View className="date-filter-row">
             <DateFilter label="开始日期" value={startDate} disabled={exportLocked} onChange={applyFilter(setStartDate)} />
             <DateFilter label="结束日期" value={endDate} disabled={exportLocked} onChange={applyFilter(setEndDate)} />
@@ -770,7 +774,7 @@ export default function LogsPage({ requiredProfileId }: { requiredProfileId?: nu
               <Button
                 className="page-button page-direction"
                 aria-label="下一页"
-                disabled={historyNextCursor === null || historyCountLoading || exportLocked}
+                disabled={historyNextCursor === null || (historyTotalPageCount !== null && historyPage >= historyTotalPageCount) || historyCountLoading || exportLocked}
                 onClick={() => void queryHistoryAndReturnToList("next")}
               >
                 ›

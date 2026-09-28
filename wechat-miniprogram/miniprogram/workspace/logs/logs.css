@@ -226,7 +226,6 @@
   font-weight: 700;
 }
 
-.filter-input-shell,
 .picker-field {
   width: 100%;
   min-height: 88rpx;
@@ -234,27 +233,6 @@
   border-radius: 20rpx;
   background: var(--base-100);
   box-sizing: border-box;
-}
-
-.filter-input-shell {
-  padding: 0 20rpx;
-  display: flex;
-  align-items: center;
-  gap: 12rpx;
-}
-
-.filter-input-shell .app-icon {
-  width: 30rpx;
-  height: 30rpx;
-  opacity: 0.55;
-}
-
-.filter-input {
-  min-width: 0;
-  height: 86rpx;
-  flex: 1;
-  color: var(--base-content);
-  font-size: 25rpx;
 }
 
 .picker-field {

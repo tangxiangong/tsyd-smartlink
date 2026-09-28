@@ -5,6 +5,8 @@ import {
   DEFAULT_LOG_PAGE_SIZE,
   formatLogTimestamp,
   historyFiltersActive,
+  historyCountSource,
+  historyPageStart,
   historyTotalPages,
   loadMatchingHistoryPage,
   machineLogMatchesFilters,
@@ -16,16 +18,17 @@ import type { MachineLog } from "../miniprogram/services/types";
 const logs = Array.from({ length: 25 }, (_, index) => index + 1);
 
 test("device history exposes its total page count from matching records", () => {
+  assert.equal(historyTotalPages(null), null);
+  assert.equal(historyTotalPages(undefined), null);
   assert.equal(historyTotalPages(0), 1);
   assert.equal(historyTotalPages(10), 1);
   assert.equal(historyTotalPages(11), 2);
   assert.equal(historyTotalPages(101), 11);
 });
 
-test("history filter activity includes keyword search", () => {
-  assert.equal(historyFiltersActive({ query: "", startDate: "", endDate: "", level: "all" }), false);
-  assert.equal(historyFiltersActive({ query: "电池", startDate: "", endDate: "", level: "all" }), true);
-  assert.equal(historyFiltersActive({ query: "", startDate: "2026-08-24", endDate: "", level: "all" }), true);
+test("history filter activity includes date filtering", () => {
+  assert.equal(historyFiltersActive({ startDate: "", endDate: "", level: "all" }), false);
+  assert.equal(historyFiltersActive({ startDate: "2026-08-24", endDate: "", level: "all" }), true);
 });
 
 test("filtered history fills pages across sparse chunks and counts matches", async () => {
@@ -118,7 +121,6 @@ test("log list timestamps include the date", () => {
 
 test("machine log filters compare module and event IDs instead of display labels", () => {
   assert.equal(machineLogMatchesFilters(storedWarning, {
-    query: "",
     startDate: "",
     endDate: "",
     level: "all",
@@ -127,20 +129,30 @@ test("machine log filters compare module and event IDs instead of display labels
   }), true);
 });
 
-test("machine log keyword search includes the localized level", () => {
-  assert.equal(machineLogMatchesFilters(storedWarning, {
-    query: "警告",
-    startDate: "",
-    endDate: "",
-    level: "all",
-  }), true);
+
+
+test("counting uses only aggregates actually exposed by each firmware", () => {
+  const filters = { startDate: "", endDate: "", level: "all" as const };
+  const cases = [
+    [filters, 1, "days"],
+    [{ ...filters, startDate: "2026-09-28" }, 2, "days"],
+    [{ ...filters, moduleId: 1 }, 2, "modules"],
+    [{ ...filters, moduleId: 1, startDate: "2026-09-28" }, 2, "records"],
+    [{ ...filters, eventCode: 0x0101 }, 2, "records"],
+    [{ ...filters, level: "WARN" }, 1, "records"],
+    [filters, 3, "records"],
+  ] as const;
+  for (const [filter, profile, expected] of cases) {
+    assert.equal(historyCountSource(filter, profile), expected);
+  }
 });
 
-test("machine log keyword search includes the displayed time", () => {
-  assert.equal(machineLogMatchesFilters(storedWarning, {
-    query: "10:20:30",
-    startDate: "",
-    endDate: "",
-    level: "all",
-  }), true);
+
+test("page jumps select an earlier cached snapshot across gaps", () => {
+  const second = { dayIndex: 0, recordOffset: 10, dateYyyymmdd: 20260928, snapshotRecordCount: 100 };
+  const sixth = { ...second, recordOffset: 50 };
+  const cursors = [null, second, undefined, undefined, undefined, sixth];
+  assert.deepEqual(historyPageStart(cursors, 3, 10), { cursor: second, skipRecords: 20 });
+  assert.deepEqual(historyPageStart(cursors, 6, 10), { cursor: sixth, skipRecords: 10 });
+  assert.throws(() => historyPageStart([null, null], 3, 10));
 });

@@ -466,8 +466,9 @@ function isCursor(value: unknown): value is HistoryCursor | null {
 function isFilters(value: unknown): value is HistoryFilters {
   if (!value || typeof value !== "object") return false;
   const filters = value as Partial<HistoryFilters>;
+  // A checkpoint with removed filter fields cannot safely resume into the same file.
+  if (Object.keys(filters).some((key) => !["startDate", "endDate", "level", "moduleId", "eventCode"].includes(key))) return false;
   return (
-    typeof filters.query === "string" &&
     typeof filters.startDate === "string" &&
     typeof filters.endDate === "string" &&
     ["all", "INFO", "WARN", "ERROR", "DEBUG"].includes(filters.level ?? "") &&

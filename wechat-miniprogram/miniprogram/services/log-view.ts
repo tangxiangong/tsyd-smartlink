@@ -2,19 +2,20 @@ import type { HistoricalLogRecord, HistoryCursor, HistoryFilters, MachineLog } f
 
 export const DEFAULT_LOG_PAGE_SIZE = 10;
 
-export function historyTotalPages(totalRecords: number | null | undefined): number {
-  return Math.max(1, Math.ceil(Math.max(0, totalRecords ?? 0) / DEFAULT_LOG_PAGE_SIZE));
+export function historyTotalPages(totalRecords: number | null | undefined): number | null {
+  if (totalRecords == null) return null;
+  return Math.max(1, Math.ceil(Math.max(0, totalRecords) / DEFAULT_LOG_PAGE_SIZE));
 }
 
 export interface MatchingHistoryChunk {
+  countedRecords?: number | null;
   records: HistoricalLogRecord[];
   nextCursor: HistoryCursor | null;
 }
 
 export function historyFiltersActive(filters: HistoryFilters): boolean {
   return Boolean(
-    filters.query.trim()
-    || filters.startDate
+    filters.startDate
     || filters.endDate
     || filters.level !== "all"
     || filters.moduleId !== undefined
@@ -47,13 +48,15 @@ export async function loadMatchingHistoryPage(
 
 export async function countMatchingHistoryRecords(
   loadChunk: (cursor: HistoryCursor | null) => Promise<MatchingHistoryChunk>,
+  initialPage?: MatchingHistoryChunk,
 ): Promise<number> {
-  let cursor: HistoryCursor | null = null;
-  let count = 0;
+  let cursor = initialPage?.nextCursor ?? null;
+  let count = initialPage?.records.length ?? 0;
+  if (initialPage && cursor === null) return count;
 
   do {
     const chunk = await loadChunk(cursor);
-    count += chunk.records.length;
+    count += chunk.countedRecords ?? chunk.records.length;
     cursor = chunk.nextCursor;
   } while (cursor !== null);
 
@@ -123,23 +126,34 @@ export function machineLogMatchesFilters(
   log: MachineLog,
   filters: HistoryFilters,
 ): boolean {
-  const query = filters.query.trim().toLowerCase();
-  const levelLabel = ({ INFO: "信息", WARN: "警告", ERROR: "故障", DEBUG: "调试" } as const)[log.level];
   return (
+    (!(filters.startDate || filters.endDate) || log.date !== "--") &&
     (!filters.startDate || log.date >= filters.startDate) &&
     (!filters.endDate || log.date <= filters.endDate) &&
     (filters.level === "all" || log.level === filters.level) &&
     (filters.moduleId === undefined || (log.deviceEvent?.code ?? -1) >> 8 === filters.moduleId) &&
-    (filters.eventCode === undefined || log.deviceEvent?.code === filters.eventCode) &&
-    (!query || [
-      log.date,
-      log.time,
-      log.level,
-      levelLabel,
-      log.module,
-      log.event,
-      log.summary,
-      log.integrity,
-    ].join(" ").toLowerCase().includes(query))
+    (filters.eventCode === undefined || log.deviceEvent?.code === filters.eventCode)
   );
+}
+
+/** Choose only aggregates actually exposed by the firmware's log interfaces. */
+export function historyCountSource(filters: HistoryFilters, profileId: number): "days" | "modules" | "records" {
+  if (profileId !== 1 && profileId !== 2 || filters.level !== "all" || filters.eventCode !== undefined) return "records";
+  if (filters.moduleId === undefined) return "days";
+  return !filters.startDate && !filters.endDate ? "modules" : "records";
+}
+
+/** Continue from the nearest known page boundary, preserving its device snapshot. */
+export function historyPageStart(
+  cursors: ReadonlyArray<HistoryCursor | null | undefined>,
+  targetIndex: number,
+  pageSize: number,
+): { cursor: HistoryCursor | null; skipRecords: number } {
+  for (let index = Math.min(targetIndex, cursors.length - 1); index >= 0; index -= 1) {
+    const cursor = cursors[index];
+    if (cursor === undefined) continue;
+    if (index > 0 && cursor === null) throw new Error("History page cursor unavailable");
+    return { cursor, skipRecords: (targetIndex - index) * pageSize };
+  }
+  throw new Error("History page cursor unavailable");
 }

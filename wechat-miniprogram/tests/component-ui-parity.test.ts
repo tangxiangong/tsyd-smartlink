@@ -360,10 +360,10 @@ test("logs render only desktop list fields and keep filters and storage meaning 
   assert.match(source, /日志筛选/);
   assert.match(source, /refreshDeviceLogs/);
   assert.match(source, /profile\?\.profileId === 3\) void refreshLogStorage\(profile\)/);
-  assert.match(source, /historyFilters = useMemo<HistoryFilters>\(\(\) => profileId === 3\s*\? \{ query: "", startDate: "", endDate: "", level: "all" \}/);
+  assert.match(source, /historyFilters = useMemo<HistoryFilters>\(\(\) => profileId === 3\s*\? \{ startDate: "", endDate: "", level: "all" \}/);
   assert.match(source, /remotePageItems\.map/);
   assert.match(source, /queryHistoryAndReturnToList\(item\)/);
-  assert.match(source, /disabled=\{exportLocked\}\s*value=\{query\}/);
+  assert.doesNotMatch(source, /filter-keyword-field|setQuery|关键词/);
   assert.match(source, /<LogRefreshButton/);
   assert.match(storage, /<LogRefreshButton/);
   assert.match(refresh, /label={loading \? "刷新中" : "刷新"}/);

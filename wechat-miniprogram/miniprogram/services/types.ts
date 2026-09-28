@@ -164,7 +164,6 @@ export interface HistoryCursor {
 }
 
 export interface HistoryFilters {
-  query: string;
   startDate: string;
   endDate: string;
   level: LogLevel | "all";
@@ -176,6 +175,7 @@ export interface HistoryPage {
   records: HistoricalLogRecord[];
   nextCursor: HistoryCursor | null;
   scannedRecords: number;
+  countedRecords?: number | null;
 }
 
 export interface MachineLog {

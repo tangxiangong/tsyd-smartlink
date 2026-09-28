@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { decodeStoredLogPayload } from "../miniprogram/protocol/cpr-protocol";
 import { historicalLogToMachineLog } from "../miniprogram/state/app-store";
 import { INJECTION_LOG_CODES } from "../miniprogram/protocol/injection-log";
-import { historyRecordMatchesFilters } from "../miniprogram/services/history-page";
 /** Pads a 16-byte event header to the 32-byte Profile 3 STORED_LOG. */
 const stored = (header: number[]) => [...header, ...new Array(32 - header.length).fill(0)];
 const DETAIL = new Array(32).fill(0);
@@ -13,10 +12,7 @@ test("unknown RTC golden frame preserves the event and displays placeholders", (
  const log = historicalLogToMachineLog(record);
  assert.equal(log.date,"--"); assert.equal(log.time,"--");
  assert.equal(log.event,"开始输液"); assert.equal(log.module,"通道 C");
- assert.equal(historyRecordMatchesFilters(record,{query:"06:28:15",startDate:"",endDate:"",level:"all"}),false);
  const unknownDate = { ...record, timestampSec: 43200 };
- assert.equal(historyRecordMatchesFilters(unknownDate,{query:"--",startDate:"",endDate:"",level:"all"}),true);
- assert.equal(historyRecordMatchesFilters(unknownDate,{query:"0000-00-00",startDate:"",endDate:"",level:"all"}),false);
  for (const time of [0,86399,86400,0xfffffffe]) {
   const candidate = [...payload];
   for(let i=0;i<4;i++) candidate[i]=(time >>> (i*8)) & 255;
@@ -52,7 +48,6 @@ test("injection history shows record detail page values", () => {
  const r = decodeStoredLogPayload(record,0,0,3,detail);
  assert.equal(r.summary,"开始输液；手动；体重模式；速度 12.34 mL/h；待入量 50.00 mL；已入量 1.20 mL；剂量 0.99 mg/kg/min；压力等级 80 kPa；注射器 平安X 50 mL");
  assert.deepEqual(r.injection,{rate:1234,vtbd:5000,total:120,dose:99,syringeSize:6,pressureLevel:6,doseUnit:12,stage:1,stageCount:12,brand:"平安X"});
- assert.equal(historyRecordMatchesFilters(r,{query:"平安",startDate:"",endDate:"",level:"all"}),true);
  record[10]=5;
  assert.match(decodeStoredLogPayload(record,0,0,3,detail).summary,/注射器 平安X 50 mL；阶段 2\/12$/);
  assert.throws(()=>decodeStoredLogPayload(record,0,0,3,[...detail.slice(0,5),27,...detail.slice(6)]));

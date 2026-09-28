@@ -16,7 +16,7 @@ export const INFUSION_LOG_EVENT_OPCODE = 0x30;
 export const INFUSION_STORED_ACTION_MODULE = 0x01;
 export const INFUSION_STORED_ALARM_MODULE = 0x02;
 export const SUPPORTED_INFUSION_STORED_LOG_CODES = [
-  0x0102, 0x0105, 0x0106, 0x0107, 0x0109, 0x010a,
+  0x0101, 0x0102, 0x0105, 0x0106, 0x0107, 0x0109, 0x010a,
   ...Array.from({ length: 20 }, (_, index) => 0x0201 + index),
 ] as readonly number[];
 const modes: InfusionMode[] = ["dropRate", "volume", "weight", "drugLibrary", "program", "timeVolume", "neonatal", "micro"];

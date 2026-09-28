@@ -35,7 +35,7 @@ test("Profile 2 stored action and alarm records use the infusion catalog", () =>
   assert.equal(alarm.summary, "设备报警：下压力传感器故障");
   assert.equal(historicalLogToMachineLog(alarm).time, "02:47:42");
   assert.throws(() => decodeStoredLogPayload(
-    [0, 0, 0, 0, 0, 1, 0x01, 0x01, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 1, 0x03, 0x01, 0, 0, 0, 0],
     date,
     9,
     2,
@@ -55,7 +55,7 @@ test("Profile 2 missing dates do not hide the stored time of day", () => {
 });
 
 test("Profile 2 history filters accept its independent catalog without CPR collisions", async () => {
-  assert.equal(SUPPORTED_INFUSION_STORED_LOG_CODES.length, 26);
+  assert.equal(SUPPORTED_INFUSION_STORED_LOG_CODES.length, 27);
   assert.equal(infusionStoredLogModuleLabel(1), "输液操作");
   assert.equal(infusionStoredLogEventName(0x0102), "关机");
   assert.equal(infusionStoredLogEventName(0x0201), "下气泡报警");
@@ -65,7 +65,7 @@ test("Profile 2 history filters accept its independent catalog without CPR colli
       requestId: 1,
       cursor: null,
       profileId: 2,
-      filters: { query: "气泡", startDate: "", endDate: "", level: "all", moduleId: 2, eventCode: 0x0201 },
+      filters: { startDate: "", endDate: "", level: "all", moduleId: 2, eventCode: 0x0201 },
       pageSize: 10,
       scanSize: 10,
     },
@@ -82,7 +82,6 @@ test("Profile 2 history filters accept its independent catalog without CPR colli
   );
   assert.equal(page.records.length, 1);
   assert.equal(historyRecordMatchesFilters(page.records[0], {
-    query: "设备报警",
     startDate: "",
     endDate: "",
     level: "all",
@@ -107,8 +106,8 @@ test("infusion log page reuses remote cursor pagination and resumable export", (
   assert.match(shared, /<LogRefreshButton/);
   assert.match(storageBar, /<LogRefreshButton/);
   assert.match(refreshButton, /label=\{loading \? "刷新中" : "刷新"\}/);
-  assert.match(shared, /async function refreshDeviceLogs[\s\S]*?await queryHistory\("reset"\)/);
-  assert.doesNotMatch(shared, /const storage = await refreshLogStorage\(profile\)/);
+  assert.match(shared, /async function refreshDeviceLogs[\s\S]*?await queryHistory\("reset", info\?\.totalRecords\)/);
+  assert.match(shared, /const info = await refreshLogStorage\(profile\)/);
   assert.match(shared, /historyCursors\.current = \[null\]/);
   assert.match(shared, /historyTotalRecordCount/);
   assert.match(transport, /profileId: session\.profileId/);
@@ -136,4 +135,20 @@ test("infusion log page reuses remote cursor pagination and resumable export", (
   assert.doesNotMatch(transport, /Promise\.allSettled\(\[write, response\]\)/);
   assert.match(wifiTransport, /logOperationQueue: LogOperationQueue/);
   assert.match(wifiTransport, /return runLogOperation\(session/);
+});
+
+
+test("firmware power-on golden record is valid and searchable", async () => {
+  const powerOn = decodeStoredLogPayload([0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0], 20260928, 0, 2);
+  assert.equal(powerOn.code, 0x0101);
+  assert.equal(powerOn.eventName, "开机");
+  const page = await loadDeviceHistoryPage({
+    requestId: 1, cursor: null, profileId: 2,
+    filters: { startDate: "2026-09-28", endDate: "", level: "INFO", moduleId: 1, eventCode: 0x0101 },
+  }, {
+    isCurrent: () => true,
+    requestDay: async () => ({ totalDays: 1, valid: true, dateYyyymmdd: 20260928, recordCount: 1 }),
+    requestRecord: async () => powerOn,
+  });
+  assert.deepEqual(page.records, [powerOn]);
 });
