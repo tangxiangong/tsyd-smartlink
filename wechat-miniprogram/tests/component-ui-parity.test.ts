@@ -145,7 +145,7 @@ test("overview uses semantic signal and complete trust and pairing actions", () 
   assert.match(source, /className="overview-empty-title">尚未连接设备/);
   assert.doesNotMatch(source, /device-empty-title|device-empty-detail|暂未发现设备|请确认设备已开机/);
   assert.doesNotMatch(css, /word-break:\s*(?:break-all|anywhere)/);
-  assert.match(source, /<ConnectionBody>/);
+  assert.match(source, /<ConnectionBody layoutKey=/);
   assert.doesNotMatch(css, /height:\s*62vh/);
   assert.match(source, /const bleScanning = snapshot\.connectionState === "discovering"/);
   // Scanning uses aria-disabled to preserve the neutral busy-state background; handlers

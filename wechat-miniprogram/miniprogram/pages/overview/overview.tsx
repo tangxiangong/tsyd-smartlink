@@ -198,9 +198,8 @@ export default function OverviewPage() {
   }, []);
 
   useEffect(() => {
-    if (adding && snapshot.connectionKind === "wifi" && wifiMethod === "softap") {
+    if (adding && snapshot.connectionKind === "wifi") {
       void detectCurrentWifi();
-      return;
     }
     const usesBluetoothDiscovery =
       snapshot.connectionKind === "bluetooth" ||
@@ -222,15 +221,12 @@ export default function OverviewPage() {
     }
   }
 
-  async function changeConnectionKind(kind: "bluetooth" | "wifi"): Promise<void> {
-    if (busy) return;
+  function changeConnectionKind(kind: "bluetooth" | "wifi"): void {
+    if (busy || kind === snapshot.connectionKind) return;
     setConnectionKind(kind);
     setPendingDevice(null);
     setSelectedSoftApDevice(null);
     setPendingHandoff(null);
-    if (kind === "wifi") {
-      await detectCurrentWifi();
-    }
   }
 
   function selectWifiMethod(method: WifiOnboardingMethod): void {
@@ -242,9 +238,6 @@ export default function OverviewPage() {
     setSelectedSoftApDevice(null);
     setPendingHandoff(null);
     setConnectionState("disconnected");
-    if (method === "softap") {
-      void detectCurrentWifi();
-    }
   }
 
   async function scanLan(): Promise<void> {
@@ -1151,7 +1144,7 @@ export default function OverviewPage() {
               ))}
             </View>
 
-            <ConnectionBody>
+            <ConnectionBody layoutKey={`${snapshot.connectionKind}:${wifiMethod}`}>
               {connectionFlowError && (
                 <View className="connection-alert alert-error">
                   <Text>{connectionFlowError}</Text>

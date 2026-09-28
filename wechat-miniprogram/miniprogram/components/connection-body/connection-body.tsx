@@ -2,10 +2,22 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ScrollView, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
 
-/** WeChat ScrollView needs a pixel height to scroll. Measure its natural content
- * after each render instead of fixing the Wi-Fi sheet to a viewport fraction. */
-export function ConnectionBody({ children }: { children: ReactNode }) {
-  const [height, setHeight] = useState<number>();
+/** Keep natural sheet sizing without applying the previous tab's height while
+ * the native view measures the next one. Cached heights also make return visits
+ * synchronous; content changes are still measured after rendering. */
+export function ConnectionBody({ children, layoutKey }: { children: ReactNode; layoutKey: string }) {
+  const [heights, setHeights] = useState<Record<string, number>>({});
+  const [resizeVersion, setResizeVersion] = useState(0);
+  const height = heights[layoutKey];
+
+  useEffect(() => {
+    const onResize = () => {
+      setHeights({});
+      setResizeVersion((version) => version + 1);
+    };
+    Taro.onWindowResize(onResize);
+    return () => Taro.offWindowResize(onResize);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -21,17 +33,18 @@ export function ConnectionBody({ children }: { children: ReactNode }) {
           const [content, modal, body] = rects as Array<{ height: number; top: number } | null>;
           if (!content || !modal || !body) return;
           const available = Taro.getWindowInfo().windowHeight * 0.92 - (body.top - modal.top);
-          setHeight(Math.min(Math.ceil(content.height), Math.max(0, Math.floor(available))));
+          const nextHeight = Math.min(Math.ceil(content.height), Math.max(0, Math.floor(available)));
+          setHeights((previous) => previous[layoutKey] === nextHeight
+            ? previous
+            : { ...previous, [layoutKey]: nextHeight });
         });
       });
     };
     measure();
-    Taro.onWindowResize(measure);
     return () => {
       cancelled = true;
-      Taro.offWindowResize(measure);
     };
-  }, [children]);
+  }, [children, layoutKey, resizeVersion]);
 
   return (
     <ScrollView className="connection-body" scrollY style={{ height: height === undefined ? "auto" : `${height}px` }}>
