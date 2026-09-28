@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import type { DeviceSession } from "$lib/device-kernel";
 import { identifyDevice } from "$lib/device-identification";
 import { useI18n } from "$lib/i18n-react";
-import { desktopPlatform, isSidebarShortcut, sidebarShortcut, SIDEBAR_TOGGLE_EVENT } from "$lib/desktop-platform";
 import type { PageKey } from "$lib/types";
 import AppIcon from "./AppIcon";
 import DeviceTypeIcon from "./DeviceTypeIcon";
 
 type Props = {
+  collapsed: boolean;
   onOpenSettings: () => void;
   sessions: DeviceSession[];
   activePage: PageKey;
@@ -16,17 +16,13 @@ type Props = {
   onSelectSession: (sessionId: string) => void;
 };
 
-export default function DeviceTabRail({ sessions, activePage, activeSessionId, onOpenHome, onSelectSession, onOpenSettings }: Props) {
+export default function DeviceTabRail({ collapsed, sessions, activePage, activeSessionId, onOpenHome, onSelectSession, onOpenSettings }: Props) {
   const { locale, t } = useI18n();
-  const [collapsed, setCollapsed] = useState(true);
   const [width, setWidth] = useState(200);
   const [maxWidth, setMaxWidth] = useState(480);
   const railRef = useRef<HTMLElement>(null);
   const dragRef = useRef<{ pointerId: number; startX: number; width: number } | null>(null);
   const minWidth = 160;
-  const toggleLabel = t(collapsed ? "device.expandSidebar" : "device.collapseSidebar");
-  const platform = desktopPlatform();
-  const shortcut = sidebarShortcut(platform);
 
   useEffect(() => {
     const container = railRef.current?.parentElement;
@@ -48,37 +44,8 @@ export default function DeviceTabRail({ sessions, activePage, activeSessionId, o
     setWidth(Math.round(Math.min(maxWidth, Math.max(minWidth, value))));
   }
 
-  useEffect(() => {
-    function toggleWithShortcut(event: KeyboardEvent) {
-      if (platform === "macos" && document.documentElement.dataset.nativeMenuReady) return;
-      if (document.querySelector("dialog[open]")) return;
-      if (!isSidebarShortcut(event, platform)) return;
-      event.preventDefault();
-      setCollapsed((value) => !value);
-    }
-    const toggle = () => setCollapsed((value) => !value);
-    window.addEventListener(SIDEBAR_TOGGLE_EVENT, toggle);
-    window.addEventListener("keydown", toggleWithShortcut);
-    return () => {
-      window.removeEventListener(SIDEBAR_TOGGLE_EVENT, toggle);
-      window.removeEventListener("keydown", toggleWithShortcut);
-    };
-  }, [platform]);
-
   return (
     <aside ref={railRef} className="liquid-tab-rail hidden shrink-0 px-2 py-3 sm:flex sm:flex-col" style={collapsed ? undefined : { width }} data-collapsed={collapsed} aria-label={t("device.switcher")}>
-      <button
-        className="device-sidebar-row mb-2"
-        type="button"
-        title={`${toggleLabel} (${shortcut.label})`}
-        aria-label={toggleLabel}
-        aria-keyshortcuts={shortcut.aria}
-        aria-expanded={!collapsed}
-        onClick={() => setCollapsed((value) => !value)}
-      >
-        <AppIcon name="sidebar" className="size-4 shrink-0" />
-        {!collapsed && <span className="min-w-0 truncate">{toggleLabel}</span>}
-      </button>
       <button
         className="device-sidebar-row"
         type="button"

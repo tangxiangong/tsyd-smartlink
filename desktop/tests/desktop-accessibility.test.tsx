@@ -56,7 +56,7 @@ test("date trigger exposes both field name and selected date", () => {
 });
 
 test("collapsed sidebar exposes connection and fault state without relying on its color dot", () => {
-  const markup = render(<DeviceTabRail sessions={[{
+  const markup = render(<DeviceTabRail collapsed sessions={[{
     profile, moduleId: cprDeviceModule.id, moduleState: null, connectionState: "connected",
     summary: { runState: "fault", batteryPercent: null, alarmCount: 1, lastSync: "--" },
   }]} activePage="device" activeSessionId={profile.sessionId} onOpenHome={noop} onSelectSession={noop} onOpenSettings={noop} />);
