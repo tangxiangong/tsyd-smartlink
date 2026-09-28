@@ -1,6 +1,6 @@
 # Desktop 自动更新发布
 
-桌面端使用 Tauri updater 校验签名，GitHub Actions 负责五个平台构建，
+桌面端使用 Tauri updater 校验签名，GitHub Actions 负责六个平台构建，
 腾讯云 COS 默认域名负责向客户端提供 `latest.json` 和更新包。无需自有域名。
 
 ## 腾讯云 COS
@@ -72,14 +72,14 @@ COS 发布准备阶段以 GitHub 正式 Release 列表决定纳入哪些版本�
 
 1. 校验 tag 中的 `X.Y.Z` 与 `package.json`、`Cargo.toml` 和
    `tauri.conf.json` 的版本完全一致，不一致时立即停止发布；
-2. 为 Windows x64、macOS x64/arm64、Linux x64/arm64 构建并签名；
+2. 为 Windows x64/ARM64、macOS x64/arm64、Linux x64/arm64 构建并签名；
 3. 把产物和原始 `latest.json` 保留在 GitHub Release；
 4. 读取全部正式 GitHub Release，验证版本库中两种语言的正文，按版本生成双语累计更新说明；
-5. 校验 Windows x64、macOS Intel 和 macOS Apple Silicon 均存在后，将下载地址
+5. v0.5.3 起要求 Windows ARM64 更新条目；旧版本重新发布保持原有目标要求。校验 Windows x64/ARM64、macOS Intel 和 macOS Apple Silicon 均存在后，将下载地址
    改写为 COS 默认域名，并过滤 Linux 条目；
 6. 上传更新包，最后发布 `smartlink/stable/latest.json`。
 
-若五个平台已构建成功、仅 COS 上传因网络中断失败，可手动运行
+若六个平台已构建成功、仅 COS 上传因网络中断失败，可手动运行
 `desktop-publish-cos` 工作流并填写现有 Release tag。该工作流会复用签名资产，
 默认跳过已公开对象并按大小从大到小依次上传 Windows/macOS 更新包，不会重新构建
 或删除 GitHub Release 安装包。仅在需要彻底重置同一版本时启用 `reset_existing`；

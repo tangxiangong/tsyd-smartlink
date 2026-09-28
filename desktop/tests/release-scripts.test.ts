@@ -119,9 +119,28 @@ describe("matchingSourceVersion", () => {
 });
 
 describe("rewriteUpdaterManifest", () => {
+  test("requires Windows ARM64 from v0.5.3 while allowing older releases", () => {
+    const platforms = Object.fromEntries([
+      "windows-x86_64", "darwin-x86_64", "darwin-aarch64",
+    ].map(platform => [platform, {
+      signature: `${platform}-signature`,
+      url: `https://example.test/${platform}.zip`,
+    }]));
+    const availableAssets = new Set(Object.keys(platforms).flatMap(platform => [
+      `${platform}.zip`, `${platform}.zip.sig`,
+    ]));
+    const rewrite = (version: string) => rewriteUpdaterManifest({ version, platforms }, {
+      releaseTag: `v${version}`, bucket, region, availableAssets,
+      releaseHistory: [{ tagName: `v${version}`, body: "Release notes" }],
+    });
+    expect(Object.keys(rewrite("0.5.2").manifest.platforms)).toHaveLength(3);
+    expect(() => rewrite("0.5.3")).toThrow("windows-aarch64");
+  });
+
   test("requires every supported desktop target and rewrites artifact URLs", () => {
     const platforms = Object.fromEntries([
       "windows-x86_64-nsis",
+      "windows-aarch64-nsis",
       "darwin-x86_64-app",
       "darwin-aarch64-app",
     ].map((platform) => [
@@ -171,6 +190,7 @@ describe("rewriteUpdaterManifest", () => {
   test("filters Linux entries out of the published updater manifest", () => {
     const platforms = Object.fromEntries([
       "windows-x86_64-nsis",
+      "windows-aarch64-nsis",
       "darwin-x86_64-app",
       "darwin-aarch64-app",
       "linux-x86_64-appimage",
@@ -202,12 +222,15 @@ describe("rewriteUpdaterManifest", () => {
 
     expect(Object.keys(result.manifest.platforms)).toEqual([
       "windows-x86_64-nsis",
+      "windows-aarch64-nsis",
       "darwin-x86_64-app",
       "darwin-aarch64-app",
     ]);
     expect(result.referencedAssets).toEqual(new Set([
       "windows-x86_64-nsis.zip",
       "windows-x86_64-nsis.zip.sig",
+      "windows-aarch64-nsis.zip",
+      "windows-aarch64-nsis.zip.sig",
       "darwin-x86_64-app.zip",
       "darwin-x86_64-app.zip.sig",
       "darwin-aarch64-app.zip",
@@ -243,6 +266,10 @@ describe("rewriteUpdaterManifest", () => {
         "windows-x86_64": {
           signature: "windows-signature",
           url: "https://example.test/windows.exe",
+        },
+        "windows-aarch64": {
+          signature: "windows-arm64-signature",
+          url: "https://example.test/windows-arm64.exe",
         },
         "darwin-x86_64": {
           signature: "macos-x64-signature",

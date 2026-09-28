@@ -56,6 +56,13 @@ html[data-native-window-material] .app-shell[data-theme] {
 html[data-native-window-material] .app-shell[data-theme="cpr-dark"] {
   --chrome-native-opacity: 84%;
 }
+/* Windows backdrops need a denser tint to keep chrome readable. */
+html[data-native-window-material="windows"] .app-shell[data-theme] {
+  --chrome-native-opacity: 94%;
+}
+html[data-native-window-material="windows"] .app-shell[data-theme="cpr-dark"] {
+  --chrome-native-opacity: 96%;
+}
 html[data-native-window-material] .liquid-topbar {
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--material-edge) 25%, transparent);
 }

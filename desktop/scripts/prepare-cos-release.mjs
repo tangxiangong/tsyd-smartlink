@@ -156,8 +156,12 @@ export function rewriteUpdaterManifest(manifest, options) {
   }
   const notes = buildCumulativeReleaseNotes(releaseHistory, releaseTag);
 
+  const requiredPlatformPrefixes = [...REQUIRED_PLATFORM_PREFIXES];
+  if (compareSemanticVersions(manifest.version, "0.5.3") >= 0) {
+    requiredPlatformPrefixes.push("windows-aarch64");
+  }
   const platformKeys = Object.keys(manifest.platforms);
-  for (const prefix of REQUIRED_PLATFORM_PREFIXES) {
+  for (const prefix of requiredPlatformPrefixes) {
     if (!platformKeys.some((key) => matchesPlatform(key, prefix))) {
       throw new Error(`latest.json is missing updater entry for ${prefix}`);
     }
@@ -167,7 +171,7 @@ export function rewriteUpdaterManifest(manifest, options) {
   const platforms = Object.fromEntries(
     Object.entries(manifest.platforms)
       .filter(([platform]) =>
-        REQUIRED_PLATFORM_PREFIXES.some((prefix) => matchesPlatform(platform, prefix)))
+        requiredPlatformPrefixes.some((prefix) => matchesPlatform(platform, prefix)))
       .map(([platform, entry]) => {
         if (!entry || typeof entry !== "object" || typeof entry.url !== "string") {
           throw new Error(`latest.json has an invalid updater entry for ${platform}`);
