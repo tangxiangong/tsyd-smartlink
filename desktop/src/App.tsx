@@ -13,6 +13,7 @@ import DeviceTabRail from "$lib/components/DeviceTabRail";
 import OverviewPage from "$lib/components/OverviewPage";
 import RealtimeAlarmCenter from "$lib/components/RealtimeAlarmCenter";
 import StatusBar from "$lib/components/StatusBar";
+import { desktopPlatform, isSidebarShortcut, SIDEBAR_TOGGLE_EVENT } from "$lib/desktop-platform";
 import {
   BlePairingPinRequiredError,
   BleStreamStartError,
@@ -131,6 +132,8 @@ function createBootstrappedSession(
 export default function App() {
   const { locale, t } = useI18n();
   const [activePage, setActivePage] = useState<PageKey>("overview");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
+  const toggleSidebar = () => setSidebarCollapsed((value) => !value);
   const [themeMode, setThemeMode] = useState<ThemeMode>("system");
   const [systemPrefersDark, setSystemPrefersDark] = useState(false);
   const [sessions, setSessions] = useState<DeviceSession[]>([]);
@@ -225,6 +228,24 @@ export default function App() {
       window.removeEventListener("focus", updateFocus);
       window.removeEventListener("blur", updateFocus);
       delete root.dataset.windowFocused;
+    };
+  }, []);
+
+  useEffect(() => {
+    const platform = desktopPlatform();
+    function toggleWithShortcut(event: KeyboardEvent) {
+      if (platform === "macos" && document.documentElement.dataset.nativeMenuReady) return;
+      if (document.querySelector("dialog[open]")) return;
+      if (!isSidebarShortcut(event, platform)) return;
+      event.preventDefault();
+      setSidebarCollapsed((value) => !value);
+    }
+    const toggle = () => setSidebarCollapsed((value) => !value);
+    window.addEventListener(SIDEBAR_TOGGLE_EVENT, toggle);
+    window.addEventListener("keydown", toggleWithShortcut);
+    return () => {
+      window.removeEventListener(SIDEBAR_TOGGLE_EVENT, toggle);
+      window.removeEventListener("keydown", toggleWithShortcut);
     };
   }, []);
 
@@ -1332,9 +1353,9 @@ export default function App() {
   return (
     <div className="app-shell flex min-h-dvh flex-col text-base-content" data-theme={effectiveTheme}>
       <a href="#main-content" className="skip-link btn btn-primary btn-sm">{t("app.skipToMain")}</a>
-      <StatusBar sessions={visibleSessions} onNavigate={navigate} />
+      <StatusBar sessions={visibleSessions} onNavigate={navigate} sidebarCollapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} />
       <div className="flex min-h-0 flex-1">
-        <DeviceTabRail onOpenSettings={() => setActivePage("settings")} sessions={visibleSessions} activePage={activePage} activeSessionId={activeSessionId} onOpenHome={() => setActivePage("overview")} onSelectSession={openSession} />
+        <DeviceTabRail collapsed={sidebarCollapsed} onOpenSettings={() => setActivePage("settings")} sessions={visibleSessions} activePage={activePage} activeSessionId={activeSessionId} onOpenHome={() => setActivePage("overview")} onSelectSession={openSession} />
         <main id="main-content" tabIndex={-1} className="app-main min-h-0 min-w-0 flex-1 overflow-y-auto px-3 py-3 sm:px-5 sm:py-5">
           {sessionNotice && (
             <div className="alert alert-info mx-auto mb-3 w-full max-w-7xl text-sm font-semibold" role="status">
