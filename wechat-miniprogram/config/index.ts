@@ -11,7 +11,7 @@ export default defineConfig<"vite">({
   framework: "react",
   compiler: { type: "vite", vitePlugins: [workspaceChunks(), skylineStyles()] },
   defineConstants: {
-    __APP_VERSION__: JSON.stringify("0.4.2"),
+    __APP_VERSION__: JSON.stringify("0.5.0"),
   },
   cache: {
     enable: true,
