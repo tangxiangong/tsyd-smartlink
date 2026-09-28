@@ -65,3 +65,11 @@ test("status removes telemetry for channels outside the reported model", () => {
  expect(state.channels[1].live).toBeNull();
  expect(state.channels[2].live).toBeNull();
 });
+
+test("sodium chloride drug text corrects the legacy name",()=>{
+ for (const [input, expected] of [["氧化钠", "氯化钠"], ["氧化钠      ", "氯化钠      "], ["氯化钠", "氯化钠"], ["自定义氧化钠", "自定义氧化钠"]]) {
+  const bytes=Array.from(new TextEncoder().encode(input));
+  const patch=decode(frame([1,2,0,1,1,bytes.length,0,...bytes]))!;
+  expect(reduceInjection(emptyInjectionState(),patch).channels[0].drug).toBe(expected);
+ }
+});

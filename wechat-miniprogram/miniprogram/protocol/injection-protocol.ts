@@ -99,7 +99,7 @@ export function reduceInjection(state: InjectionState, patch: InjectionPatch, no
       try {
         const text = decodeURIComponent(next.bytes.map((byte) => `%${byte.toString(16).padStart(2, "0")}`).join(""));
         if (/[\u0000-\u001f\u007f]/.test(text)) return state;
-        if (patch.textKind === 0) channel.brand = text; else channel.drug = text;
+        if (patch.textKind === 0) channel.brand = text; else channel.drug = text.replace(/^氧化钠(?=\s*$)/, "氯化钠");
       } catch { return state; }
     }
   }
