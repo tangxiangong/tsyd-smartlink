@@ -183,8 +183,8 @@ function decodeSamplePage(payload: Uint8Array): InfusionTelemetryPatch | null {
         remainingTimeSeconds: optionalU32(payload, 20),
         pressureKpa: (payload[3] & 1) !== 0 ? u16(payload, 24) / 10 : null,
         pressureScaleMaxKpa: u16(payload, 26) / 10,
-        heaterSetTemperatureC: (payload[3] & 2) !== 0 ? u16(payload, 28) / 10 : null,
-        heaterCurrentTemperatureC: (payload[3] & 4) !== 0 ? u16(payload, 30) / 10 : null,
+        heaterSetTemperatureC: (payload[3] & 2) !== 0 ? heaterSetTemperature(u16(payload, 28)) : null,
+        heaterCurrentTemperatureC: (payload[3] & 4) !== 0 ? heaterCurrentTemperature(u16(payload, 30)) : null,
       };
     }
     case 1:
@@ -264,6 +264,21 @@ export function appendInfusionTextChunk(
   } catch {
     return { assembly, complete: true, text: "" };
   }
+}
+
+function heaterSetTemperature(raw: number): number | null {
+  // The pump stores °C × 10, but existing schema-1 firmware multiplies it by 10 again.
+  // Accept that known encoding only within the supported 30–47 °C setting range.
+  if (raw >= 300 && raw <= 470) return raw / 10;
+  if (raw >= 3000 && raw <= 4700 && raw % 10 === 0) return raw / 100;
+  return null;
+}
+
+function heaterCurrentTemperature(raw: number): number | null {
+  const signed = raw >= 0x8000 ? raw - 0x10000 : raw;
+  // The sensor reports -300 when absent; firmware can still assert the valid bit.
+  // Match the firmware's sensor range (-20 inclusive to 100 °C exclusive).
+  return signed >= -200 && signed < 1000 ? signed / 10 : null;
 }
 
 function u16(bytes: Uint8Array, offset: number): number {

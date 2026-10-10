@@ -50,6 +50,63 @@ describe("infusion profile 0x0002", () => {
       accumulatedVolumeMl: 36.8,
       pressureKpa: 12,
       pressureScaleMaxKpa: 50,
+      heaterSetTemperatureC: 37,
+      heaterCurrentTemperatureC: 36.8,
+    });
+  });
+
+  test("decodes the existing firmware's 37 °C setting and disconnected sensor vector", () => {
+    const payload = [
+      1, 0, 7, 7, 1, 0, 20, 0,
+      0x89, 0x17, 0, 0, 0x88, 0x13, 0, 0,
+      0x70, 1, 0, 0, 0x5a, 0x6c, 0, 0,
+      0x78, 0, 0xf4, 1, 0x74, 0x0e, 0xd4, 0xfe,
+    ];
+    expect(decodeInfusionFrame(frame(0x20, payload))).toMatchObject({
+      heaterSetTemperatureC: 37,
+      heaterCurrentTemperatureC: null,
+      flowRateMlPerHour: 60.25,
+      pressureKpa: 12,
+      remainingTimeSeconds: 27_738,
+    });
+  });
+
+  test.each([
+    [300, 30], [370, 37], [470, 47],
+    [3000, 30], [3700, 37], [4700, 47],
+    [0, null], [299, null], [471, null], [3001, null], [4701, null], [0xffff, null],
+  ] as const)("validates heater setting raw %i as %s °C", (raw, expected) => {
+    const payload = new Uint8Array(32);
+    payload.set([1, 0, 7, 2, 1, 0]);
+    new DataView(payload.buffer).setUint16(28, raw, true);
+    expect(decodeInfusionFrame(frame(0x20, [...payload]))).toMatchObject({
+      heaterSetTemperatureC: expected,
+      heaterCurrentTemperatureC: null,
+    });
+  });
+
+  test.each([
+    [0, 0], [368, 36.8], [999, 99.9], [0xff38, -20], [0xffff, -0.1],
+    [0xfed4, null], [0xff37, null], [1000, null], [0x7fff, null], [0x8000, null],
+  ] as const)("validates heater sensor raw %i as %s °C", (raw, expected) => {
+    const payload = new Uint8Array(32);
+    payload.set([1, 0, 7, 4, 1, 0]);
+    new DataView(payload.buffer).setUint16(30, raw, true);
+    expect(decodeInfusionFrame(frame(0x20, [...payload]))).toMatchObject({
+      heaterSetTemperatureC: null,
+      heaterCurrentTemperatureC: expected,
+    });
+  });
+
+  test.each([0, 2, 4, 6])("respects independent temperature validity flags %i", (flags) => {
+    const payload = new Uint8Array(32);
+    payload.set([1, 0, 7, flags, 1, 0]);
+    const view = new DataView(payload.buffer);
+    view.setUint16(28, 3700, true);
+    view.setUint16(30, 368, true);
+    expect(decodeInfusionFrame(frame(0x20, [...payload]))).toMatchObject({
+      heaterSetTemperatureC: flags & 2 ? 37 : null,
+      heaterCurrentTemperatureC: flags & 4 ? 36.8 : null,
     });
   });
 

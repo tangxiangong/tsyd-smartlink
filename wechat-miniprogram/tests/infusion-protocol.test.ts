@@ -31,6 +31,69 @@ test("infusion profile decodes the same live vector as desktop", () => {
   assert.equal(patch.faultCode, 20);
   assert.equal(patch.flowRateMlPerHour, 60.25);
   assert.equal(patch.pressureKpa, 12);
+  assert.equal(patch.heaterSetTemperatureC, 37);
+  assert.equal(patch.heaterCurrentTemperatureC, 36.8);
+});
+
+test("infusion decodes the existing firmware's 37 °C setting and disconnected sensor vector", () => {
+  const payload = Uint8Array.of(
+    1, 0, 7, 7, 1, 0, 20, 0,
+    0x89, 0x17, 0, 0, 0x88, 0x13, 0, 0,
+    0x70, 1, 0, 0, 0x5a, 0x6c, 0, 0,
+    0x78, 0, 0xf4, 1, 0x74, 0x0e, 0xd4, 0xfe,
+  );
+  const patch = decodeInfusionFrame({ profileId: INFUSION_PROFILE_ID, opcode: 0x20, seq: 1, payload });
+  assert.ok(patch);
+  assert.equal(patch.heaterSetTemperatureC, 37);
+  assert.equal(patch.heaterCurrentTemperatureC, null);
+  assert.equal(patch.flowRateMlPerHour, 60.25);
+  assert.equal(patch.pressureKpa, 12);
+  assert.equal(patch.remainingTimeSeconds, 27_738);
+});
+
+test("infusion validates canonical and existing-firmware heater settings", () => {
+  for (const [raw, expected] of [
+    [300, 30], [370, 37], [470, 47],
+    [3000, 30], [3700, 37], [4700, 47],
+    [0, null], [299, null], [471, null], [3001, null], [4701, null], [0xffff, null],
+  ] as const) {
+    const payload = new Uint8Array(32);
+    payload.set([1, 0, 7, 2, 1, 0]);
+    new DataView(payload.buffer).setUint16(28, raw, true);
+    const patch = decodeInfusionFrame({ profileId: INFUSION_PROFILE_ID, opcode: 0x20, seq: 1, payload });
+    assert.ok(patch);
+    assert.equal(patch.heaterSetTemperatureC, expected, `setting raw ${raw}`);
+    assert.equal(patch.heaterCurrentTemperatureC, null);
+  }
+});
+
+test("infusion validates signed heater readings and rejects disconnected or invalid sensors", () => {
+  for (const [raw, expected] of [
+    [0, 0], [368, 36.8], [999, 99.9], [0xff38, -20], [0xffff, -0.1],
+    [0xfed4, null], [0xff37, null], [1000, null], [0x7fff, null], [0x8000, null],
+  ] as const) {
+    const payload = new Uint8Array(32);
+    payload.set([1, 0, 7, 4, 1, 0]);
+    new DataView(payload.buffer).setUint16(30, raw, true);
+    const patch = decodeInfusionFrame({ profileId: INFUSION_PROFILE_ID, opcode: 0x20, seq: 1, payload });
+    assert.ok(patch);
+    assert.equal(patch.heaterSetTemperatureC, null);
+    assert.equal(patch.heaterCurrentTemperatureC, expected, `sensor raw ${raw}`);
+  }
+});
+
+test("infusion respects independent temperature validity flags", () => {
+  for (const flags of [0, 2, 4, 6]) {
+    const payload = new Uint8Array(32);
+    payload.set([1, 0, 7, flags, 1, 0]);
+    const view = new DataView(payload.buffer);
+    view.setUint16(28, 3700, true);
+    view.setUint16(30, 368, true);
+    const patch = decodeInfusionFrame({ profileId: INFUSION_PROFILE_ID, opcode: 0x20, seq: 1, payload });
+    assert.ok(patch);
+    assert.equal(patch.heaterSetTemperatureC, flags & 2 ? 37 : null);
+    assert.equal(patch.heaterCurrentTemperatureC, flags & 4 ? 36.8 : null);
+  }
 });
 
 test("infusion protocol keeps activity state independent from active alarms", () => {
