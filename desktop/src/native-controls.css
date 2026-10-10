@@ -103,6 +103,68 @@ html[data-platform="macos"] .app-shell[data-theme="cpr-dark"] {
 .settings-row + .settings-row { border-top: 1px solid var(--color-base-300); }
 .settings-copy { display: grid; gap: 0.25rem; min-width: 0; }
 .settings-copy small, .settings-version, .settings-cache-size { color: var(--app-muted); font-size: 0.75rem; }
+.settings-notification-summary { cursor: pointer; list-style: none; }
+.settings-notification-summary::-webkit-details-marker { display: none; }
+.settings-notification-summary:hover { background: var(--color-base-200); }
+.app-shell .settings-notifications > summary.settings-notification-summary:focus-visible { outline-offset: -3px; }
+.settings-notification-chevron { flex-shrink: 0; color: var(--app-muted); transform: rotate(180deg); }
+.settings-notifications[open] .settings-notification-chevron { transform: rotate(270deg); }
+.settings-notifications h2 { margin: 0; font-size: inherit; font-weight: 600; }
+.settings-notification-device { min-width: 0; margin: 0 1rem 0.75rem; padding: 0; border: 1px solid var(--color-base-300); border-radius: var(--radius-field); }
+.settings-notification-device legend { margin-left: 0.75rem; padding: 0 0.25rem; font-weight: 600; }
+.settings-notification-level { min-height: 2.75rem; padding: 0.5rem 1rem; cursor: pointer; }
+.desktop-settings {
+  --settings-switch-on: #299b63;
+  --settings-switch-off: #cbd0d6;
+  --settings-switch-off-border: #8c949e;
+  --settings-switch-thumb: #ffffff;
+}
+.app-shell[data-theme="cpr-dark"] .desktop-settings {
+  --settings-switch-on: #2e9f6a;
+  --settings-switch-off: #50565e;
+  --settings-switch-off-border: #858c96;
+}
+.settings-switch {
+  appearance: none;
+  position: relative;
+  flex-shrink: 0;
+  width: 2.75rem;
+  height: 1.5rem;
+  margin: 0;
+  border: 1px solid var(--settings-switch-off-border);
+  border-radius: 999px;
+  background: var(--settings-switch-off);
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+.settings-switch::before {
+  content: "";
+  position: absolute;
+  top: 0.125rem;
+  left: 0.125rem;
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: 50%;
+  background: var(--settings-switch-thumb);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 18%);
+  transition: transform 150ms ease, background-color 150ms ease;
+}
+.settings-switch:checked { background: var(--settings-switch-on); border-color: var(--settings-switch-on); }
+.settings-switch:checked::before { transform: translateX(1.25rem); }
+.settings-switch:focus-visible { outline: 2px solid var(--settings-switch-on); outline-offset: 3px; }
+.settings-switch:disabled { opacity: 0.5; cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) {
+  .settings-switch, .settings-switch::before { transition: none; }
+}
+@media (forced-colors: active) {
+  .settings-switch { forced-color-adjust: none; background: Canvas; border-color: CanvasText; }
+  .settings-switch::before { background: CanvasText; box-shadow: none; }
+  .settings-switch:checked { background: Highlight; border-color: Highlight; }
+  .settings-switch:checked::before { background: HighlightText; }
+  .settings-switch:focus-visible { outline-color: Highlight; }
+  .settings-switch:disabled { opacity: 1; border-color: GrayText; }
+  .settings-switch:disabled::before { background: GrayText; }
+}
 .settings-cache-actions { display: flex; align-items: center; gap: 0.75rem; flex-shrink: 0; }
 .settings-select { min-height: 1.875rem; min-width: 9rem; max-width: 60%; padding: 0.25rem 0.5rem; border: 1px solid var(--color-base-300); border-radius: var(--radius-field); background: var(--color-base-100); color: var(--color-base-content); font: inherit; color-scheme: inherit; }
 .settings-notice { margin: 0; padding: 0 1rem 0.75rem; font-size: 0.75rem; }

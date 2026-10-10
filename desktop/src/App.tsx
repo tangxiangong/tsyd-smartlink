@@ -5,6 +5,7 @@ import { decodeInjectionFrame, decodeInjectionLogFrame } from "$lib/injection-pr
 import { injectionPumpModelName } from "$lib/device-identification";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { notifySystem, SystemAlarmTracker } from "$lib/system-notifications";
+import { loadNotificationSettings, saveNotificationSettings, type NotificationDeviceType, type NotificationLevel } from "$lib/notification-settings";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "@tauri-apps/api/core";
 import { Effect, getCurrentWindow } from "@tauri-apps/api/window";
@@ -135,6 +136,19 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const toggleSidebar = () => setSidebarCollapsed((value) => !value);
   const [themeMode, setThemeMode] = useState<ThemeMode>("system");
+  const [notificationSettings, setNotificationSettings] = useState(loadNotificationSettings);
+  const [notificationSaveFailed, setNotificationSaveFailed] = useState(false);
+  function changeNotificationSetting(device: NotificationDeviceType, level: NotificationLevel, enabled: boolean) {
+    const next = { ...notificationSettings, [device]: { ...notificationSettings[device], [level]: enabled } };
+    try {
+      saveNotificationSettings(next);
+      setNotificationSettings(next);
+      setNotificationSaveFailed(false);
+    } catch (error) {
+      logError("notification.settings-save-failed", error);
+      setNotificationSaveFailed(true);
+    }
+  }
   const [systemPrefersDark, setSystemPrefersDark] = useState(false);
   const [sessions, setSessions] = useState<DeviceSession[]>([]);
   const visibleSessions = useMemo(
@@ -163,13 +177,13 @@ export default function App() {
   [activePage, activeSessionId, allAlarmSources]);
   const systemAlarmTracker = useRef(new SystemAlarmTracker());
   useEffect(() => {
-    for (const { deviceName, alarm } of systemAlarmTracker.current.update(allAlarmSources)) {
+    for (const { deviceName, alarm } of systemAlarmTracker.current.update(allAlarmSources, notificationSettings)) {
       void notifySystem({
         title: `${deviceName} · ${t(alarm.level === "ERROR" ? "realtime.faultLabel" : "realtime.warning")}`,
         body: alarm.summary,
       });
     }
-  }, [allAlarmSources, t]);
+  }, [allAlarmSources, notificationSettings, t]);
   const [selectedKind, setSelectedKind] = useState<ConnectionKind>("bluetooth");
   const [bluetoothDevices, setBluetoothDevices] = useState<BleDevice[]>([]);
   const [trustedDevices, setTrustedDevices] = useState<TrustedBleDevice[]>([]);
@@ -1362,7 +1376,8 @@ export default function App() {
               {sessionNotice}
             </div>
           )}
-          <DesktopSettings active={activePage === "settings"} onOpen={() => setActivePage("settings")} sessions={visibleSessions} themeMode={themeMode} onThemeChange={setThemeMode} />
+          <DesktopSettings active={activePage === "settings"} onOpen={() => setActivePage("settings")} sessions={visibleSessions} themeMode={themeMode} onThemeChange={setThemeMode}
+            notificationSettings={notificationSettings} notificationSaveFailed={notificationSaveFailed} onNotificationChange={changeNotificationSetting} />
           {activePage === "overview" && (
             <div className="page-enter mx-auto w-full max-w-7xl">
               <OverviewPage

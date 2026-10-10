@@ -4,12 +4,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nProvider } from "../src/lib/i18n-react";
 import DesktopSettings from "../src/lib/components/DesktopSettings";
 import DeviceTabRail from "../src/lib/components/DeviceTabRail";
+import { defaultNotificationSettings } from "../src/lib/notification-settings";
 
 const noop = () => {};
 
 test("settings is a main-area page with inline cards and no dialog or backdrop", () => {
   const markup = renderToStaticMarkup(<I18nProvider>
-    <DesktopSettings active onOpen={noop} sessions={[]} themeMode="system" onThemeChange={noop} />
+    <DesktopSettings active onOpen={noop} sessions={[]} themeMode="system" onThemeChange={noop}
+      notificationSettings={defaultNotificationSettings()} notificationSaveFailed={false} onNotificationChange={noop} />
   </I18nProvider>);
   expect(markup).not.toContain("<dialog");
   expect(markup).not.toContain("modal-backdrop");
@@ -23,7 +25,8 @@ test("settings is a main-area page with inline cards and no dialog or backdrop",
 
 test("inactive settings keeps its services mounted without rendering page content", () => {
   const markup = renderToStaticMarkup(<I18nProvider>
-    <DesktopSettings active={false} onOpen={noop} sessions={[]} themeMode="system" onThemeChange={noop} />
+    <DesktopSettings active={false} onOpen={noop} sessions={[]} themeMode="system" onThemeChange={noop}
+      notificationSettings={defaultNotificationSettings()} notificationSaveFailed={false} onNotificationChange={noop} />
   </I18nProvider>);
   expect(markup).toBe("");
 });

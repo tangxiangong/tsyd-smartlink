@@ -17,6 +17,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { companyContact, helpContent, type HelpTopicId } from "$lib/help-content";
 import { openHelpWindow, syncHelpWindow } from "$lib/help-window";
+import { notificationDeviceTypes, type NotificationDeviceType, type NotificationLevel, type NotificationSettings } from "$lib/notification-settings";
 
 type Props = {
   active: boolean;
@@ -24,6 +25,9 @@ type Props = {
   sessions: DeviceSession[];
   themeMode: ThemeMode;
   onThemeChange: (theme: ThemeMode) => void;
+  notificationSettings: NotificationSettings;
+  notificationSaveFailed: boolean;
+  onNotificationChange: (device: NotificationDeviceType, level: NotificationLevel, enabled: boolean) => void;
 };
 
 export function ReleaseNotesPanel({
@@ -79,7 +83,7 @@ export function UpdateDownloadProgress({ progress }: { progress: DownloadProgres
   </div>;
 }
 
-export default function DesktopSettings({ active, onOpen, sessions, themeMode, onThemeChange }: Props) {
+export default function DesktopSettings({ active, onOpen, sessions, themeMode, onThemeChange, notificationSettings, notificationSaveFailed, onNotificationChange }: Props) {
   const { locale, setLocale, t } = useI18n();
   const [version, setVersion] = useState<string | null>(null);
   const nativeUpdateBusy = useRef(false);
@@ -219,9 +223,26 @@ export default function DesktopSettings({ active, onOpen, sessions, themeMode, o
             </select>
           </label>
         </section>
+        <details className="settings-group settings-notifications" aria-labelledby="notification-settings-title">
+          <summary className="settings-row settings-notification-summary">
+            <h2 id="notification-settings-title">{t("settings.notifications")}</h2>
+            <AppIcon name="chevron-left" className="settings-notification-chevron size-4" />
+          </summary>
+          {notificationDeviceTypes.map((device) => <fieldset key={device} className="settings-notification-device">
+            <legend>{t(`settings.notifications.${device}`)}</legend>
+            {(["warning", "fault"] as const).map((level) => <label key={level} className="settings-row settings-notification-level">
+              <span>{t(level === "warning" ? "realtime.warning" : "realtime.faultLabel")}</span>
+              <input type="checkbox" className="settings-switch" role="switch"
+                aria-label={`${t(`settings.notifications.${device}`)} · ${t(level === "warning" ? "realtime.warning" : "realtime.faultLabel")}`}
+                checked={notificationSettings[device][level]}
+                onChange={(event) => onNotificationChange(device, level, event.target.checked)} />
+            </label>)}
+          </fieldset>)}
+          {notificationSaveFailed && <p className="settings-notice text-error" role="status">{t("settings.notificationsSaveFailed")}</p>}
+        </details>
         <section className="settings-group" aria-label={t("settings.cache")}>
           <div className="settings-row">
-            <div className="settings-copy"><span>{t("settings.cache")}</span><small>{t("settings.cacheHint")}</small></div>
+            <div className="settings-copy"><span>{t("settings.cache")}</span></div>
             <div className="settings-cache-actions">
               <span className="settings-cache-size tabular-nums" aria-live="polite">{cacheBytes === null ? "--" : formatBytes(cacheBytes)}</span>
               <button className="btn btn-sm" type="button" disabled={opening} aria-busy={opening} onClick={() => void openLogFolder()}>{t("settings.openLogFolder")}</button>
@@ -232,7 +253,7 @@ export default function DesktopSettings({ active, onOpen, sessions, themeMode, o
           </div>
           <div className="settings-row">
             <div className="settings-copy"><span>{t("settings.debugLogs")}</span><small>{t("settings.debugLogsHint")}</small></div>
-            <input type="checkbox" className="toggle toggle-sm" aria-label={t("settings.debugLogs")} checked={diagnosticHealth?.debugEnabled ?? false} disabled={debugBusy || !diagnosticHealth} onChange={() => void toggleDebug()} />
+            <input type="checkbox" className="settings-switch" role="switch" aria-label={t("settings.debugLogs")} checked={diagnosticHealth?.debugEnabled ?? false} disabled={debugBusy || !diagnosticHealth} onChange={() => void toggleDebug()} />
           </div>
           {(!diagnosticHealth || !diagnosticHealth.available || frontendLogUnavailable()) && <p className="settings-notice text-error" role="status">{t("settings.logUnavailable")}</p>}
           {diagnosticHealth && diagnosticHealth.droppedEvents > 0 && <p className="settings-notice text-error" role="status">{t("settings.logDropped", { count: diagnosticHealth.droppedEvents })}</p>}

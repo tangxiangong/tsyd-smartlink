@@ -3,6 +3,7 @@ import test from "node:test";
 import { createSystemNotifier, SystemAlarmTracker } from "../src/lib/system-notifications";
 import { AlarmLifecycle, type MachineLog } from "../src/lib/types";
 import type { RealtimeAlarmSource } from "../src/lib/components/RealtimeAlarmCenter";
+import { defaultNotificationSettings, notificationDeviceTypes } from "../src/lib/notification-settings";
 
 function alarm(id: string, lifecycle = AlarmLifecycle.Active, level: MachineLog["level"] = "ERROR"): MachineLog {
   return { id, date: "2026-09-27", time: "12:00:00", level, module: "设备", event: "报警",
@@ -61,6 +62,66 @@ test("an old transient event cannot suppress a later active alarm after a health
   assert.equal(tracker.update([source([], [event])]).length, 1);
   tracker.update([source([], [event])]);
   assert.equal(tracker.update([source([alarm("active")], [event])]).length, 1);
+});
+
+test("notification switches filter active and transient alarms for each device and severity", () => {
+  for (const [index, device] of notificationDeviceTypes.entries()) {
+    for (const level of ["warning", "fault"] as const) {
+      for (const lifecycle of [AlarmLifecycle.Active, AlarmLifecycle.Transient]) {
+        const tracker = new SystemAlarmTracker();
+        const settings = defaultNotificationSettings();
+        settings[device][level] = false;
+        const sources = [1, 2, 3].map((profileId) => ({ ...source([], [], `${profileId}`), profileId }));
+        tracker.update(sources, settings);
+        const alerts = [alarm("warning", lifecycle, "WARN"), alarm("fault", lifecycle, "ERROR")];
+        const updated = sources.map((entry) => ({ ...entry,
+          currentAlarms: lifecycle === AlarmLifecycle.Active ? alerts : [],
+          logs: lifecycle === AlarmLifecycle.Transient ? alerts : [],
+        }));
+        const notifications = tracker.update(updated, settings);
+        assert.equal(notifications.length, 5);
+        assert.equal(notifications.some((entry) => entry.deviceName === String(index + 1)
+          && entry.alarm.level === (level === "warning" ? "WARN" : "ERROR")), false);
+        settings[device][level] = true;
+        assert.equal(tracker.update(updated, settings).length, 0);
+        tracker.update(sources, settings);
+        assert.equal(tracker.update(updated, settings).length, lifecycle === AlarmLifecycle.Active ? 6 : 0);
+      }
+    }
+  }
+});
+
+test("muted transient events still deduplicate their following active snapshot", () => {
+  const tracker = new SystemAlarmTracker();
+  const settings = defaultNotificationSettings();
+  settings.injection.fault = false;
+  tracker.update([source()], settings);
+  const event = alarm("event", AlarmLifecycle.Transient);
+  assert.equal(tracker.update([source([], [event])], settings).length, 0);
+  settings.injection.fault = true;
+  assert.equal(tracker.update([source([alarm("active")], [event])], settings).length, 0);
+  tracker.update([source([], [event])], settings);
+  assert.equal(tracker.update([source([alarm("active")], [event])], settings).length, 1);
+});
+
+test("preference-only updates cannot consume the correlation for an unchanged device snapshot", () => {
+  for (const muted of [false, true]) {
+    const tracker = new SystemAlarmTracker();
+    const settings = defaultNotificationSettings();
+    settings.injection.fault = !muted;
+    tracker.update([source()], settings);
+    const event = alarm("event", AlarmLifecycle.Transient);
+    const snapshot = [source([], [event])];
+    assert.equal(tracker.update(snapshot, settings).length, muted ? 0 : 1);
+    settings.injection.fault = true;
+    settings.cpr.warning = false;
+    assert.equal(tracker.update(snapshot, settings).length, 0);
+    settings.cpr.fault = false;
+    assert.equal(tracker.update(snapshot, settings).length, 0);
+    assert.equal(tracker.update([source([alarm("active")], [event])], settings).length, 0);
+    tracker.update([source([], [event])], settings);
+    assert.equal(tracker.update([source([alarm("active")], [event])], settings).length, 1);
+  }
 });
 
 test("a failed permission request can be retried by a later notification", async () => {

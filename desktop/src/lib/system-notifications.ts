@@ -3,6 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { requestPermission } from "@tauri-apps/plugin-notification";
 import type { RealtimeAlarmSource } from "./components/RealtimeAlarmCenter";
 import { AlarmLifecycle, type MachineLog } from "./types";
+import { defaultNotificationSettings, systemNotificationEnabled, type NotificationSettings } from "./notification-settings";
 
 type Notification = { title: string; body: string };
 type NotificationBackend = {
@@ -57,13 +58,21 @@ function isWarningOrError(alarm: MachineLog): boolean {
 
 /** Lives at App scope so page changes cannot replay or hide notifications. */
 export class SystemAlarmTracker {
+  private snapshot: readonly RealtimeAlarmSource[] | null = null;
   private sources = new Map<string, {
     logs: Set<string>;
     active: Set<string>;
     pendingEvents: Set<string>;
   }>();
 
-  update(sources: readonly RealtimeAlarmSource[]): { deviceName: string; alarm: MachineLog }[] {
+  update(
+    sources: readonly RealtimeAlarmSource[],
+    settings: NotificationSettings = defaultNotificationSettings(),
+  ): { deviceName: string; alarm: MachineLog }[] {
+    // App supplies immutable, memoized snapshots. Preference changes must not
+    // advance event/status correlation before another device snapshot arrives.
+    if (this.snapshot === sources) return [];
+    this.snapshot = sources;
     const connected = new Set(sources.map((source) => source.id));
     for (const id of this.sources.keys()) {
       if (!connected.has(id)) this.sources.delete(id);
@@ -87,7 +96,9 @@ export class SystemAlarmTracker {
       for (const alarm of current) {
         const key = identity(alarm);
         if (!previous.active.has(key) && !pendingEvents.has(key) && !emitted.has(key)) {
-          notifications.push({ deviceName: source.deviceName, alarm });
+          if (systemNotificationEnabled(settings, source.profileId, alarm.level)) {
+            notifications.push({ deviceName: source.deviceName, alarm });
+          }
           emitted.add(key);
         }
       }
@@ -97,7 +108,9 @@ export class SystemAlarmTracker {
         if (!isWarningOrError(alarm) || alarm.alarmLifecycle !== AlarmLifecycle.Transient) continue;
         const key = identity(alarm);
         if (nextActive.has(key) || previous.active.has(key) || emitted.has(key)) continue;
-        notifications.push({ deviceName: source.deviceName, alarm });
+        if (systemNotificationEnabled(settings, source.profileId, alarm.level)) {
+          notifications.push({ deviceName: source.deviceName, alarm });
+        }
         previous.pendingEvents.add(key);
       }
       previous.active = nextActive;
