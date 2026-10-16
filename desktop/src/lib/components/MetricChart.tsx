@@ -220,7 +220,7 @@ export default function MetricChart({ label, unit, tone, times, values, targetVa
 
   return (
     <section
-      className="grid min-w-0 grid-cols-1 gap-1.5 sm:grid-cols-[4.8rem_minmax(0,1fr)] sm:items-center sm:gap-2"
+      className="relative grid min-w-0 grid-cols-1 gap-1.5 sm:grid-cols-[4.8rem_minmax(0,1fr)] sm:items-center sm:gap-2"
       aria-label={t("trend.chartLabel", { label })}
     >
       <div className="truncate text-sm font-bold leading-tight text-base-content">{label}</div>
@@ -239,25 +239,27 @@ export default function MetricChart({ label, unit, tone, times, values, targetVa
         </div>
       )}
       {times.length > 0 && (
-        <table className="sr-only">
-          <caption>{t("trend.chartLabel", { label })}</caption>
-          <thead>
-            <tr>
-              <th scope="col">{t("trend.time")}</th>
-              <th scope="col">{t("trend.reading")} ({unit})</th>
-              {hasTargets && <th scope="col">{t("realtime.targetLabel")} ({unit})</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {times.map((time, index) => (
-              <tr key={index}>
-                <th scope="row">{time}</th>
-                <td>{Number.isFinite(values[index]) ? values[index] : "--"}</td>
-                {hasTargets && <td>{Number.isFinite(targetValues[index]) ? targetValues[index] : "--"}</td>}
+        <div className="sr-only">
+          <table>
+            <caption>{t("trend.chartLabel", { label })}</caption>
+            <thead>
+              <tr>
+                <th scope="col">{t("trend.time")}</th>
+                <th scope="col">{t("trend.reading")} ({unit})</th>
+                {hasTargets && <th scope="col">{t("realtime.targetLabel")} ({unit})</th>}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {times.map((time, index) => (
+                <tr key={index}>
+                  <th scope="row">{time}</th>
+                  <td>{Number.isFinite(values[index]) ? values[index] : "--"}</td>
+                  {hasTargets && <td>{Number.isFinite(targetValues[index]) ? targetValues[index] : "--"}</td>}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </section>
   );

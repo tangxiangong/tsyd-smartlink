@@ -141,6 +141,10 @@ async function connectWifiDeviceNow(
       const timer = setTimeout(() => reject(new Error("Wi-Fi 连接超时")), 3_000);
       socket.onConnect(() => {
         clearTimeout(timer);
+        if (sessions.get(endpoint) !== session) {
+          reject(new Error("Wi-Fi 连接已断开"));
+          return;
+        }
         session.connected = true;
         armWifiWatchdog(session);
         resolve();
@@ -202,16 +206,18 @@ function runLifecycle<T>(operation: () => Promise<T>): Promise<T> {
 }
 
 export async function startWifiStream(endpoint: string): Promise<void> {
-  await command(requireSession(endpoint), FrameType.StartStream);
+  const session = requireSession(endpoint);
+  await runLogOperation(session, () => command(session, FrameType.StartStream));
 }
 
 export async function stopWifiStream(endpoint: string): Promise<void> {
-  await command(requireSession(endpoint), FrameType.StopStream);
+  const session = requireSession(endpoint);
+  await runLogOperation(session, () => command(session, FrameType.StopStream));
 }
 
 export async function getWifiStatus(endpoint: string) {
   const session = requireSession(endpoint);
-  const frame = await request(session, FrameType.GetStatus, [], [FrameType.Status]);
+  const frame = await runLogOperation(session, () => request(session, FrameType.GetStatus, [], [FrameType.Status]));
   if (session.profileId === INJECTION_PROFILE_ID) {
     const decoded = decodeInjectionFrame({ profileId: frame.profileId, opcode: frame.frameType, payload: frame.payload });
     if (decoded?.kind !== "status") throw new Error("设备状态响应格式不正确");
@@ -222,7 +228,7 @@ export async function getWifiStatus(endpoint: string) {
 
 export async function getWifiBattery(endpoint: string) {
   const session = requireSession(endpoint);
-  const frame = await request(session, FrameType.GetBattery, [], [FrameType.Battery]);
+  const frame = await runLogOperation(session, () => request(session, FrameType.GetBattery, [], [FrameType.Battery]));
   return decodeBatteryPayload(frame.payload);
 }
 
@@ -335,6 +341,9 @@ export async function loadWifiLogStorage(endpoint: string): Promise<LogStorageIn
 function bindSocket(session: WifiSession): void {
   session.socket.onMessage(({ message }) => {
     for (const decoded of session.parser.push(message)) {
+      // Disconnect/reconnect can reuse the endpoint while old callbacks drain.
+      // Recheck each frame: a preceding log ACK may have terminated this socket.
+      if (!session.connected || sessions.get(session.endpoint) !== session) return;
       if (decoded instanceof Error) {
         emitTransportEvent({ type: "error", sessionId: session.sessionId, message: `无法解析 Wi-Fi 数据：${decoded.message}` });
         continue;
@@ -352,12 +361,7 @@ function bindSocket(session: WifiSession): void {
     );
   });
   session.socket.onError((error) => {
-    emitTransportEvent({
-      type: "error",
-      sessionId: session.sessionId,
-      message: `Wi-Fi 连接已中断：${error.errMsg ?? "未知错误"}`,
-      fatal: true,
-    });
+    terminateWifiSession(session, `Wi-Fi 连接已中断：${error.errMsg ?? "未知错误"}`, "linkLost");
   });
 }
 
@@ -506,7 +510,12 @@ function writeFrame(session: WifiSession, frame: CprFrame): void {
   const generic = createDeviceFrame(frame.profileId, frame.frameType, frame.seq, frame.payload);
   const envelope = encodeWifiEnvelope(encodeDeviceFrame(generic));
   const buffer = Uint8Array.from(envelope).buffer;
-  session.socket.write(buffer);
+  try {
+    session.socket.write(buffer);
+  } catch (error) {
+    terminateWifiSession(session, "Wi-Fi 连接已中断，请重新连接设备", "linkLost");
+    throw toError(error);
+  }
 }
 
 function waitForResponse(

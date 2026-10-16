@@ -12,10 +12,12 @@ class FakeSocket {
   private connectedCallback = () => {};
   private messageCallback = (_data: { message: ArrayBuffer }) => {};
   private closeCallback = () => {};
+  private errorCallbacks: Array<(error: { errMsg?: string }) => void> = [];
   private parser = new WifiEnvelopeParser();
   onConnect(callback: () => void) { this.connectedCallback = callback; }
   onMessage(callback: (data: { message: ArrayBuffer }) => void) { this.messageCallback = callback; }
-  onError(_callback: (error: { errMsg?: string }) => void) {}
+  onError(callback: (error: { errMsg?: string }) => void) { this.errorCallbacks.push(callback); }
+  fail() { this.errorCallbacks.forEach(callback => callback({ errMsg: "Broken pipe" })); }
   onClose(callback: () => void) { this.closeCallback = callback; }
   connect() { this.connected += 1; this.connectedCallback(); }
   close() { this.closed = true; this.closeCallback(); }
@@ -30,7 +32,7 @@ class FakeSocket {
 }
 let socket: FakeSocket;
 mock.module("@tarojs/taro", () => ({ default: { createTCPSocket: () => socket } }));
-const { connectWifiDevice, disconnectWifiDevice, getWifiUsageTime } = await import("../miniprogram/transports/wifi-transport");
+const { connectWifiDevice, disconnectWifiDevice, getWifiUsageTime, startWifiStream } = await import("../miniprogram/transports/wifi-transport");
 
 for (const profileId of [2, 3]) {
   test(`profile ${profileId} survives lost Hello and split reply before authentication`, async () => {
@@ -97,6 +99,9 @@ test("concurrent usage reads keep each three-page snapshot together", async () =
       respond(FrameType.HelloAck, [1, 0, 0, 4, 0, 65, 66, 48, 49]);
     } else if (frame.opcode === FrameType.AuthRequest) {
       respond(FrameType.AuthResult, [0]);
+    } else if (frame.opcode === FrameType.StartStream) {
+      expect(pages).toEqual([0, 1, 2, 0, 1, 2]);
+      respond(FrameType.Ack, []);
     } else if (frame.opcode === FrameType.GetUsageTime) {
       const page = frame.payload[0];
       pages.push(page);
@@ -117,10 +122,79 @@ test("concurrent usage reads keep each three-page snapshot together", async () =
     const result = await Promise.all([
       getWifiUsageTime("192.0.2.4:18080"),
       getWifiUsageTime("192.0.2.4:18080"),
+      startWifiStream("192.0.2.4:18080"),
     ]);
     expect(pages).toEqual([0, 1, 2, 0, 1, 2]);
-    expect(result.map(value => value.totalSeconds)).toEqual([1, 2]);
+    expect(result.slice(0, 2).map(value => value!.totalSeconds)).toEqual([1, 2]);
   } finally {
     await disconnectWifiDevice("192.0.2.4:18080");
+  }
+});
+
+for (const failure of ["write", "socket-error"] as const) {
+  test(`${failure} closes the session and rejects pending reads without waiting for EOF`, async () => {
+    socket = new FakeSocket();
+    socket.onRequest = frame => {
+      const reply = (opcode: number, payload: number[]) => socket.receive(
+        encodeWifiEnvelope(encodeDeviceFrame(createDeviceFrame(1, opcode, frame.seq, payload))),
+      );
+      if (frame.opcode === FrameType.Hello) reply(FrameType.HelloAck, [1, 0, 0, 4, 0, 65, 66, 48, 49]);
+      else if (frame.opcode === FrameType.AuthRequest) reply(FrameType.AuthResult, [0]);
+      else if (failure === "write") throw new Error("Broken pipe");
+      else queueMicrotask(() => socket.fail());
+    };
+    await connectWifiDevice("192.0.2.5", 18080, "000000", 1);
+    await expect(getWifiUsageTime("192.0.2.5:18080")).rejects.toThrow();
+    expect(socket.closed).toBe(true);
+    const writes = socket.requests.length;
+    await expect(startWifiStream("192.0.2.5:18080")).rejects.toThrow("会话不存在");
+    expect(socket.requests).toHaveLength(writes);
+  });
+}
+
+
+test("late frames and errors from a replaced socket cannot affect the new session", async () => {
+  const { subscribeTransportEvents } = await import("../miniprogram/transports/transport-events");
+  const events: unknown[] = [];
+  const unsubscribe = subscribeTransportEvents(event => events.push(event));
+  const endpoint = "192.0.2.6:18080";
+  function readySocket() {
+    const peer = new FakeSocket();
+    peer.onRequest = frame => {
+      let opcode: number;
+      let payload: number[];
+      if (frame.opcode === FrameType.Hello) {
+        opcode = FrameType.HelloAck; payload = [1, 0, 0, 4, 0, 65, 66, 48, 49];
+      } else if (frame.opcode === FrameType.AuthRequest) {
+        opcode = FrameType.AuthResult; payload = [0];
+      } else {
+        opcode = FrameType.Ack; payload = [];
+      }
+      peer.receive(encodeWifiEnvelope(encodeDeviceFrame(createDeviceFrame(1, opcode, frame.seq, payload))));
+    };
+    return peer;
+  }
+  try {
+    socket = readySocket();
+    const old = socket;
+    await connectWifiDevice("192.0.2.6", 18080, "000000", 1);
+    socket = readySocket();
+    await connectWifiDevice("192.0.2.6", 18080, "000000", 1);
+    events.length = 0;
+    const status = encodeWifiEnvelope(encodeDeviceFrame(createDeviceFrame(
+      1, FrameType.Status, 128, [1, 4, 42, 0, 0, 0, 82, 0, 0, 1],
+    )));
+    old.receive(status);
+    old.fail();
+    old.close();
+    expect(events).toEqual([]);
+    expect(socket.closed).toBe(false);
+    socket.receive(status);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ type: "status", payload: { sessionId: `wifi:${endpoint}` } });
+    await startWifiStream(endpoint);
+  } finally {
+    unsubscribe();
+    await disconnectWifiDevice(endpoint);
   }
 });

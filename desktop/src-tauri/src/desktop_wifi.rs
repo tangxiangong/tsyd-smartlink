@@ -14,9 +14,9 @@ use serde::{Deserialize, Serialize};
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter, State};
 use tokio::{
-    io::{AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpStream, tcp::OwnedWriteHalf},
-    sync::{Mutex, broadcast},
+    sync::{Mutex, Notify, broadcast},
     time::timeout,
 };
 use zeroize::{Zeroize, Zeroizing};
@@ -38,7 +38,7 @@ use crate::{
 const TCP_CONNECT_TIMEOUT_MS: u64 = 3_000;
 const TCP_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 /// 日志查询期间设备可能暂时不输出 TCP 数据；该周期只记录静默健康事件，不关闭 socket。
-/// TCP EOF 和真实读错误才是客户端移除会话的终止条件。
+/// TCP EOF、读错误和写错误都会终止会话。
 const DEVICE_READ_HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(12);
 const RESPONSE_TIMEOUT_MS: u64 = 1_500;
 /// 日志查询要走 Task_Log 委托并访问日志存储，固件自己按 `WDG_LOG_QUERY_GRACE_MS`
@@ -643,8 +643,43 @@ struct DesktopWifiSession {
     history_request_id: AtomicU64,
 }
 
+// A write failure is terminal even when the peer never closes its read half.
+// Notify retains a permit if the failure happens while the reader handles a frame.
+struct WifiWriter {
+    stream: Mutex<OwnedWriteHalf>,
+    failed: Notify,
+}
+
+impl WifiWriter {
+    fn new(stream: OwnedWriteHalf) -> Self {
+        Self {
+            stream: Mutex::new(stream),
+            failed: Notify::new(),
+        }
+    }
+}
+
+async fn read_or_write_failure<R: AsyncRead + Unpin>(
+    reader: &mut R,
+    writer: &WifiWriter,
+    buf: &mut [u8],
+) -> io::Result<usize> {
+    match futures::future::select(
+        Box::pin(writer.failed.notified()),
+        Box::pin(reader.read(buf)),
+    )
+    .await
+    {
+        futures::future::Either::Left(_) => Err(io::Error::new(
+            ErrorKind::BrokenPipe,
+            "WiFi socket write failed",
+        )),
+        futures::future::Either::Right((result, _)) => result,
+    }
+}
+
 struct DesktopWifiInner {
-    writer: Option<Arc<Mutex<OwnedWriteHalf>>>,
+    writer: Option<Arc<WifiWriter>>,
     reader_task: Option<JoinHandle<()>>,
     endpoint: Option<String>,
     seq: u8,
@@ -775,7 +810,10 @@ impl DesktopWifiSession {
         );
 
         let (reader, writer) = stream.into_split();
-        let writer = Arc::new(Mutex::new(writer));
+        let writer = Arc::new(WifiWriter::new(writer));
+        // Register under the same lock the reader uses for terminal cleanup.
+        // Otherwise an immediate EOF can be cleared before this session exists.
+        let mut inner = self.inner.lock().await;
         let reader_task = spawn_reader(
             app.clone(),
             endpoint.clone(),
@@ -785,14 +823,12 @@ impl DesktopWifiSession {
             self.inner.clone(),
         );
 
-        {
-            let mut inner = self.inner.lock().await;
-            inner.writer = Some(writer);
-            inner.reader_task = Some(reader_task);
-            inner.endpoint = Some(endpoint.clone());
-            inner.seq = REQUEST_SEQ_MIN + 1;
-            inner.profile_id = profile_id;
-        }
+        inner.writer = Some(writer);
+        inner.reader_task = Some(reader_task);
+        inner.endpoint = Some(endpoint.clone());
+        inner.seq = REQUEST_SEQ_MIN + 1;
+        inner.profile_id = profile_id;
+        drop(inner);
 
         self.authenticate(pairing_pin).await.map_err(|error| {
             crate::diagnostic_log::event(
@@ -802,6 +838,10 @@ impl DesktopWifiSession {
             );
             error
         })?;
+        let inner = self.inner.lock().await;
+        if inner.endpoint.as_deref() != Some(endpoint.as_str()) {
+            return Err("WiFi 连接在认证完成时已中断".into());
+        }
         emit_connection_state(&app, "connected", Some(&endpoint), None)?;
         Ok(connected)
     }
@@ -829,7 +869,10 @@ impl DesktopWifiSession {
             .set_nodelay(true)
             .map_err(|error| format!("无法配置 WiFi TCP：{error}"))?;
         let (reader, writer) = stream.into_split();
-        let writer = Arc::new(Mutex::new(writer));
+        let writer = Arc::new(WifiWriter::new(writer));
+        // Register under the same lock the reader uses for terminal cleanup.
+        // Otherwise an immediate EOF can be cleared before this session exists.
+        let mut inner = self.inner.lock().await;
         let reader_task = spawn_reader(
             app.clone(),
             endpoint.clone(),
@@ -838,14 +881,11 @@ impl DesktopWifiSession {
             self.responses.clone(),
             self.inner.clone(),
         );
-        {
-            let mut inner = self.inner.lock().await;
-            inner.writer = Some(writer);
-            inner.reader_task = Some(reader_task);
-            inner.endpoint = Some(endpoint.clone());
-            inner.seq = next_seq;
-            inner.profile_id = profile_id;
-        }
+        inner.writer = Some(writer);
+        inner.reader_task = Some(reader_task);
+        inner.endpoint = Some(endpoint.clone());
+        inner.seq = next_seq;
+        inner.profile_id = profile_id;
         emit_connection_state(&app, "connected", Some(&endpoint), None)
     }
 
@@ -876,8 +916,8 @@ impl DesktopWifiSession {
 
         if let Some(writer) = writer.as_ref() {
             match timeout(TCP_DISCONNECT_TIMEOUT, async {
-                let mut writer = writer.lock().await;
-                shutdown_write_half(&mut *writer).await
+                let mut stream = writer.stream.lock().await;
+                shutdown_write_half(&mut *stream).await
             })
             .await
             {
@@ -2184,7 +2224,7 @@ fn spawn_reader(
     app: AppHandle,
     endpoint: String,
     mut reader: tokio::net::tcp::OwnedReadHalf,
-    writer: Arc<Mutex<OwnedWriteHalf>>,
+    writer: Arc<WifiWriter>,
     responses: broadcast::Sender<DeviceFrame>,
     inner: Arc<Mutex<DesktopWifiInner>>,
 ) -> JoinHandle<()> {
@@ -2196,7 +2236,12 @@ fn spawn_reader(
         let mut silent_intervals = 0u32;
 
         loop {
-            match timeout(DEVICE_READ_HEALTH_CHECK_INTERVAL, reader.read(&mut buf)).await {
+            match timeout(
+                DEVICE_READ_HEALTH_CHECK_INTERVAL,
+                read_or_write_failure(&mut reader, &writer, &mut buf),
+            )
+            .await
+            {
                 Ok(Ok(0)) => {
                     crate::diagnostic_log::event(
                         "WARN",
@@ -2285,16 +2330,17 @@ fn spawn_reader(
 }
 
 async fn write_encoded_frame(
-    writer: &Arc<Mutex<OwnedWriteHalf>>,
+    writer: &Arc<WifiWriter>,
     mut frame: DeviceFrame,
 ) -> Result<(), String> {
     let raw = Zeroizing::new(frame.encode());
     let envelope = Zeroizing::new(encode_wifi_envelope(raw.as_slice()));
-    let mut writer = writer.lock().await;
-    let result = writer
+    let mut stream = writer.stream.lock().await;
+    let result = stream
         .write_all(envelope.as_slice())
         .await
         .map_err(|raw_error| {
+            writer.failed.notify_one();
             crate::diagnostic_log::event(
                 "ERROR",
                 "telemetry.tcp.write_failed",
@@ -2423,7 +2469,7 @@ fn device_error_message(transport: &str, frame: &CprFrame) -> String {
 async fn emit_decoded_frame(
     app: &AppHandle,
     endpoint: &str,
-    writer: &Arc<Mutex<OwnedWriteHalf>>,
+    writer: &Arc<WifiWriter>,
     frame: &CprFrame,
     pulse_ox_trace: &mut PulseOxSampleTrace,
 ) {
@@ -2892,6 +2938,38 @@ mod tests {
         trusted_presence_saved_endpoint, validate_history_filters, wait_for_response,
         wait_for_response_with_timeout, wifi_auth_result, wifi_connect_error,
     };
+
+    #[test]
+    fn failed_write_wakes_reader_without_peer_eof() {
+        tauri::async_runtime::block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let client = TcpStream::connect(listener.local_addr().unwrap())
+                .await
+                .unwrap();
+            let (_peer, _) = listener.accept().await.unwrap();
+            let (_reader, stream) = client.into_split();
+            let writer = std::sync::Arc::new(super::WifiWriter::new(stream));
+            writer.stream.lock().await.shutdown().await.unwrap();
+            let frame = CprFrame::new(FrameType::GetStatus, 1, &[]).unwrap();
+            assert!(
+                super::write_encoded_frame(&writer, frame.to_device_frame())
+                    .await
+                    .is_err()
+            );
+            // A quiet reader has neither bytes nor EOF. The write failure must
+            // still terminate it, including a notification sent before the read.
+            let (mut quiet, _keep_open) = tokio::io::duplex(16);
+            let mut buf = [0; 16];
+            let error = timeout(
+                Duration::from_millis(100),
+                super::read_or_write_failure(&mut quiet, &writer, &mut buf),
+            )
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::BrokenPipe);
+        });
+    }
 
     #[test]
     fn profile_two_status_is_routed_through_device_frame() {
