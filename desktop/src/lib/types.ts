@@ -263,7 +263,6 @@ export interface RealtimeState {
   runtimeSeconds: number;
   headline: string;
   headlineStatus: 'ok' | 'warn' | 'error' | 'idle';
-  summary: string;
   fault: RealtimeFault | null;
   metrics: RealtimeMetric[];
 }

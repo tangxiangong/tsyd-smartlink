@@ -432,17 +432,6 @@ function CprView({
       runtimeSeconds: status?.runtimeSeconds ?? 0,
       headline: runState === "fault" ? t(cprAlarmLevel(status?.faultCode ?? 0) === "WARN" ? "realtime.warning" : "realtime.headlineFault") : runState === "paused" ? t("realtime.headlinePaused") : runState === "running" ? t("realtime.headlineRunning") : t("realtime.headlineIdle"),
       headlineStatus: runState === "fault" ? (cprAlarmLevel(status?.faultCode ?? 0) === "WARN" ? "warn" : "error") : runState === "paused" ? "warn" : runState === "running" ? "ok" : "idle",
-      summary: runState === "fault"
-        ? fault?.title ?? t("realtime.faultUnknown")
-        : runState === "paused"
-          ? t("realtime.pausedSummary")
-          : runState === "running"
-            ? status?.batteryPercent == null
-              ? t("realtime.running")
-              : t("realtime.runningBattery", { percent: status.batteryPercent })
-            : status?.batteryPercent == null
-              ? t("realtime.idle")
-              : t("realtime.idleBattery", { percent: status.batteryPercent }),
       fault,
       metrics: [
         metric("depth", t("realtime.depth"), state.sample?.depthMm ?? null, "mm", showComparison ? target(state.targets?.targetDepthMm, "mm") : undefined),

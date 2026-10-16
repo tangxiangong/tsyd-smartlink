@@ -73,7 +73,6 @@ export default function RealtimePage({
               </span>
             )}
           </div>
-          <p className="m-0 mt-2 text-sm font-medium leading-relaxed text-base-content/60">{realtime.summary}</p>
         </div>
         {showRunDetails && (
           <div className="flex min-w-[10.5rem] items-center justify-between gap-4 border-t border-base-300 bg-base-200/45 px-4 py-3 sm:block sm:border-l sm:border-t-0 sm:px-5 sm:text-right">

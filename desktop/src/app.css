@@ -1654,6 +1654,7 @@ html[data-native-window-material] .app-main {
 
 /* Semantic button tokens cover regular, disabled and in-progress states. */
 .app-shell .btn {
+  --size: 2rem;
   --control-bg: var(--glass-surface);
   --control-fg: var(--color-base-content);
   --control-border: var(--color-base-300);
@@ -1661,6 +1662,7 @@ html[data-native-window-material] .app-main {
   border-radius: var(--radius-field);
   background: var(--control-bg);
   color: var(--control-fg);
+  font-size: var(--fontsize, 0.8125rem);
   font-weight: 500;
   box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
   text-shadow: none;
@@ -1671,20 +1673,28 @@ html[data-native-window-material] .app-main {
   --control-bg: var(--action-surface);
   --control-fg: var(--color-base-content);
   --control-border: color-mix(in srgb, var(--color-base-content) 22%, var(--action-surface));
-  font-size: 0.8125rem;
 }
 
-/* Routine desktop actions use compact neutral controls, including while busy. */
-.app-shell .btn-primary:not(.btn-square):not(.btn-circle) {
-  height: 2rem;
-  min-height: 2rem;
-  padding-inline: 0.75rem;
+/* Size belongs to the control, so color and busy state cannot change alignment.
+   Reuse daisyUI's --size for text, square and circular buttons alike. */
+.app-shell .btn-sm {
+  --size: 1.75rem;
 }
 
-.app-shell .btn-primary.btn-sm:not(.btn-square):not(.btn-circle) {
-  height: 1.75rem;
-  min-height: 1.75rem;
+.app-shell .btn-xs {
+  --size: 1.5rem;
 }
+
+@media (width >= 640px) {
+  .app-shell .sm\:btn-md {
+    --size: 2rem;
+  }
+}
+
+.app-shell .modal-action {
+  align-items: center;
+}
+
 .app-shell .btn-error {
   --control-bg: var(--color-error);
   --control-fg: var(--color-error-content);
@@ -1923,12 +1933,7 @@ html[data-platform="windows"] .device-sidebar-row[aria-current="page"]::before {
 
 html[data-platform="windows"] .app-shell .btn {
   box-shadow: none;
-}
-
-html[data-platform="windows"] .app-shell .btn-primary:not(.btn-square):not(.btn-circle) {
-  height: 2rem;
-  min-height: 2rem;
-  font-size: 0.875rem;
+  font-size: var(--fontsize, 0.875rem);
 }
 
 html[data-platform="windows"] .app-shell :is(button, summary, a, input, select, textarea, [tabindex]):focus-visible {

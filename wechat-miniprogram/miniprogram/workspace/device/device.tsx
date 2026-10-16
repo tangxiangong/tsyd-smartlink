@@ -244,7 +244,6 @@ function MonitorContent({
             <Text className={`badge badge-${warning ? "warning" : statusTone(runState)}`}>{warning ? "设备警告" : headline(runState)}</Text>
             {runState === "running" && <Text className="badge badge-success">CPR 开启</Text>}
           </View>
-          <Text className="run-summary">{statusSummary(session)}</Text>
         </View>
         {showRunDetails && (
           <View className="runtime-box">
@@ -403,15 +402,6 @@ function statusTone(state: string): string {
   if (state === "paused") return "warning";
   if (state === "fault") return "error";
   return "muted";
-}
-
-function statusSummary(session: DeviceSession): string {
-  const status = session.status;
-  if (!status) return "设备待机。";
-  if (status.state === "fault") return faultTitle(status.faultCode);
-  if (status.state === "paused") return "运行已暂停。";
-  if (status.state === "running") return status.batteryPercent === null ? "运行中。" : `运行中，电量 ${status.batteryPercent}%。`;
-  return status.batteryPercent === null ? "设备待机。" : `设备待机，电量 ${status.batteryPercent}%。`;
 }
 
 function faultTitle(code: number): string {

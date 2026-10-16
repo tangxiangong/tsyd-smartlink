@@ -112,6 +112,25 @@
   box-sizing: border-box;
 }
 
+/* Primary, cancel and destructive actions share one box and text baseline.
+   Flex centering also keeps the label aligned when a spinner is present. */
+.app-frame .primary-button,
+.app-frame .ghost-button,
+.app-frame .pairing-actions button,
+.app-frame .forget-actions button {
+  height: var(--touch-height);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14PX;
+  line-height: 1.2;
+}
+
+.app-frame .pairing-actions,
+.app-frame .forget-actions {
+  align-items: center;
+}
+
 .app-frame .settings-button,
 .app-frame .modal-close,
 .app-frame .about-modal-close { min-width: var(--touch-height); }
