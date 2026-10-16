@@ -178,14 +178,13 @@ export function getSessionRunState(session: DeviceSession) {
 }
 
 export function getAlarmCount(session: DeviceSession): number {
-  const logCount = session.liveLogs.filter((log) => log.level === "WARN" || log.level === "ERROR").length;
   const runState = session.infusionTelemetry?.runState ?? session.status?.state;
   const faultCode = session.infusionTelemetry?.faultCode ?? session.status?.faultCode ?? 0;
   if (session.profile.profileId === 3) return session.injectionTelemetry?.channels.filter((channel) => channel.live?.connected && (channel.live.alarm ?? 0) !== 0).length ?? 0;
   if (session.profile.profileId === 2) {
     return runState === "fault" || faultCode !== 0 ? 1 : 0;
   }
-  return logCount + (runState === "fault" || faultCode !== 0 ? 1 : 0);
+  return runState === "fault" || faultCode !== 0 ? 1 : 0;
 }
 
 function handleTransportEvent(event: TransportEvent): void {

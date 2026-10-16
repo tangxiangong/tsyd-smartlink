@@ -24,8 +24,8 @@ describe("describeCprFault", () => {
 
 
 test("all MCC alarms have localized names and retain warning severity", () => {
-  const warnings = new Set([0x010d, 0x010e, 0x0304, 0x0404, 0x0503]);
-  for (const code of [0x010c, 0x010d, 0x010e, 0x010f, 0x0304, 0x0305, 0x0404, 0x0503]) {
+  const warnings = new Set([0x0306, 0x010d, 0x010e, 0x0304, 0x0404, 0x0503]);
+  for (const code of [0x0110, 0x0306, 0x0405, 0x0605, 0x010c, 0x010d, 0x010e, 0x010f, 0x0304, 0x0305, 0x0404, 0x0503]) {
     for (const locale of ["zh-CN", "en"] as const) {
       const fault = describeCprFault(code, (key, values) => translate(locale, key, values));
       expect(fault.title).not.toMatch(/Invalid|0x|realtime\./);

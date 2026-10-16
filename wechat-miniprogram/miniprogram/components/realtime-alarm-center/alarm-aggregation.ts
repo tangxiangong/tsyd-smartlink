@@ -1,3 +1,4 @@
+import { isCprStatusAlarm } from "../../services/cpr-alarm";
 import { AlarmLifecycle, type MachineLog } from "../../services/types";
 
 export type AlarmEntry = {
@@ -37,6 +38,12 @@ export function selectActiveAlarms(
     activeAlarms.push(entry);
   }
   for (const entry of timedLogEvents) {
+    // A queued/reminder log is history, not evidence that a reset alarm is active.
+    const code = entry.alarm.deviceEvent?.code;
+    if (entry.profileId === 1 && code !== undefined && isCprStatusAlarm(code)) {
+      shadowedEventKeys.push(entry.key);
+      continue;
+    }
     const identity = alarmIdentity(entry);
     if (seen.has(identity)) {
       shadowedEventKeys.push(entry.key);

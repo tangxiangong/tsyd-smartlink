@@ -8,7 +8,7 @@ import type { MachineLog } from "../src/lib/types";
 
 describe("CPR log localization", () => {
   test("provides a complete English facade for every supported device event", () => {
-    expect(SUPPORTED_CPR_LOG_CODES).toHaveLength(47);
+    expect(SUPPORTED_CPR_LOG_CODES).toHaveLength(54);
 
     for (const code of SUPPORTED_CPR_LOG_CODES) {
       const description = describeCprLog(code, 0x2a01, 0x6404, "en");
@@ -23,7 +23,7 @@ describe("CPR log localization", () => {
       SUPPORTED_CPR_LOG_CODES.filter((code) => (code >> 8) === index + 1).length,
     );
 
-    expect(counts).toEqual([15, 3, 5, 4, 3, 10, 7]);
+    expect(counts).toEqual([16, 3, 6, 5, 3, 11, 10]);
   });
 
   test("renders the carbon dioxide module and events with chemical notation", () => {
@@ -154,7 +154,7 @@ describe("CPR log localization", () => {
       module: "系统",
       event: "既有历史事件",
       summary: "后端已解析的可读历史记录",
-      deviceEvent: { code: 0x060b, arg0: 0, arg1: 0 },
+      deviceEvent: { code: 0x06ff, arg0: 0, arg1: 0 },
     };
 
     const localized = [supported, unsupported].map((log) => localizeCprLog(log, "en"));

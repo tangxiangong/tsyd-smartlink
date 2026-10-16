@@ -212,7 +212,7 @@ test("STATUS faults create explicit active alarms", () => {
     level: "ERROR",
     module: "心肺复苏机",
     event: "按压硬件故障",
-    summary: "当前设备报警：按压硬件故障",
+    summary: "按压硬件故障",
     integrity: "需复核",
     source: "realtime",
     alarmLifecycle: AlarmLifecycle.Active,
@@ -379,6 +379,7 @@ test("MCC history uses complete snapshots and rejects the retired layout", () =>
   assert.throws(() => decodeStoredLogPayload(p.slice(0,12),20260914,3));
 });
 
+
 // Golden bytes are also asserted against the C firmware encoder.
 const usageGolden = [
   [0,1,1,42,32,78,0,0,1,0,0,0,1,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0],
@@ -419,4 +420,53 @@ test("unknown usage stays null and save failures keep recovered totals", () => {
   });
   const known = usageGolden.map((page,i) => { const bytes=[...page];bytes[1]=2;return decodeUsageTimePage(bytes,i); });
   assert.equal(combineUsageTimePages(known[0],known[1],known[2]).totalSeconds,4294967297);
+});
+
+test("new MCC alarms decode and retain product warning severity", () => {
+  for (const code of [0x0110,0x0306,0x0405,0x0605]) {
+    assert.equal(decodeStatusPayload([3,0,0,0,0,0,80,code&255,code>>8,0],"session").faultCode,code);
+    assert.equal(createCprCurrentAlarm(code,"12:00")?.level,code===0x0306?"WARN":"ERROR");
+    assert.notEqual(createCprCurrentAlarm(code,"12:00")?.event,"设备状态数据异常");
+    assert.equal(decodeLogEventPayload([code===0x0306?1:2,code>>8,code&255,code>>8,0,0,0,0],"session").code,code);
+  }
+});
+
+function wirelessHistory(code: number, data: number[]) {
+  const bytes=new Uint8Array(31);bytes[4]=1;bytes[5]=code>>8;bytes[6]=code&255;bytes[7]=code>>8;
+  bytes[10]=data.length;bytes.set(data,11);return bytes;
+}
+
+test("new alarm episodes and handle recovery records remain readable in history", () => {
+  for (let id=1;id<=12;id++) {
+    const record=decodeStoredLogPayload(wirelessHistory(0x060b,[id]),20261016,0);
+    assert.ok(record.summary.length>0);
+    assert.notEqual(record.summary,"报警发生");
+  }
+  for (const [code,data] of [[0x0708,[1,1]],[0x0709,[]],[0x070a,[]]] as const) {
+    assert.match(decodeStoredLogPayload(wirelessHistory(code,[...data]),20261016,0).summary,/手柄/);
+  }
+  for (const data of [[],[0],[13],[1,2]]) assert.throws(()=>decodeStoredLogPayload(wirelessHistory(0x060b,data),20261016,0));
+});
+
+test("CO2 history distinguishes connected, disconnected, unconfirmed and faults", () => {
+  const summary=(data:number[])=>decodeStoredLogPayload(wirelessHistory(0x0403,data),20261016,0).summary;
+  assert.match(summary([1,1,0,0]),/已连接/);
+  assert.match(summary([0,1,0,0]),/已离线/);
+  assert.match(summary([0,0,0,0]),/尚未确认/);
+  assert.doesNotMatch(summary([0,0,1,0]),/尚未确认/);
+  assert.throws(()=>summary([2,1,0,0]));
+});
+
+
+test("airway fault history accepts the complete firmware snapshot", () => {
+  const data = Array(20).fill(0); data[0] = 6; data[1] = 10; data[19] = 0x7f;
+  const bytes = wirelessHistory(0x060a, data);
+  const encoded = encodeCprFrame(createCprFrame(FrameType.StoredLog, 9, bytes));
+  assert.equal(encoded.length, 43);
+  const decoder = new CprFrameStreamDecoder();
+  assert.deepEqual(decoder.push(encoded.slice(0, 31)), []);
+  assert.deepEqual(decoder.push(encoded.slice(31)), [decodeCprFrame(encoded)]);
+  assert.match(decodeStoredLogPayload(bytes, 20261016, 0).summary, /气道阀故障/);
+  bytes[11] = 1;
+  assert.throws(() => decodeStoredLogPayload(bytes, 20261016, 0));
 });

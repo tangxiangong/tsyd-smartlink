@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ConnectionAlarmHistory, connectionAlarmHistory, type AlarmEntry } from "../src/lib/components/alarm-aggregation";
+import { ConnectionAlarmHistory, connectionAlarmHistory, selectActiveAlarms, type AlarmEntry } from "../src/lib/components/alarm-aggregation";
 import { AlarmLifecycle } from "../src/lib/types";
 
 function alarm(key: string, profileId: number, sourceId: string, code: number, lifecycle: AlarmLifecycle): AlarmEntry {
@@ -107,4 +107,17 @@ test("device-buffer eviction does not remove connection history or undo explicit
   assert.deepEqual(history.update(["device-a"], [], [first]), [second]);
   history.reset("device-a");
   assert.deepEqual(history.update(["device-a"], [], []), []);
+});
+
+
+test("CPR delayed alarm logs cannot revive a reset status alarm", () => {
+  const current = alarm("current", 1, "cpr-a", 0x0110, AlarmLifecycle.Active);
+  const delayed = alarm("delayed", 1, "cpr-a", 0x0110, AlarmLifecycle.Transient);
+  const diagnostic = alarm("diagnostic", 1, "cpr-a", 0x0607, AlarmLifecycle.Transient);
+  assert.deepEqual(selectActiveAlarms([current], [delayed]).activeAlarms, [current]);
+  const reset = selectActiveAlarms([], [delayed, diagnostic]);
+  assert.deepEqual(reset.activeAlarms, [diagnostic]);
+  assert.deepEqual(reset.shadowedEventKeys, ["delayed"]);
+  const history = new ConnectionAlarmHistory();
+  assert.deepEqual(history.update(["cpr-a"], [], [delayed]), [delayed]);
 });

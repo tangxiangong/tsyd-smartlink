@@ -50,7 +50,7 @@ export function createInfusionCurrentAlarm(
     level: infusionAlarmLevel(faultCode),
     module: "输液泵",
     event,
-    summary: `当前设备报警：${event}`,
+    summary: event,
     integrity: "需复核",
     source: "realtime",
     alarmLifecycle: AlarmLifecycle.Active,

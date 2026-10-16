@@ -175,15 +175,15 @@ export class CprProtocolError extends Error {
 }
 
 const frameTypes = new Set<number>(Object.values(FrameType));
-const supportedFaultCodes = new Set([0x0000, 0x0101, 0x0601, 0x010c, 0x010d, 0x010e, 0x010f, 0x0304, 0x0305, 0x0404, 0x0503]);
+const supportedFaultCodes = new Set([0x0000, 0x0110, 0x0306, 0x0405, 0x0605, 0x0101, 0x0601, 0x010c, 0x010d, 0x010e, 0x010f, 0x0304, 0x0305, 0x0404, 0x0503]);
 export const SUPPORTED_CPR_LOG_CODES = [
-    0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109, 0x010a, 0x010b, 0x010c, 0x010d, 0x010e, 0x010f,
+    0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109, 0x010a, 0x010b, 0x010c, 0x010d, 0x010e, 0x010f, 0x0110,
     0x0201, 0x0202, 0x0203,
-    0x0301, 0x0302, 0x0303, 0x0304, 0x0305,
-    0x0401, 0x0402, 0x0403, 0x0404,
+    0x0301, 0x0302, 0x0303, 0x0304, 0x0305, 0x0306,
+    0x0401, 0x0402, 0x0403, 0x0404, 0x0405,
     0x0501, 0x0502, 0x0503,
-    0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x0606, 0x0607, 0x0608, 0x0609, 0x060a,
-    0x0701, 0x0702, 0x0703, 0x0704, 0x0705, 0x0706, 0x0707,
+    0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x0606, 0x0607, 0x0608, 0x0609, 0x060a, 0x060b,
+    0x0701, 0x0702, 0x0703, 0x0704, 0x0705, 0x0706, 0x0707, 0x0708, 0x0709, 0x070a,
 ] as const;
 export function createCprFrame(
   frameType: FrameType,
@@ -536,7 +536,7 @@ export function decodeStoredLogPayload(
     timestampSec: readU32Le(bytes, 0),
     level: decodeLogLevel(bytes[4]),
     module: injectionProfile ? injectionLogModule(module) : infusionProfile ? infusionStoredLogModuleLabel(module) : logModuleLabel(module),
-    eventName: injectionProfile ? injectionLogEvent(code) : infusionProfile ? infusionStoredLogEventName(code) : mccHistorySummary(code, readU16Le(bytes, 8), bytes.slice(11, 11 + bytes[10])).split(" ")[0],
+    eventName: injectionProfile ? injectionLogEvent(code) : infusionProfile ? infusionStoredLogEventName(code) : code === 0x060b ? activeAlarmName(bytes[11]) : mccHistorySummary(code, readU16Le(bytes, 8), bytes.slice(11, 11 + bytes[10])).split(" ")[0],
     code,
     arg0,
     arg1,
@@ -546,15 +546,23 @@ export function decodeStoredLogPayload(
 }
 
 
+function activeAlarmName(id: number): string {
+  return ["设备报警", "位置传感器异常", "位置传感器 A 异常", "位置传感器 B 异常", "电机故障", "低电量警告", "无线连接失败", "电池耗尽", "呼末 CO₂ 模组未连接", "按压异常", "通气异常", "电池通信异常", "系统错误：主从 SPI 通信异常"][id] ?? "设备报警";
+}
+
 function mccHistoryDetailsValid(code: number, flags: number, p: Uint8Array): boolean {
   if (flags & 0x8000) return p.length === 12 && [0x0101,0x0105,0x0106,0x0107].includes(code);
   switch (code) {
+    case 0x060b: return p.length === 1 && p[0] >= 1 && p[0] <= 12;
+    case 0x0708: return p.length === 2 && p[0] <= 1;
+    case 0x0709: case 0x070a: return p.length === 0;
+    case 0x0403: return p.length === 4 && p[0] <= 1 && p[1] <= 1;
     case 0x0104: case 0x0105: return false;
     case 0x0103: case 0x0301: return p.length === 8;
     case 0x0203: case 0x0501: return p.length === 10;
     case 0x0303: return p.length === 8 && p[6] <= 2;
     case 0x0606: return p.length === 8 && p[0] === 2 && p[1] >= 1 && p[1] <= 8;
-    case 0x060a: return p.length === 4;
+    case 0x060a: return p.length === 4 || (p.length === 20 && p[0] === 6 && p[1] === 10);
     case 0x0703: return p.length === 6;
     case 0x0704: case 0x0705: case 0x0609: return p.length === 1;
     default: return true;
@@ -595,6 +603,11 @@ export function mccHistorySummary(code: number, flags: number, p: Uint8Array): s
   if (code === 0x0703 && p.length === 6) return "手柄参数 " + mode(p[0]) + " " + readU16Le(p,4) + " " + (p[1]/10).toFixed(1) + " " + readU16Le(p,2);
   if ((code === 0x0704 || code === 0x0705) && p.length === 1) return (code === 0x0704 ? "手柄启动" : "手柄停止") + (p[0] === 0 ? "请求已受理" : "请求被拒绝");
   if (code === 0x0609 && p.length === 1) return p[0] === 1 ? "用户关机" : "关机取消";
+  if (code === 0x060b && p.length === 1) return activeAlarmName(p[0]);
+  if (code === 0x0403 && p.length === 4) return co2StateSummary(readU16Le(p, 0), readU16Le(p, 2));
+  if (code === 0x0708 && p.length === 2) return p[0] ? "手柄供电开启失败" : "手柄供电关闭失败";
+  if (code === 0x0707 && p.length === 1 && p[0] === 1) return "手柄连接建立失败";
+  if (code === 0x0707 && p.length === 1 && p[0] === 2) return "手柄接收溢出";
   if (code === 0x0602) return "设备开机";
   if (code === 0x0601) return "开机初始化完成";
   if (code === 0x0109) return "按压头归位完成";
@@ -688,6 +701,13 @@ export function logModuleLabel(module: number): string {
 export function logEventLabel(code: number): string {
   return (
     {
+      0x0110: "按压异常",
+      0x0306: "电池通信异常",
+      0x0405: "通气异常",
+      0x060b: "报警发生",
+      0x0708: "手柄供电控制失败",
+      0x0709: "手柄供电控制恢复",
+      0x070a: "手柄通信恢复",
       0x010c: "位置传感器异常",
       0x010d: "位置传感器 A 异常",
       0x010e: "位置传感器 B 异常",
@@ -723,7 +743,7 @@ export function logEventLabel(code: number): string {
       0x0602: "开机",
       0x0603: "系统硬件故障",
       0x0604: "从控通信就绪",
-      0x0605: "从控通信故障",
+      0x0605: "系统错误：主从 SPI 通信异常",
       0x0606: "用户操作",
       0x0607: "日志存储故障",
       0x0608: "操作界面故障",
@@ -746,6 +766,13 @@ function logEventSummary(code: number, arg0: number, arg1: number): string {
   const third = arg1 & 0xff;
   const fourth = arg1 >> 8;
   switch (code) {
+    case 0x0110: return "按压异常";
+    case 0x0306: return "电池通信异常";
+    case 0x0405: return "通气异常";
+    case 0x060b: return activeAlarmName(arg0);
+    case 0x0708: return "手柄供电控制失败";
+    case 0x0709: return "手柄供电控制恢复";
+    case 0x070a: return "手柄通信恢复";
     case 0x010c: return "位置传感器异常";
     case 0x010d: return "位置传感器 A 异常";
     case 0x010e: return "位置传感器 B 异常";
@@ -788,7 +815,7 @@ function logEventSummary(code: number, arg0: number, arg1: number): string {
     case 0x0602: return "设备已开机";
     case 0x0603: return "系统硬件自检发现故障";
     case 0x0604: return arg1 > 0 ? `主控与从控通信已建立，自检用时 ${arg1} ms` : "主控与从控通信已建立";
-    case 0x0605: return "从控通信异常，请检查连接";
+    case 0x0605: return "系统错误：主从 SPI 通信异常，请检查连接";
     case 0x0606: return "操作员执行了一项设备操作";
     case 0x0607: return logStorageFaultSummary(arg0, arg1);
     case 0x0608: return "操作界面执行失败，请重试或检查屏幕连接";
@@ -808,14 +835,14 @@ function logEventSummary(code: number, arg0: number, arg1: number): string {
 function co2StateSummary(arg0: number, arg1: number): string {
   const online = (arg0 & 0xff) !== 0;
   const known = (arg0 & 0xff00) !== 0;
-  if (!known) return "二氧化碳传感器状态尚未确认";
   if (arg1 !== 0) {
     const reason = co2ErrorReason(arg1);
     return online
       ? `二氧化碳传感器在线，但通信数据异常：${reason}`
       : `二氧化碳传感器已离线：${reason}`;
   }
-  if (online) return "二氧化碳传感器已上线";
+  if (!known) return "二氧化碳传感器状态尚未确认";
+  if (online) return "二氧化碳传感器已连接";
   return "二氧化碳传感器已离线";
 }
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { reduceTransportErrorState, sessionDisconnectNotice } from "../miniprogram/state/app-store";
-import type { AppSnapshot, DeviceSession } from "../miniprogram/services/types";
+import { getAlarmCount, reduceSessionStatus, reduceTransportErrorState, sessionDisconnectNotice } from "../miniprogram/state/app-store";
+import { AlarmLifecycle, type AppSnapshot, type DeviceSession } from "../miniprogram/services/types";
 
 function connectedSession(sessionId: string): DeviceSession {
   return {
@@ -91,4 +91,26 @@ test("a fatal error on one device remains visible while another device stays onl
   assert.deepEqual(next.sessions.map((session) => session.profile.sessionId), ["ble:two"]);
   assert.equal(next.connectionState, "connected");
   assert.equal(next.sessionNotice, "设备连接已中断，请重新连接。");
+});
+
+
+test("device reset clears current CPR alarm count without erasing received history", () => {
+  for (const prefix of ["ble", "wifi"]) {
+    const sessionId = `${prefix}:one`;
+    const session = connectedSession(sessionId);
+    session.liveLogs = [{
+      id: "press-fault", date: "2026-10-16", time: "12:00:00", level: "ERROR",
+      module: "按压控制", event: "按压异常", summary: "按压异常", integrity: "需复核",
+      source: "realtime", alarmLifecycle: AlarmLifecycle.Transient,
+      deviceEvent: { code: 0x0110, arg0: 0, arg1: 0 },
+    }];
+    session.status = {
+      sessionId, state: "fault", faultCode: 0x0110, mode: "unknown",
+      runtimeSeconds: 0, batteryPercent: null, chargeState: "notCharging",
+    };
+    assert.equal(getAlarmCount(session), 1);
+    const reset = reduceSessionStatus(session, { ...session.status, state: "idle", faultCode: 0 }, 1000);
+    assert.equal(getAlarmCount(reset), 0);
+    assert.deepEqual(reset.liveLogs, session.liveLogs);
+  }
 });

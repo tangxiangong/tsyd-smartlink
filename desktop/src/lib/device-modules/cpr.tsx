@@ -89,12 +89,11 @@ export function cprPulseOxReadings(value: unknown) {
 }
 
 function summary(state: CprModuleState): DeviceSummary {
-  const hasStatusFault = state.status?.state === "fault";
-  const liveAlarmCount = state.liveLogs.filter((log) => log.level === "WARN" || log.level === "ERROR").length;
+  const hasStatusFault = state.status?.state === "fault" || (state.status?.faultCode ?? 0) !== 0;
   return {
     runState: state.status?.state ?? "unknown",
     batteryPercent: state.status?.batteryPercent ?? null,
-    alarmCount: liveAlarmCount + (hasStatusFault ? 1 : 0),
+    alarmCount: hasStatusFault ? 1 : 0,
     lastSync: state.lastSync ?? "--",
   };
 }
@@ -332,7 +331,7 @@ export function createCprCurrentAlarm(
     level: cprAlarmLevel(faultCode),
     module: locale === "zh-CN" ? "心肺复苏机" : "CPR Device",
     event: fault.title,
-    summary: locale === "zh-CN" ? `当前设备报警：${fault.title}` : `Active device alarm: ${fault.title}`,
+    summary: fault.title,
     integrity: "需复核",
     source: "realtime",
     alarmLifecycle: AlarmLifecycle.Active,

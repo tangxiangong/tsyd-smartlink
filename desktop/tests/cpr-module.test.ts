@@ -358,7 +358,7 @@ describe("reduceCprState", () => {
     expect(cprDeviceModule.logs(afterStatus.state)).toBe(before);
   });
 
-  test("counts only realtime log events received after connection as live alerts", () => {
+  test("keeps realtime warning history without counting it as a current alarm", () => {
     const receivedAt = new Date(2026, 6, 23, 10, 0, 1);
     const reduced = reduceCprState(null, {
       type: "log",
@@ -379,7 +379,7 @@ describe("reduceCprState", () => {
     const state = reduced.state as CprStateSnapshot;
     expect(state.liveLogs).toHaveLength(1);
     expect(state.storedLogs).toEqual([]);
-    expect(reduced.summary.alarmCount).toBe(1);
+    expect(reduced.summary.alarmCount).toBe(0);
     expect(state.liveLogs[0]?.alarmLifecycle).toBe(AlarmLifecycle.Transient);
   });
 
@@ -432,4 +432,38 @@ test("new MCC status alarms preserve severity and clear on recovery", () => {
     expect(alarm?.event).not.toBe("设备状态数据异常");
   }
   expect(createCprCurrentAlarm(0, "12:00:01", "zh-CN")).toBeNull();
+});
+
+
+test("device reset clears CPR current alarms and counts while preserving received history", () => {
+  for (const transport of ["ble", "wifi"]) {
+    const sessionId = `${transport}:test`;
+    const faulted = reduceCprState(null, {
+      type: "status", payload: { ...status("fault"), sessionId, faultCode: 0x0110 },
+      receivedAt: new Date(2026, 9, 16, 12, 0, 0),
+    });
+    const notified = reduceCprState(faulted.state, {
+      type: "log", payload: {
+        sessionId, level: "ERROR", module: "按压控制", eventName: "按压异常",
+        code: 0x0110, arg0: 0, arg1: 0, summary: "按压异常",
+        alarmLifecycle: AlarmLifecycle.Transient,
+      }, receivedAt: new Date(2026, 9, 16, 12, 0, 1),
+    });
+    expect(notified.summary.alarmCount).toBe(1);
+    const reset = reduceCprState(notified.state, {
+      type: "status", payload: { ...status("idle"), sessionId },
+      receivedAt: new Date(2026, 9, 16, 12, 0, 2),
+    });
+    expect(reset.summary.alarmCount).toBe(0);
+    expect(cprDeviceModule.alarms?.(reset.state, "zh-CN")?.currentAlarm).toBeNull();
+    expect(cprDeviceModule.logs(reset.state)).toHaveLength(1);
+    const delayed = reduceCprState(reset.state, {
+      type: "log", payload: {
+        sessionId, level: "ERROR", module: "按压控制", eventName: "按压异常",
+        code: 0x0110, arg0: 0, arg1: 0, summary: "按压异常",
+        alarmLifecycle: AlarmLifecycle.Transient,
+      }, receivedAt: new Date(2026, 9, 16, 12, 0, 3),
+    });
+    expect(delayed.summary.alarmCount).toBe(0);
+  }
 });

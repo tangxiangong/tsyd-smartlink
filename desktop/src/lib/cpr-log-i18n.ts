@@ -2,13 +2,13 @@ import type { Locale } from "./i18n";
 import type { MachineLog } from "./types";
 
 export const SUPPORTED_CPR_LOG_CODES = [
-    0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109, 0x010a, 0x010b, 0x010c, 0x010d, 0x010e, 0x010f,
+    0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109, 0x010a, 0x010b, 0x010c, 0x010d, 0x010e, 0x010f, 0x0110,
     0x0201, 0x0202, 0x0203,
-    0x0301, 0x0302, 0x0303, 0x0304, 0x0305,
-    0x0401, 0x0402, 0x0403, 0x0404,
+    0x0301, 0x0302, 0x0303, 0x0304, 0x0305, 0x0306,
+    0x0401, 0x0402, 0x0403, 0x0404, 0x0405,
     0x0501, 0x0502, 0x0503,
-    0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x0606, 0x0607, 0x0608, 0x0609, 0x060a,
-    0x0701, 0x0702, 0x0703, 0x0704, 0x0705, 0x0706, 0x0707,
+    0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x0606, 0x0607, 0x0608, 0x0609, 0x060a, 0x060b,
+    0x0701, 0x0702, 0x0703, 0x0704, 0x0705, 0x0706, 0x0707, 0x0708, 0x0709, 0x070a,
 ] as const;
 
 const supportedCprLogCodes = new Set<number>(SUPPORTED_CPR_LOG_CODES);
@@ -36,9 +36,23 @@ function moduleLabel(code: number, locale: Locale): string {
   return label;
 }
 
+function activeAlarmName(id: number, english: boolean): string {
+  const names = english
+    ? ["Device alarm", "Position sensor fault", "Position sensor A fault", "Position sensor B fault", "Motor fault", "Low battery warning", "Wireless connection failed", "Battery depleted", "EtCO₂ module disconnected", "Compression fault", "Ventilation fault", "Battery communication fault", "System error: master-slave SPI communication fault"]
+    : ["设备报警", "位置传感器异常", "位置传感器 A 异常", "位置传感器 B 异常", "电机故障", "低电量警告", "无线连接失败", "电池耗尽", "呼末 CO₂ 模组未连接", "按压异常", "通气异常", "电池通信异常", "系统错误：主从 SPI 通信异常"];
+  return names[id] ?? names[0];
+}
+
 function eventLabel(code: number, arg0: number, arg1: number, locale: Locale): string {
   const english = locale === "en";
   switch (code) {
+    case 0x0110: return english ? "Compression fault" : "按压异常";
+    case 0x0306: return english ? "Battery communication fault" : "电池通信异常";
+    case 0x0405: return english ? "Ventilation fault" : "通气异常";
+    case 0x060b: return activeAlarmName(arg0, english);
+    case 0x0708: return english ? "Handle power control failed" : "手柄供电控制失败";
+    case 0x0709: return english ? "Handle power control restored" : "手柄供电控制恢复";
+    case 0x070a: return english ? "Handle communication restored" : "手柄通信恢复";
     case 0x010c: return english ? "Position sensor fault" : "位置传感器异常";
     case 0x010d: return english ? "Position sensor A fault" : "位置传感器 A 异常";
     case 0x010e: return english ? "Position sensor B fault" : "位置传感器 B 异常";
@@ -74,7 +88,7 @@ function eventLabel(code: number, arg0: number, arg1: number, locale: Locale): s
     case 0x0602: return english ? "Power-On" : "开机";
     case 0x0603: return systemHardwareFaultEventLabel(arg0, arg1, english);
     case 0x0604: return english ? "Slave Communication Ready" : "从控通信就绪";
-    case 0x0605: return english ? "Slave Communication Fault" : "从控通信故障";
+    case 0x0605: return english ? "Master-Slave SPI Communication Fault" : "系统错误：主从 SPI 通信异常";
     case 0x0606: return english ? "Operator Action" : "用户操作";
     case 0x0607: return english ? "Log Storage Fault" : "日志存储故障";
     case 0x0608: return english ? "Operator Interface Fault" : "操作界面故障";
@@ -183,13 +197,13 @@ function storageFaultSummary(arg0: number, arg1: number, english: boolean): stri
 function co2StateSummary(arg0: number, arg1: number, english: boolean): string {
   const online = (arg0 & 0xff) !== 0;
   const known = (arg0 & 0xff00) !== 0;
-  if (!known) return english ? "CO₂ sensor state is not confirmed yet" : "二氧化碳传感器状态尚未确认";
   if (arg1 !== 0) {
     const reason = co2ErrorReason(arg1, english);
     if (online) return english ? `CO₂ sensor is online, but communication data is abnormal: ${reason}` : `二氧化碳传感器在线，但通信数据异常：${reason}`;
     return english ? `CO₂ sensor is offline: ${reason}` : `二氧化碳传感器已离线：${reason}`;
   }
-  if (online) return english ? "CO₂ sensor is online" : "二氧化碳传感器已上线";
+  if (!known) return english ? "CO₂ sensor state is not confirmed yet" : "二氧化碳传感器状态尚未确认";
+  if (online) return english ? "CO₂ sensor is connected" : "二氧化碳传感器已连接";
   return english ? "CO₂ sensor is offline" : "二氧化碳传感器已离线";
 }
 
@@ -276,6 +290,13 @@ function eventSummary(code: number, arg0: number, arg1: number, locale: Locale):
   const fourth = (arg1 >> 8) & 0xff;
 
   switch (code) {
+    case 0x0110: return english ? "Compression fault" : "按压异常";
+    case 0x0306: return english ? "Battery communication fault" : "电池通信异常";
+    case 0x0405: return english ? "Ventilation fault" : "通气异常";
+    case 0x060b: return activeAlarmName(arg0, english);
+    case 0x0708: return english ? "Handle power control failed" : "手柄供电控制失败";
+    case 0x0709: return english ? "Handle power control restored" : "手柄供电控制恢复";
+    case 0x070a: return english ? "Handle communication restored" : "手柄通信恢复";
     case 0x010c: return english ? "Position sensor fault" : "位置传感器异常";
     case 0x010d: return english ? "Position sensor A fault" : "位置传感器 A 异常";
     case 0x010e: return english ? "Position sensor B fault" : "位置传感器 B 异常";
@@ -331,7 +352,7 @@ function eventSummary(code: number, arg0: number, arg1: number, locale: Locale):
     case 0x0604:
       if (arg1 > 0) return english ? `Master-slave communication established; self-check completed in ${arg1} ms` : `主控与从控通信已建立，自检用时 ${arg1} ms`;
       return english ? "Master-slave communication established" : "主控与从控通信已建立";
-    case 0x0605: return english ? "Slave controller communication fault. Check the connection" : "从控通信异常，请检查连接";
+    case 0x0605: return english ? "System error: master-slave SPI communication fault. Check the connection" : "系统错误：主从 SPI 通信异常，请检查连接";
     case 0x0606: return english ? "The operator performed a device action" : "操作员执行了一项设备操作";
     case 0x0607: return storageFaultSummary(arg0, arg1, english);
     case 0x0608: return english ? "Operator interface action failed. Retry or check the display connection" : "操作界面执行失败，请重试或检查屏幕连接";

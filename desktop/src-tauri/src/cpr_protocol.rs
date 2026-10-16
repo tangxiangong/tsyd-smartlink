@@ -56,7 +56,8 @@ const STREAM_PULSE_RATE_OFFSET: usize = 11;
 const STREAM_FLAGS_OFFSET: usize = 13;
 const OPTIONAL_U16_INVALID: u16 = 0xFFFF;
 const SUPPORTED_STATUS_FAULT_CODES: &[u16] = &[
-    0x0000, 0x0101, 0x0601, 0x010c, 0x010d, 0x010e, 0x010f, 0x0304, 0x0305, 0x0404, 0x0503,
+    0x0000, 0x0110, 0x0306, 0x0405, 0x0605, 0x0101, 0x0601, 0x010c, 0x010d, 0x010e, 0x010f, 0x0304,
+    0x0305, 0x0404, 0x0503,
 ];
 const STREAM_DEPTH_VALID_BIT: u8 = 0;
 const STREAM_RATE_VALID_BIT: u8 = 1;
@@ -179,9 +180,10 @@ const STORED_LOG_ARG0_OFFSET: usize = 8;
 const STORED_LOG_ARG1_OFFSET: usize = 10;
 pub(crate) const SUPPORTED_LOG_EVENT_CODES: &[u16] = &[
     0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109, 0x010a, 0x010b, 0x010c,
-    0x010d, 0x010e, 0x010f, 0x0201, 0x0202, 0x0203, 0x0301, 0x0302, 0x0303, 0x0304, 0x0305, 0x0401,
-    0x0402, 0x0403, 0x0404, 0x0501, 0x0502, 0x0503, 0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x0606,
-    0x0607, 0x0608, 0x0609, 0x060a, 0x0701, 0x0702, 0x0703, 0x0704, 0x0705, 0x0706, 0x0707,
+    0x010d, 0x010e, 0x010f, 0x0110, 0x0201, 0x0202, 0x0203, 0x0301, 0x0302, 0x0303, 0x0304, 0x0305,
+    0x0306, 0x0401, 0x0402, 0x0403, 0x0404, 0x0405, 0x0501, 0x0502, 0x0503, 0x0601, 0x0602, 0x0603,
+    0x0604, 0x0605, 0x0606, 0x0607, 0x0608, 0x0609, 0x060a, 0x060b, 0x0701, 0x0702, 0x0703, 0x0704,
+    0x0705, 0x0706, 0x0707, 0x0708, 0x0709, 0x070a,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1529,17 +1531,39 @@ fn infusion_log_event_summary(code: u16, arg0: u16, arg1: u16) -> String {
     }
 }
 
+fn active_alarm_name(id: u8) -> &'static str {
+    match id {
+        1 => "位置传感器异常",
+        2 => "位置传感器 A 异常",
+        3 => "位置传感器 B 异常",
+        4 => "电机故障",
+        5 => "低电量警告",
+        6 => "无线连接失败",
+        7 => "电池耗尽",
+        8 => "呼末 CO₂ 模组未连接",
+        9 => "按压异常",
+        10 => "通气异常",
+        11 => "电池通信异常",
+        12 => "系统错误：主从 SPI 通信异常",
+        _ => "设备报警",
+    }
+}
+
 fn mcc_history_details_valid(code: u16, flags: u16, p: &[u8]) -> bool {
     if flags & 0x8000 != 0 {
         return p.len() == 12 && matches!(code, 0x0101 | 0x0105..=0x0107);
     }
     match code {
+        0x060b => p.len() == 1 && (1..=12).contains(&p[0]),
+        0x0708 => p.len() == 2 && p[0] <= 1,
+        0x0709 | 0x070a => p.is_empty(),
+        0x0403 => p.len() == 4 && p[0] <= 1 && p[1] <= 1,
         0x0104 | 0x0105 => false,
         0x0103 | 0x0301 => p.len() == 8,
         0x0203 | 0x0501 => p.len() == 10,
         0x0303 => p.len() == 8 && p[6] <= 2,
         0x0606 => p.len() == 8 && p[0] == 2 && (1..=8).contains(&p[1]),
-        0x060a => p.len() == 4,
+        0x060a => p.len() == 4 || (p.len() == 20 && p[0] == 6 && p[1] == 10),
         0x0703 => p.len() == 6,
         0x0704 | 0x0705 | 0x0609 => p.len() == 1,
         _ => true,
@@ -1766,6 +1790,16 @@ fn mcc_history_summary(code: u16, flags: u16, p: &[u8]) -> String {
             "关机取消"
         }
         .into(),
+        0x060b if p.len() == 1 => active_alarm_name(p[0]).into(),
+        0x0403 if p.len() == 4 => co2_state_summary(read_u16_le(p, 0), read_u16_le(p, 2)),
+        0x0708 if p.len() == 2 => if p[0] == 1 {
+            "手柄供电开启失败"
+        } else {
+            "手柄供电关闭失败"
+        }
+        .into(),
+        0x0707 if p.len() == 1 && p[0] == 1 => "手柄连接建立失败".into(),
+        0x0707 if p.len() == 1 && p[0] == 2 => "手柄接收溢出".into(),
         0x0602 => "设备开机".into(),
         0x0601 => "开机初始化完成".into(),
         0x0109 => "按压头归位完成".into(),
@@ -1786,6 +1820,13 @@ fn log_event_summary(code: u16, arg0: u16, arg1: u16) -> String {
     let fourth = (arg1 >> 8) as u8;
 
     match code {
+        0x0110 => "按压异常".into(),
+        0x0306 => "电池通信异常".into(),
+        0x0405 => "通气异常".into(),
+        0x060b => active_alarm_name(arg0 as u8).into(),
+        0x0708 => "手柄供电控制失败".into(),
+        0x0709 => "手柄供电控制恢复".into(),
+        0x070a => "手柄通信恢复".into(),
         0x010c => "位置传感器异常".into(),
         0x010d => "位置传感器 A 异常".into(),
         0x010e => "位置传感器 B 异常".into(),
@@ -1832,7 +1873,7 @@ fn log_event_summary(code: u16, arg0: u16, arg1: u16) -> String {
             format!("主控与从控通信已建立，自检用时 {} ms", arg1)
         }
         0x0604 => "主控与从控通信已建立".into(),
-        0x0605 => "从控通信异常，请检查连接".into(),
+        0x0605 => "系统错误：主从 SPI 通信异常，请检查连接".into(),
         0x0606 => "操作员执行了一项设备操作".into(),
         0x0607 => log_storage_fault_summary(arg0, arg1),
         0x0608 => "操作界面执行失败，请重试或检查屏幕连接".into(),
@@ -1896,17 +1937,17 @@ fn co2_state_summary(arg0: u16, arg1: u16) -> String {
     let online = arg0 & 0x00FF != 0;
     let known = arg0 & 0xFF00 != 0;
 
-    if !known {
-        "二氧化碳传感器状态尚未确认".into()
-    } else if arg1 != 0 {
+    if arg1 != 0 {
         let reason = co2_error_reason(arg1);
         if online {
             format!("二氧化碳传感器在线，但通信数据异常：{reason}")
         } else {
             format!("二氧化碳传感器已离线：{reason}")
         }
+    } else if !known {
+        "二氧化碳传感器状态尚未确认".into()
     } else if online {
-        "二氧化碳传感器已上线".into()
+        "二氧化碳传感器已连接".into()
     } else {
         "二氧化碳传感器已离线".into()
     }
@@ -2028,6 +2069,13 @@ fn log_module_label(module: u8) -> &'static str {
 
 fn log_event_label(code: u16, arg0: u16, arg1: u16) -> &'static str {
     match code {
+        0x0110 => "按压异常",
+        0x0306 => "电池通信异常",
+        0x0405 => "通气异常",
+        0x060b => active_alarm_name(arg0 as u8),
+        0x0708 => "手柄供电控制失败",
+        0x0709 => "手柄供电控制恢复",
+        0x070a => "手柄通信恢复",
         0x010c => "位置传感器异常",
         0x010d => "位置传感器 A 异常",
         0x010e => "位置传感器 B 异常",
@@ -2063,7 +2111,7 @@ fn log_event_label(code: u16, arg0: u16, arg1: u16) -> &'static str {
         0x0602 => "开机",
         0x0603 => system_hardware_fault_event_label(arg0, arg1),
         0x0604 => "从控通信就绪",
-        0x0605 => "从控通信故障",
+        0x0605 => "系统错误：主从 SPI 通信异常",
         0x0606 => "用户操作",
         0x0607 => "日志存储故障",
         0x0608 => "操作界面故障",
@@ -2479,8 +2527,8 @@ mod tests {
         assert_eq!(
             SUPPORTED_STATUS_FAULT_CODES,
             &[
-                0x0000, 0x0101, 0x0601, 0x010c, 0x010d, 0x010e, 0x010f, 0x0304, 0x0305, 0x0404,
-                0x0503
+                0x0000, 0x0110, 0x0306, 0x0405, 0x0605, 0x0101, 0x0601, 0x010c, 0x010d, 0x010e,
+                0x010f, 0x0304, 0x0305, 0x0404, 0x0503
             ]
         );
 
@@ -2968,7 +3016,7 @@ mod tests {
 
     #[test]
     fn every_supported_event_has_a_human_readable_facade_adapter() {
-        assert_eq!(SUPPORTED_LOG_EVENT_CODES.len(), 47);
+        assert_eq!(SUPPORTED_LOG_EVENT_CODES.len(), 54);
 
         for &code in SUPPORTED_LOG_EVENT_CODES {
             let label = log_event_label(code, 0, 0);
@@ -3139,5 +3187,97 @@ mod wireless_sync_tests {
             .unwrap();
         assert_eq!(result.total_seconds, None);
         assert_eq!(result.day_seconds, [None; 7]);
+    }
+    #[test]
+    fn all_new_active_alarms_have_status_and_log_adapters() {
+        for code in [0x0110u16, 0x0306, 0x0405, 0x0605] {
+            let status = [3, 0, 0, 0, 0, 0, 80, code as u8, (code >> 8) as u8, 0];
+            assert_eq!(StatusPayload::decode(&status).unwrap().fault_code, code);
+            let log = [
+                2,
+                (code >> 8) as u8,
+                code as u8,
+                (code >> 8) as u8,
+                0,
+                0,
+                0,
+                0,
+            ];
+            assert!(LogEventPayload::decode(&log).is_ok());
+        }
+    }
+    fn history(code: u16, data: &[u8]) -> [u8; 31] {
+        let mut p = [0u8; 31];
+        p[4] = 1;
+        p[5] = (code >> 8) as u8;
+        p[6] = code as u8;
+        p[7] = (code >> 8) as u8;
+        p[10] = data.len() as u8;
+        p[11..11 + data.len()].copy_from_slice(data);
+        p
+    }
+    #[test]
+    fn alarm_history_validates_the_episode_and_names_every_alarm() {
+        for id in 1..=12 {
+            let record = StoredLogPayload::decode(&history(0x060b, &[id])).unwrap();
+            assert_eq!(record.summary(), active_alarm_name(id));
+        }
+        for data in [vec![], vec![0], vec![13], vec![1, 2]] {
+            assert!(StoredLogPayload::decode(&history(0x060b, &data)).is_err());
+        }
+        for (code, data) in [(0x0708, vec![1, 1]), (0x0709, vec![]), (0x070a, vec![])] {
+            assert!(
+                StoredLogPayload::decode(&history(code, &data))
+                    .unwrap()
+                    .summary()
+                    .contains("手柄")
+            );
+        }
+    }
+    #[test]
+    fn co2_history_preserves_connection_state_and_error_precedence() {
+        assert!(
+            StoredLogPayload::decode(&history(0x0403, &[1, 1, 0, 0]))
+                .unwrap()
+                .summary()
+                .contains("已连接")
+        );
+        assert!(
+            StoredLogPayload::decode(&history(0x0403, &[0, 0, 0, 0]))
+                .unwrap()
+                .summary()
+                .contains("尚未确认")
+        );
+        assert!(
+            !StoredLogPayload::decode(&history(0x0403, &[0, 0, 1, 0]))
+                .unwrap()
+                .summary()
+                .contains("尚未确认")
+        );
+    }
+    #[test]
+    fn airway_fault_history_accepts_the_complete_firmware_snapshot() {
+        let mut payload = [0u8; 31];
+        payload[4] = 2;
+        payload[5] = 6;
+        payload[6] = 0x0a;
+        payload[7] = 6;
+        payload[10] = 20;
+        payload[11] = 6;
+        payload[12] = 10;
+        payload[30] = 0x7f;
+        let encoded = CprFrame::new(FrameType::StoredLog, 9, &payload)
+            .unwrap()
+            .encode();
+        assert_eq!(encoded.len(), 43);
+        let mut decoder = CprFrameStreamDecoder::default();
+        assert!(decoder.push(&encoded[..31]).is_empty());
+        assert_eq!(decoder.push(&encoded[31..]), vec![decode_frame(&encoded)]);
+        let log = StoredLogPayload::decode_for_profile(CPR_PROFILE_ID, &payload).unwrap();
+        assert_eq!(log.data_len, 20);
+        assert_eq!(log.data[19], 0x7f);
+        assert!(log.summary().contains("气道阀"));
+        payload[11] = 1;
+        assert!(StoredLogPayload::decode_for_profile(CPR_PROFILE_ID, &payload).is_err());
     }
 }
