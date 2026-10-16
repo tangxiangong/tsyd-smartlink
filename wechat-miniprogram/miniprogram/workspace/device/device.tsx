@@ -2,6 +2,7 @@ import { usePageVisible } from "../../components/app-chrome/page-visibility";
 import { useWorkspaceTab } from "../../services/use-workspace-tab";
 import { navigateApp } from "../../services/navigation";
 import { FixedDeviceWorkspace } from "../../components/device-workspace-header/fixed-device-workspace";
+import { UsageTimePanel } from "../../components/usage-time-panel/usage-time-panel";
 import { DeviceVersionInfo } from "../../components/device-version-info/device-version-info";
 import { InjectionPumpWorkspace } from "./injection-pump-workspace";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -203,6 +204,7 @@ function DeviceWorkspace({ session }: { session: DeviceSession }) {
         <View className="device-panel surface">
           <DeviceVersionInfo session={session} modelName="TS-3003E" />
           <BatteryDetailsPanel details={batteryDetails} loading={batteryLoading} error={batteryError} onRefresh={() => void loadBattery()} />
+          <UsageTimePanel profile={session.profile} active={visible} />
         </View>
       )}
       <RealtimeAlarmCenter sourceId={session.profile.sessionId}

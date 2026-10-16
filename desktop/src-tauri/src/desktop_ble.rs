@@ -25,7 +25,7 @@ use crate::cpr_protocol::{
     HelloAckPayload, INFUSION_PROFILE_ID, INJECTION_PROFILE_ID, InjectionLogDetail,
     InjectionLogDetailDto, LogDayPayload, LogEventPayload, LogLevel, LogModuleUsagePayload,
     LogStoragePayload, SUPPORTED_LOG_EVENT_CODES, SessionCloseReason, StatusPayload,
-    StoredLogPayload, StreamSamplePayload, TargetsPayload,
+    StoredLogPayload, StreamSamplePayload, TargetsPayload, UsageTimeDetails, UsageTimePage,
 };
 use crate::device_protocol::{
     DeviceFrame, DeviceFrameEvent, DeviceFrameStreamDecoder, MIN_FRAME_LEN,
@@ -556,6 +556,17 @@ impl DesktopBleState {
             .cloned()
             .ok_or_else(|| "蓝牙设备会话不存在".to_string())?;
         session.get_battery(peripheral_id).await
+    }
+
+    async fn get_usage_time(&self, peripheral_id: &str) -> Result<UsageTimeDetails, String> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(peripheral_id)
+            .cloned()
+            .ok_or_else(|| "设备会话不存在".to_string())?;
+        session.get_usage_time().await
     }
 
     async fn load_history(
@@ -1382,6 +1393,46 @@ impl DesktopBleSession {
         let battery = BatteryPayload::decode(response.payload())
             .map_err(|error| format!("无法解码电池详情响应：{error:?}"))?;
         Ok(battery_details(battery))
+    }
+
+    async fn get_usage_time(&self) -> Result<UsageTimeDetails, String> {
+        let _operation = self.lifecycle.lock().await;
+        if self.inner.lock().await.profile_id != CPR_PROFILE_ID {
+            return Err("此设备不支持使用时长查询".into());
+        }
+        let response = self
+            .send_frame_with_payload_and_wait(
+                FrameType::GetUsageTime,
+                &[0],
+                &[FrameType::UsageTime],
+                RESPONSE_RETRIES,
+            )
+            .await?;
+        let first = UsageTimePage::decode(response.payload(), 0)
+            .map_err(|_| "设备使用时长响应格式不正确".to_string())?;
+        let response = self
+            .send_frame_with_payload_and_wait(
+                FrameType::GetUsageTime,
+                &[1, first.token],
+                &[FrameType::UsageTime],
+                RESPONSE_RETRIES,
+            )
+            .await?;
+        let second = UsageTimePage::decode(response.payload(), 1)
+            .map_err(|_| "设备使用时长响应格式不正确".to_string())?;
+        let response = self
+            .send_frame_with_payload_and_wait(
+                FrameType::GetUsageTime,
+                &[2, first.token],
+                &[FrameType::UsageTime],
+                RESPONSE_RETRIES,
+            )
+            .await?;
+        let third = UsageTimePage::decode(response.payload(), 2)
+            .map_err(|_| "设备使用时长响应格式不正确".to_string())?;
+        first
+            .combine(second, third)
+            .map_err(|_| "设备使用时长快照不一致，请重试".to_string())
     }
 
     pub async fn load_history(&self, limit: usize) -> Result<Vec<HistoricalLogDto>, String> {
@@ -2329,6 +2380,18 @@ pub async fn ble_get_battery(
 ) -> Result<BleBatteryDetails, String> {
     crate::diagnostic_log::operation("ble_get_battery", diagnostic_context, true, async {
         state.get_battery(&request.peripheral_id).await
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn ble_get_usage_time(
+    state: State<'_, DesktopBleState>,
+    request: BleSessionRequest,
+    diagnostic_context: Option<crate::diagnostic_log::Context>,
+) -> Result<UsageTimeDetails, String> {
+    crate::diagnostic_log::operation("ble_get_usage_time", diagnostic_context, true, async {
+        state.get_usage_time(&request.peripheral_id).await
     })
     .await
 }

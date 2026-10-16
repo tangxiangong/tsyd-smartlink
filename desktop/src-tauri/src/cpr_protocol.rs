@@ -214,6 +214,8 @@ pub enum FrameType {
     Targets = 0x21,
     GetBattery = 0x22,
     Battery = 0x23,
+    GetUsageTime = 0x24,
+    UsageTime = 0x25,
     LogEvent = 0x30,
     LogAck = 0x31,
     LogDayRequest = 0x32,
@@ -261,6 +263,8 @@ impl TryFrom<u8> for FrameType {
             0x21 => Ok(Self::Targets),
             0x22 => Ok(Self::GetBattery),
             0x23 => Ok(Self::Battery),
+            0x24 => Ok(Self::GetUsageTime),
+            0x25 => Ok(Self::UsageTime),
             0x30 => Ok(Self::LogEvent),
             0x31 => Ok(Self::LogAck),
             0x32 => Ok(Self::LogDayRequest),
@@ -616,6 +620,102 @@ impl BatteryPayload {
             cycle_count: optional_u16(BATTERY_CYCLE_COUNT_OFFSET),
             remaining_capacity_mah: optional_u16(BATTERY_REMAINING_CAPACITY_OFFSET),
             full_charge_capacity_mah: optional_u16(BATTERY_FULL_CHARGE_CAPACITY_OFFSET),
+        })
+    }
+}
+
+/// Device calendar days use UTC+8; durations are measured by the firmware.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageTimeDetails {
+    pub first_day: u32,
+    pub status: &'static str,
+    pub total_seconds: Option<u64>,
+    pub day_seconds: [Option<u32>; 7],
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct UsageTimePage {
+    page: u8,
+    status: u8,
+    known: bool,
+    pub token: u8,
+    first_day: u32,
+    total: u64,
+    days: [u32; 3],
+}
+
+impl UsageTimePage {
+    pub fn decode(payload: &[u8], expected_page: u8) -> Result<Self, ProtocolError> {
+        if payload.len() != 28
+            || expected_page > 2
+            || payload[0] != expected_page
+            || payload[1] > 2
+            || payload[2] > 1
+            || (payload[1] == 1 && payload[2] == 0)
+        {
+            return Err(ProtocolError::InvalidPayload);
+        }
+        let total = u64::from_le_bytes(
+            payload[8..16]
+                .try_into()
+                .map_err(|_| ProtocolError::InvalidPayload)?,
+        );
+        let first_day = read_u32_le(payload, 4);
+        let days = std::array::from_fn(|i| read_u32_le(payload, 16 + i * 4));
+        if total > 9_007_199_254_740_991
+            || first_day > 99_999_994
+            || (expected_page == 2 && (days[1] != 0 || days[2] != 0))
+            || (payload[2] == 0 && (total != 0 || days.iter().any(|day| *day != 0)))
+        {
+            return Err(ProtocolError::InvalidPayload);
+        }
+        Ok(Self {
+            page: payload[0],
+            status: payload[1],
+            known: payload[2] == 1,
+            token: payload[3],
+            first_day,
+            total,
+            days,
+        })
+    }
+
+    pub fn combine(self, second: Self, third: Self) -> Result<UsageTimeDetails, ProtocolError> {
+        if self.page != 0
+            || second.page != 1
+            || third.page != 2
+            || [&second, &third].iter().any(|page| {
+                self.token != page.token
+                    || self.first_day != page.first_day
+                    || self.total != page.total
+                    || self.status != page.status
+                    || self.known != page.known
+            })
+        {
+            return Err(ProtocolError::InvalidPayload);
+        }
+        let days = [
+            self.days[0],
+            self.days[1],
+            self.days[2],
+            second.days[0],
+            second.days[1],
+            second.days[2],
+            third.days[0],
+        ];
+        if days.iter().map(|day| u64::from(*day)).sum::<u64>() > self.total {
+            return Err(ProtocolError::InvalidPayload);
+        }
+        Ok(UsageTimeDetails {
+            first_day: self.first_day,
+            status: match self.status {
+                0 => "loading",
+                1 => "ready",
+                _ => "storageError",
+            },
+            total_seconds: self.known.then_some(self.total),
+            day_seconds: days.map(|day| self.known.then_some(day)),
         })
     }
 }
@@ -2963,5 +3063,81 @@ mod tests {
             log.summary(),
             "系统因任务看门狗超时复位，超时任务：按压控制、从控通信"
         );
+    }
+}
+
+#[cfg(test)]
+mod wireless_sync_tests {
+    use super::*;
+    const GOLDEN: [[u8; 28]; 3] = [
+        [
+            0, 1, 1, 42, 32, 78, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0,
+        ],
+        [
+            1, 1, 1, 42, 32, 78, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0,
+        ],
+        [
+            2, 1, 1, 42, 32, 78, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ],
+    ];
+    #[test]
+    fn usage_pages_match_firmware_golden_and_preserve_large_totals() {
+        let result = UsageTimePage::decode(&GOLDEN[0], 0)
+            .unwrap()
+            .combine(
+                UsageTimePage::decode(&GOLDEN[1], 1).unwrap(),
+                UsageTimePage::decode(&GOLDEN[2], 2).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(result.total_seconds, Some(4_294_967_297));
+        assert_eq!(
+            result.day_seconds,
+            [
+                Some(1),
+                Some(2),
+                Some(3),
+                Some(4),
+                Some(5),
+                Some(6),
+                Some(7)
+            ]
+        );
+    }
+    #[test]
+    fn usage_rejects_snapshot_mixups_and_malformed_pages() {
+        let mut second = GOLDEN[1];
+        second[3] = 43;
+        assert!(
+            UsageTimePage::decode(&GOLDEN[0], 0)
+                .unwrap()
+                .combine(
+                    UsageTimePage::decode(&second, 1).unwrap(),
+                    UsageTimePage::decode(&GOLDEN[2], 2).unwrap()
+                )
+                .is_err()
+        );
+        assert!(UsageTimePage::decode(&GOLDEN[0][..27], 0).is_err());
+        assert!(UsageTimePage::decode(&GOLDEN[0], 1).is_err());
+        second = GOLDEN[2];
+        second[20] = 1;
+        assert!(UsageTimePage::decode(&second, 2).is_err());
+    }
+    #[test]
+    fn unknown_usage_is_null_instead_of_a_measured_zero() {
+        let mut first = [0u8; 28];
+        first[1] = 2;
+        let mut second = first;
+        second[0] = 1;
+        let mut third = first;
+        third[0] = 2;
+        let result = UsageTimePage::decode(&first, 0)
+            .unwrap()
+            .combine(
+                UsageTimePage::decode(&second, 1).unwrap(),
+                UsageTimePage::decode(&third, 2).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(result.total_seconds, None);
+        assert_eq!(result.day_seconds, [None; 7]);
     }
 }

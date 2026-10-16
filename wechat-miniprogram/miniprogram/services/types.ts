@@ -96,6 +96,14 @@ export interface StatusEvent {
   chargeState: BatteryChargeState;
 }
 
+export interface UsageTimeDetails {
+  /** UTC+8 calendar day number since 1970-01-01, oldest day first. */
+  firstDay: number;
+  status: "loading" | "ready" | "storageError";
+  totalSeconds: number | null;
+  daySeconds: Array<number | null>;
+}
+
 export interface BatteryDetails {
   stateOfHealthPercent: number | null;
   cycleCount: number | null;

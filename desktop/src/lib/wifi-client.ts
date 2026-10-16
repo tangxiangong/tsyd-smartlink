@@ -2,6 +2,7 @@ import { diagnosticInvoke } from "./runtime-log";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   BatteryDetails,
+  UsageTimeDetails,
   BleLogEvent,
   BleStatusEvent,
   BleStreamSampleEvent,
@@ -191,6 +192,10 @@ export function getWifiStatus(endpoint: string): Promise<BleStatusEvent | null> 
 
 export function getWifiBattery(endpoint: string): Promise<BatteryDetails> {
   return diagnosticInvoke<BatteryDetails>("wifi_get_battery", { request: { endpoint } });
+}
+
+export function getWifiUsageTime(endpoint: string): Promise<UsageTimeDetails> {
+  return diagnosticInvoke<UsageTimeDetails>("wifi_get_usage_time", { request: { endpoint } });
 }
 
 export function loadWifiHistory(

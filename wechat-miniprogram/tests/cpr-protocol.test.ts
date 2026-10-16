@@ -15,6 +15,8 @@ import {
   decodeSessionClosing,
   decodeStatusPayload,
   decodeBatteryPayload,
+  decodeUsageTimePage,
+  combineUsageTimePages,
   decodeStoredLogPayload,
   decodeStreamSamplePayload,
   decodeTargetsPayload,
@@ -375,4 +377,46 @@ test("MCC history uses complete snapshots and rejects the retired layout", () =>
   p[10]=11;
   assert.throws(() => decodeStoredLogPayload(p,20260914,3));
   assert.throws(() => decodeStoredLogPayload(p.slice(0,12),20260914,3));
+});
+
+// Golden bytes are also asserted against the C firmware encoder.
+const usageGolden = [
+  [0,1,1,42,32,78,0,0,1,0,0,0,1,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0],
+  [1,1,1,42,32,78,0,0,1,0,0,0,1,0,0,0,4,0,0,0,5,0,0,0,6,0,0,0],
+  [2,1,1,42,32,78,0,0,1,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0],
+];
+
+test("usage pages preserve 64-bit lifetime totals and all seven device days", () => {
+  assert.equal(FrameType.GetUsageTime, 0x24);
+  assert.equal(FrameType.UsageTime, 0x25);
+  assert.deepEqual(combineUsageTimePages(decodeUsageTimePage(usageGolden[0],0), decodeUsageTimePage(usageGolden[1],1), decodeUsageTimePage(usageGolden[2],2)), {
+    firstDay: 20000, status: "ready", totalSeconds: 4294967297, daySeconds: [1,2,3,4,5,6,7],
+  });
+});
+
+test("usage pages reject mixed snapshots, truncation, padding and unsafe totals", () => {
+  const first = decodeUsageTimePage(usageGolden[0],0);
+  const second = decodeUsageTimePage(usageGolden[1],1);
+  const third = decodeUsageTimePage(usageGolden[2],2);
+  assert.throws(() => combineUsageTimePages(first,{...second,token:43},third));
+  assert.throws(() => combineUsageTimePages(first,{...second,total:42},third));
+  assert.throws(() => decodeUsageTimePage(usageGolden[0].slice(1),0));
+  assert.throws(() => decodeUsageTimePage(usageGolden[0],1));
+  const padded = [...usageGolden[2]]; padded[20] = 1;
+  assert.throws(() => decodeUsageTimePage(padded,2));
+  const unsafe = [...usageGolden[0]]; unsafe[15] = 255;
+  assert.throws(() => decodeUsageTimePage(unsafe,0));
+});
+
+test("unknown usage stays null and save failures keep recovered totals", () => {
+  const unknown = usageGolden.map((page,i) => {
+    const bytes = new Uint8Array(28); bytes.set(page.slice(0,8));
+    bytes[0]=i; bytes[1]=2; bytes[2]=0;
+    return decodeUsageTimePage(bytes,i);
+  });
+  assert.deepEqual(combineUsageTimePages(unknown[0],unknown[1],unknown[2]), {
+    firstDay:20000,status:"storageError",totalSeconds:null,daySeconds:Array(7).fill(null),
+  });
+  const known = usageGolden.map((page,i) => { const bytes=[...page];bytes[1]=2;return decodeUsageTimePage(bytes,i); });
+  assert.equal(combineUsageTimePages(known[0],known[1],known[2]).totalSeconds,4294967297);
 });

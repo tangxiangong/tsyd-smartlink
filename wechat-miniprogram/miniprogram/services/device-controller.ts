@@ -6,6 +6,7 @@ import {
   disconnectBleDevice,
   getBleStatus,
   getBleBattery,
+  getBleUsageTime,
   loadBleLogStorage,
   provisionWifiOverBle,
   scanBleDevices,
@@ -17,6 +18,7 @@ import {
   disconnectWifiDevice,
   getWifiStatus,
   getWifiBattery,
+  getWifiUsageTime,
   loadWifiLogStorage,
   startWifiStream,
   stopWifiStream,
@@ -193,6 +195,12 @@ export function getBatteryDetails(profile: Pick<DeviceProfile, "transport" | "ad
   return profile.transport === "bluetooth"
     ? getBleBattery(profile.address)
     : getWifiBattery(profile.address);
+}
+
+export function getUsageTime(profile: Pick<DeviceProfile, "transport" | "address">) {
+  return profile.transport === "bluetooth"
+    ? getBleUsageTime(profile.address)
+    : getWifiUsageTime(profile.address);
 }
 
 /**

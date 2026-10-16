@@ -30,7 +30,7 @@ class FakeSocket {
 }
 let socket: FakeSocket;
 mock.module("@tarojs/taro", () => ({ default: { createTCPSocket: () => socket } }));
-const { connectWifiDevice, disconnectWifiDevice } = await import("../miniprogram/transports/wifi-transport");
+const { connectWifiDevice, disconnectWifiDevice, getWifiUsageTime } = await import("../miniprogram/transports/wifi-transport");
 
 for (const profileId of [2, 3]) {
   test(`profile ${profileId} survives lost Hello and split reply before authentication`, async () => {
@@ -82,4 +82,45 @@ test("peer close is not retried as a Hello timeout", async () => {
   await expect(connectWifiDevice("192.0.2.3", 18080, "000000", 3)).rejects.toThrow();
   expect(socket.requests).toHaveLength(1);
   expect(socket.closed).toBe(true);
+});
+
+
+test("concurrent usage reads keep each three-page snapshot together", async () => {
+  socket = new FakeSocket();
+  let token = 0;
+  const pages: number[] = [];
+  socket.onRequest = (frame) => {
+    const respond = (opcode: number, payload: number[]) => socket.receive(
+      encodeWifiEnvelope(encodeDeviceFrame(createDeviceFrame(1, opcode, frame.seq, payload))),
+    );
+    if (frame.opcode === FrameType.Hello) {
+      respond(FrameType.HelloAck, [1, 0, 0, 4, 0, 65, 66, 48, 49]);
+    } else if (frame.opcode === FrameType.AuthRequest) {
+      respond(FrameType.AuthResult, [0]);
+    } else if (frame.opcode === FrameType.GetUsageTime) {
+      const page = frame.payload[0];
+      pages.push(page);
+      if (page === 0) token += 1;
+      else expect(frame.payload[1]).toBe(token);
+      const payload = new Array<number>(28).fill(0);
+      payload[0] = page;
+      payload[1] = 1;
+      payload[2] = 1;
+      payload[3] = token;
+      payload[8] = token;
+      // Defer replies so concurrent callers have time to overlap.
+      setTimeout(() => respond(FrameType.UsageTime, payload), 0);
+    }
+  };
+  try {
+    await connectWifiDevice("192.0.2.4", 18080, "000000", 1);
+    const result = await Promise.all([
+      getWifiUsageTime("192.0.2.4:18080"),
+      getWifiUsageTime("192.0.2.4:18080"),
+    ]);
+    expect(pages).toEqual([0, 1, 2, 0, 1, 2]);
+    expect(result.map(value => value.totalSeconds)).toEqual([1, 2]);
+  } finally {
+    await disconnectWifiDevice("192.0.2.4:18080");
+  }
 });

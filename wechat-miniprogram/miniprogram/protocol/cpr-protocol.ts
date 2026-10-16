@@ -15,6 +15,7 @@ import {
 import {
   AlarmLifecycle,
   type BatteryDetails,
+  type UsageTimeDetails,
   type CprMode,
   type HistoricalLogRecord,
   type LogEvent,
@@ -66,6 +67,8 @@ export const FrameType = {
   Targets: 0x21,
   GetBattery: 0x22,
   Battery: 0x23,
+  GetUsageTime: 0x24,
+  UsageTime: 0x25,
   LogEvent: 0x30,
   LogAck: 0x31,
   LogDayRequest: 0x32,
@@ -333,6 +336,44 @@ export function decodeStatusPayload(payload: ArrayLike<number>, sessionId: strin
     batteryPercent: battery === 0xff ? null : battery,
     faultCode,
     chargeState,
+  };
+}
+
+export interface UsageTimePage {
+  page: number;
+  status: number;
+  known: boolean;
+  token: number;
+  firstDay: number;
+  total: number;
+  days: number[];
+}
+
+export function decodeUsageTimePage(payload: ArrayLike<number>, expectedPage: number): UsageTimePage {
+  const bytes = exactBytes(payload, 28);
+  if ((expectedPage !== 0 && expectedPage !== 1 && expectedPage !== 2) || bytes[0] !== expectedPage
+    || bytes[1] > 2 || bytes[2] > 1 || (bytes[1] === 1 && bytes[2] === 0)) invalid();
+  const total = readU32Le(bytes, 8) + readU32Le(bytes, 12) * 0x100000000;
+  const firstDay = readU32Le(bytes, 4);
+  const days = Array.from({ length: 3 }, (_, i) => readU32Le(bytes, 16 + i * 4));
+  if (!Number.isSafeInteger(total) || firstDay > 99_999_994
+    || (expectedPage === 2 && (days[1] !== 0 || days[2] !== 0))
+    || (bytes[2] === 0 && (total !== 0 || days.some(day => day !== 0)))) invalid();
+  return { page: bytes[0], status: bytes[1], known: bytes[2] === 1, token: bytes[3], firstDay, total, days };
+}
+
+export function combineUsageTimePages(first: UsageTimePage, second: UsageTimePage, third: UsageTimePage): UsageTimeDetails {
+  if (first.page !== 0 || second.page !== 1 || third.page !== 2
+    || [second, third].some(page => first.token !== page.token
+      || first.firstDay !== page.firstDay || first.total !== page.total
+      || first.status !== page.status || first.known !== page.known)) invalid();
+  const days = [...first.days, ...second.days, third.days[0]];
+  if (days.reduce((sum, day) => sum + day, 0) > first.total) invalid();
+  return {
+    firstDay: first.firstDay,
+    status: (["loading", "ready", "storageError"] as const)[first.status],
+    totalSeconds: first.known ? first.total : null,
+    daySeconds: days.map(day => first.known ? day : null),
   };
 }
 

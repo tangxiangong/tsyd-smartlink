@@ -1,0 +1,14 @@
+.usage-time-panel { border-top: 1rpx solid var(--base-300); }
+.usage-time-header { display: flex; align-items: center; justify-content: space-between; gap: 20rpx; padding: 20rpx 24rpx; border-bottom: 1rpx solid var(--base-300); }
+.usage-time-title { display: block; font-size: 28rpx; line-height: 40rpx; font-weight: 800; }
+.usage-time-description { display: block; margin-top: 6rpx; color: var(--muted); font-size: 24rpx; line-height: 36rpx; }
+.usage-time-refresh { display: flex; flex: 0 0 88rpx; align-items: center; justify-content: center; width: 88rpx; min-height: 88rpx; margin: 0; padding: 20rpx; border: 1rpx solid var(--base-300); border-radius: 16rpx; background: var(--base-100); color: var(--base-content); }
+.usage-time-status { padding: 20rpx 24rpx 0; color: var(--muted); font-size: 24rpx; line-height: 36rpx; }
+.usage-time-status.is-warning { color: var(--warning); }
+.usage-time-totals { display: flex; flex-direction: row; gap: 24rpx; padding: 24rpx; }
+.usage-time-total-item { flex: 1; min-width: 0; }
+.usage-time-label { display: block; color: var(--muted); font-size: 24rpx; line-height: 36rpx; }
+.usage-time-total { display: block; margin-top: 8rpx; font-size: 34rpx; line-height: 48rpx; font-weight: 800; font-variant-numeric: tabular-nums; word-break: break-all; }
+.usage-time-days { padding: 20rpx 24rpx; border-top: 1rpx solid var(--base-300); }
+.usage-time-day { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12rpx; padding: 16rpx 0; border-bottom: 1rpx solid var(--base-300); font-size: 26rpx; line-height: 38rpx; }
+.usage-time-duration { font-weight: 650; font-variant-numeric: tabular-nums; }

@@ -6,6 +6,8 @@ import {
   FrameType,
   createCprFrame,
   decodeBatteryPayload,
+  decodeUsageTimePage,
+  combineUsageTimePages,
   decodeHelloAckPayload,
   decodeLogDayPayload,
   decodeLogEventPayload,
@@ -222,6 +224,20 @@ export async function getWifiBattery(endpoint: string) {
   const session = requireSession(endpoint);
   const frame = await request(session, FrameType.GetBattery, [], [FrameType.Battery]);
   return decodeBatteryPayload(frame.payload);
+}
+
+export async function getWifiUsageTime(endpoint: string) {
+  const session = requireSession(endpoint);
+  // Keep all pages in one session operation so another read cannot replace the snapshot.
+  return runLogOperation(session, async () => {
+    if (session.profileId !== CPR_PROFILE_ID) throw new Error("此设备不支持使用时长查询");
+    const page0 = await request(session, FrameType.GetUsageTime, [0], [FrameType.UsageTime]);
+    const first = decodeUsageTimePage(page0.payload, 0);
+    const page1 = await request(session, FrameType.GetUsageTime, [1, first.token], [FrameType.UsageTime]);
+    const second = decodeUsageTimePage(page1.payload, 1);
+    const page2 = await request(session, FrameType.GetUsageTime, [2, first.token], [FrameType.UsageTime]);
+    return combineUsageTimePages(first, second, decodeUsageTimePage(page2.payload, 2));
+  });
 }
 
 const EMPTY_PAYLOAD = new Uint8Array(0);

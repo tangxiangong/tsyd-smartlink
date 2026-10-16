@@ -5,6 +5,7 @@ import type { BatteryDetails } from "$lib/types";
 import { userFacingErrorText } from "$lib/user-facing-error";
 import AppIcon from "./AppIcon";
 import DeviceVersionInfo from "./DeviceVersionInfo";
+import UsageTimePanel from "./UsageTimePanel";
 
 type Props = {
   profile: DeviceProfile;
@@ -120,6 +121,7 @@ export default function DevicePage({ profile, details, loading, error, onRefresh
           </p>
         )}
       </section>
+      {profile.profileId === 1 && <UsageTimePanel profile={profile} />}
     </section>
   );
 }
