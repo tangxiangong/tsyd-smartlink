@@ -80,6 +80,8 @@ const company = {
   email: "tsydmed@126.com",
 };
 
+// Temporarily hide hotspot onboarding while keeping the flow available for repair.
+const softApOnboardingUnavailable = true;
 // Disabled until firmware-backed discovery can avoid the TCP creation quota.
 const lanDiscoveryUnavailable = true;
 
@@ -99,7 +101,7 @@ type ForgetCandidate =
 
 export default function OverviewPage() {
   const snapshot = useAppStore();
-  const [softApUnavailable] = useState(isIosClient);
+  const [softApUnavailable] = useState(() => softApOnboardingUnavailable || isIosClient());
   const [adding, setAdding] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const version = __APP_VERSION__;
@@ -1182,64 +1184,68 @@ export default function OverviewPage() {
 
               {snapshot.connectionKind === "wifi" && (
                 <>
-                  <View className="lan-device-section soft-surface">
-                    <View className="lan-unavailable-heading">
-                      <Text className="select-device-title">同一网络中的设备</Text>
-                      <Text className="unavailable-label">暂不可用</Text>
-                    </View>
-                    {!lanDiscoveryUnavailable && lanScanError && (
-                      <View className="lan-scan-error">
-                        <Text>{lanScanError}</Text>
+                  {!lanDiscoveryUnavailable && (
+                    <View className="lan-device-section soft-surface">
+                      <View className="lan-unavailable-heading">
+                        <Text className="select-device-title">同一网络中的设备</Text>
+                        <Text className="unavailable-label">暂不可用</Text>
                       </View>
-                    )}
-                    {!lanDiscoveryUnavailable && lanDevices.length > 0 && (
-                      <ScanResultList
-                        emptyIcon="wifi"
-                        items={lanDevices.map((entry) => {
-                          const presentation = identifyDevice(
-                            entry.deviceId,
-                            entry.device.profileId,
-                          );
-                          return {
-                            id: entry.deviceId,
-                            icon: deviceTypeIcon(presentation.type),
-                            name: presentation.displayName,
-                            identifier: entry.device.productNumber ?? entry.device.model,
-                            badges: entry.trusted ? [{ label: "已信任", tone: "success" }] : [],
-                            onSelect: () => void selectLanDevice(entry),
-                          };
-                        })}
-                      />
-                    )}
-                  </View>
+                      {lanScanError && (
+                        <View className="lan-scan-error">
+                          <Text>{lanScanError}</Text>
+                        </View>
+                      )}
+                      {lanDevices.length > 0 && (
+                        <ScanResultList
+                          emptyIcon="wifi"
+                          items={lanDevices.map((entry) => {
+                            const presentation = identifyDevice(
+                              entry.deviceId,
+                              entry.device.profileId,
+                            );
+                            return {
+                              id: entry.deviceId,
+                              icon: deviceTypeIcon(presentation.type),
+                              name: presentation.displayName,
+                              identifier: entry.device.productNumber ?? entry.device.model,
+                              badges: entry.trusted ? [{ label: "已信任", tone: "success" }] : [],
+                              onSelect: () => void selectLanDevice(entry),
+                            };
+                          })}
+                        />
+                      )}
+                    </View>
+                  )}
 
                   <View className="connection-divider">
-                    <Text>设备尚未入网时选择配网方式</Text>
+                    <Text>{softApUnavailable ? "通过蓝牙为设备配网" : "设备尚未入网时选择配网方式"}</Text>
                   </View>
 
-                  <View className="method-section">
-                    <View className="method-grid">
-                      {([
-                        ["softap", "热点"],
-                        ["ble", "BLE"],
-                      ] as const).map(([method, label]) => (
-                        <View
-                          key={method}
-                          className={`method-card ${wifiMethod === method ? "is-active" : ""} ${method === "softap" && softApUnavailable ? "is-disabled" : ""}`}
-                          hoverClass={method === "softap" && softApUnavailable ? "none" : "is-pressed"}
-                          role="radio"
-                          aria-checked={wifiMethod === method}
-                          aria-disabled={method === "softap" && softApUnavailable}
-                          onClick={() => selectWifiMethod(method)}
-                        >
-                          <Text className="method-label">{label}</Text>
-                          {method === "softap" && softApUnavailable && (
-                            <Text className="method-detail">iOS 不可用</Text>
-                          )}
-                        </View>
-                      ))}
+                  {!softApUnavailable && (
+                    <View className="method-section">
+                      <View className="method-grid">
+                        {([
+                          ["softap", "热点"],
+                          ["ble", "BLE"],
+                        ] as const).map(([method, label]) => (
+                          <View
+                            key={method}
+                            className={`method-card ${wifiMethod === method ? "is-active" : ""} ${method === "softap" && softApUnavailable ? "is-disabled" : ""}`}
+                            hoverClass={method === "softap" && softApUnavailable ? "none" : "is-pressed"}
+                            role="radio"
+                            aria-checked={wifiMethod === method}
+                            aria-disabled={method === "softap" && softApUnavailable}
+                            onClick={() => selectWifiMethod(method)}
+                          >
+                            <Text className="method-label">{label}</Text>
+                            {method === "softap" && softApUnavailable && (
+                              <Text className="method-detail">iOS 不可用</Text>
+                            )}
+                          </View>
+                        ))}
+                      </View>
                     </View>
-                  </View>
+                  )}
                 </>
               )}
 
