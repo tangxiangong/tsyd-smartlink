@@ -158,7 +158,9 @@ export async function scanBleDevices(): Promise<BleDevice[]> {
 
   wx.onBluetoothDeviceFound(onFound);
   try {
-    await wx.startBluetoothDevicesDiscovery({ allowDuplicatesKey: false, interval: 0 });
+    // Android may suppress previously discovered devices across scans. Collect
+    // fresh advertisements each time; `found` deduplicates them by device ID.
+    await wx.startBluetoothDevicesDiscovery({ allowDuplicatesKey: true, interval: 0 });
     await delay(SCAN_DURATION_MS);
   } finally {
     wx.offBluetoothDeviceFound?.();
