@@ -1,4 +1,1 @@
-import LogsPage from "../logs/logs";
-export default function InjectionLogsPage() {
-  return <LogsPage requiredProfileId={3} />;
-}
+export { default } from "../logs/logs";

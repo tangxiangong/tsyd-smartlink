@@ -347,7 +347,7 @@ test("device workspace exposes desktop tabs, alarms, auxiliary readings and trut
 });
 
 test("logs render only desktop list fields and keep filters and storage meaning visible", () => {
-  const source = read("miniprogram/workspace/logs/logs.tsx");
+  const source = read("miniprogram/workspace/logs/logs-content.tsx");
   const css = read("miniprogram/workspace/logs/logs.css");
   const storage = read("miniprogram/components/log-storage-bar/log-storage-bar.tsx");
   const storageCss = read("miniprogram/components/log-storage-bar/log-storage-bar.css");
@@ -372,10 +372,7 @@ test("logs render only desktop list fields and keep filters and storage meaning 
   assert.match(source, /aria-expanded=\{filtersOpen\}/);
   assert.match(source, /\{filtersOpen && \(/);
   assert.match(source, /清除筛选/);
-  assert.match(source, /<DeviceWorkspaceHeader[\s\S]*activeTab="logs"/);
-  assert.match(source, /onSelectTab=\{selectWorkspaceTab\}/);
-  assert.match(source, /\/workspace\/device\/device\?tab=\$\{tab\}/);
-  assert.match(source, /className="logs-section-heading"><Text>日志<\/Text>/);
+  assert.doesNotMatch(source, /logs-section-heading/);
   assert.doesNotMatch(source, /logs-device-context|logs-device-open/);
   assert.match(device, /<DeviceWorkspaceHeader/);
   assert.match(device, /useWorkspaceTab\(\)/);

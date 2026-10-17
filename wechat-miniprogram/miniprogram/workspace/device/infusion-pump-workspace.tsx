@@ -1,3 +1,4 @@
+import { LogsContent } from "../logs/logs-content";
 import { usePageVisible } from "../../components/app-chrome/page-visibility";
 import { useWorkspaceTab } from "../../services/use-workspace-tab";
 import { navigateApp } from "../../services/navigation";
@@ -37,6 +38,7 @@ import "./infusion-pump-workspace.css";
 
 export function InfusionPumpWorkspace({ session }: { session: DeviceSession }) {
   const [activeTab, setActiveTab] = useWorkspaceTab();
+  const [scrollTarget, setScrollTarget] = useState("");
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectError, setDisconnectError] = useState("");
   const telemetry = session.infusionTelemetry;
@@ -65,15 +67,11 @@ export function InfusionPumpWorkspace({ session }: { session: DeviceSession }) {
   }
 
   function selectWorkspaceTab(tab: DeviceWorkspaceTab): void {
-    if (tab === "logs") {
-      void navigateApp("/workspace/infusion-logs/infusion-logs");
-      return;
-    }
     setActiveTab(tab);
   }
 
   return (
-    <FixedDeviceWorkspace className="workspace infusion-workspace" header={
+    <FixedDeviceWorkspace className="workspace infusion-workspace" scrollIntoView={scrollTarget} header={
       <DeviceWorkspaceHeader
         session={session}
         activeTab={activeTab}
@@ -85,7 +83,9 @@ export function InfusionPumpWorkspace({ session }: { session: DeviceSession }) {
     }>
       {disconnectError && <View className="disconnect-error" role="alert">{disconnectError}</View>}
 
-      {activeTab === "monitor" ? (
+      {activeTab === "logs" ? (
+        <LogsContent session={session} onScrollTarget={setScrollTarget} />
+      ) : activeTab === "monitor" ? (
         telemetry
           ? <InfusionMonitor telemetry={telemetry} />
           : <View className="empty-workspace surface"><Text className="empty-workspace-title">尚未收到设备状态</Text></View>

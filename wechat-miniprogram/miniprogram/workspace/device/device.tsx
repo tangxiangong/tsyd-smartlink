@@ -1,3 +1,4 @@
+import { LogsContent } from "../logs/logs-content";
 import { usePageVisible } from "../../components/app-chrome/page-visibility";
 import { useWorkspaceTab } from "../../services/use-workspace-tab";
 import { navigateApp } from "../../services/navigation";
@@ -93,6 +94,7 @@ function DeviceWorkspace({ session }: { session: DeviceSession }) {
   const showComparison = shouldShowCprComparison(runState);
   const visible = usePageVisible();
   const [activeTab, setActiveTab] = useWorkspaceTab();
+  const [scrollTarget, setScrollTarget] = useState("");
   const [batteryDetails, setBatteryDetails] = useState<BatteryDetails | null>(null);
   const [batteryLoading, setBatteryLoading] = useState(false);
   const [batteryError, setBatteryError] = useState<string | null>(null);
@@ -170,15 +172,11 @@ function DeviceWorkspace({ session }: { session: DeviceSession }) {
   }
 
   function selectWorkspaceTab(tab: DeviceWorkspaceTab): void {
-    if (tab === "logs") {
-      void navigateApp("/workspace/logs/logs");
-      return;
-    }
     setActiveTab(tab);
   }
 
   return (
-    <FixedDeviceWorkspace className="workspace" header={
+    <FixedDeviceWorkspace className="workspace" scrollIntoView={scrollTarget} header={
       <DeviceWorkspaceHeader
         session={session}
         activeTab={activeTab}
@@ -191,7 +189,9 @@ function DeviceWorkspace({ session }: { session: DeviceSession }) {
 
       {disconnectError && <View className="disconnect-error" role="alert">{disconnectError}</View>}
 
-      {activeTab === "monitor" ? (
+      {activeTab === "logs" ? (
+        <LogsContent session={session} onScrollTarget={setScrollTarget} />
+      ) : activeTab === "monitor" ? (
         <MonitorContent
           session={session}
           runState={runState}

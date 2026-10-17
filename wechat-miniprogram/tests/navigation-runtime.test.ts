@@ -48,3 +48,29 @@ test("a failed transition keeps selection and tab unchanged and permits retry", 
   await Promise.resolve(); s.finish(); await retry;
   assert.deepEqual(s.calls, ["back", "back", "unloaded", "monitor"]);
 });
+
+
+test("all three device tabs switch without a page transition", async () => {
+  const calls: string[] = [];
+  const navigation = createNavigator({
+    routes: () => ["pages/overview/overview", "workspace/device/device"],
+    back: async () => { calls.push("back"); },
+    root: async () => { calls.push("root"); },
+    replace: async () => { calls.push("replace"); },
+    push: async () => { calls.push("push"); },
+    selectTab: (tab) => { calls.push(tab); },
+  });
+  for (const tab of ["logs", "device", "monitor", "logs"]) {
+    await navigation.navigate(`/workspace/device/device?tab=${tab}`);
+  }
+  assert.deepEqual(calls, ["logs", "device", "monitor", "logs"]);
+});
+
+test("legacy log entry returns to the device and selects its log tab", async () => {
+  const s = setup();
+  const pending = s.navigation.navigate("/workspace/device/device?tab=logs");
+  await Promise.resolve();
+  s.finish();
+  await pending;
+  assert.deepEqual(s.calls, ["back", "unloaded", "logs"]);
+});

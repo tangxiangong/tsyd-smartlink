@@ -70,7 +70,7 @@ test("production mini-program contains no infusion mock session or preview entry
 });
 
 test("infusion monitor and logs retain the shared battery indicator", () => {
-  for (const file of ["miniprogram/workspace/device/infusion-pump-workspace.tsx", "miniprogram/workspace/logs/logs.tsx"]) {
+  for (const file of ["miniprogram/workspace/device/infusion-pump-workspace.tsx"]) {
     const source = readFileSync(file, "utf8");
     assert.match(source, /DeviceWorkspaceHeader/);
     assert.doesNotMatch(source, /showBattery=/);
@@ -356,16 +356,14 @@ test("infusion workspace keeps desktop boundaries while using Skyline-safe mobil
   assert.match(alarms, /alarm\.alarmLifecycle === AlarmLifecycle\.Transient/);
   assert.doesNotMatch(alarms, /persistent/);
   const overview = readFileSync("miniprogram/pages/overview/overview.tsx", "utf8");
-  const logsPage = readFileSync("miniprogram/workspace/logs/logs.tsx", "utf8");
+  const logsPage = readFileSync("miniprogram/workspace/logs/logs-content.tsx", "utf8");
   assert.match(overview, /sources=\{alarmSources\}/);
   assert.match(overview, /showDeviceName/);
   assert.match(overview, /deviceName: session\.profile\.alias/);
   assert.match(overview, /profileId: session\.profile\.profileId/);
   assert.match(overview, /online\.filter\(\(session\) => getAlarmCount\(session\) > 0\)\.length/);
   assert.match(alarms, /className="alarm-toast-copy"/);
-  assert.match(logsPage, /<RealtimeAlarmCenter/);
-  assert.match(logsPage, /profileId=\{storageSession\.profile\.profileId\}/);
-  assert.match(logsPage, /logs=\{storageSession\.liveLogs\}/);
+  assert.doesNotMatch(logsPage, /<RealtimeAlarmCenter/);
   assert.match(workspace, /infusionModeSupportsDropRate/);
   assert.match(workspace, /src="\/assets\/infusion-pump-apparatus\.svg"/);
   assert.match(workspace, /setInterval\(\(\) => setMotionTimeMs\(Date\.now\(\)\), 50\)/);
@@ -377,7 +375,7 @@ test("infusion workspace keeps desktop boundaries while using Skyline-safe mobil
   assert.match(styles, /\.pressure-band \.is-high[^}]*background: #ef625c/);
   assert.doesNotMatch(styles, /display:\s*grid|grid-template/);
   assert.doesNotMatch(styles, /\binset\s*:|:not\(|@media \(max-width: 360px\)/);
-  assert.match(logs, /<LogsPage requiredProfileId=\{2\}/);
+  assert.match(logs, /export \{ default \} from "\.\.\/logs\/logs"/);
   assert.doesNotMatch(logs, /getSessionLogs|paginateLogs|appendLogs/);
   const controller = readFileSync("miniprogram/services/device-controller.ts", "utf8");
   assert.match(controller, /void loadBleLogStorage\(profile\.address\)/);

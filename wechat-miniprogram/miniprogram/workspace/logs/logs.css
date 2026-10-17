@@ -17,15 +17,6 @@
   margin-bottom: 0;
 }
 
-.logs-section-heading {
-  min-height: 40rpx;
-  display: flex;
-  align-items: center;
-  color: var(--primary);
-  font-size: 25rpx;
-  line-height: 36rpx;
-  font-weight: 850;
-}
 
 .logs-no-session {
   min-height: 420rpx;

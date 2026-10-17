@@ -90,7 +90,7 @@ test("Profile 2 history filters accept its independent catalog without CPR colli
 
 test("infusion log page reuses remote cursor pagination and resumable export", () => {
   const wrapper = readFileSync("miniprogram/workspace/infusion-logs/infusion-logs.tsx", "utf8");
-  const shared = readFileSync("miniprogram/workspace/logs/logs.tsx", "utf8");
+  const shared = readFileSync("miniprogram/workspace/logs/logs-content.tsx", "utf8");
   const transport = readFileSync("miniprogram/transports/ble-transport.ts", "utf8");
   const wifiTransport = readFileSync("miniprogram/transports/wifi-transport.ts", "utf8");
   const storageBar = readFileSync("miniprogram/components/log-storage-bar/log-storage-bar.tsx", "utf8");
@@ -98,7 +98,7 @@ test("infusion log page reuses remote cursor pagination and resumable export", (
   const overlay = readFileSync("miniprogram/components/log-export-overlay/log-export-overlay.tsx", "utf8");
   const diagnostics = readFileSync("miniprogram/transports/log-protocol-diagnostics.ts", "utf8");
   const lifecycle = readFileSync("miniprogram/transports/request-write-lifecycle.ts", "utf8");
-  assert.match(wrapper, /<LogsPage requiredProfileId=\{2\}/);
+  assert.match(wrapper, /export \{ default \} from "\.\.\/logs\/logs"/);
   assert.doesNotMatch(wrapper, /getSessionLogs|paginateLogs|slice\(/);
   assert.match(shared, /loadBleHistoryPage/);
   assert.match(shared, /logExportTask\.start/);

@@ -6,7 +6,7 @@ type Driver = {
   root: (url: string) => Promise<unknown>;
   replace: (url: string) => Promise<unknown>;
   push: (url: string) => Promise<unknown>;
-  selectTab: (tab: "monitor" | "device") => void;
+  selectTab: (tab: "monitor" | "device" | "logs") => void;
 };
 
 export function createNavigator(driver: Driver) {
@@ -28,8 +28,8 @@ export function createNavigator(driver: Driver) {
         }
         // A departing profile-specific log page must not see the new selection.
         onArrive?.();
-        const tab = /[?&]tab=(monitor|device)(?:&|$)/.exec(url)?.[1];
-        if ((tab === "monitor" || tab === "device") && (plan.kind === "back" || plan.kind === "stay")) {
+        const tab = /[?&]tab=(monitor|device|logs)(?:&|$)/.exec(url)?.[1];
+        if ((tab === "monitor" || tab === "device" || tab === "logs") && (plan.kind === "back" || plan.kind === "stay")) {
           driver.selectTab(tab);
         }
       });

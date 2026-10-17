@@ -1,3 +1,4 @@
+import { LogsContent } from "../logs/logs-content";
 import { usePageVisible } from "../../components/app-chrome/page-visibility";
 import { useWorkspaceTab } from "../../services/use-workspace-tab";
 import { navigateApp } from "../../services/navigation";
@@ -23,6 +24,7 @@ import "./injection-pump-workspace.css";
 export function InjectionPumpWorkspace({ session }: { session: DeviceSession }) {
   const visible = usePageVisible();
   const [tab, setTab] = useWorkspaceTab();
+  const [scrollTarget, setScrollTarget] = useState("");
   const [disconnecting, setDisconnecting] = useState(false);
   const [error, setError] = useState("");
   const state = session.injectionTelemetry;
@@ -51,11 +53,12 @@ export function InjectionPumpWorkspace({ session }: { session: DeviceSession }) 
     finally { setDisconnecting(false); }
   }
   const mismatch = model && state?.status && model.channels !== state.status.channelCount;
-  return <FixedDeviceWorkspace className="workspace injection-workspace" header={
-      <DeviceWorkspaceHeader session={session} activeTab={tab} modelName={model?.model} disconnecting={disconnecting} onSelectTab={(next) => { if (next === "logs") void navigateApp("/workspace/injection-logs/injection-logs"); else setTab(next); }} onDisconnect={() => void disconnect()} />
+  return <FixedDeviceWorkspace className="workspace injection-workspace" scrollIntoView={scrollTarget} header={
+      <DeviceWorkspaceHeader session={session} activeTab={tab} modelName={model?.model} disconnecting={disconnecting} onSelectTab={setTab} onDisconnect={() => void disconnect()} />
     }>
     {error && <View className="disconnect-error" role="alert">{error}</View>}
-    {tab === "device" ? <DeviceVersionInfo session={session} modelName={model?.model ?? "--"} />
+    {tab === "logs" ? <LogsContent session={session} onScrollTarget={setScrollTarget} />
+      : tab === "device" ? <DeviceVersionInfo session={session} modelName={model?.model ?? "--"} />
       : !model || mismatch ? <View className="surface injection-info" role="alert">型号与通道信息不匹配，无法显示监护数据。</View>
       : Array.from({ length: model.channels }, (_, index) => session.connectionState === "connected" && state?.channels[index]?.live?.connected ? <Channel key={index} index={index} channel={state.channels[index]} en={false} online /> : null)}
     <RealtimeAlarmCenter sources={[{ id: session.profile.sessionId, profileId: 3, deviceName: session.profile.alias, logs: session.liveLogs, currentAlarms: createInjectionCurrentAlarms(state, session.lastSync) }]} />

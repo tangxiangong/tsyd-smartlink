@@ -224,7 +224,6 @@
 .app-frame .workspace-tab-active { color: var(--base-content); box-shadow: 0 1PX 3PX rgba(0, 0, 0, 0.1); }
 .app-frame .badge { font-size: 12PX; line-height: 18PX; font-weight: 500; }
 .app-frame .section-title,
-.app-frame .logs-section-heading,
 .app-frame .filter-panel-title { font-size: 14PX; line-height: 20PX; font-weight: 600; letter-spacing: 0; }
 .app-frame .overview-subtitle,
 .app-frame .stat-label,
