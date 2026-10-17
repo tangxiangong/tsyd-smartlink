@@ -12,6 +12,8 @@ const RX_UUID = "49535343-1E4D-4BD9-BA61-23C647249616";
 
 export const BLE_TEST_ENDPOINT = { host: "192.168.1.50", port: 9000 };
 
+type BleRequestHandler = (frame: CprFrame) => CprFrame | undefined;
+
 /** Answers the transparent-transport link exactly as the firmware does. */
 class FakeBlePeripheral {
   readonly decoder = new CprFrameStreamDecoder();
@@ -20,12 +22,13 @@ class FakeBlePeripheral {
     readonly deviceId: string,
     readonly pairingPin: string,
     private readonly emit: (frame: CprFrame) => void,
+    private readonly onRequest?: BleRequestHandler,
   ) {}
 
   write(chunk: ArrayBuffer): void {
     for (const decoded of this.decoder.push(chunk)) {
       if (decoded instanceof Error) throw decoded;
-      const reply = this.replyTo(decoded);
+      const reply = this.onRequest?.(decoded) ?? this.replyTo(decoded);
       if (reply) setTimeout(() => this.emit(reply), 0);
     }
   }
@@ -57,7 +60,7 @@ class FakeBlePeripheral {
 
 export interface FakeBleEnvironment {
   /** Adds a peripheral the transport can connect to. */
-  addDevice(deviceId: string, pairingPin: string): void;
+  addDevice(deviceId: string, pairingPin: string, onRequest?: BleRequestHandler): void;
   /** Contents of the encrypted trusted-device storage key, as stored. */
   storedTrustedDevices(): Array<Record<string, unknown>>;
   seedStorage(key: string, data: unknown): void;
@@ -139,10 +142,10 @@ export function installFakeBle(): FakeBleEnvironment {
   });
 
   return {
-    addDevice(deviceId, pairingPin) {
+    addDevice(deviceId, pairingPin, onRequest) {
       peripherals.set(
         deviceId,
-        new FakeBlePeripheral(deviceId, pairingPin, (frame) => notify(deviceId, frame)),
+        new FakeBlePeripheral(deviceId, pairingPin, (frame) => notify(deviceId, frame), onRequest),
       );
     },
     storedTrustedDevices() {

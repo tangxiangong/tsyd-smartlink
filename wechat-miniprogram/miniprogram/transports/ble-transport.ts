@@ -320,17 +320,17 @@ async function establishBleLink(
 
 export async function startBleStream(peripheralId: string): Promise<void> {
   const session = requireSession(peripheralId);
-  await command(session, FrameType.StartStream);
+  await runLogOperation(session, () => command(session, FrameType.StartStream));
 }
 
 export async function stopBleStream(peripheralId: string): Promise<void> {
   const session = requireSession(peripheralId);
-  await command(session, FrameType.StopStream);
+  await runLogOperation(session, () => command(session, FrameType.StopStream));
 }
 
 export async function getBleStatus(peripheralId: string) {
   const session = requireSession(peripheralId);
-  const frame = await request(session, FrameType.GetStatus, [], [FrameType.Status]);
+  const frame = await runLogOperation(session, () => request(session, FrameType.GetStatus, [], [FrameType.Status]));
   if (session.profileId === INJECTION_PROFILE_ID) {
     const decoded = decodeInjectionFrame({ profileId: frame.profileId, opcode: frame.frameType, payload: frame.payload });
     if (decoded?.kind !== "status") throw new Error("设备状态响应格式不正确");
@@ -341,7 +341,7 @@ export async function getBleStatus(peripheralId: string) {
 
 export async function getBleBattery(peripheralId: string) {
   const session = requireSession(peripheralId);
-  const frame = await request(session, FrameType.GetBattery, [], [FrameType.Battery]);
+  const frame = await runLogOperation(session, () => request(session, FrameType.GetBattery, [], [FrameType.Battery]));
   return decodeBatteryPayload(frame.payload);
 }
 

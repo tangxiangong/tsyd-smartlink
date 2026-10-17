@@ -6,8 +6,14 @@ import {
   connectBleDevice,
   connectBleForWifiOnboarding,
   disconnectBleDevice,
+  getBleBattery,
+  getBleStatus,
+  getBleUsageTime,
   provisionWifiOverBle,
+  startBleStream,
+  stopBleStream,
 } from "../miniprogram/transports/ble-transport";
+import { createCprFrame, FrameType, type CprFrame } from "../miniprogram/protocol/cpr-protocol";
 import { isExplicitBleInvalidPin } from "../miniprogram/services/connection-recovery";
 import type { BleDevice } from "../miniprogram/services/types";
 
@@ -77,6 +83,56 @@ test("only an explicit wrong BLE PIN invalidates stored trust", () => {
   assert.equal(isExplicitBleInvalidPin(new Error("蓝牙配对码错误")), true);
   assert.equal(isExplicitBleInvalidPin(new Error("蓝牙配对失败次数过多，请 30 秒后重试")), false);
   assert.equal(isExplicitBleInvalidPin(new Error("等待蓝牙响应超时")), false);
+});
+
+test("BLE battery, status and stream commands wait for complete usage snapshots", async () => {
+  const requests: CprFrame[] = [];
+  let token = 0;
+  let firstPageStarted!: () => void;
+  const firstPage = new Promise<void>((resolve) => { firstPageStarted = resolve; });
+  ble.addDevice("usage-device", "123456", (frame) => {
+    requests.push(frame);
+    const answer = (type: FrameType, payload: ArrayLike<number>) => createCprFrame(type, frame.seq, payload);
+    if (frame.frameType === FrameType.GetUsageTime) {
+      const page = frame.payload[0];
+      if (page === 0) token++;
+      else assert.equal(frame.payload[1], token);
+      const payload = new Uint8Array(28);
+      payload.set([page, 1, 1, token]);
+      payload[8] = token;
+      firstPageStarted();
+      return answer(FrameType.UsageTime, payload);
+    }
+    if (frame.frameType === FrameType.GetBattery) return answer(FrameType.Battery, [90, 1, 0, 16, 0, 32, 0]);
+    if (frame.frameType === FrameType.GetStatus) return answer(FrameType.Status, [0, 0, 0, 0, 0, 0, 80, 0, 0, 0]);
+    return undefined;
+  });
+  const profile = await connectBleDevice({ ...device, peripheralId: "usage-device" }, "使用时长测试", "123456");
+  try {
+    requests.length = 0;
+    const first = getBleUsageTime(profile.address);
+    // Start the other reads while page zero is still awaiting its BLE response.
+    await Promise.race([firstPage, first]);
+    const [firstUsage, secondUsage, battery, , status] = await Promise.all([
+      first,
+      getBleUsageTime(profile.address),
+      getBleBattery(profile.address),
+      startBleStream(profile.address),
+      getBleStatus(profile.address),
+      stopBleStream(profile.address),
+    ]);
+    assert.equal(firstUsage.totalSeconds, 1);
+    assert.equal(secondUsage.totalSeconds, 2);
+    assert.equal(battery.stateOfHealthPercent, 90);
+    assert.equal(status?.batteryPercent, 80);
+    assert.deepEqual(requests.map(frame => [frame.frameType, ...frame.payload]), [
+      [FrameType.GetUsageTime, 0], [FrameType.GetUsageTime, 1, 1], [FrameType.GetUsageTime, 2, 1],
+      [FrameType.GetUsageTime, 0], [FrameType.GetUsageTime, 1, 2], [FrameType.GetUsageTime, 2, 2],
+      [FrameType.GetBattery], [FrameType.StartStream], [FrameType.GetStatus], [FrameType.StopStream],
+    ]);
+  } finally {
+    await disconnectBleDevice(profile.address);
+  }
 });
 
 test.after(() => ble.restore());
