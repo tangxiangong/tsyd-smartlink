@@ -8,7 +8,7 @@
 .usage-time-totals { display: flex; flex-direction: row; gap: 24rpx; padding: 24rpx; }
 .usage-time-total-item { flex: 1; min-width: 0; }
 .usage-time-label { display: block; color: var(--muted); font-size: 24rpx; line-height: 36rpx; }
-.usage-time-total { display: block; margin-top: 8rpx; font-size: 34rpx; line-height: 48rpx; font-weight: 800; font-variant-numeric: tabular-nums; word-break: break-all; }
+.usage-time-total { display: block; margin-top: 8rpx; font-size: 34rpx; line-height: 48rpx; font-weight: 800; font-feature-settings: "tnum"; word-break: break-all; }
 .usage-time-days { padding: 20rpx 24rpx; border-top: 1rpx solid var(--base-300); }
 .usage-time-day { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12rpx; padding: 16rpx 0; border-bottom: 1rpx solid var(--base-300); font-size: 26rpx; line-height: 38rpx; }
-.usage-time-duration { font-weight: 650; font-variant-numeric: tabular-nums; }
+.usage-time-duration { font-weight: 650; font-feature-settings: "tnum"; }
