@@ -436,7 +436,7 @@ export function decodeLogEventPayload(payload: ArrayLike<number>, sessionId: str
     sessionId,
     level,
     module: logModuleLabel(module),
-    eventName: logEventLabel(code),
+    eventName: logEventLabel(code, arg0, arg1),
     code,
     arg0,
     arg1,
@@ -612,16 +612,7 @@ export function mccHistorySummary(code: number, flags: number, p: Uint8Array): s
   if (code === 0x0601) return "开机初始化完成";
   if (code === 0x0109) return "按压头归位完成";
   if (code === 0x0603) {
-    const reasons: Record<number, string> = {
-      0xe001: "系统异常处理故障", 0xe101: "处理器不可屏蔽中断",
-      0xe102: "处理器硬故障", 0xe103: "处理器内存故障",
-      0xe104: "处理器总线故障", 0xe105: "处理器用法故障",
-      0xe201: "任务栈溢出", 0xe202: "系统内存不足",
-      0xe203: "系统配置故障", 0xe204: "任务看门狗超时",
-    };
-    const devices = ["系统硬件故障", "按压电机自检故障", "光耦传感器自检故障", "LED板自检故障", "通气风扇自检故障", "从控板通信自检故障"];
-    return reasons[p.length >= 2 ? readU16Le(p, 0) : 0]
-      ?? devices[p.length >= 3 ? p[2] : 0] ?? "系统硬件故障";
+    return systemHardwareFaultEventLabel(p.length >= 2 ? readU16Le(p, 0) : 0, p.length >= 3 ? p[2] : 0);
   }
   return logEventLabel(code);
 }
@@ -698,13 +689,14 @@ export function logModuleLabel(module: number): string {
   );
 }
 
-export function logEventLabel(code: number): string {
+export function logEventLabel(code: number, arg0?: number, arg1 = 0): string {
+  if (code === 0x060b) return arg0 === undefined ? "报警发生" : activeAlarmName(arg0);
+  if (code === 0x0603) return systemHardwareFaultEventLabel(arg0 ?? 0, arg1);
   return (
     {
       0x0110: "按压异常",
       0x0306: "电池通信异常",
       0x0405: "通气异常",
-      0x060b: "报警发生",
       0x0708: "手柄供电控制失败",
       0x0709: "手柄供电控制恢复",
       0x070a: "手柄通信恢复",
@@ -741,7 +733,6 @@ export function logEventLabel(code: number): string {
       0x0502: "无线模组故障",
       0x0601: "初始化完成",
       0x0602: "开机",
-      0x0603: "系统硬件故障",
       0x0604: "从控通信就绪",
       0x0605: "系统错误：主从 SPI 通信异常",
       0x0606: "用户操作",
@@ -813,7 +804,7 @@ function logEventSummary(code: number, arg0: number, arg1: number): string {
     }
     case 0x0601: return arg0 > 0 ? `系统初始化完成，用时 ${arg0} ms` : "系统初始化已完成";
     case 0x0602: return "设备已开机";
-    case 0x0603: return "系统硬件自检发现故障";
+    case 0x0603: return systemHardwareFaultSummary(arg0, arg1);
     case 0x0604: return arg1 > 0 ? `主控与从控通信已建立，自检用时 ${arg1} ms` : "主控与从控通信已建立";
     case 0x0605: return "系统错误：主从 SPI 通信异常，请检查连接";
     case 0x0606: return "操作员执行了一项设备操作";
@@ -830,6 +821,49 @@ function logEventSummary(code: number, arg0: number, arg1: number): string {
     case 0x0707: return "手柄通信异常，请检查连接";
     default: return invalid();
   }
+}
+
+function systemHardwareFaultEventLabel(arg0: number, arg1: number): string {
+  const reasons: Record<number, string> = {
+    0xe001: "系统异常处理故障", 0xe101: "处理器不可屏蔽中断",
+    0xe102: "处理器硬故障", 0xe103: "处理器内存故障",
+    0xe104: "处理器总线故障", 0xe105: "处理器用法故障",
+    0xe201: "任务栈溢出", 0xe202: "系统内存不足",
+    0xe203: "系统配置故障", 0xe204: "任务看门狗超时",
+  };
+  const devices = ["系统硬件故障", "按压电机自检故障", "光耦传感器自检故障", "LED板自检故障", "通气风扇自检故障", "从控板通信自检故障"];
+  return reasons[arg0] ?? devices[arg1 & 0xff] ?? "系统硬件故障";
+}
+
+function systemHardwareFaultSummary(arg0: number, arg1: number): string {
+  switch (arg0) {
+    case 0xe001: return "系统进入异常处理并复位";
+    case 0xe101: return "处理器发生不可屏蔽中断并复位";
+    case 0xe102: return "处理器发生硬故障并复位";
+    case 0xe103: return "处理器发生内存管理故障并复位";
+    case 0xe104: return "处理器发生总线故障并复位";
+    case 0xe105: return "处理器发生用法故障并复位";
+    case 0xe201: return "FreeRTOS 任务栈溢出，系统已复位";
+    case 0xe202: return "FreeRTOS 动态内存分配失败，系统已复位";
+    case 0xe203: return "系统配置断言失败，系统已复位";
+    case 0xe204: return watchdogTimeoutSummary(arg1);
+  }
+  switch (arg1 & 0xff) {
+    case 1: return "按压电机自检失败，请检查电机供电和通信连接";
+    case 2: return "光耦传感器自检失败，请检查传感器板供电和通信连接";
+    case 3: return "LED板自检失败，请检查LED板供电和通信连接";
+    case 4: return "通气风扇自检失败，请检查风扇供电和控制连接";
+    case 5: return "从控板 SPI 通信自检失败，请检查从控板供电和 SPI 连接";
+    default: return "系统硬件故障，记录未包含具体外设归因";
+  }
+}
+
+function watchdogTimeoutSummary(taskMask: number): string {
+  const labels = ["按压控制", "光耦采集", "操作界面", "电池管理", "从控通信", "日志存储", "调试通信"];
+  const tasks = labels.filter((_, index) => (taskMask & (1 << index)) !== 0);
+  return tasks.length > 0
+    ? `系统因任务看门狗超时复位，超时任务：${tasks.join("、")}`
+    : "系统因任务看门狗超时复位，未记录超时任务";
 }
 
 function co2StateSummary(arg0: number, arg1: number): string {

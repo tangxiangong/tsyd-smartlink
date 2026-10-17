@@ -10,6 +10,7 @@ import {
   decodeSetupAuthChallenge,
   decodeLogDayPayload,
   decodeLogEventPayload,
+  logEventLabel,
   decodeLogModuleUsagePayload,
   decodeLogStoragePayload,
   decodeSessionClosing,
@@ -428,6 +429,44 @@ test("new MCC alarms decode and retain product warning severity", () => {
     assert.equal(createCprCurrentAlarm(code,"12:00")?.level,code===0x0306?"WARN":"ERROR");
     assert.notEqual(createCprCurrentAlarm(code,"12:00")?.event,"设备状态数据异常");
     assert.equal(decodeLogEventPayload([code===0x0306?1:2,code>>8,code&255,code>>8,0,0,0,0],"session").code,code);
+  }
+});
+
+test("CPR live logs use firmware alarm levels while stored logs retain all levels", () => {
+  assert.equal(decodeLogEventPayload([1, 3, 4, 3, 0, 0, 0, 0], "session").level, "WARN");
+  assert.equal(decodeLogEventPayload([2, 1, 15, 1, 0, 0, 0, 0], "session").level, "ERROR");
+  for (const level of [0, 3, 4, 255]) {
+    assert.throws(() => decodeLogEventPayload([level, 1, 15, 1, 0, 0, 0, 0], "session"));
+  }
+  for (const [level, name] of ["INFO", "WARN", "ERROR", "DEBUG"].entries()) {
+    const record = wirelessHistory(0x0602, []);
+    record[4] = level;
+    assert.equal(decodeStoredLogPayload(record, 20261016, 0).level, name);
+  }
+});
+
+test("CPR realtime alarm episodes use their concrete desktop alarm titles", () => {
+  assert.equal(logEventLabel(0x060b), "报警发生");
+  assert.equal(logEventLabel(0x0603), "系统硬件故障");
+  for (const [id, title] of [[9, "按压异常"], [11, "电池通信异常"], [12, "系统错误：主从 SPI 通信异常"]] as const) {
+    const event = decodeLogEventPayload([2, 6, 11, 6, id, 0, 0, 0], "session");
+    assert.equal(event.eventName, title);
+    assert.equal(event.summary, title);
+  }
+});
+
+test("CPR realtime system faults preserve desktop reset and self-check details", () => {
+  const cases = [
+    [0xe102, 0, "处理器硬故障", "处理器发生硬故障并复位"],
+    [0xe204, 3, "任务看门狗超时", "系统因任务看门狗超时复位，超时任务：按压控制、光耦采集"],
+    [0xe204, 0, "任务看门狗超时", "系统因任务看门狗超时复位，未记录超时任务"],
+    [0, 5, "从控板通信自检故障", "从控板 SPI 通信自检失败，请检查从控板供电和 SPI 连接"],
+    [0, 0, "系统硬件故障", "系统硬件故障，记录未包含具体外设归因"],
+  ] as const;
+  for (const [arg0, arg1, title, summary] of cases) {
+    const event = decodeLogEventPayload([2, 6, 3, 6, arg0 & 255, arg0 >> 8, arg1 & 255, arg1 >> 8], "session");
+    assert.equal(event.eventName, title);
+    assert.equal(event.summary, summary);
   }
 });
 

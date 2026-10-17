@@ -917,10 +917,8 @@ impl TargetsPayload {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogLevel {
-    Info,
     Warn,
     Error,
-    Debug,
 }
 
 impl TryFrom<u8> for LogLevel {
@@ -928,10 +926,8 @@ impl TryFrom<u8> for LogLevel {
 
     fn try_from(value: u8) -> Result<Self, ProtocolError> {
         match value {
-            0 => Ok(Self::Info),
             1 => Ok(Self::Warn),
             2 => Ok(Self::Error),
-            3 => Ok(Self::Debug),
             _ => Err(ProtocolError::InvalidPayload),
         }
     }
@@ -3051,7 +3047,7 @@ mod tests {
 
     #[test]
     fn rejects_live_and_stored_events_without_facade_adapters() {
-        let live = [0, 6, 0x99, 0x09, 0, 0, 0, 0];
+        let live = [2, 6, 0x99, 0x09, 0, 0, 0, 0];
         let stored = [0, 0, 0, 0, 0, 6, 0x99, 0x09, 0, 0, 0, 0];
 
         assert_eq!(
@@ -3080,13 +3076,18 @@ mod tests {
     }
 
     #[test]
-    fn slave_link_check_info_explains_the_reason() {
-        let payload = [0, 6, 0x04, 0x06, 5, 0, 4, 0];
-        let log = LogEventPayload::decode(&payload).unwrap();
-
-        assert_eq!(log.level, LogLevel::Info);
-        assert_eq!(log.event_label(), "从控通信就绪");
-        assert_eq!(log.summary(), "主控与从控通信已建立，自检用时 4 ms");
+    fn realtime_logs_accept_only_firmware_warning_and_error_levels() {
+        for (level, expected) in [(1, LogLevel::Warn), (2, LogLevel::Error)] {
+            let payload = [level, 5, 0x01, 0x05, 0, 0, 0, 0];
+            assert_eq!(LogEventPayload::decode(&payload).unwrap().level, expected);
+        }
+        for level in [0, 3, 4, 255] {
+            let payload = [level, 5, 0x01, 0x05, 0, 0, 0, 0];
+            assert_eq!(
+                LogEventPayload::decode(&payload),
+                Err(ProtocolError::InvalidPayload)
+            );
+        }
     }
 
     #[test]

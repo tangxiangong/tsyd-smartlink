@@ -2858,10 +2858,8 @@ fn cpr_mode_name(mode: CprMode) -> &'static str {
 
 fn log_level_name(level: LogLevel) -> &'static str {
     match level {
-        LogLevel::Info => "INFO",
         LogLevel::Warn => "WARN",
         LogLevel::Error => "ERROR",
-        LogLevel::Debug => "DEBUG",
     }
 }
 
