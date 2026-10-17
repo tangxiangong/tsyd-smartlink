@@ -27,15 +27,25 @@ const pageTitles: Record<AppPage, string> = {
 export function AppChrome({ children, page }: PropsWithChildren<{ page: AppPage }>) {
   const snapshot = useAppStore();
   const [visible, setVisible] = useState(true);
+  const [deviceListOpen, setDeviceListOpen] = useState(false);
   useDidShow(() => setVisible(true));
-  useDidHide(() => setVisible(false));
+  useDidHide(() => {
+    setVisible(false);
+    setDeviceListOpen(false);
+  });
   const [layout, setLayout] = useState(readMobileLayout);
   const [systemTheme, setSystemTheme] = useState(getSystemTheme);
   const dark = systemTheme === "dark";
   const activeSessionId = snapshot.activeSessionId;
   const activeDeviceIndex = snapshot.sessions.findIndex((session) => session.profile.sessionId === activeSessionId);
-  const deviceRailContentWidth = 73 + snapshot.sessions.length * 156;
-  const deviceRailViewportWidth = Math.min(layout.windowWidth - 32, deviceRailContentWidth);
+  const activeDevice = snapshot.sessions[activeDeviceIndex];
+  const activeDeviceLabel = activeDevice
+    ? activeDevice.profile.alias || activeDevice.profile.productNumber || `设备 ${activeDeviceIndex + 1}`
+    : "设备列表";
+
+  useEffect(() => {
+    if (snapshot.sessions.length === 0) setDeviceListOpen(false);
+  }, [snapshot.sessions.length]);
 
   useEffect(() => {
     const updateLayout = () => setLayout(readMobileLayout());
@@ -63,10 +73,12 @@ export function AppChrome({ children, page }: PropsWithChildren<{ page: AppPage 
   }, [snapshot.sessionNotice]);
 
   function navigate(url: string): void {
+    setDeviceListOpen(false);
     void navigateApp(url);
   }
 
   function openSession(sessionId: string): void {
+    setDeviceListOpen(false);
     void navigateApp("/workspace/device/device", () => setActiveSession(sessionId));
   }
 
@@ -99,20 +111,8 @@ export function AppChrome({ children, page }: PropsWithChildren<{ page: AppPage 
       <View className={`app-content ${snapshot.sessions.length > 0 ? "app-content-with-rail" : ""}`}>{children}</View>
 
       {snapshot.sessions.length > 0 && (
-        <ScrollView
-          className="device-tab-rail"
-          style={{ width: `${deviceRailViewportWidth}px` }}
-          scrollX
-          scrollIntoView={page === "overview" ? "switcher-home" : `switcher-device-${activeDeviceIndex}`}
-          enhanced
-          showScrollbar={false}
-          aria-label="设备切换"
-        >
-          <View
-            className="device-tab-rail-inner"
-            role="group"
-            style={{ width: `${deviceRailContentWidth}px` }}
-          >
+        <View className="device-tab-rail" aria-label="设备切换">
+          <View className="device-tab-rail-inner" role="group">
             <Button
               id="switcher-home"
               className="device-tab-button device-tab-home"
@@ -126,20 +126,62 @@ export function AppChrome({ children, page }: PropsWithChildren<{ page: AppPage 
               </View>
             </Button>
             <View className="device-tab-divider" />
-            <View className="device-tab-devices">
+            <Button
+              className="device-tab-button device-tab-list-trigger"
+              size="mini"
+              aria-label={`${activeDeviceLabel}，打开设备列表，共 ${snapshot.sessions.length} 台`}
+              aria-expanded={deviceListOpen}
+              onClick={() => setDeviceListOpen(true)}
+            >
+              <View className="device-tab-current">
+                <View className="device-tab-surface">
+                  <AppIcon
+                    name={activeDevice ? deviceTypeIcon(identifyDevice(
+                      activeDevice.profile.advertisedName,
+                      activeDevice.profile.profileId,
+                    ).type) : "devices"}
+                    tone="primary"
+                  />
+                </View>
+                <Text className="device-tab-name">{activeDeviceLabel}</Text>
+              </View>
+              <Text className="device-tab-count">{snapshot.sessions.length} 台</Text>
+              <AppIcon name="chevron-left" tone="muted" className="device-tab-list-chevron" />
+            </Button>
+          </View>
+        </View>
+      )}
+
+      {deviceListOpen && snapshot.sessions.length > 0 && (
+        <View className="device-list-backdrop" role="presentation" catchMove onClick={() => setDeviceListOpen(false)}>
+          <View className="device-list-panel" role="dialog" aria-modal="true" aria-label="设备列表" onClick={(event) => event.stopPropagation()}>
+            <View className="device-list-heading">
+              <Text className="device-list-title">设备列表</Text>
+              <Text className="device-list-count">{snapshot.sessions.length} 台设备</Text>
+              <Button className="device-list-close" aria-label="关闭设备列表" onClick={() => setDeviceListOpen(false)}>
+                <AppIcon name="close" tone="content" />
+              </Button>
+            </View>
+            <ScrollView
+              className="device-list-scroll"
+              style={{ height: `${Math.min(snapshot.sessions.length * 80, layout.windowHeight * 0.6)}px` }}
+              scrollY
+              enhanced
+              showScrollbar={false}
+            >
               {snapshot.sessions.map((session, index) => {
                 const selected = page !== "overview" && activeSessionId === session.profile.sessionId;
                 const runState = session.infusionTelemetry?.runState ?? session.status?.state;
                 const fault = runState === "fault";
                 const online = session.connectionState === "connected";
                 const label = session.profile.alias || session.profile.productNumber || `设备 ${index + 1}`;
+                const stateLabel = fault ? "故障" : online ? "已连接" : "已断开";
                 return (
                   <Button
-                    id={`switcher-device-${index}`}
-                    className={`device-tab-button device-tab-named ${selected ? "device-tab-named-selected" : ""}`}
+                    className={`device-tab-button device-list-row ${selected ? "device-list-row-selected" : ""}`}
                     size="mini"
                     key={session.profile.sessionId}
-                    aria-label={`${index + 1}，${label}`}
+                    aria-label={`${index + 1}，${label}，${stateLabel}${selected ? "，当前设备" : ""}`}
                     aria-selected={selected}
                     onClick={() => openSession(session.profile.sessionId)}
                   >
@@ -150,17 +192,21 @@ export function AppChrome({ children, page }: PropsWithChildren<{ page: AppPage 
                           session.profile.advertisedName,
                           session.profile.profileId,
                         ).type)}
-                        tone={selected ? "primary" : "muted"}
+                        tone={fault ? "error" : online ? "primary" : "muted"}
                       />
                       <View className={`device-tab-state ${fault ? "device-tab-fault" : online ? "device-tab-online" : "device-tab-offline"}`} />
                     </View>
-                    <Text className="device-tab-name">{label}</Text>
+                    <View className="device-list-copy">
+                      <Text className="device-tab-name">{label}</Text>
+                      <Text className={`device-list-status ${fault ? "device-list-status-fault" : ""}`}>{stateLabel}</Text>
+                    </View>
+                    {selected && <Text className="device-list-current">当前设备</Text>}
                   </Button>
                 );
               })}
-            </View>
+            </ScrollView>
           </View>
-        </ScrollView>
+        </View>
       )}
       <LogExportOverlay />
     </View>
@@ -187,8 +233,8 @@ function readMobileLayout() {
     const info = wx.getWindowInfo();
     let capsule: WechatMiniprogram.ClientRect | undefined;
     try { capsule = wx.getMenuButtonBoundingClientRect(); } catch { /* Use safe fallback geometry. */ }
-    return { platform, windowWidth: info.windowWidth, ...navigationMetrics(platform, info.windowWidth, info.statusBarHeight, capsule) };
+    return { platform, windowWidth: info.windowWidth, windowHeight: info.windowHeight, ...navigationMetrics(platform, info.windowWidth, info.statusBarHeight, capsule) };
   } catch {
-    return { platform, windowWidth: 375, ...navigationMetrics(platform, 375, 20) };
+    return { platform, windowWidth: 375, windowHeight: 667, ...navigationMetrics(platform, 375, 20) };
   }
 }

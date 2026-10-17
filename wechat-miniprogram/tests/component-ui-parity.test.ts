@@ -39,10 +39,6 @@ test("global chrome keeps page navigation and device switching without a second 
   assert.match(chrome, /device-tab-index">\{index \+ 1\}/);
   assert.match(chrome, /device-tab-fault[\s\S]*device-tab-online[\s\S]*device-tab-offline/);
   assert.match(chromeCss, /\.device-tab-button\s*\{[^}]*width:\s*84rpx;[^}]*flex:\s*0 0 84rpx/s);
-  assert.match(chrome, /const deviceRailContentWidth = 73 \+ snapshot\.sessions\.length \* 156/);
-  assert.match(chrome, /const deviceRailViewportWidth = Math\.min\(layout\.windowWidth - 32, deviceRailContentWidth\)/);
-  assert.match(chrome, /style=\{\{ width: `\$\{deviceRailViewportWidth\}px` \}\}/);
-  assert.match(chrome, /style=\{\{ width: `\$\{deviceRailContentWidth\}px` \}\}/);
   assert.doesNotMatch(chromeCss, /width:\s*max-content/);
   assert.match(chromeCss, /\.device-tab-surface\s*\{[^}]*width:\s*72rpx;[^}]*height:\s*72rpx/s);
   assert.match(chromeCss, /\.device-tab-surface \.app-icon\s*\{[^}]*width:\s*60rpx;[^}]*height:\s*60rpx/s);

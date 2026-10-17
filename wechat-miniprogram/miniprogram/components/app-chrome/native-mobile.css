@@ -198,7 +198,6 @@
 .app-frame .device-tab-rail-inner { height: 56PX; gap: 8PX; }
 .app-frame .device-tab-button { width: 48PX; min-width: 48PX; max-width: 48PX; height: 48PX; min-height: 48PX; flex: 0 0 48PX; }
 .app-frame .device-tab-surface { width: 40PX; height: 40PX; flex: 0 0 40PX; }
-.app-frame .device-tab-devices { gap: 8PX; }
 .app-frame .device-tab-divider { width: 1PX; height: 28PX; margin: 0 8PX; flex: 0 0 1PX; }
 .app-frame .device-tab-surface .app-icon { width: 24PX; height: 24PX; }
 .app-frame .device-tab-index { font-size: 10PX; line-height: 12PX; }
@@ -267,16 +266,17 @@
 .app-frame.platform-android .field-input { border-radius: 4PX 4PX 0 0; border-bottom: 1PX solid var(--muted); }
 .app-frame.platform-android .topbar-back .app-icon { transform: rotate(180deg); }
 
-/* Device names make this a recognizable switcher, including identical models. */
-.app-frame .device-tab-named {
-  width: 148PX;
-  min-width: 148PX;
-  max-width: 148PX;
-  flex: 0 0 148PX;
+/* The bottom entry opens full-width device rows instead of a horizontal rail. */
+.app-frame .device-tab-list-trigger {
+  width: 0;
+  min-width: 0;
+  max-width: 100%;
+  flex: 1;
   justify-content: flex-start;
   padding-right: 8PX;
   gap: 6PX;
   border-radius: 12PX;
+  text-align: left;
 }
 .app-frame .device-tab-name {
   flex: 1;
@@ -289,9 +289,67 @@
   line-height: 20PX;
   font-weight: 500;
 }
-.app-frame .device-tab-named-selected { background: var(--button-surface); }
+.app-frame .device-tab-current {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6PX;
+}
+.app-frame .device-tab-current .device-tab-name {
+  flex: 0 1 auto;
+  max-width: calc(100% - 46PX);
+}
+.app-frame .device-tab-count {
+  flex: 0 0 auto;
+  padding: 2PX 8PX;
+  border-radius: 8PX;
+  background: var(--button-surface);
+  color: var(--muted);
+  font-size: 12PX;
+  line-height: 20PX;
+}
+.app-frame .device-tab-list-chevron { width: 16PX; height: 16PX; flex: 0 0 16PX; transform: rotate(90deg); }
+.app-frame .device-tab-list-trigger.is-pressed,
+.app-frame .device-list-row.is-pressed { background: var(--button-surface); }
+.app-frame .device-list-row {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: 80PX;
+  flex: 0 0 auto;
+  padding: 12PX 8PX;
+  gap: 12PX;
+  justify-content: flex-start;
+  border-radius: 12PX;
+  text-align: left;
+  line-height: 1.45;
+  white-space: normal;
+}
+.app-frame .device-list-row + .device-list-row { border-top: 1rpx solid var(--base-300); }
+.app-frame .device-list-row-selected { background: var(--button-surface); }
+.app-frame .device-list-row .device-tab-surface .app-icon { width: 28PX; height: 28PX; }
+.app-frame .device-list-row .device-tab-name { overflow: visible; white-space: normal; word-break: break-word; font-size: 15PX; line-height: 22PX; }
+.app-frame .device-list-close {
+  width: var(--touch-height);
+  min-width: var(--touch-height);
+  height: var(--touch-height);
+  min-height: var(--touch-height);
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: transparent;
+}
+.app-frame .device-list-close .app-icon { width: 20PX; height: 20PX; }
 .app-frame.platform-android .device-tab-rail { border-radius: 0; border-top: 1PX solid var(--base-300); }
-.app-frame.platform-android .device-tab-named { border-radius: 24PX; }
+.app-frame.platform-android .device-tab-list-trigger { border-radius: 24PX; }
+.app-frame.platform-android .device-list-panel { border-radius: 28PX 28PX 0 0; }
 
 .app-frame .trusted-name,
 .app-frame .session-name,
