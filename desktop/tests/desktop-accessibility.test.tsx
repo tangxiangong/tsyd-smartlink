@@ -41,11 +41,12 @@ test("all device modules expose unique tabs and labelled panels across multiple 
   }
 });
 
-test("battery headings keep their own accessible labels in multiple device pages", () => {
+test("device page sections keep unique accessible labels across multiple instances", () => {
   const markup = render(<><DevicePage profile={profile} details={null} loading={false} error={null} onRefresh={noop} />
     <DevicePage profile={profile} details={null} loading={false} error={null} onRefresh={noop} /></>);
   const labels = [...markup.matchAll(/aria-labelledby="([^"]+)"/g)].map((match) => match[1]);
-  expect(new Set(labels).size).toBe(2);
+  expect(labels.length).toBeGreaterThanOrEqual(2);
+  expect(new Set(labels).size).toBe(labels.length);
   for (const id of labels) expect(markup).toContain(`id="${id}"`);
 });
 
