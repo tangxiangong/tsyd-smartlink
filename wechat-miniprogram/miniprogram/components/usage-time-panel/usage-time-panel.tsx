@@ -53,7 +53,7 @@ export function UsageTimePanel({ profile, active }: { profile: DeviceProfile; ac
       <View className="usage-time-header">
         <View><Text className="usage-time-title">使用时长</Text><Text className="usage-time-description">仅统计治疗运行时间，按设备日期统计</Text></View>
         <Button className="usage-time-refresh" disabled={loading} aria-label="刷新使用时长" onClick={() => setRefresh(value => value + 1)}>
-          {loading ? <View className="button-spinner" /> : <AppIcon name="refresh" />}
+          <AppIcon name="refresh" className={loading ? "button-spinner" : ""} />
         </Button>
       </View>
       <View className={`usage-time-status ${warning ? "is-warning" : ""}`} role={warning ? "alert" : "status"}>{status}</View>

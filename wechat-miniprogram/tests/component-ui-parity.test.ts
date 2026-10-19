@@ -92,7 +92,6 @@ test("all icon and text buttons keep one horizontal Skyline layout", () => {
   assert.match(exportCss, /\.log-export-minimize\s*\{[^}]*width:\s*88rpx;[^}]*min-width:\s*88rpx;[^}]*max-width:\s*88rpx;[^}]*flex:\s*0 0 88rpx/s);
   assert.match(exportCss, /\.log-export-actions\s*\{[^}]*flex-wrap:\s*nowrap/s);
   assert.match(exportCss, /\.log-export-action\s*\{[^}]*width:\s*160rpx;[^}]*max-width:\s*160rpx;[^}]*flex:\s*0 0 160rpx/s);
-  assert.match(exportCss, /\.log-export-spinner\s*\{[^}]*border-radius:\s*999rpx;[^}]*box-sizing:\s*border-box/s);
   assert.match(chromeCss, /\.device-tab-surface\s*\{[^}]*flex-direction:\s*row;[^}]*flex-wrap:\s*nowrap/s);
 });
 

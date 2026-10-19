@@ -77,7 +77,7 @@ export function LogExportOverlay() {
       >
         <View className="log-export-float-icon">
           {["running", "pausing", "canceling", "finishing"].includes(task.status)
-            ? <View className="log-export-spinner" />
+            ? <AppIcon name="refresh" tone="primary" className="log-export-spinner" />
             : <AppIcon name="file-down" tone="primary" />}
         </View>
         <View className="log-export-float-copy">

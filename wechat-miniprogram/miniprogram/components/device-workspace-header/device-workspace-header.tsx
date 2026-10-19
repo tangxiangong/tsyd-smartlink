@@ -52,7 +52,7 @@ export function DeviceWorkspaceHeader({
           >
             <View className="workspace-disconnect-visual">
               {disconnecting
-                ? <View className="workspace-inline-spinner" />
+                ? <AppIcon name="refresh" tone="error" className="workspace-inline-spinner" />
                 : <AppIcon name="disconnect" tone="error" />}
             </View>
           </Button>

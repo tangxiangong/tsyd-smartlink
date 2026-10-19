@@ -364,7 +364,7 @@ function BatteryDetailsPanel({ details, loading, error, onRefresh }: { details: 
         <View className="battery-page-heading"><View className="version-panel-icon"><AppIcon name="device" tone="primary" /></View><Text className="battery-page-title">电池状态</Text></View>
         <Button className="battery-refresh-button" size="mini" disabled={loading} aria-label={loading ? "正在读取电池状态" : "刷新电池状态"} onClick={onRefresh}>
           <View className="battery-refresh-visual">
-            {loading ? <View className="button-spinner" /> : <AppIcon name="refresh" />}
+            <AppIcon name="refresh" className={loading ? "button-spinner" : ""} />
           </View>
         </Button>
       </View>

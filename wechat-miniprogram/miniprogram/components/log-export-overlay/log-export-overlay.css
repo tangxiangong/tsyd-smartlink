@@ -221,13 +221,6 @@
 }
 
 .log-export-spinner {
-  width: 26rpx;
-  height: 26rpx;
-  flex: 0 0 26rpx;
-  border: 4rpx solid rgba(14, 130, 125, 0.2);
-  border-top-color: var(--primary);
-  border-radius: 999rpx;
-  box-sizing: border-box;
   animation: log-export-spin 0.8s linear infinite;
 }
 
