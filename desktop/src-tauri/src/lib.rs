@@ -591,7 +591,9 @@ fn build_xlsx_from_rows(path: &str, rows_path: &Path) -> Result<(), String> {
         .map_err(|error| format!("无法读取 XLSX 临时数据：{error}"))?;
     let mut workbook = Workbook::new();
     let header_format = Format::new().set_bold();
-    let worksheet = workbook.add_worksheet_with_constant_memory();
+    let worksheet = workbook
+        .add_worksheet_with_constant_memory()
+        .map_err(|error| format!("无法创建 XLSX 工作表：{error}"))?;
     worksheet
         .set_name("设备日志")
         .and_then(|sheet| sheet.set_freeze_panes(1, 0))
