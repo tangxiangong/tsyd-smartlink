@@ -164,3 +164,16 @@ describe("CPR log localization", () => {
     expect(localized[1]).toEqual(unsupported);
   });
 });
+
+test("optical alarm live summaries carry the activated cause in both languages", () => {
+  const cases: [number[], string][] = [[[1, 2, 20, 24, 3, 3, 20, 24, 1, 1, 0, 0, 0, 0, 0, 0, 0, 3, 2, 0], "偏差4 mm"], [[2, 1, 81, 0, 2, 3, 20, 20, 1, 1, 20, 0, 0, 0, 0, 0, 0, 1, 20, 0], "A路通信离线"], [[3, 1, 82, 0, 1, 3, 20, 20, 1, 1, 0, 0, 20, 0, 0, 0, 0, 2, 20, 0], "B路通信离线"], [[1, 3, 21, 0, 3, 3, 60, 20, 4, 1, 0, 0, 0, 0, 5, 0, 0, 1, 5, 0], "A路位型错误"], [[1, 3, 22, 0, 3, 3, 20, 60, 1, 4, 0, 0, 0, 0, 0, 5, 0, 2, 5, 0], "B路位型错误"], [[1, 4, 21, 0, 3, 3, 73, 20, 1, 1, 0, 0, 0, 0, 5, 0, 0, 1, 5, 0], "深度超出0～72 mm"], [[1, 5, 21, 0, 3, 3, 30, 20, 8, 1, 0, 0, 0, 0, 5, 0, 0, 1, 5, 0], "未知或组合采样状态"], [[1, 6, 43, 0, 3, 3, 20, 20, 2, 2, 0, 0, 0, 0, 0, 0, 10, 3, 10, 0], "无有效遮挡"], [[1, 7, 23, 0, 3, 3, 60, 73, 4, 1, 0, 0, 0, 0, 5, 5, 0, 3, 5, 0], "多种采样异常"], [[1, 1, 3, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 3, 20, 0], "通信离线"], [[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "触发诊断未保留"]];
+  for (const [p, expected] of cases) {
+    const arg0 = p[0] | (p[1] << 8), arg1 = p[2] | (p[3] << 8);
+    expect(describeCprLog(0x060b, arg0, arg1, "zh-CN").summary).toContain(expected);
+    expect(describeCprLog(0x010b + p[0], arg0, arg1, "zh-CN").summary).toContain(expected);
+    const english = describeCprLog(0x060b, arg0, arg1, "en");
+    expect(english.summary).toContain("Optical");
+    expect(english.summary).not.toMatch(/\p{Script=Han}/u);
+  }
+  expect(describeCprLog(0x060b, 0x0201, 0x1514, "zh-CN").summary).toContain("无效");
+});

@@ -341,10 +341,11 @@ test("MCC alarm catalog uses existing status and eight-byte log payloads", () =>
     const status = decodeStatusPayload([3, 0, 0, 0, 0, 0, 82, code & 255, code >> 8, 0], "session");
     const level = warnings.has(code) ? "WARN" : "ERROR";
     const current = createCprCurrentAlarm(status.faultCode, "12:00:00");
-    const log = decodeLogEventPayload([level === "WARN" ? 1 : 2, code >> 8, code & 255, code >> 8, 0, 0, 0, 0], "session");
+    const log = decodeLogEventPayload([level === "WARN" ? 1 : 2, code >> 8, code & 255, code >> 8, code >= 0x010c && code <= 0x010e ? code - 0x010b : 0, 0, 0, 0], "session");
     assert.equal(current?.level, level);
     assert.equal(log.eventName, current?.event);
-    assert.equal(log.summary, current?.event);
+    if (code >= 0x010c && code <= 0x010e) assert.ok(log.summary.includes("触发诊断未保留"));
+    else assert.equal(log.summary, current?.event);
     assert.equal(log.alarmLifecycle, AlarmLifecycle.Transient);
   }
   assert.equal(createCprCurrentAlarm(decodeStatusPayload([0,0,0,0,0,0,82,0,0,0], "session").faultCode, "12:00:01"), null);
@@ -476,7 +477,7 @@ function wirelessHistory(code: number, data: number[]) {
 }
 
 test("new alarm episodes and handle recovery records remain readable in history", () => {
-  for (let id=1;id<=12;id++) {
+  for (let id=4;id<=12;id++) {
     const record=decodeStoredLogPayload(wirelessHistory(0x060b,[id]),20261016,0);
     assert.ok(record.summary.length>0);
     assert.notEqual(record.summary,"报警发生");
@@ -484,7 +485,7 @@ test("new alarm episodes and handle recovery records remain readable in history"
   for (const [code,data] of [[0x0708,[1,1]],[0x0709,[]],[0x070a,[]]] as const) {
     assert.match(decodeStoredLogPayload(wirelessHistory(code,[...data]),20261016,0).summary,/手柄/);
   }
-  for (const data of [[],[0],[13],[1,2]]) assert.throws(()=>decodeStoredLogPayload(wirelessHistory(0x060b,data),20261016,0));
+  for (const data of [[],[0],[13],[1],[2],[3],[1,2]]) assert.throws(()=>decodeStoredLogPayload(wirelessHistory(0x060b,data),20261016,0));
 });
 
 test("CO2 history distinguishes connected, disconnected, unconfirmed and faults", () => {
@@ -508,4 +509,25 @@ test("airway fault history accepts the complete firmware snapshot", () => {
   assert.match(decodeStoredLogPayload(bytes, 20261016, 0).summary, /气道阀故障/);
   bytes[11] = 1;
   assert.throws(() => decodeStoredLogPayload(bytes, 20261016, 0));
+});
+
+test("optical alarm trigger data stays identical in live and history payloads", () => {
+  const cases: [number[], string][] = [[[1, 2, 20, 24, 3, 3, 20, 24, 1, 1, 0, 0, 0, 0, 0, 0, 0, 3, 2, 0], "偏差4 mm"], [[2, 1, 81, 0, 2, 3, 20, 20, 1, 1, 20, 0, 0, 0, 0, 0, 0, 1, 20, 0], "A路通信离线"], [[3, 1, 82, 0, 1, 3, 20, 20, 1, 1, 0, 0, 20, 0, 0, 0, 0, 2, 20, 0], "B路通信离线"], [[1, 3, 21, 0, 3, 3, 60, 20, 4, 1, 0, 0, 0, 0, 5, 0, 0, 1, 5, 0], "A路位型错误"], [[1, 3, 22, 0, 3, 3, 20, 60, 1, 4, 0, 0, 0, 0, 0, 5, 0, 2, 5, 0], "B路位型错误"], [[1, 4, 21, 0, 3, 3, 73, 20, 1, 1, 0, 0, 0, 0, 5, 0, 0, 1, 5, 0], "深度超出0～72 mm"], [[1, 5, 21, 0, 3, 3, 30, 20, 8, 1, 0, 0, 0, 0, 5, 0, 0, 1, 5, 0], "未知或组合采样状态"], [[1, 6, 43, 0, 3, 3, 20, 20, 2, 2, 0, 0, 0, 0, 0, 0, 10, 3, 10, 0], "无有效遮挡"], [[1, 7, 23, 0, 3, 3, 60, 73, 4, 1, 0, 0, 0, 0, 5, 5, 0, 3, 5, 0], "多种采样异常"], [[1, 1, 3, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 3, 20, 0], "通信离线"], [[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "触发诊断未保留"]];
+  for (const [p, expected] of cases) {
+    const stored = decodeStoredLogPayload(wirelessHistory(0x060b,p),20261028,0);
+    const live = decodeLogEventPayload([1,6,11,6,...p.slice(0,4)],"session");
+    assert.ok(stored.summary.includes(expected), stored.summary);
+    assert.ok(live.summary.includes(expected), live.summary);
+    const canonical = decodeLogEventPayload([1,1,11+p[0],1,...p.slice(0,4)],"session");
+    assert.ok(canonical.summary.includes(expected), canonical.summary);
+    assert.equal(stored.arg0, live.arg0); assert.equal(stored.arg1, live.arg1);
+  }
+  const original = cases[0][0];
+  for (const [offset,value] of [[1,8],[4,4],[8,2],[17,1],[18,3],[6,73]]) {
+    const bad = [...original]; bad[offset] = value;
+    assert.throws(() => decodeStoredLogPayload(wirelessHistory(0x060b,bad),20261028,0));
+  }
+  assert.throws(() => decodeStoredLogPayload(wirelessHistory(0x060b,original.slice(0,19)),20261028,0));
+  assert.throws(() => decodeLogEventPayload([1,6,11,6,1,2,20,21],"session"));
+  assert.throws(() => decodeLogEventPayload([1,6,11,6,2,3,21,0],"session"));
 });

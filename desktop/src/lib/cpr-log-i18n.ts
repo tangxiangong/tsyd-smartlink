@@ -49,7 +49,7 @@ function eventLabel(code: number, arg0: number, arg1: number, locale: Locale): s
     case 0x0110: return english ? "Compression fault" : "按压异常";
     case 0x0306: return english ? "Battery communication fault" : "电池通信异常";
     case 0x0405: return english ? "Ventilation fault" : "通气异常";
-    case 0x060b: return activeAlarmName(arg0, english);
+    case 0x060b: return activeAlarmName(arg0 & 0xff, english);
     case 0x0708: return english ? "Handle power control failed" : "手柄供电控制失败";
     case 0x0709: return english ? "Handle power control restored" : "手柄供电控制恢复";
     case 0x070a: return english ? "Handle communication restored" : "手柄通信恢复";
@@ -282,6 +282,39 @@ function peripheralStateSummary(arg0: number, arg1: number, english: boolean): s
   return `${peripheral}${stateText}`;
 }
 
+function opticalAlarmLiveValid(arg0: number, detail: number): boolean {
+  const id = arg0 & 0xff, reason = arg0 >>> 8, mask = detail & 3, measured = detail >>> 2;
+  if (id < 1 || id > 3 || reason > 7) return false;
+  switch (reason) {
+    case 0: return detail === 0;
+    case 1: return mask === (id === 1 ? 3 : id === 2 ? 1 : 2);
+    case 2: return id === 1 && (detail & 0xff) <= 72 && (detail >>> 8) <= 72 && Math.abs((detail & 0xff) - (detail >>> 8)) > 2;
+    case 3: case 4: case 5: return id === 1 && mask !== 0 && measured >= 5 && measured <= 255;
+    case 6: return id === 1 && mask !== 0 && measured >= 10 && measured <= 255;
+    case 7: return id === 1 && mask === 3 && measured >= 5 && measured <= 255;
+    default: return false;
+  }
+}
+function opticalAlarmLiveSummary(arg0: number, detail: number, english = false): string {
+  if (!opticalAlarmLiveValid(arg0, detail)) return english ? "Optical alarm cause data is invalid" : "光耦报警原因数据无效";
+  const reason = arg0 >>> 8, mask = detail & 3, measured = detail >>> 2;
+  const channel = english ? (mask === 1 ? "Channel A" : mask === 2 ? "Channel B" : "Channels A/B") : (mask === 1 ? "A路" : mask === 2 ? "B路" : "A/B路");
+  const prefix = english ? ((arg0 & 0xff) === 1 ? "Optical fault" : "Optical warning") : ((arg0 & 0xff) === 1 ? "光耦故障" : "光耦警告");
+  if (reason === 0) return english ? `${prefix}: triggered; diagnostic snapshot was not retained` : `${prefix}：报警已触发，触发诊断未保留`;
+  if (reason === 1) {
+    if (!measured) return english ? `${prefix}: ${channel} offline; receive timeout threshold 20 ms` : `${prefix}：${channel}通信离线，接收超时门限20 ms`;
+    return english ? `${prefix}: ${channel} offline; no validated data frame for ${measured === 16383 ? "at least " : ""}${measured} ms (threshold 20 ms)` : `${prefix}：${channel}通信离线，${measured === 16383 ? "至少" : "已"}${measured} ms未收到通过校验的数据帧（门限20 ms）`;
+  }
+  if (reason === 2) {
+    const a = detail & 0xff, b = detail >>> 8, diff = Math.abs(a - b);
+    return english ? `${prefix}: A=${a} mm, B=${b} mm, difference ${diff} mm exceeds 2 mm` : `${prefix}：A=${a} mm，B=${b} mm，偏差${diff} mm，超过2 mm`;
+  }
+  const zh: Record<number, string> = {3: "位型错误", 4: "有效状态深度超出0～72 mm", 5: "未知或组合采样状态", 6: "无有效遮挡", 7: "多种采样异常"};
+  const en: Record<number, string> = {3: "invalid obstruction pattern", 4: "valid-status depth outside 0–72 mm", 5: "unknown or combined sample status", 6: "no valid obstruction", 7: "multiple sample anomalies"};
+  const limit = reason === 6 ? 10 : 5;
+  return english ? `${prefix}: ${channel}, ${en[reason]}, ${measured} consecutive checks (threshold ${limit})` : `${prefix}：${channel}${zh[reason]}，连续${measured}次检查（门限${limit}次）`;
+}
+
 function eventSummary(code: number, arg0: number, arg1: number, locale: Locale): string {
   const english = locale === "en";
   const first = arg0 & 0xff;
@@ -293,13 +326,11 @@ function eventSummary(code: number, arg0: number, arg1: number, locale: Locale):
     case 0x0110: return english ? "Compression fault" : "按压异常";
     case 0x0306: return english ? "Battery communication fault" : "电池通信异常";
     case 0x0405: return english ? "Ventilation fault" : "通气异常";
-    case 0x060b: return activeAlarmName(arg0, english);
+    case 0x060b: return (arg0 & 0xff) <= 3 ? opticalAlarmLiveSummary(arg0, arg1, english) : activeAlarmName(arg0, english);
     case 0x0708: return english ? "Handle power control failed" : "手柄供电控制失败";
     case 0x0709: return english ? "Handle power control restored" : "手柄供电控制恢复";
     case 0x070a: return english ? "Handle communication restored" : "手柄通信恢复";
-    case 0x010c: return english ? "Position sensor fault" : "位置传感器异常";
-    case 0x010d: return english ? "Position sensor A fault" : "位置传感器 A 异常";
-    case 0x010e: return english ? "Position sensor B fault" : "位置传感器 B 异常";
+    case 0x010c: case 0x010d: case 0x010e: return opticalAlarmLiveSummary(arg0, arg1, english);
     case 0x010f: return english ? "Motor fault" : "电机故障";
     case 0x0304: return english ? "Low battery warning" : "低电量警告";
     case 0x0305: return english ? "Battery depleted" : "电池耗尽";

@@ -432,6 +432,8 @@ export function decodeLogEventPayload(payload: ArrayLike<number>, sessionId: str
   validateLogCatalogEntry(module, code, CPR_PROFILE_ID);
   const arg0 = readU16Le(bytes, 4);
   const arg1 = readU16Le(bytes, 6);
+  if (code >= 0x010c && code <= 0x010e && (!opticalAlarmLiveValid(arg0, arg1) || (arg0 & 0xff) !== code - 0x010b)) invalid();
+  if (code === 0x060b && !opticalAlarmLiveValid(arg0, arg1) && !(arg0 >= 4 && arg0 <= 12 && arg1 === 0)) invalid();
   return {
     sessionId,
     level,
@@ -550,10 +552,83 @@ function activeAlarmName(id: number): string {
   return ["设备报警", "位置传感器异常", "位置传感器 A 异常", "位置传感器 B 异常", "电机故障", "低电量警告", "无线连接失败", "电池耗尽", "呼末 CO₂ 模组未连接", "按压异常", "通气异常", "电池通信异常", "系统错误：主从 SPI 通信异常"][id] ?? "设备报警";
 }
 
+// 20-byte optical alarm trigger snapshot. Keep the two client codecs independent.
+function opticalAlarmU16(p: Uint8Array, offset: number): number {
+  return p[offset] | (p[offset + 1] << 8);
+}
+function opticalAlarmChannelReason(status: number, depth: number): number {
+  return status === 4 ? 3 : status === 1 && depth > 72 ? 4 : status !== 1 && status !== 2 ? 5 : 0;
+}
+function opticalAlarmLiveValid(arg0: number, detail: number): boolean {
+  const id = arg0 & 0xff, reason = arg0 >>> 8, mask = detail & 3, measured = detail >>> 2;
+  if (id < 1 || id > 3 || reason > 7) return false;
+  switch (reason) {
+    case 0: return detail === 0;
+    case 1: return mask === (id === 1 ? 3 : id === 2 ? 1 : 2);
+    case 2: return id === 1 && (detail & 0xff) <= 72 && (detail >>> 8) <= 72 && Math.abs((detail & 0xff) - (detail >>> 8)) > 2;
+    case 3: case 4: case 5: return id === 1 && mask !== 0 && measured >= 5 && measured <= 255;
+    case 6: return id === 1 && mask !== 0 && measured >= 10 && measured <= 255;
+    case 7: return id === 1 && mask === 3 && measured >= 5 && measured <= 255;
+    default: return false;
+  }
+}
+function opticalAlarmSnapshotValid(p: Uint8Array): boolean {
+  if (p.length !== 20 || p[4] > 3 || p[5] > 3 || p[17] > 3 || (p[4] & ~p[5]) !== 0 || !opticalAlarmLiveValid(opticalAlarmU16(p, 0), opticalAlarmU16(p, 2))) return false;
+  const mask = p[17], detail = opticalAlarmU16(p, 2), limit = opticalAlarmU16(p, 18);
+  if (p[1] === 0) return mask === 0 && limit === 0;
+  if (p[1] === 1) return limit === 20 && (detail & 3) === mask && (p[4] & mask) === 0;
+  if (p[1] === 2) return mask === 3 && p[4] === 3 && p[8] === 1 && p[9] === 1 && p[6] <= 72 && p[7] <= 72 && Math.abs(p[6] - p[7]) > 2 && limit === 2 && detail === (p[6] | (p[7] << 8));
+  if ((detail & 3) !== mask || (p[4] & mask) !== mask) return false;
+  if (p[1] === 6) return limit === 10 && p[16] >= 10 && (detail >>> 2) === p[16] && mask === p[4] && [0, 1].every(ch => !(p[4] & (1 << ch)) || p[8 + ch] === 2);
+  if (limit !== 5) return false;
+  let measured = 0, reason = 0;
+  for (let ch = 0; ch < 2; ch++) {
+    if (!(mask & (1 << ch))) continue;
+    const candidate = opticalAlarmChannelReason(p[8 + ch], p[6 + ch]);
+    if (!candidate || p[14 + ch] < 5) return false;
+    measured = Math.max(measured, p[14 + ch]);
+    reason = !reason || reason === candidate ? candidate : 7;
+  }
+  return p[1] === reason && (detail >>> 2) === measured;
+}
+function opticalAlarmLiveSummary(arg0: number, detail: number, english = false): string {
+  if (!opticalAlarmLiveValid(arg0, detail)) return english ? "Optical alarm cause data is invalid" : "光耦报警原因数据无效";
+  const reason = arg0 >>> 8, mask = detail & 3, measured = detail >>> 2;
+  const channel = english ? (mask === 1 ? "Channel A" : mask === 2 ? "Channel B" : "Channels A/B") : (mask === 1 ? "A路" : mask === 2 ? "B路" : "A/B路");
+  const prefix = english ? ((arg0 & 0xff) === 1 ? "Optical fault" : "Optical warning") : ((arg0 & 0xff) === 1 ? "光耦故障" : "光耦警告");
+  if (reason === 0) return english ? `${prefix}: triggered; diagnostic snapshot was not retained` : `${prefix}：报警已触发，触发诊断未保留`;
+  if (reason === 1) {
+    if (!measured) return english ? `${prefix}: ${channel} offline; receive timeout threshold 20 ms` : `${prefix}：${channel}通信离线，接收超时门限20 ms`;
+    return english ? `${prefix}: ${channel} offline; no validated data frame for ${measured === 16383 ? "at least " : ""}${measured} ms (threshold 20 ms)` : `${prefix}：${channel}通信离线，${measured === 16383 ? "至少" : "已"}${measured} ms未收到通过校验的数据帧（门限20 ms）`;
+  }
+  if (reason === 2) {
+    const a = detail & 0xff, b = detail >>> 8, diff = Math.abs(a - b);
+    return english ? `${prefix}: A=${a} mm, B=${b} mm, difference ${diff} mm exceeds 2 mm` : `${prefix}：A=${a} mm，B=${b} mm，偏差${diff} mm，超过2 mm`;
+  }
+  const zh: Record<number, string> = {3: "位型错误", 4: "有效状态深度超出0～72 mm", 5: "未知或组合采样状态", 6: "无有效遮挡", 7: "多种采样异常"};
+  const en: Record<number, string> = {3: "invalid obstruction pattern", 4: "valid-status depth outside 0–72 mm", 5: "unknown or combined sample status", 6: "no valid obstruction", 7: "multiple sample anomalies"};
+  const limit = reason === 6 ? 10 : 5;
+  return english ? `${prefix}: ${channel}, ${en[reason]}, ${measured} consecutive checks (threshold ${limit})` : `${prefix}：${channel}${zh[reason]}，连续${measured}次检查（门限${limit}次）`;
+}
+function opticalAlarmSnapshotSummary(p: Uint8Array): string {
+  if (!opticalAlarmSnapshotValid(p)) return "光耦报警原因数据无效";
+  let text = opticalAlarmLiveSummary(opticalAlarmU16(p, 0), opticalAlarmU16(p, 2));
+  for (let ch = 0; ch < 2; ch++) {
+    const name = ch === 0 ? "A" : "B";
+    if (!(p[5] & (1 << ch))) { text += `；${name}[未收到数据]`; continue; }
+    const online = !!(p[4] & (1 << ch)), valid = p[8 + ch] === 1 && p[6 + ch] <= 72;
+    const status = p[8 + ch] === 1 ? (valid ? "有效" : "深度超量程") : p[8 + ch] === 2 ? "无有效遮挡" : p[8 + ch] === 4 ? "位型错误" : `未知或组合状态0x${p[8 + ch].toString(16).padStart(2, "0").toUpperCase()}`;
+    const depth = online && valid ? `深度${p[6 + ch]} mm` : `深度不可用（缓存${p[6 + ch]} mm）`;
+    const age = opticalAlarmU16(p, 10 + 2 * ch);
+    text += `；${name}[${online ? "在线" : "离线"}，${status}，${depth}，帧龄${age === 65535 ? "至少" : ""}${age} ms，异常${p[14 + ch]}次检查]`;
+  }
+  return text;
+}
+
 function mccHistoryDetailsValid(code: number, flags: number, p: Uint8Array): boolean {
   if (flags & 0x8000) return p.length === 12 && [0x0101,0x0105,0x0106,0x0107].includes(code);
   switch (code) {
-    case 0x060b: return p.length === 1 && p[0] >= 1 && p[0] <= 12;
+    case 0x060b: return flags === 0 && (opticalAlarmSnapshotValid(p) || (p.length === 1 && p[0] >= 4 && p[0] <= 12));
     case 0x0708: return p.length === 2 && p[0] <= 1;
     case 0x0709: case 0x070a: return p.length === 0;
     case 0x0403: return p.length === 4 && p[0] <= 1 && p[1] <= 1;
@@ -603,6 +678,7 @@ export function mccHistorySummary(code: number, flags: number, p: Uint8Array): s
   if (code === 0x0703 && p.length === 6) return "手柄参数 " + mode(p[0]) + " " + readU16Le(p,4) + " " + (p[1]/10).toFixed(1) + " " + readU16Le(p,2);
   if ((code === 0x0704 || code === 0x0705) && p.length === 1) return (code === 0x0704 ? "手柄启动" : "手柄停止") + (p[0] === 0 ? "请求已受理" : "请求被拒绝");
   if (code === 0x0609 && p.length === 1) return p[0] === 1 ? "用户关机" : "关机取消";
+  if (code === 0x060b && p.length === 20) return opticalAlarmSnapshotSummary(p);
   if (code === 0x060b && p.length === 1) return activeAlarmName(p[0]);
   if (code === 0x0403 && p.length === 4) return co2StateSummary(readU16Le(p, 0), readU16Le(p, 2));
   if (code === 0x0708 && p.length === 2) return p[0] ? "手柄供电开启失败" : "手柄供电关闭失败";
@@ -690,7 +766,7 @@ export function logModuleLabel(module: number): string {
 }
 
 export function logEventLabel(code: number, arg0?: number, arg1 = 0): string {
-  if (code === 0x060b) return arg0 === undefined ? "报警发生" : activeAlarmName(arg0);
+  if (code === 0x060b) return arg0 === undefined ? "报警发生" : activeAlarmName(arg0 & 0xff);
   if (code === 0x0603) return systemHardwareFaultEventLabel(arg0 ?? 0, arg1);
   return (
     {
@@ -760,13 +836,11 @@ function logEventSummary(code: number, arg0: number, arg1: number): string {
     case 0x0110: return "按压异常";
     case 0x0306: return "电池通信异常";
     case 0x0405: return "通气异常";
-    case 0x060b: return activeAlarmName(arg0);
+    case 0x060b: return (arg0 & 0xff) <= 3 ? opticalAlarmLiveSummary(arg0, arg1) : activeAlarmName(arg0 & 0xff);
     case 0x0708: return "手柄供电控制失败";
     case 0x0709: return "手柄供电控制恢复";
     case 0x070a: return "手柄通信恢复";
-    case 0x010c: return "位置传感器异常";
-    case 0x010d: return "位置传感器 A 异常";
-    case 0x010e: return "位置传感器 B 异常";
+    case 0x010c: case 0x010d: case 0x010e: return opticalAlarmLiveSummary(arg0, arg1);
     case 0x010f: return "电机故障";
     case 0x0304: return "低电量警告";
     case 0x0305: return "电池耗尽";
