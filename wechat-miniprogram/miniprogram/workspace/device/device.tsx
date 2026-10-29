@@ -418,7 +418,7 @@ function shouldShowCprMode(state?: RunState): boolean {
 
 function modeLabel(state?: RunState, mode?: string): string {
   if (!shouldShowCprMode(state)) return "--";
-  if (mode === "continuousCompression") return "持续按压";
+  if (mode === "continuousCompression") return "连续按压";
   if (mode === "continuousVentilation") return "持续通气";
   if (mode === "child") return "儿童";
   if (mode === "ccv") return "CCV";

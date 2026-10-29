@@ -414,7 +414,7 @@ const zhCN = {
   "realtime.faultSystemAlarm": "系统告警",
   "realtime.faultUnknown": "设备状态数据异常",
   "realtime.faultDetail": "设备报告运行故障，请检查对应硬件和连接；详细原因可在设备日志中查看。",
-  "mode.continuousCompression": "持续按压",
+  "mode.continuousCompression": "连续按压",
   "mode.continuousVentilation": "持续通气",
   "mode.child": "儿童",
   "trend.title": "监护曲线",

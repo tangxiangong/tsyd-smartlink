@@ -189,3 +189,16 @@ test("idle sessions keep compression metrics blank and drop sensorless samples",
   );
   assert.equal(withoutSensors.sample, null);
 });
+
+for (const sessionId of [BLE_SESSION_ID, WIFI_SESSION_ID]) {
+  test(`${sessionId} preserves completed cycle depths including repeats and zero`, () => {
+    let current = session(sessionId, { status: status(sessionId, { state: "running" }) });
+    for (const [index, depthMm] of [null, 32, 32, 29, 0, null].entries()) {
+      current = reduceSessionSample(current, sample(sessionId, {
+        depthMm, rateBpm: 100, flags: depthMm === null ? 2 : 3,
+      }), 1100 + index * 100);
+      assert.equal(current.sample?.depthMm, depthMm);
+      assert.equal(current.points.at(-1)?.depth, depthMm);
+    }
+  });
+}

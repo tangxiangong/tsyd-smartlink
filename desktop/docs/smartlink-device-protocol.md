@@ -81,6 +81,11 @@ TSL1LL<UPPERCASE_HEX_FRAME>
 | `35` | `STORED_LOG` | Device → Client | 固定 12 字节 |
 | `7F` | `ERROR` | Device → Client | 1 字节错误码 |
 
+`STREAM_SAMPLE` 的深度字段（偏移 0，u16，单位 0.1 mm，有效位 flags bit 0）
+表示设备最近完整按压周期的实际峰值，与 debug-app 周期报告一致，不是瞬时光学深度。
+设备在周期之间重复发送该结果；首个周期完成前深度无效。客户端按有效位解码为数值或
+`null`，不再次扣除零点、不将相同值去重为丢失，也不从采样帧数量推算按压次数。
+
 CPR Profile 内的多字节字段统一使用 little-endian。实时日志等级只定义
 `1=Warn`、`2=Error`；模块编号 `7` 为 Handle。
 

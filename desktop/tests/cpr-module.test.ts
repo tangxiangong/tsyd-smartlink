@@ -467,3 +467,21 @@ test("device reset clears CPR current alarms and counts while preserving receive
     expect(delayed.summary.alarmCount).toBe(0);
   }
 });
+
+for (const sessionId of ["ble:test", "wifi:test"]) {
+  test(`${sessionId} preserves completed cycle depths including repeats and zero`, () => {
+    let current = reduceCprState(null, {
+      type: "status", payload: { ...status("running"), sessionId }, receivedAt: new Date(1000),
+    }).state;
+    for (const [index, depthMm] of [null, 32, 32, 29, 0, null].entries()) {
+      current = reduceCprState(current, {
+        type: "sample",
+        payload: { ...sample, sessionId, depthMm, flags: depthMm === null ? 2 : 3 },
+        receivedAt: new Date(1100 + index * 100),
+      }).state;
+      const snapshot = current as CprStateSnapshot;
+      expect(snapshot.sample?.depthMm).toBe(depthMm);
+      expect(snapshot.points.at(-1)?.depth).toBe(depthMm);
+    }
+  });
+}

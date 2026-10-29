@@ -147,6 +147,7 @@ export interface BatteryDetails {
 
 export interface BleStreamSampleEvent {
   sessionId: string;
+  /** 设备最近完整按压周期的实际峰值；周期之间保持，尚无有效周期时为 null。 */
   depthMm: number | null;
   rateBpm: number | null;
   tidalVolumeMl: number | null;
