@@ -4,15 +4,16 @@ import test from "node:test";
 
 test("Taro React is the mini-program runtime and desktop remains the declared baseline", () => {
   const packageJson = JSON.parse(readFileSync("package.json", "utf8"));
-  const desktopPackageJson = JSON.parse(readFileSync("../desktop/package.json", "utf8"));
-  const desktopTauriConfig = JSON.parse(readFileSync("../desktop/src-tauri/tauri.conf.json", "utf8"));
+  const desktopPackageJson = JSON.parse(readFileSync("../package.json", "utf8"));
+  const desktopConfig = JSON.parse(readFileSync("../nsh.json", "utf8"));
   const taroConfig = readFileSync("config/index.ts", "utf8");
   const readme = readFileSync("README.md", "utf8");
   assert.equal(packageJson.dependencies["@tarojs/react"], "4.2.1");
   assert.equal(packageJson.dependencies.react, "18.3.1");
   assert.match(packageJson.packageManager, /^bun@/);
   assert.match(packageJson.version, /^\d+\.\d+\.\d+$/);
-  assert.equal(desktopPackageJson.version, desktopTauriConfig.version);
+  assert.equal(desktopPackageJson.version, desktopConfig.version);
+  assert.equal(desktopConfig.rust, "crates/smartlink-native");
   assert.match(taroConfig, new RegExp(`__APP_VERSION__: JSON\\.stringify\\("${packageJson.version.replaceAll(".", "\\.")}"\\)`));
   assert.match(readme, /desktop/i);
   assert.match(readme, /Taro 4/);

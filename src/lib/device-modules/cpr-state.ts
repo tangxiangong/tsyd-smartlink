@@ -1,0 +1,404 @@
+import { localizeCprLog } from "../cpr-log-i18n";
+import { buildTelemetryTrendPoint } from "../telemetry";
+import { cprAlarmLevel, describeCprFault } from "../cpr-faults";
+import { translate, type Locale } from "../i18n";
+import { AlarmLifecycle } from "../types";
+import type { BleStatusEvent, LogStorageInfo, MachineLog, RealtimeMetric, RealtimeState, TrendPoint } from "../types";
+import type { DeviceEvent, DeviceModule, DeviceModuleUpdate, DeviceSummary, LogStorageStatus } from "../device-kernel/types";
+
+export type CprModuleState = {
+  status: Extract<DeviceEvent, { type: "status" }>["payload"] | null;
+  sample: Extract<DeviceEvent, { type: "sample" }>["payload"] | null;
+  lastSampleAtMs: number | null;
+  lastPulseOxSampleAtMs: number | null;
+  targets: Extract<DeviceEvent, { type: "targets" }>["payload"] | null;
+  points: TrendPoint[];
+  liveLogs: MachineLog[];
+  storedLogs: MachineLog[];
+  logStorage: LogStorageInfo | null;
+  logStorageStatus: LogStorageStatus;
+  lastSync: string;
+};
+
+export const CPR_WIFI_SAMPLE_STALE_AFTER_MS = 2_000;
+export const CPR_WIFI_PULSE_OX_STALE_AFTER_MS = 10_000;
+
+function pad(value: number) {
+  return String(value).padStart(2, "0");
+}
+
+function formatDate(date: Date) {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function formatTime(date: Date) {
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${String(date.getMilliseconds()).padStart(3, "0")}`;
+}
+
+function formatChartTime(date: Date) {
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function nowTime(date: Date) {
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+export function initialCprState(): CprModuleState {
+  return {
+    status: null,
+    sample: null,
+    lastSampleAtMs: null,
+    lastPulseOxSampleAtMs: null,
+    targets: null,
+    points: [],
+    liveLogs: [],
+    storedLogs: [],
+    logStorage: null,
+    logStorageStatus: "loading",
+    lastSync: "--",
+  };
+}
+
+export function isCprState(value: unknown): value is CprModuleState {
+  return typeof value === "object"
+    && value !== null
+    && "points" in value
+    && "liveLogs" in value
+    && "storedLogs" in value;
+}
+
+export function cprPulseOxReadings(value: unknown) {
+  const sample = isCprState(value) ? value.sample : null;
+  const spo2Percent = sample?.spo2Percent ?? null;
+  const pulseRateBpm = sample?.pulseRateBpm ?? null;
+  if (spo2Percent === null && pulseRateBpm === null) return null;
+  return { spo2Percent, pulseRateBpm };
+}
+
+function summary(state: CprModuleState): DeviceSummary {
+  const hasStatusFault = state.status?.state === "fault" || (state.status?.faultCode ?? 0) !== 0;
+  return {
+    runState: state.status?.state ?? "unknown",
+    batteryPercent: state.status?.batteryPercent ?? null,
+    alarmCount: hasStatusFault ? 1 : 0,
+    lastSync: state.lastSync ?? "--",
+  };
+}
+
+function isWifiSampleStale(
+  state: CprModuleState,
+  sessionId: string,
+  receivedAt: Date,
+) {
+  return sessionId.startsWith("wifi:")
+    && state.lastSampleAtMs != null
+    && receivedAt.getTime() - state.lastSampleAtMs > CPR_WIFI_SAMPLE_STALE_AFTER_MS;
+}
+
+function isWifiPulseOxSampleFresh(
+  state: CprModuleState,
+  sessionId: string,
+  receivedAt: Date,
+) {
+  return sessionId.startsWith("wifi:")
+    && state.lastPulseOxSampleAtMs != null
+    && receivedAt.getTime() - state.lastPulseOxSampleAtMs <= CPR_WIFI_PULSE_OX_STALE_AFTER_MS;
+}
+
+function clearPulseOxReadings(sample: CprModuleState["sample"]) {
+  if (sample === null) return null;
+  return { ...sample, spo2Percent: null, pulseRateBpm: null };
+}
+
+const combinedLogsCache = new WeakMap<
+  MachineLog[],
+  WeakMap<MachineLog[], MachineLog[]>
+>();
+
+function combinedLogs(state: CprModuleState): MachineLog[] {
+  const cachedByStored = combinedLogsCache.get(state.liveLogs);
+  const cached = cachedByStored?.get(state.storedLogs);
+  if (cached) return cached;
+
+  const seen = new Set<string>();
+  const combined = [...state.liveLogs, ...state.storedLogs]
+    .filter((log) => {
+      if (seen.has(log.id)) return false;
+      seen.add(log.id);
+      return true;
+    })
+    .slice(0, 200);
+  const nextByStored = cachedByStored ?? new WeakMap<MachineLog[], MachineLog[]>();
+  nextByStored.set(state.storedLogs, combined);
+  if (!cachedByStored) combinedLogsCache.set(state.liveLogs, nextByStored);
+  return combined;
+}
+
+export function reduceCprState(value: unknown, event: DeviceEvent): DeviceModuleUpdate {
+  const state = isCprState(value) ? value : initialCprState();
+
+  if (event.type === "infusion" || event.type === "injection") return { state, summary: summary(state) };
+
+  if (event.type === "status") {
+    let currentSample = isWifiSampleStale(state, event.payload.sessionId, event.receivedAt)
+      ? null
+      : state.sample;
+    if (currentSample !== null
+      && event.payload.sessionId.startsWith("wifi:")
+      && !isWifiPulseOxSampleFresh(state, event.payload.sessionId, event.receivedAt)) {
+      currentSample = clearPulseOxReadings(currentSample);
+    }
+    const continuingRun = state.status?.state === "running" && event.payload.state === "running";
+    const hasSensorReading = currentSample !== null && [
+      currentSample.etco2Mmhg,
+      currentSample.respirationRateBpm,
+      currentSample.spo2Percent,
+      currentSample.pulseRateBpm,
+    ].some((reading) => reading != null && Number.isFinite(reading));
+    const sensorOnlySample = hasSensorReading && currentSample !== null
+      ? {
+          ...currentSample,
+          depthMm: null,
+          rateBpm: null,
+          tidalVolumeMl: null,
+        }
+      : null;
+    const next = {
+      ...state,
+      status: event.payload,
+      sample: continuingRun ? currentSample : sensorOnlySample,
+      lastSync: nowTime(event.receivedAt),
+    };
+    return { state: next, summary: summary(next) };
+  }
+
+  if (event.type === "targets") {
+    const next = { ...state, targets: event.payload, lastSync: nowTime(event.receivedAt) };
+    return { state: next, summary: summary(next) };
+  }
+
+  if (event.type === "sample") {
+    const running = state.status?.state === "running";
+    const incomingSample = running
+      ? event.payload
+      : {
+          ...event.payload,
+          depthMm: null,
+          rateBpm: null,
+          tidalVolumeMl: null,
+        };
+    const hasIncomingPulseOx = incomingSample.spo2Percent != null
+      || incomingSample.pulseRateBpm != null;
+    const canReusePulseOx = isWifiPulseOxSampleFresh(
+      state,
+      event.payload.sessionId,
+      event.receivedAt,
+    );
+    const normalizedSample = event.payload.sessionId.startsWith("wifi:")
+      && !hasIncomingPulseOx
+      && canReusePulseOx
+      ? {
+          ...incomingSample,
+          spo2Percent: state.sample?.spo2Percent ?? null,
+          pulseRateBpm: state.sample?.pulseRateBpm ?? null,
+        }
+      : incomingSample;
+    const hasSensorReading = [
+      normalizedSample.etco2Mmhg,
+      normalizedSample.respirationRateBpm,
+      normalizedSample.spo2Percent,
+      normalizedSample.pulseRateBpm,
+    ].some((value) => value != null && Number.isFinite(value));
+    const hasActualReading = [
+      normalizedSample.depthMm,
+      normalizedSample.rateBpm,
+      normalizedSample.tidalVolumeMl,
+      normalizedSample.etco2Mmhg,
+    ]
+      .some((value) => value != null && Number.isFinite(value));
+    const next = {
+      ...state,
+      sample: running || hasSensorReading ? normalizedSample : null,
+      lastSampleAtMs: event.receivedAt.getTime(),
+      lastPulseOxSampleAtMs: hasIncomingPulseOx
+        ? event.receivedAt.getTime()
+        : state.lastPulseOxSampleAtMs,
+      points: hasActualReading ? [
+        ...state.points.slice(-59),
+        buildTelemetryTrendPoint({
+          minute: formatChartTime(event.receivedAt),
+          sample: normalizedSample,
+          targets: state.targets,
+          previous: state.points[state.points.length - 1],
+        }),
+      ] : state.points,
+      lastSync: nowTime(event.receivedAt),
+    };
+    return { state: next, summary: summary(next) };
+  }
+
+  if (event.type === "history") {
+    const existingIds = new Set([...state.liveLogs, ...state.storedLogs].map((log) => log.id));
+    const next = {
+      ...state,
+      storedLogs: [
+        ...event.payload.filter((log) => !existingIds.has(log.id)),
+        ...state.storedLogs,
+      ].slice(0, 50),
+      lastSync: nowTime(event.receivedAt),
+    };
+    return { state: next, summary: summary(next) };
+  }
+
+  if (event.type === "log-storage") {
+    // loading 是本地发起的，failed 意味着设备没有应答；两者都不算一次同步。
+    const next = {
+      ...state,
+      logStorage: event.payload.info ?? state.logStorage,
+      logStorageStatus: event.payload.status,
+      lastSync: event.payload.status === "ready" ? nowTime(event.receivedAt) : state.lastSync,
+    };
+    return { state: next, summary: summary(next) };
+  }
+
+  const log = event.payload;
+  const next = {
+    ...state,
+    liveLogs: [
+      {
+        id: `device-log-${event.receivedAt.getTime()}-${log.code}-${log.arg0}-${log.arg1}`,
+        date: formatDate(event.receivedAt),
+        time: formatTime(event.receivedAt),
+        level: log.level,
+        module: log.module,
+        event: log.eventName,
+        summary: log.summary,
+        integrity: "需复核" as const,
+        source: "realtime" as const,
+        alarmLifecycle: log.alarmLifecycle,
+        deviceEvent: {
+          code: log.code,
+          arg0: log.arg0,
+          arg1: log.arg1,
+        },
+      },
+      ...state.liveLogs,
+    ].slice(0, 200),
+    lastSync: nowTime(event.receivedAt),
+  };
+  return { state: next, summary: summary(next) };
+}
+
+export function refreshCprState(value: unknown, receivedAt: Date): DeviceModuleUpdate {
+  const state = isCprState(value) ? value : initialCprState();
+  if (state.sample === null
+    || !isWifiSampleStale(
+      state,
+      state.sample.sessionId,
+      receivedAt,
+    )) {
+    return { state, summary: summary(state) };
+  }
+  const next = { ...state, sample: null };
+  return { state: next, summary: summary(next) };
+}
+
+export function createCprCurrentAlarm(
+  faultCode: number,
+  lastSync: string,
+  locale: Locale,
+  receivedAt = new Date(),
+): MachineLog | null {
+  if (faultCode === 0) return null;
+  const fault = describeCprFault(faultCode, (key, values) => translate(locale, key, values));
+  return {
+    id: `cpr-current-alarm-${faultCode}`,
+    date: receivedAt.toLocaleDateString("zh-CN"),
+    time: lastSync,
+    level: cprAlarmLevel(faultCode),
+    module: locale === "zh-CN" ? "心肺复苏机" : "CPR Device",
+    event: fault.title,
+    summary: fault.title,
+    integrity: "需复核",
+    source: "realtime",
+    alarmLifecycle: AlarmLifecycle.Active,
+    deviceEvent: { code: faultCode, arg0: 0, arg1: 0 },
+  };
+}
+
+function formatValue(value: number | null, fractionDigits = 1) {
+  if (value === null || Number.isNaN(value)) return "--";
+  if (Number.isInteger(value)) return String(value);
+  return value.toFixed(fractionDigits).replace(/\.0+$/, "").replace(/(\.\d*[1-9])0+$/, "$1");
+}
+
+export function shouldShowCprComparison(state: BleStatusEvent["state"] | null | undefined) {
+  return state === "running" || state === "paused";
+}
+
+export function shouldShowCprMode(state: BleStatusEvent["state"] | null | undefined) {
+  return state === "running" || state === "paused";
+}
+
+export function cprRealtimeState(state: CprModuleState, t: (key: Parameters<typeof translate>[1], values?: Parameters<typeof translate>[2]) => string): RealtimeState {
+  const status = state.status;
+  const target = (value: number | null | undefined, unit: string, digits = 1) =>
+    value == null ? undefined : t("realtime.target", { value: formatValue(value, digits), unit });
+  const helper = (value: number | null | undefined) => value == null ? t("realtime.waitingData") : t("realtime.receiving");
+  const metric = (id: RealtimeMetric["id"], label: string, value: number | null, unit: string, targetValue?: string): RealtimeMetric => ({
+    id,
+    label,
+    value: formatValue(value),
+    unit,
+    target: targetValue,
+    status: value == null ? "invalid" : "ok",
+    helper: helper(value),
+  });
+  const runState = status?.state ?? "idle";
+  const reportedMode = (() => {
+    switch (status?.mode) {
+      case "continuousCompression": return t("mode.continuousCompression");
+      case "continuousVentilation": return t("mode.continuousVentilation");
+      case "15:2": case "30:2": case "50:2": return status.mode;
+      case "ccv": return "CCV";
+      case "child": return t("mode.child");
+      default: return "--";
+    }
+  })();
+  const mode = shouldShowCprMode(runState) ? reportedMode : "--";
+  const showComparison = shouldShowCprComparison(runState);
+  const fault = runState === "fault" ? describeCprFault(status?.faultCode ?? 0, t) : null;
+  return {
+    runState,
+    running: runState === "running",
+    mode,
+    runtimeSeconds: status?.runtimeSeconds ?? 0,
+    headline: runState === "fault" ? t(cprAlarmLevel(status?.faultCode ?? 0) === "WARN" ? "realtime.warning" : "realtime.headlineFault") : runState === "paused" ? t("realtime.headlinePaused") : runState === "running" ? t("realtime.headlineRunning") : t("realtime.headlineIdle"),
+    headlineStatus: runState === "fault" ? (cprAlarmLevel(status?.faultCode ?? 0) === "WARN" ? "warn" : "error") : runState === "paused" ? "warn" : runState === "running" ? "ok" : "idle",
+    fault,
+    metrics: [
+      metric("depth", t("realtime.depth"), state.sample?.depthMm ?? null, "mm", showComparison ? target(state.targets?.targetDepthMm, "mm") : undefined),
+      metric("rate", t("realtime.rate"), state.sample?.rateBpm ?? null, "bpm", showComparison ? target(state.targets?.targetRateBpm, "bpm") : undefined),
+      metric("tidalVolume", t("realtime.tidalVolume"), state.sample?.tidalVolumeMl ?? null, "mL", showComparison ? target(state.targets?.targetTidalVolumeMl, "mL", 0) : undefined),
+    ],
+  };
+}
+
+export const cprModule: DeviceModule = {
+  id: "tsyd-cpr-v1",
+  matches: (profile) => profile.profileId === 1,
+  displayName: (_profile, locale: Locale) => locale === "zh-CN" ? "心肺复苏机" : "CPR Device",
+  createInitialState: () => {
+    const state = initialCprState();
+    return { state, summary: summary(state) };
+  },
+  reduce: reduceCprState,
+  refresh: refreshCprState,
+  logs: (state) => isCprState(state) ? combinedLogs(state) : [],
+  alarms: (state, locale) => ({
+    logs: isCprState(state) ? state.liveLogs.map((log) => localizeCprLog(log, locale)) : [],
+    currentAlarm: isCprState(state)
+      ? createCprCurrentAlarm(state.status?.faultCode ?? 0, state.lastSync, locale)
+      : null,
+  }),
+};

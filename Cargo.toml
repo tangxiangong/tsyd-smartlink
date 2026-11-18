@@ -1,0 +1,55 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.6.0"
+edition = "2024"
+authors = ["TSYD <tsydmed@gmail.com>"]
+license = "MIT"
+publish = false
+repository = "https://github.com/tangxiangong/tsyd-smartlink"
+
+[workspace.dependencies]
+btleplug = "0.13"
+calamine = "0.38"
+chrono = "0.4"
+csv = "1.4"
+dirs = "7"
+dispatch2 = "0.3"
+encoding_rs = "0.8"
+futures = "0.3"
+keyring = "4.1"
+nsh-base = "0.6"
+nsh-core = "0.6"
+nsh-platform-linux = { version = "0.6", default-features = false }
+nsh-platform-macos = { version = "0.6", default-features = false }
+nsh-platform-windows = { version = "0.6", default-features = false }
+objc2-core-location = { version = "0.3", features = ["CLLocationManager"] }
+objc2-core-wlan = "0.3"
+objc2-foundation = "0.3"
+regex = "1"
+rust_xlsxwriter = { version = "0.102", features = ["constant_memory"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+smartlink-core = { path = "crates/smartlink-core" }
+smartlink-protocol = { path = "crates/smartlink-protocol" }
+smartlink-storage = { path = "crates/smartlink-storage" }
+ssid = "0.1"
+tokio = { version = "1", features = [
+    "io-util",
+    "net",
+    "rt-multi-thread",
+    "sync",
+    "time",
+] }
+tokio-serial = "5.5"
+uuid = { version = "1", features = ["v4"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_System_Threading",
+] }
+zbus = "5.19"
+zeroize = "1.9"

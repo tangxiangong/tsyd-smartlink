@@ -1,0 +1,93 @@
+{
+  "macos": {
+    "light": {
+      "surface": "#ffffff",
+      "muted": "#f2f2f7",
+      "surface-muted": "#f2f2f7d6",
+      "card": "#ffffffeb",
+      "popover": "#ffffff",
+      "border": "#d8d8dc",
+      "foreground": "#1c1c1e",
+      "muted-foreground": "#636366",
+      "input": "#d8d8dc",
+      "card-foreground": "#1c1c1e",
+      "popover-foreground": "#1c1c1e",
+      "sidebar-foreground": "#1c1c1e",
+      "sidebar-accent": "#d3d6dc",
+      "warning-surface": "#f0ebe0",
+      "error-surface": "#f9e9e8",
+      "chrome-fill": "#e1e4eac7"
+    },
+    "dark": {
+      "surface": "#1c1c1e",
+      "muted": "#242426",
+      "surface-muted": "#242426d6",
+      "card": "#1c1c1eeb",
+      "popover": "#1c1c1e",
+      "border": "#48484a",
+      "foreground": "#f2f2f7",
+      "muted-foreground": "#aeaeb2",
+      "input": "#48484a",
+      "card-foreground": "#f2f2f7",
+      "popover-foreground": "#f2f2f7",
+      "sidebar-foreground": "#f2f2f7",
+      "sidebar-accent": "#2b2d31",
+      "warning-surface": "#352f24",
+      "error-surface": "#332627",
+      "chrome-fill": "#1c1e22d6"
+    }
+  },
+  "windows": {
+    "theme": {
+      "radius-field": "0.25rem",
+      "font-sans": "Segoe UI Variable, Segoe UI, Microsoft YaHei UI, sans-serif",
+      "radius-settings": "0.25rem",
+      "radius-dialog": "0.5rem"
+    },
+    "light": {
+      "surface": "#f9f9f9",
+      "muted": "#f3f3f3",
+      "surface-muted": "#f3f3f3",
+      "card": "#ffffff",
+      "popover": "#f9f9f9",
+      "border": "#dedede",
+      "chart-grid": "#dedede",
+      "foreground": "#1b1b1b",
+      "muted-foreground": "#616161",
+      "input": "#dedede",
+      "card-foreground": "#1b1b1b",
+      "popover-foreground": "#1b1b1b",
+      "sidebar-foreground": "#1b1b1b",
+      "sidebar-accent": "#d3d6dc",
+      "ring": "#1b1b1b",
+      "warning-surface": "#ebe5db",
+      "error-surface": "#f3e4e3",
+      "warning-border": "#744b0084",
+      "error-border": "#a7221784",
+      "chrome-fill": "#e1e4eaf0"
+    },
+    "dark": {
+      "surface": "#272727",
+      "muted": "#202020",
+      "surface-muted": "#202020",
+      "card": "#2d2d2d",
+      "popover": "#272727",
+      "action-surface": "#373737",
+      "border": "#454545",
+      "chart-grid": "#454545",
+      "foreground": "#f2f2f2",
+      "muted-foreground": "#bcbcbc",
+      "input": "#454545",
+      "card-foreground": "#f2f2f2",
+      "popover-foreground": "#f2f2f2",
+      "sidebar-foreground": "#f2f2f2",
+      "sidebar-accent": "#2b2d31",
+      "ring": "#f2f2f2",
+      "warning-surface": "#3f382c",
+      "error-surface": "#3d302f",
+      "warning-border": "#f2c16684",
+      "error-border": "#ff918784",
+      "chrome-fill": "#1c1e22f5"
+    }
+  }
+}

@@ -1,6 +1,0 @@
-{
-    "rust-analyzer.cargo.allTargets": true,
-    "rust-analyzer.linkedProjects": [
-        "./desktop/src-tauri/Cargo.toml"
-    ]
-}

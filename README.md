@@ -1,54 +1,47 @@
 # TSYD SmartLink
 
-TSYD SmartLink 是通盛易达设备的独立客户端仓库，包含桌面客户端和微信小程序。两套客户端在构建时彼此独立，但以桌面端的设备内核、交互语义和协议实现为共同基线。
+通盛易达设备工作台。桌面端使用 NSH mixed 模式，提供 Windows、macOS 和 Linux 原生界面。微信小程序在 `wechat-miniprogram/` 独立构建。
 
-当前桌面端为 v0.6.0，微信小程序为 v0.6.1。两端支持 TS-3003 系列心肺复苏机，提供 BLE / Wi-Fi 连接、认证、实时监护、趋势、报警、历史日志查询与导出，以及今日、近七日每日及累计治疗运行时间统计。两端继续支持输液泵与微量注射泵；微量注射泵支持单通道、双通道和三通道机型，提供注射器动态监控及按运行模式展示的参数。
+桌面客户端支持 TS-3003 心肺复苏机、输液泵、单至三通道微量注射泵。主要流程包括 BLE 和 Wi-Fi 发现及可信连接、BLE 辅助和 SoftAP 配网、串口日志读取、实时监护、报警、趋势、CPR 使用时长及可恢复的 CSV、TXT、XLSX 日志导出。
 
-更新说明： [桌面端 v0.6.0](desktop/release-notes/v0.6.0/zh-CN.md) · [微信小程序 v0.6.1](wechat-miniprogram/release-notes/v0.6.1/zh-CN.md)。
+## 项目结构
 
-## 仓库结构
+根应用由 `nsh init . --template mixed --name "TSYD SmartLink"` 初始化。根目录的 `Cargo.toml` 声明 workspace，集中维护包元数据、依赖版本和锁文件。
 
-- [`desktop/`](desktop/)：React 19、TypeScript、Vite、Tailwind CSS 和 Tauri 2 桌面客户端。
-- [`wechat-miniprogram/`](wechat-miniprogram/)：Taro 4、React 和 TypeScript 微信小程序。
-- [`docs/`](docs/)：客户端协议接入说明、产品 UI 约定和待办事项。
-- [`shared/assets/`](shared/assets/)：两套客户端共用的视觉资产源。
+| 位置 | 职责 |
+| --- | --- |
+| [App.tsx](App.tsx)、[nsh.json](nsh.json) | NSH 应用入口、窗口和原生 crate 的声明 |
+| [crates/smartlink-core](crates/smartlink-core/) | 设备会话、BLE / TCP / 串口适配和 Wi-Fi 配网 |
+| [crates/smartlink-protocol](crates/smartlink-protocol/) | 设备帧、CRC、设备记录和 Wi-Fi 封装 |
+| [crates/smartlink-storage](crates/smartlink-storage/) | 系统凭据库、信任记录、诊断日志、日志文件导出 |
+| [crates/smartlink-native](crates/smartlink-native/) | Rust 主窗口、侧栏、总览、监护、报警、日志与 NSH 导出 |
+| [src](src/) | TSX 入口接线、连接向导、设置、帮助和更新说明 |
+| [assets/icons](assets/icons/) | 原桌面应用图标和各平台打包素材 |
+| [shared/assets](shared/assets/) | 桌面端和微信小程序的品牌、图标及设备插画 |
 
-## 开发环境
+mixed 模式由 TSX 入口组合 NSH 控件和 Rust 导出的组件。Rust 负责协议、连接、文件和敏感信息的处理。TSX 负责页面、表单草稿和显示状态。Rust 模块的 TypeScript 声明由 NSH 写入 `.nsh/types/`。[官方项目结构](https://nsh.dev/docs/project-structure.md) · [Rust 与 TSX](https://nsh.dev/docs/rust.md#extending-a-rust-app-with-tsx)
 
-- [Bun](https://bun.sh/)（依赖安装、脚本和 TypeScript 测试）
-- Rust stable（桌面端 Tauri 后端）
-- 目标平台所需的 [Tauri 2 系统依赖](https://v2.tauri.app/start/prerequisites/)
-- 微信开发者工具和受支持的微信基础库（小程序运行与真机调试）
+## 桌面开发
 
-两个客户端都提交各自的 Bun 锁文件。安装依赖时使用冻结锁文件，不使用 npm 或跨目录共享的 `node_modules`。
-
-## 桌面客户端
+使用 Rust stable、Bun 和 NSH CLI 0.6.0。macOS 使用 AppKit，Windows 使用 Win32，Linux 使用 GTK 4.14 或更新版本。Linux 设备连接还需要 BlueZ、可用的系统凭据服务，以及 SoftAP 配网所用的 NetworkManager。各平台的编译工具见 [NSH 安装文档](https://nsh.dev/docs/installation.md#platform-tools)。
 
 ```bash
-cd desktop
 bun install --frozen-lockfile
-bun test
+bun test ./tests
 bun run check
+cargo test --workspace --locked
 bun run build
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
-cargo test --manifest-path src-tauri/Cargo.toml --locked
 ```
 
-启动实际的 Tauri 开发窗口：
+本地开发从根目录执行 `nsh run`。使用各目标系统的 runner 生成桌面包。
 
 ```bash
-cd desktop
-bun run tauri dev
+nsh package --target macos
+nsh package --target windows
+nsh package --target linux
 ```
 
-构建当前平台安装包：
-
-```bash
-cd desktop
-bun run tauri build
-```
-
-`bun run dev` 只启动浏览器前端，不能作为桌面功能或最终 UI 的验收结果。桌面端的详细说明见 [`desktop/README.md`](desktop/README.md)。
+桌面版本使用标识 `com.tsydmed.smartlink`。在 CI 的发布工作目录中可通过 `SMARTLINK_UPDATE_URL` 和 `SMARTLINK_UPDATE_PUBLIC_KEY` 配置 NSH 的签名更新源。协议详见 [通信协议](docs/desktop/smartlink-device-protocol.md)。
 
 ## 微信小程序
 
@@ -60,34 +53,8 @@ bun run check
 bun run build:weapp
 ```
 
-开发时可运行 `bun run dev:weapp` 持续生成产物。使用微信开发者工具打开 `wechat-miniprogram/`，`project.config.json` 会从 `dist/` 加载 Taro 构建结果；`dist/` 是生成目录，不提交到 Git。
+在微信开发者工具中打开 `wechat-miniprogram/`，项目配置会加载 `dist/`。最终验收使用受支持的微信真机。桌面端和小程序版本独立管理。详见 [微信小程序](wechat-miniprogram/README.md)。
 
-BLE、Wi-Fi 配网、局域网权限、加密可信设备存储、前后台恢复和最终 UI 必须在受支持的微信真机上验证。详细说明见 [`wechat-miniprogram/README.md`](wechat-miniprogram/README.md)。
-
-## 设备协议与数据规则
-
-本仓库只维护客户端。各产品设备固件在独立仓库中维护，客户端构建不依赖固件源码。
-
-桌面端是小程序的信息架构、状态语义和线协议基线。通用帧、心肺复苏机 / 输液泵 / 微量注射泵 Profile、序列号、CRC、超时重试、BLE 分片和 Wi-Fi `TSL1` 封装发生变化时，必须同步更新两套客户端及其 golden-vector 测试。
-
-未知遥测值必须保留为 `null` 并显示为 `--`，不能用 `0` 填充；格式错误或未支持的状态、日志、历史记录和 Profile 数据必须拒绝解析，不能猜测。
-
-桌面安装包覆盖 Windows、macOS、Linux 的 x64 和 ARM64；Windows ARM64 使用 `windows-11-arm` 原生 runner 构建。
-
-## 发布与持续集成
-
-- 每次 push 都会在 Windows、macOS 和 Linux 上检查两套 TypeScript 客户端以及桌面 Rust 后端。
-- 发布 `vX.Y.Z` 格式的 GitHub Release 会构建桌面安装包和更新器产物。
-- 发布 `miniprogram-vX.Y.Z` 格式的 GitHub Release 会构建并打包小程序 `dist/`。
-- 桌面端与小程序版本独立管理，不要求版本号保持一致。
-
-## 标识
-
-- 仓库：`tsyd-smartlink`
-- 桌面前端包：`tsyd-smartlink-desktop`
-- Tauri bundle identifier：`com.tsydmed.smartlink`
-- 微信小程序包：`tsyd-smartlink-miniprogram`
-
-## 许可证
-
-[MIT](LICENSE)
+- [桌面 v0.6.0 更新说明](release-notes/v0.6.0/zh-CN.md)
+- [微信小程序 v0.6.1 更新说明](wechat-miniprogram/release-notes/v0.6.1/zh-CN.md)
+- [MIT 许可证](LICENSE)

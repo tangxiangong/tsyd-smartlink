@@ -4,28 +4,26 @@
 
 This repository contains two standalone TSYD SmartLink clients:
 
-- `desktop/`: React, TypeScript, Vite, Tailwind CSS, and Tauri 2.
+- Repository root: NSH mixed desktop client. Rust is organized in the root Cargo workspace and TSX uses NSH.
 - `wechat-miniprogram/`: Taro 4, React, TypeScript, and WeChat Mini Program.
 
 Use Bun for JavaScript dependency management and scripts in both clients. Keep the
-clients build-time independent: do not import source files across `desktop/` and
+clients build-time independent: do not import source files across the desktop `src/` or `crates/` and
 `wechat-miniprogram/`, and do not add build-time imports from the MCC firmware
 repository.
 
 ## Source of truth
 
-`desktop/` is the only product and device-protocol baseline for the mini program.
+The root desktop app is the product and device-protocol baseline for the mini program.
 In particular:
 
-- Use `desktop/src/` for current information architecture, UI behavior, state
+- Use `src/` for current information architecture, UI behavior, state
   semantics, and device-module behavior.
-- Use `desktop/src-tauri/src/device_protocol.rs`,
-  `cpr_protocol.rs`, `desktop_ble.rs`, `desktop_wifi.rs`, and
-  `wifi_envelope.rs` for current wire behavior.
+- Use `crates/smartlink-protocol/src/` and
+  the transport code in `crates/smartlink-core/src/` for current wire behavior.
 - Do not use the removed native mini-program pages, services, tests, or their
   historical protocol assumptions as references.
-- During a desktop-to-mini migration, do not modify `desktop/` unless the user
-  explicitly requests a desktop or shared protocol change.
+- During a desktop-to-mini migration, keep changes in the mini program unless the user explicitly requests a desktop or shared protocol change.
 - When an actual protocol change affects both products, implement and test it in
   both clients.
 
@@ -33,11 +31,13 @@ In particular:
 
 ### Desktop
 
-- `desktop/src/lib/components/`: application pages and shared UI.
-- `desktop/src/lib/device-kernel/`: sessions, events, and device abstraction.
-- `desktop/src/lib/device-modules/`: profile-specific reducers and presentation.
-- `desktop/src-tauri/src/`: BLE, Wi-Fi, protocol, credential, and Tauri back end.
-- `desktop/static/`: canonical shared visual assets.
+- Root `App.tsx`, `nsh.json` and `Cargo.toml`: mixed entry and workspace.
+- `crates/smartlink-core/`: device sessions, BLE, TCP, serial and onboarding.
+- `crates/smartlink-protocol/`: framing, checksums and record decoding.
+- `crates/smartlink-storage/`: keyring, trust records, diagnostics and exports.
+- `crates/smartlink-native/`: Rust UI and the exports used by the TSX entry.
+- `src/`: TSX views, presentation state, design controls and TypeScript tests in `tests/`.
+- `shared/assets/`: canonical assets imported directly by both clients.
 
 ### WeChat Mini Program
 
@@ -58,17 +58,15 @@ In particular:
 ### Desktop
 
 ```bash
-cd desktop
 bun install --frozen-lockfile
-bun test
+bun test ./tests
 bun run check
 bun run build
-cargo test --manifest-path src-tauri/Cargo.toml
-bun run tauri dev
+cargo test --workspace --locked
+nsh run
 ```
 
-The shipped desktop product is the Tauri window. Browser-only verification is not
-final UI sign-off.
+`nsh package --target macos`, `--target windows`, or `--target linux` builds on its matching OS.
 
 ### WeChat Mini Program
 
@@ -113,10 +111,10 @@ and UI validation must run on a real supported WeChat device.
 
 - Port desktop information architecture and behavior into a mobile layout; do not
   recreate screens from the obsolete native mini program.
-- Platform adaptations are allowed where Tauri and WeChat capabilities differ,
+- Platform adaptations are allowed where NSH and WeChat capabilities differ,
   but protocol meaning and displayed device state must stay consistent.
-- Keep shared visual assets byte-for-byte synchronized with `desktop/static/`.
-  `wechat-miniprogram/tests/asset-parity.test.ts` enforces parity.
+- Import visual assets from `shared/assets/`.
+  `wechat-miniprogram/tests/asset-parity.test.ts` verifies the shared source path.
 
 ## Repository hygiene
 

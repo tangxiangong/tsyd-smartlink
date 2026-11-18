@@ -1,0 +1,511 @@
+//! 管理桌面端 Wi-Fi 会话及客户端命令。扫描、探测和连接共用生命周期锁，
+//! 避免同一个设备的单客户端 TCP 通道被本应用的其它操作占用。
+
+use smartlink_storage::{diagnostics, trust};
+mod discovery;
+mod history;
+mod session;
+mod telemetry;
+
+pub use discovery::{wifi_scan_lan, wifi_trusted_presence};
+pub use history::{
+    HistoricalLogDto, HistoryPageDto, LogStorageDto, WifiHistoryPageRequest, WifiHistoryRequest,
+};
+pub(crate) use history::{
+    historical_log, history_matches, log_storage_dto, validate_history_filters,
+};
+pub use telemetry::{TelemetryBatteryDetails, TelemetryStatusEvent};
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::Mutex;
+use zeroize::Zeroize;
+
+use crate::desktop::host::EventSink;
+use smartlink_protocol::cpr::{FrameType, UsageTimeDetails};
+
+use discovery::discover_trusted_device;
+use session::{DesktopWifiSession, REQUEST_SEQ_MIN};
+use telemetry::emit_connection_state;
+
+const PAIRING_PIN_LEN: usize = 6;
+const PAIRING_PIN_REQUIRED_PREFIX: &str = "PAIRING_PIN_REQUIRED:";
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WifiConnectRequest {
+    host: String,
+    port: u16,
+    pairing_pin: Option<String>,
+    #[serde(default)]
+    profile_id: Option<u16>,
+}
+
+impl Drop for WifiConnectRequest {
+    fn drop(&mut self) {
+        if let Some(pairing_pin) = self.pairing_pin.as_mut() {
+            pairing_pin.zeroize();
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WifiConnectedDto {
+    endpoint: String,
+    protocol_version: String,
+    profile_id: u16,
+    firmware: String,
+    product_number: Option<String>,
+    model: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanWifiDeviceDto {
+    device_id: String,
+    advertised_name: String,
+    endpoint: String,
+    product_number: Option<String>,
+    firmware: String,
+    profile_id: u16,
+    trusted: bool,
+    alias: Option<String>,
+    model: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WifiSessionRequest {
+    endpoint: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WifiTrustedConnectRequest {
+    device_id: String,
+}
+
+pub struct DesktopWifiState {
+    sessions: Mutex<HashMap<String, Arc<DesktopWifiSession>>>,
+    lifecycle: Mutex<()>,
+}
+
+impl Default for DesktopWifiState {
+    fn default() -> Self {
+        Self {
+            sessions: Mutex::new(HashMap::new()),
+            lifecycle: Mutex::new(()),
+        }
+    }
+}
+
+impl DesktopWifiState {
+    async fn session_endpoints(&self) -> HashSet<String> {
+        let sessions: Vec<_> = self
+            .sessions
+            .lock()
+            .await
+            .iter()
+            .map(|(endpoint, session)| (endpoint.clone(), session.clone()))
+            .collect();
+        let mut active = HashSet::new();
+        let mut stale = Vec::new();
+        for (endpoint, session) in sessions {
+            if session.is_connected().await {
+                active.insert(endpoint);
+            } else {
+                stale.push((endpoint, session));
+            }
+        }
+        if !stale.is_empty() {
+            let mut sessions = self.sessions.lock().await;
+            for (endpoint, stale_session) in stale {
+                if sessions
+                    .get(&endpoint)
+                    .is_some_and(|current| Arc::ptr_eq(current, &stale_session))
+                {
+                    sessions.remove(&endpoint);
+                }
+            }
+        }
+        active
+    }
+
+    async fn connect(
+        &self,
+        app: EventSink,
+        request: WifiConnectRequest,
+    ) -> Result<WifiConnectedDto, String> {
+        let _lifecycle = self.lifecycle.lock().await;
+        let endpoint = endpoint(&request)?;
+        let pairing_pin = request
+            .pairing_pin
+            .as_deref()
+            .filter(|pin| !pin.is_empty())
+            .ok_or_else(|| pairing_pin_required("首次连接需要输入设备 PIN"))?;
+        validate_pairing_pin(pairing_pin)?;
+        let previous = self.sessions.lock().await.get(&endpoint).cloned();
+        if let Some(previous) = previous {
+            previous.disconnect(app.clone()).await?;
+            let mut sessions = self.sessions.lock().await;
+            if sessions
+                .get(&endpoint)
+                .is_some_and(|current| Arc::ptr_eq(current, &previous))
+            {
+                sessions.remove(&endpoint);
+            }
+        }
+
+        let session = Arc::new(DesktopWifiSession::default());
+        let connected = match session.connect(app, request).await {
+            Ok(connected) => connected,
+            Err(error) => {
+                // 握手成功才登记会话，失败时在这里关闭未登记的读取任务和 socket。
+                let _ = session.disconnect_inner().await;
+                return Err(error);
+            }
+        };
+        self.sessions.lock().await.insert(endpoint, session);
+        Ok(connected)
+    }
+
+    async fn connect_trusted(
+        &self,
+        app: EventSink,
+        request: WifiTrustedConnectRequest,
+    ) -> Result<WifiConnectedDto, String> {
+        let _lifecycle = self.lifecycle.lock().await;
+        let record = trust::wifi::Store::in_app_data()?.find_trusted(request.device_id.trim())?;
+        let pairing_pin = trust::credentials::wifi::load_pairing_pin(&record.device_id)
+            .await
+            .map_err(|error| pairing_pin_required(format!("无法读取加密凭据：{error}")))?
+            .ok_or_else(|| pairing_pin_required("此 App 尚未保存该设备的 WiFi PIN"))?;
+        validate_pairing_pin(pairing_pin.as_str()).map_err(pairing_pin_required)?;
+        emit_connection_state(&app, "connecting", Some(&record.endpoint), None)?;
+        diagnostics::event(
+            "INFO",
+            "telemetry.trusted.reconnect.started",
+            &format!(
+                "device_id={} saved_endpoint={}",
+                record.device_id, record.endpoint
+            ),
+        );
+
+        let previous = self.sessions.lock().await.get(&record.endpoint).cloned();
+        if let Some(previous) = previous {
+            previous.disconnect(app.clone()).await?;
+            let mut sessions = self.sessions.lock().await;
+            if sessions
+                .get(&record.endpoint)
+                .is_some_and(|current| Arc::ptr_eq(current, &previous))
+            {
+                sessions.remove(&record.endpoint);
+            }
+        }
+
+        let (endpoint, stream, connected) =
+            match discover_trusted_device(&record, pairing_pin.as_str()).await {
+                Ok(discovered) => discovered,
+                Err(error) => {
+                    diagnostics::event(
+                        "ERROR",
+                        "telemetry.trusted.reconnect.failed",
+                        &format!("device_id={} reason={error:?}", record.device_id),
+                    );
+                    let error = if error.starts_with("WIFI_PAIRING_INVALID:") {
+                        let _ =
+                            trust::credentials::wifi::delete_pairing_pin(&record.device_id).await;
+                        pairing_pin_required("保存的 WiFi PIN 已失效，请重新输入")
+                    } else if error.starts_with("WIFI_PAIRING_LOCKED:") {
+                        "WiFi 配对失败次数过多，请 30 秒后重试".to_string()
+                    } else {
+                        error
+                    };
+                    let _ =
+                        emit_connection_state(&app, "error", Some(&record.endpoint), Some(&error));
+                    return Err(error);
+                }
+            };
+
+        let session = Arc::new(DesktopWifiSession::default());
+        if let Err(error) = session
+            .adopt_connected_stream(
+                app.clone(),
+                endpoint.clone(),
+                stream,
+                REQUEST_SEQ_MIN + 2,
+                connected.profile_id,
+            )
+            .await
+        {
+            let _ = session.disconnect_inner().await;
+            return Err(error);
+        }
+        self.sessions.lock().await.insert(endpoint.clone(), session);
+        diagnostics::event(
+            "INFO",
+            "telemetry.trusted.reconnect.succeeded",
+            &format!("device_id={} endpoint={endpoint}", record.device_id),
+        );
+        Ok(connected)
+    }
+
+    pub(crate) async fn disconnect(&self, app: EventSink, endpoint: &str) -> Result<(), String> {
+        let _lifecycle = self.lifecycle.lock().await;
+        let session = self.sessions.lock().await.get(endpoint).cloned();
+        if let Some(session) = session {
+            let result = session.disconnect(app).await;
+            let mut sessions = self.sessions.lock().await;
+            if sessions
+                .get(endpoint)
+                .is_some_and(|current| Arc::ptr_eq(current, &session))
+            {
+                sessions.remove(endpoint);
+            }
+            result?;
+        }
+        Ok(())
+    }
+
+    async fn write_command(&self, endpoint: &str, frame_type: FrameType) -> Result<(), String> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(endpoint)
+            .cloned()
+            .ok_or_else(|| "WiFi 设备会话不存在".to_string())?;
+        session.write_command(frame_type).await
+    }
+
+    async fn get_status(&self, endpoint: &str) -> Result<Option<TelemetryStatusEvent>, String> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(endpoint)
+            .cloned()
+            .ok_or_else(|| "WiFi 设备会话不存在".to_string())?;
+        session.get_status(endpoint).await
+    }
+
+    async fn get_battery(&self, endpoint: &str) -> Result<TelemetryBatteryDetails, String> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(endpoint)
+            .cloned()
+            .ok_or_else(|| "WiFi 设备会话不存在".to_string())?;
+        session.get_battery().await
+    }
+
+    async fn get_usage_time(&self, endpoint: &str) -> Result<UsageTimeDetails, String> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(endpoint)
+            .cloned()
+            .ok_or_else(|| "设备会话不存在".to_string())?;
+        session.get_usage_time().await
+    }
+
+    async fn load_history(
+        &self,
+        endpoint: &str,
+        limit: usize,
+    ) -> Result<Vec<HistoricalLogDto>, String> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(endpoint)
+            .cloned()
+            .ok_or_else(|| "WiFi 设备会话不存在".to_string())?;
+        session.load_history(limit).await
+    }
+
+    async fn load_history_page(
+        &self,
+        request: WifiHistoryPageRequest,
+    ) -> Result<HistoryPageDto, String> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(&request.endpoint)
+            .cloned()
+            .ok_or_else(|| "WiFi 设备未连接".to_string())?;
+        session.begin_history_request(request.request_id);
+        session.load_history_page(request).await
+    }
+
+    async fn load_log_storage(&self, endpoint: &str) -> Result<LogStorageDto, String> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(endpoint)
+            .cloned()
+            .ok_or_else(|| "WiFi 设备会话不存在".to_string())?;
+        session.load_log_storage().await
+    }
+}
+
+pub async fn wifi_connect(
+    app: EventSink,
+    state: &DesktopWifiState,
+    request: WifiConnectRequest,
+    diagnostic_context: Option<diagnostics::Context>,
+) -> Result<WifiConnectedDto, String> {
+    diagnostics::operation("wifi_connect", diagnostic_context, false, async {
+        state.connect(app, request).await
+    })
+    .await
+}
+
+pub async fn wifi_connect_trusted(
+    app: EventSink,
+    state: &DesktopWifiState,
+    request: WifiTrustedConnectRequest,
+    diagnostic_context: Option<diagnostics::Context>,
+) -> Result<WifiConnectedDto, String> {
+    diagnostics::operation("wifi_connect_trusted", diagnostic_context, false, async {
+        state.connect_trusted(app, request).await
+    })
+    .await
+}
+
+pub async fn wifi_disconnect(
+    app: EventSink,
+    state: &DesktopWifiState,
+    request: WifiSessionRequest,
+    diagnostic_context: Option<diagnostics::Context>,
+) -> Result<(), String> {
+    diagnostics::operation("wifi_disconnect", diagnostic_context, false, async {
+        state.disconnect(app, &request.endpoint).await
+    })
+    .await
+}
+
+pub async fn wifi_start_stream(
+    state: &DesktopWifiState,
+    request: WifiSessionRequest,
+    diagnostic_context: Option<diagnostics::Context>,
+) -> Result<(), String> {
+    diagnostics::operation("wifi_start_stream", diagnostic_context, false, async {
+        state
+            .write_command(&request.endpoint, FrameType::StartStream)
+            .await
+    })
+    .await
+}
+
+pub async fn wifi_get_status(
+    state: &DesktopWifiState,
+    request: WifiSessionRequest,
+    diagnostic_context: Option<diagnostics::Context>,
+) -> Result<Option<TelemetryStatusEvent>, String> {
+    diagnostics::operation("wifi_get_status", diagnostic_context, true, async {
+        state.get_status(&request.endpoint).await
+    })
+    .await
+}
+
+pub async fn wifi_get_battery(
+    state: &DesktopWifiState,
+    request: WifiSessionRequest,
+    diagnostic_context: Option<diagnostics::Context>,
+) -> Result<TelemetryBatteryDetails, String> {
+    diagnostics::operation("wifi_get_battery", diagnostic_context, true, async {
+        state.get_battery(&request.endpoint).await
+    })
+    .await
+}
+
+pub async fn wifi_get_usage_time(
+    state: &DesktopWifiState,
+    request: WifiSessionRequest,
+    diagnostic_context: Option<diagnostics::Context>,
+) -> Result<UsageTimeDetails, String> {
+    diagnostics::operation("wifi_get_usage_time", diagnostic_context, true, async {
+        state.get_usage_time(&request.endpoint).await
+    })
+    .await
+}
+
+pub async fn wifi_load_history(
+    state: &DesktopWifiState,
+    request: WifiHistoryRequest,
+    diagnostic_context: Option<diagnostics::Context>,
+) -> Result<Vec<HistoricalLogDto>, String> {
+    diagnostics::operation("wifi_load_history", diagnostic_context, false, async {
+        state.load_history(&request.endpoint, request.limit).await
+    })
+    .await
+}
+
+pub async fn wifi_load_history_page(
+    state: &DesktopWifiState,
+    request: WifiHistoryPageRequest,
+    diagnostic_context: Option<diagnostics::Context>,
+) -> Result<HistoryPageDto, String> {
+    diagnostics::operation("wifi_load_history_page", diagnostic_context, true, async {
+        state.load_history_page(request).await
+    })
+    .await
+}
+
+pub async fn wifi_load_log_storage(
+    state: &DesktopWifiState,
+    request: WifiSessionRequest,
+    diagnostic_context: Option<diagnostics::Context>,
+) -> Result<LogStorageDto, String> {
+    diagnostics::operation("wifi_load_log_storage", diagnostic_context, true, async {
+        state.load_log_storage(&request.endpoint).await
+    })
+    .await
+}
+
+pub async fn wifi_stop_stream(
+    state: &DesktopWifiState,
+    request: WifiSessionRequest,
+    diagnostic_context: Option<diagnostics::Context>,
+) -> Result<(), String> {
+    diagnostics::operation("wifi_stop_stream", diagnostic_context, false, async {
+        state
+            .write_command(&request.endpoint, FrameType::StopStream)
+            .await
+    })
+    .await
+}
+
+fn endpoint(request: &WifiConnectRequest) -> Result<String, String> {
+    let host = request.host.trim();
+    if host.is_empty() {
+        return Err("请输入 WiFi 设备 IP".to_string());
+    }
+    if request.port == 0 {
+        return Err("WiFi 端口无效".to_string());
+    }
+    Ok(format!("{host}:{}", request.port))
+}
+
+fn validate_pairing_pin(pairing_pin: &str) -> Result<(), String> {
+    if pairing_pin.len() == PAIRING_PIN_LEN && pairing_pin.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        Ok(())
+    } else {
+        Err("WiFi 密码错误".to_string())
+    }
+}
+
+fn pairing_pin_required(message: impl AsRef<str>) -> String {
+    format!("{PAIRING_PIN_REQUIRED_PREFIX}{}", message.as_ref())
+}

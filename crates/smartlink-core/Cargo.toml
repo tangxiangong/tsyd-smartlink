@@ -1,0 +1,37 @@
+[package]
+name = "smartlink-core"
+description = "SmartLink device sessions, transports and provisioning"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+btleplug.workspace = true
+chrono.workspace = true
+dirs.workspace = true
+futures.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+smartlink-protocol.workspace = true
+smartlink-storage.workspace = true
+ssid.workspace = true
+tokio.workspace = true
+tokio-serial.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+dispatch2.workspace = true
+objc2-core-location.workspace = true
+objc2-core-wlan.workspace = true
+objc2-foundation.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys.workspace = true
