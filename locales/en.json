@@ -268,6 +268,7 @@
   "connection.wifiNetworkRestoreRetry": "Retry restore",
   "connection.wifiCapabilityWifiUnavailable": "Wi-Fi adapter unavailable",
   "connection.wifiCapabilityNetworkManagerUnavailable": "NetworkManager D-Bus service unavailable",
+  "connection.wifiCapabilityPlatformUnsupported": "Not available on phones",
   "connection.wifiCapabilityRouteConflict": "The device hotspot subnet conflicts with a local route",
   "connection.hostWifiAdapterUnavailable": "This computer has no Wi-Fi adapter",
   "connection.hostWifiAdapterUnavailableDescription": "Devices already on the local network stay reachable, but a new device cannot be provisioned from here.",
@@ -586,5 +587,16 @@
   "menu.window": "Window",
   "menu.help": "Help",
   "logs.module.infusionOperation": "Infusion operation",
-  "logs.module.infusionAlarm": "Infusion alarm"
+  "logs.module.infusionAlarm": "Infusion alarm",
+  "mobile.emptyDescription": "Choose how to connect. Connected and trusted devices appear here.",
+  "mobile.bluetoothUnsupported": "Bluetooth isn't available on Android yet. Use Wi-Fi.",
+  "mobile.back": "Back",
+  "mobile.deviceTitle": "Monitoring",
+  "mobile.deviceList": "Devices",
+  "mobile.deviceCount": "%{count} devices",
+  "mobile.deviceCountShort": "%{count}",
+  "mobile.currentDevice": "Current",
+  "logs.shareAction": "Share file",
+  "logs.shareFailed": "Couldn't open the share sheet. Try again.",
+  "mobile.androidProvisionUnavailable": "The Android app cannot set up Wi-Fi on a new device yet. Use the desktop app or the WeChat mini program to set it up, then scan for it on this network."
 }

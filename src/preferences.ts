@@ -1,6 +1,6 @@
 import { Storage, computed, effect, locale as appLocale, localeSettings, setColorScheme, signal } from "nsh";
 import { setLocale, t as translate } from "nsh/i18n";
-import { normalizeLocale, type I18nKey, type TranslationValues } from "./lib/i18n";
+import { adaptHostWording, normalizeLocale, type I18nKey, type TranslationValues } from "./lib/i18n";
 import {
   defaultNotificationSettings, loadNotificationSettings, notificationSettingsKey,
   type NotificationDeviceType, type NotificationLevel,
@@ -18,7 +18,7 @@ export function createPreferences() {
   const theme = signal<ThemeMode>("system");
   const notifications = signal(defaultNotificationSettings());
   const notificationSaveFailed = signal(false);
-  const t: Translate = (key, values) => translate(key, { ...values, locale: locale() });
+  const t: Translate = (key, values) => adaptHostWording(translate(key, { ...values, locale: locale() }));
 
   async function initialize() {
     const [savedLocale, savedTheme, storedNotifications] = await Promise.all(

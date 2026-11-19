@@ -312,19 +312,15 @@ function SettingsUpdateResult(props: { preferences: Preferences; updates: Update
   </If>;
 }
 
-export function Settings(props: {
-  preferences: Preferences; updates: Updates; onHelp: (topic: HelpTopicId) => void;
-}) {
-  const { t, locale } = props.preferences;
+/** 设置页的诊断日志状态：健康度、缓存大小、清理与调试开关。桌面与手机设置共用。 */
+export function createDiagnosticsSettings() {
   const health = signal<DiagnosticHealth | null>(null);
   const size = signal<number | null>(null);
   const notice = signal<"readFailed" | "cleared" | "clearFailed" | "openFailed" | "debugFailed" | null>(null);
   const opening = signal(false);
   const clearing = signal(false);
   const debugBusy = signal(false);
-  const notificationsOpen = signal(false);
   let disposed = false;
-  const help = () => helpContent[locale()];
 
   async function refreshHealth() {
     try {
@@ -390,6 +386,16 @@ export function Settings(props: {
   void refreshSize().then(ok => { if (!ok && !disposed) notice.set("readFailed"); });
   const timer = setInterval(() => void refreshHealth(), 3000);
   cleanup(() => { disposed = true; clearInterval(timer); });
+  return { health, size, notice, opening, clearing, debugBusy, clear, debug, openFolder };
+}
+
+export function Settings(props: {
+  preferences: Preferences; updates: Updates; onHelp: (topic: HelpTopicId) => void;
+}) {
+  const { t, locale } = props.preferences;
+  const { health, size, notice, opening, clearing, debugBusy, clear, debug, openFolder } = createDiagnosticsSettings();
+  const notificationsOpen = signal(false);
+  const help = () => helpContent[locale()];
 
   return <View class="w-full max-w-[704px] self-center gap-4">
     <Text class="text-xl font-semibold text-foreground" role="header" focusable
@@ -501,7 +507,7 @@ export function Settings(props: {
   </View>;
 }
 
-function SettingsGroup(props: { label: string; children?: JSX.Element }) {
+export function SettingsGroup(props: { label: string; children?: JSX.Element }) {
   const radius = platform.os === "windows" ? "rounded-sm" : "rounded-(--radius-settings)";
   return <View role="group" accessibilityLabel={props.label}
     class={`shrink-0 overflow-hidden ${radius} border border-border bg-surface`}>
@@ -509,7 +515,7 @@ function SettingsGroup(props: { label: string; children?: JSX.Element }) {
   </View>;
 }
 
-function SettingsRow(props: { label: string; hint?: string; children?: JSX.Element; separated?: boolean; compact?: boolean }) {
+export function SettingsRow(props: { label: string; hint?: string; children?: JSX.Element; separated?: boolean; compact?: boolean }) {
   const height = () => props.compact ? 44 : platform.os === "windows" ? 60 : 56;
   return <View class={`flex-row items-center justify-between gap-6 px-4 ${props.compact ? "py-2" : "py-3"} ${props.separated ? "border-t border-border" : ""}`}
     style={{ minHeight: height() }}>
@@ -521,7 +527,7 @@ function SettingsRow(props: { label: string; hint?: string; children?: JSX.Eleme
   </View>;
 }
 
-function SettingsNotice(props: { error?: boolean; text: string }) {
+export function SettingsNotice(props: { error?: boolean; text: string }) {
   return <Text role={props.error ? "alert" : undefined}
     class={`text-xs ${props.error ? "text-destructive" : "text-muted-foreground"}`}>{props.text}</Text>;
 }
@@ -552,45 +558,23 @@ export function HelpWindow(props: {
   preferences: Preferences;
   openRequest?: number;
 }) {
-  const { locale, t } = props.preferences;
+  const { locale } = props.preferences;
   const content = () => helpContent[locale()];
   const topic = () => content().topics[props.topic ?? "start"];
   const narrow = signal(false);
-  const copying = signal(false);
-  const copyResult = signal<{ field: ContactField; ok: boolean } | null>(null);
   let article: ScrollRef | undefined;
-  let navigation = 0;
   const windows = platform.os === "windows";
 
-  function resetArticle() {
-    navigation += 1;
-    article?.scrollTo({ y: 0, animated: false });
-    copyResult.set(null);
-  }
   function navigate(id: HelpTopicId) {
-    if (props.topic === id) resetArticle();
+    if (props.topic === id) article?.scrollTo({ y: 0, animated: false });
     props.setTopic(id);
   }
   effect(() => {
     // 菜单可以在窗口已打开时再次请求同一个主题，正文也应回到顶部。
     void props.openRequest;
     void props.topic;
-    resetArticle();
+    article?.scrollTo({ y: 0, animated: false });
   });
-
-  async function copyContact(field: ContactField) {
-    if (copying()) return;
-    const startedAt = navigation;
-    copying.set(true);
-    copyResult.set(null);
-    try {
-      await Clipboard.writeText(companyContact[field]);
-      if (startedAt === navigation) copyResult.set({ field, ok: true });
-    } catch (error) {
-      logError("help.copy.failed", error);
-      if (startedAt === navigation) copyResult.set({ field, ok: false });
-    } finally { copying.set(false); }
-  }
 
   return <Window id="help" open={props.topic !== null} title={content().title}
     defaultSize={{ width: 900, height: 660 }} minSize={{ width: 640, height: 420 }} defaultPosition="center"
@@ -617,45 +601,77 @@ export function HelpWindow(props: {
       <Scroll class="min-w-0 flex-1 border border-transparent focus-visible:border-ring" focusable
         role="region" accessibilityLabel={topic().title} ref={scroll => { article = scroll; }}
         contentClass={narrow() ? "p-5" : "px-8 pb-10 pt-7"}>
-        <View selectable>
-          <Text class="text-[22px] font-semibold text-foreground" role="header">{topic().title}</Text>
-          <Text class="mt-[10px] text-[13px] leading-relaxed text-muted-foreground">{topic().intro}</Text>
-          <If when={props.topic === "support"}>
-            <View class="mt-5">
-              <Each of={["phone", "email", "website"] as const}>{field => (
-                <View class={`py-2 ${narrow() ? "gap-1" : "flex-row items-center gap-2.5"}`}>
-                  <Text class={`text-[13px] text-muted-foreground ${narrow() ? "" : "w-16 shrink-0"}`}>{content()[field()]}</Text>
-                  <View class="min-w-0 flex-1 flex-row items-center gap-2.5">
-                    <Text class="min-w-0 flex-1 text-[13px] text-foreground">{companyContact[field()]}</Text>
-                    <Action class="h-6 min-w-14 px-2.5"
-                      label={t(copyResult()?.ok && copyResult()?.field === field() ? "common.copied" : "common.copy")}
-                      accessibilityLabel={`${t("common.copy")} ${content()[field()]}`} disabled={copying()}
-                      onPress={() => void copyContact(field())} />
-                  </View>
-                </View>
-              )}</Each>
-              <View class="mt-1.5 min-h-[22px]">
-                <If when={copyResult()}>{result => <SettingsNotice error={!result().ok}
-                  text={result().ok ? `${content()[result().field]} · ${t("common.copied")}` : content().copyFailed} />}</If>
-              </View>
-            </View>
-          </If>
-          <Each of={topic().sections} key={section => section.title}>{section => (
-            <View class="mt-6 gap-1.5" role="group" accessibilityLabel={section().title}>
-              <Text class="text-sm font-semibold text-foreground" role="header">{section().title}</Text>
-              <Each of={section().paragraphs ?? []}>{text => (
-                <Text class="text-[13px] leading-relaxed text-foreground">{text()}</Text>
-              )}</Each>
-              <Each of={section().steps ?? []}>{(step, index) => (
-                <View class="flex-row gap-1.5 pl-1">
-                  <Text class="w-3 shrink-0 text-right text-[13px] leading-relaxed text-foreground">{`${index() + 1}.`}</Text>
-                  <Text class="min-w-0 flex-1 text-[13px] leading-relaxed text-foreground">{step()}</Text>
-                </View>
-              )}</Each>
-            </View>
-          )}</Each>
-        </View>
+        <HelpArticle topic={props.topic ?? "start"} openRequest={props.openRequest} narrow={narrow()} preferences={props.preferences} />
       </Scroll>
     </View>
   </Window>;
+}
+
+/** 一个帮助主题的正文；桌面帮助窗口与手机帮助页共用。 */
+export function HelpArticle(props: { topic: HelpTopicId; narrow: boolean; preferences: Preferences; openRequest?: number }) {
+  const { locale, t } = props.preferences;
+  const content = () => helpContent[locale()];
+  const topic = () => content().topics[props.topic];
+  const copying = signal(false);
+  const copyResult = signal<{ field: ContactField; ok: boolean } | null>(null);
+  let navigation = 0;
+  effect(() => {
+    void props.openRequest;
+    void props.topic;
+    navigation += 1;
+    copyResult.set(null);
+  });
+
+  async function copyContact(field: ContactField) {
+    if (copying()) return;
+    const startedAt = navigation;
+    copying.set(true);
+    copyResult.set(null);
+    try {
+      await Clipboard.writeText(companyContact[field]);
+      if (startedAt === navigation) copyResult.set({ field, ok: true });
+    } catch (error) {
+      logError("help.copy.failed", error);
+      if (startedAt === navigation) copyResult.set({ field, ok: false });
+    } finally { copying.set(false); }
+  }
+
+  return <View selectable>
+    <Text class="text-[22px] font-semibold text-foreground" role="header">{topic().title}</Text>
+    <Text class={`mt-[10px] ${props.narrow && !platform.desktop ? "text-[15px]" : "text-[13px]"} leading-relaxed text-muted-foreground`}>{topic().intro}</Text>
+    <If when={props.topic === "support"}>
+      <View class="mt-5">
+        <Each of={["phone", "email", "website"] as const}>{field => (
+          <View class={`py-2 ${props.narrow ? "gap-1" : "flex-row items-center gap-2.5"}`}>
+            <Text class={`text-[13px] text-muted-foreground ${props.narrow ? "" : "w-16 shrink-0"}`}>{content()[field()]}</Text>
+            <View class="min-w-0 flex-1 flex-row items-center gap-2.5">
+              <Text class={`min-w-0 flex-1 ${platform.desktop ? "text-[13px]" : "text-[15px]"} text-foreground`}>{companyContact[field()]}</Text>
+              <Action class={platform.desktop ? "h-6 min-w-14 px-2.5" : undefined}
+                label={t(copyResult()?.ok && copyResult()?.field === field() ? "common.copied" : "common.copy")}
+                accessibilityLabel={`${t("common.copy")} ${content()[field()]}`} disabled={copying()}
+                onPress={() => void copyContact(field())} />
+            </View>
+          </View>
+        )}</Each>
+        <View class="mt-1.5 min-h-[22px]">
+          <If when={copyResult()}>{result => <SettingsNotice error={!result().ok}
+            text={result().ok ? `${content()[result().field]} · ${t("common.copied")}` : content().copyFailed} />}</If>
+        </View>
+      </View>
+    </If>
+    <Each of={topic().sections} key={section => section.title}>{section => (
+      <View class="mt-6 gap-1.5" role="group" accessibilityLabel={section().title}>
+        <Text class={`${platform.desktop ? "text-sm" : "text-base"} font-semibold text-foreground`} role="header">{section().title}</Text>
+        <Each of={section().paragraphs ?? []}>{text => (
+          <Text class={`${platform.desktop ? "text-[13px]" : "text-[15px]"} leading-relaxed text-foreground`}>{text()}</Text>
+        )}</Each>
+        <Each of={section().steps ?? []}>{(step, index) => (
+          <View class="flex-row gap-1.5 pl-1">
+            <Text class={`w-4 shrink-0 text-right ${platform.desktop ? "text-[13px]" : "text-[15px]"} leading-relaxed text-foreground`}>{`${index() + 1}.`}</Text>
+            <Text class={`min-w-0 flex-1 ${platform.desktop ? "text-[13px]" : "text-[15px]"} leading-relaxed text-foreground`}>{step()}</Text>
+          </View>
+        )}</Each>
+      </View>
+    )}</Each>
+  </View>;
 }

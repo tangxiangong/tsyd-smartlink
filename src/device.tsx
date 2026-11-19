@@ -21,7 +21,8 @@ import { createLogController, type LogController } from "./log-controller";
 import { LogView } from "./logs";
 import { CprMonitor, InfusionMonitor, SyringeMonitor } from "./monitors";
 import type { Preferences } from "./preferences";
-import { Notice } from "./ui/controls";
+import { Notice, mobile } from "./ui/controls";
+import { MobileDeviceHeader } from "./mobile/device-header";
 import type { Workspace } from "./workspace";
 
 type Tab = "monitor" | "device" | "logs";
@@ -33,6 +34,8 @@ export function DeviceScreen(props: {
   registerExport: (session: DeviceExport) => () => void;
   /** 设备头部底边在页面内容中的位置，供浮动报警提示避开头部操作。 */
   onHeaderBottom?: (bottom: number) => void;
+  /** 手机端底部设备栏和浮层占用的高度，内容滚动到底时留出这段空间。 */
+  bottomInset?: number;
 }) {
   const { t, locale } = props.preferences;
   const profile = () => props.session.profile;
@@ -88,23 +91,11 @@ export function DeviceScreen(props: {
 
   // 按会话保留已挂载的页签与日志控件，避免切换设备时丢失筛选或重读详情。
   const disconnectBusy = () => props.workspace.disconnectingSessionId() === id;
-  return <Scroll class={isActive() ? "flex-1" : "hidden"} contentClass="p-5">
-    <View class="w-full max-w-[1280px] self-center gap-5">
-      <If when={module()} else={
-        <View class="min-h-[448px] items-center justify-center gap-4 rounded-[20px] border border-border bg-card p-6">
-          <Text class="rounded-full bg-warning-surface px-2 py-1 text-xs font-semibold text-warning">{`Profile ${profile().profileId}`}</Text>
-          <Text class="text-xl font-semibold text-center text-foreground" role="header">{t("device.moduleMissingTitle")}</Text>
-        </View>
-      }>
-        <Notice message={props.workspace.connectionError()} tone="destructive" />
-        <DeviceHeader alias={profile().alias} model={model()}
-          status={t(`status.${props.session.connectionState}`)} connected={connected()}
-          batteryLabel={batteryLabel()} batteryPercent={batteryPercent()} chargeState={chargeState()} visible={isActive()}
-          tabs={tabs()} activeTab={tab()} onSelectTab={event => tab.set(event.tab)}
-          disconnectLabel={t(disconnectBusy() ? "device.disconnecting" : "device.disconnect")}
-          disconnectIcon={disconnectIcon} disconnectBusy={disconnectBusy()} disconnectDisabled={props.workspace.disconnectingSessionId() !== null}
-          onDisconnect={() => void props.workspace.disconnectSession(id)}
-          onLayout={({ bounds }) => { if (isActive()) props.onHeaderBottom?.(bounds.origin.y + bounds.size.height); }} />
+  const missing = () => <View class={`${mobile ? "mx-4 min-h-64" : "min-h-[448px]"} items-center justify-center gap-4 rounded-[20px] border border-border bg-card p-6`}>
+    <Text class="rounded-full bg-warning-surface px-2 py-1 text-xs font-semibold text-warning">{`Profile ${profile().profileId}`}</Text>
+    <Text class="text-xl font-semibold text-center text-foreground" role="header">{t("device.moduleMissingTitle")}</Text>
+  </View>;
+  const panels = () => <>
         <If when={!serial() && tab() === "device"}>
           <View role="region" accessibilityLabel={t("device.deviceTab")} focusable={isActive()}>
             <VersionInfo profile={profile()} modelName={moduleModel()} preferences={props.preferences}>
@@ -126,6 +117,39 @@ export function DeviceScreen(props: {
         <View class={showLogs() ? "" : "hidden"} role="region" accessibilityLabel={t("device.logsTab")} focusable={logsActive()}>
           <LogView controller={logs} preferences={props.preferences} profileId={profile().profileId} connected={connected()} active={logsActive()} />
         </View>
+  </>;
+
+  if (mobile) return <View class={isActive() ? "flex-1" : "hidden"}>
+    <If when={module()} else={missing()}>
+      <View class="px-4 pb-3">
+        <MobileDeviceHeader alias={profile().alias} model={model()} preferences={props.preferences}
+          status={t(`status.${props.session.connectionState}`)} connected={connected()}
+          batteryLabel={batteryLabel()} batteryPercent={batteryPercent()} chargeState={chargeState()}
+          tabs={tabs()} activeTab={tab()} onSelectTab={tab.set}
+          disconnectLabel={t(disconnectBusy() ? "device.disconnecting" : "device.disconnect")}
+          disconnectBusy={disconnectBusy()} disconnectDisabled={props.workspace.disconnectingSessionId() !== null}
+          onDisconnect={() => void props.workspace.disconnectSession(id)} />
+      </View>
+      <Scroll class="flex-1" contentClass="gap-4 px-4" contentStyle={{ paddingBottom: props.bottomInset ?? 24 }}>
+        <Notice message={props.workspace.connectionError()} tone="destructive" />
+        {panels()}
+      </Scroll>
+    </If>
+  </View>;
+
+  return <Scroll class={isActive() ? "flex-1" : "hidden"} contentClass="p-5">
+    <View class="w-full max-w-[1280px] self-center gap-5">
+      <If when={module()} else={missing()}>
+        <Notice message={props.workspace.connectionError()} tone="destructive" />
+        <DeviceHeader alias={profile().alias} model={model()}
+          status={t(`status.${props.session.connectionState}`)} connected={connected()}
+          batteryLabel={batteryLabel()} batteryPercent={batteryPercent()} chargeState={chargeState()} visible={isActive()}
+          tabs={tabs()} activeTab={tab()} onSelectTab={event => tab.set(event.tab)}
+          disconnectLabel={t(disconnectBusy() ? "device.disconnecting" : "device.disconnect")}
+          disconnectIcon={disconnectIcon} disconnectBusy={disconnectBusy()} disconnectDisabled={props.workspace.disconnectingSessionId() !== null}
+          onDisconnect={() => void props.workspace.disconnectSession(id)}
+          onLayout={({ bounds }) => { if (isActive()) props.onHeaderBottom?.(bounds.origin.y + bounds.size.height); }} />
+        {panels()}
       </If>
     </View>
   </Scroll>;

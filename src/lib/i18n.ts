@@ -28,13 +28,27 @@ export function normalizeLocale(value: string | null | undefined): Locale {
   return defaultLocale;
 }
 
+let phoneHost = false;
+
+/** 手机端运行时，词条与核心错误里的“电脑”指的是这部手机。 */
+export function setPhoneHost(enabled: boolean) {
+  phoneHost = enabled;
+}
+
+export function adaptHostWording(text: string): string {
+  if (!phoneHost) return text;
+  return text.replaceAll("电脑", "手机")
+    .replace(/\bcomputer\b/g, "phone")
+    .replace(/\bComputer\b/g, "Phone");
+}
+
 export function translate(locale: Locale, key: I18nKey, values: TranslationValues = {}): string {
   const template = dictionaries[locale]?.[key] ?? dictionaries[defaultLocale][key] ?? key;
   // 显式语言的业务消息和离线测试共用 NSH 词条。
-  return template.replace(/%\{(\w+)\}/g, (match, name) => String(values[name] ?? match.slice(1)));
+  return adaptHostWording(template.replace(/%\{(\w+)\}/g, (match, name) => String(values[name] ?? match.slice(1))));
 }
 
 export function resolveLocalizedText(locale: Locale, text: LocalizedText): string {
-  const resolved = typeof text === "string" ? text : translate(locale, text.key, text.values);
+  const resolved = typeof text === "string" ? adaptHostWording(text) : translate(locale, text.key, text.values);
   return resolved.replaceAll("WiFi", "Wi-Fi");
 }

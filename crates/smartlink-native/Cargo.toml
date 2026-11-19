@@ -22,3 +22,11 @@ nsh-platform-macos.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 nsh-platform-windows.workspace = true
+
+[target.'cfg(target_os = "ios")'.dependencies]
+nsh-platform-ios.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+libc.workspace = true
+ndk-context.workspace = true
+nsh-platform-android.workspace = true

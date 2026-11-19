@@ -8,7 +8,9 @@
   "icon": {
     "macos": "./assets/icons/icon-macos.png",
     "windows": "./assets/icons/icon.png",
-    "linux": "./assets/icons/icon.png"
+    "linux": "./assets/icons/icon.png",
+    "ios": "./assets/icons/ios/AppIcon-512@2x.png",
+    "android": "./assets/icons/android/mipmap-xxxhdpi/ic_launcher.png"
   },
   "theme": "./theme.json",
   "window": {
@@ -28,6 +30,18 @@
       "NSLocalNetworkUsageDescription": "用于发现并连接局域网内的通盛易达设备。",
       "NSBluetoothAlwaysUsageDescription": "用于扫描并连接通盛易达设备，接收设备状态、运行数据和日志。",
       "NSLocationWhenInUseUsageDescription": "仅用于识别电脑当前连接的 WiFi，以便将该网络安全地配置给设备。"
+    }
+  },
+  "ios": {
+    "infoPlist": {
+      "NSLocalNetworkUsageDescription": "用于发现并连接局域网内的通盛易达设备。",
+      "NSBluetoothAlwaysUsageDescription": "用于扫描并连接通盛易达设备，接收设备状态、运行数据和日志。",
+      "NSLocationWhenInUseUsageDescription": "仅用于识别手机当前连接的 Wi-Fi，以便将该网络配置给设备。",
+      "UIFileSharingEnabled": true,
+      "LSSupportsOpeningDocumentsInPlace": true
+    },
+    "entitlements": {
+      "com.apple.developer.networking.wifi-info": true
     }
   },
   "locales": [

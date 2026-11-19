@@ -8,7 +8,7 @@ use btleplug::{
         Central, CentralEvent, CharPropFlags, Characteristic, Manager as _, Peripheral as _,
         ScanFilter, WriteType,
     },
-    platform::{Adapter, Manager, Peripheral, PeripheralId},
+    platform::{Adapter, Peripheral, PeripheralId},
 };
 use futures::StreamExt;
 use serde::Serialize;
@@ -42,9 +42,7 @@ impl DesktopBleSession {
         self.remember_app(app.clone()).await;
 
         // CoreBluetooth 在适配器存续期间保留发现过的设备。每次重新创建适配器，避免离线可信设备出现在本次结果中。
-        let manager = Manager::new()
-            .await
-            .map_err(|error| format!("无法初始化蓝牙管理器：{error}"))?;
+        let manager = super::new_manager().await?;
         let adapters = manager
             .adapters()
             .await
@@ -151,9 +149,7 @@ impl DesktopBleSession {
             return Ok(adapter);
         }
 
-        let manager = Manager::new()
-            .await
-            .map_err(|error| format!("无法初始化蓝牙管理器：{error}"))?;
+        let manager = super::new_manager().await?;
         let adapters = manager
             .adapters()
             .await

@@ -1,13 +1,14 @@
-import { ErrorBoundary, Text, View, locale, localeSettings, mount } from "nsh";
+import { ErrorBoundary, Text, View, locale, localeSettings, mount, platform } from "nsh";
 import { SmartLinkDesktop } from "./src/desktop";
+import { SmartLinkMobile } from "./src/mobile/app";
 import { t } from "nsh/i18n";
 import { normalizeLocale } from "./src/lib/i18n";
 import { logError } from "./src/lib/runtime-log";
 import { Action } from "./src/ui/controls";
-import { applyDesktopTheme } from "./src/ui/appearance";
+import { applyPlatformTheme } from "./src/ui/appearance";
 
 function App() {
-  applyDesktopTheme();
+  applyPlatformTheme();
   return <ErrorBoundary fallback={(error, retry) => {
     logError("render.failed", error);
     // 早期渲染失败时偏好可能尚未加载，按系统首选语言选择界面词条。
@@ -18,7 +19,7 @@ function App() {
       <Action label={t("common.retry", { locale: language() })} onPress={retry} />
     </View>;
   }}>
-    <SmartLinkDesktop />
+    {platform.desktop ? <SmartLinkDesktop /> : <SmartLinkMobile />}
   </ErrorBoundary>;
 }
 

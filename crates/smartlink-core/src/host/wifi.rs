@@ -1,5 +1,6 @@
 //! 读取当前 Wi-Fi 状态、频道和保存在系统凭据库中的连接凭据。
 
+#[cfg(target_os = "macos")]
 use smartlink_storage::diagnostics;
 #[cfg(target_os = "macos")]
 use std::process::{Command, Output};
@@ -7,14 +8,18 @@ use std::process::{Command, Output};
 use serde::Serialize;
 use zeroize::Zeroizing;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 use objc2_core_location::{CLAuthorizationStatus, CLLocationManager};
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 const MACOS_LOCATION_AUTH_POLL_INTERVAL: std::time::Duration =
     std::time::Duration::from_millis(500);
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 const MACOS_LOCATION_AUTH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+#[cfg(target_os = "macos")]
+const LOCATION_PLATFORM: &str = "macOS ";
+#[cfg(target_os = "ios")]
+const LOCATION_PLATFORM: &str = "";
 
 /// 平台层识别位置权限拒绝的稳定前缀；上层据此映射到 `wlanAccessDenied`。
 const WLAN_ACCESS_DENIED_MARKER: &str = "WLAN_ACCESS_DENIED:";
@@ -64,7 +69,7 @@ pub(crate) async fn current_wifi_is_24ghz(expected_ssid: &str) -> Result<bool, S
         .map_err(|error| format!("读取当前 WiFi 频段任务失败：{error}"))?
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub(crate) async fn ensure_wifi_info_access() -> Result<(), String> {
     Ok(())
 }
@@ -86,7 +91,7 @@ pub(crate) fn is_wlan_access_denied(error: &str) -> bool {
     error.starts_with(WLAN_ACCESS_DENIED_MARKER)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 async fn macos_location_authorization_status(
     request_if_undetermined: bool,
 ) -> Result<CLAuthorizationStatus, String> {
@@ -105,10 +110,11 @@ async fn macos_location_authorization_status(
 
     status_rx
         .await
-        .map_err(|_| "macOS 定位权限请求未完成".to_string())
+        .map_err(|_| format!("{LOCATION_PLATFORM}定位权限请求未完成"))
 }
 
-#[cfg(target_os = "macos")]
+/// iOS 与 macOS 都要求定位授权后才返回当前 Wi-Fi 名称。
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) async fn ensure_wifi_info_access() -> Result<(), String> {
     if ssid::get_ssid().is_some_and(|ssid| !ssid.trim().is_empty()) {
         return Ok(());
@@ -234,10 +240,15 @@ fn macos_location_settings_hint(app_name: &str) -> String {
     format!("请在“系统设置 → 隐私与安全性 → 定位服务”中允许“{app_name}”")
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_os = "ios")]
+fn macos_location_settings_hint(app_name: &str) -> String {
+    format!("请在“设置 → 隐私与安全性 → 定位服务”中允许“{app_name}”")
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 fn macos_location_waiting_hint(app_name: &str) -> String {
     format!(
-        "macOS 定位权限仍在等待确认；请在系统授权窗口中选择“允许”，或{}",
+        "{LOCATION_PLATFORM}定位权限仍在等待确认；请在系统授权窗口中选择“允许”，或{}",
         macos_location_settings_hint(app_name)
     )
 }

@@ -1,9 +1,8 @@
 //! 枚举 IPv4 接口并计算网络地址，供 SoftAP 配网选择可广播的接口。
 
-use std::{
-    net::Ipv4Addr,
-    process::{Command, Output},
-};
+use std::net::Ipv4Addr;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+use std::process::{Command, Output};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ipv4Interface {
@@ -84,6 +83,7 @@ fn interface(
     })
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn command_output(command: &mut Command, action: &str) -> Result<Output, String> {
     command
         .output()
@@ -97,6 +97,7 @@ fn command_output(command: &mut Command, action: &str) -> Result<Output, String>
         })
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn stdout_text(command: &mut Command, action: &str) -> Result<String, String> {
     let output = command_output(command, action)?;
     String::from_utf8(output.stdout).map_err(|_| format!("{action}返回了无效文本"))
@@ -375,12 +376,98 @@ pub fn broadcast_reply_blocked() -> Option<bool> {
     None
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn platform_ipv4_interfaces() -> Result<Vec<Ipv4Interface>, String> {
+    let interfaces = mobile::ipv4_addresses()?
+        .into_iter()
+        .filter_map(|(name, address, prefix_length)| {
+            let default_name = mobile::is_wifi(&name).then_some(name.as_str());
+            interface(&name, address, prefix_length, default_name).ok()
+        })
+        .collect();
+    Ok(interfaces)
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn platform_wifi_adapter_available() -> Result<bool, String> {
+    Ok(mobile::ipv4_addresses()?
+        .iter()
+        .any(|(name, _, _)| mobile::is_wifi(name)))
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+mod mobile {
+    use std::{ffi::CStr, net::Ipv4Addr, ptr};
+
+    /// 手机上的 Wi-Fi 接口名固定：iOS 为 `en0`，Android 为 `wlan*`。
+    pub(super) fn is_wifi(name: &str) -> bool {
+        if cfg!(target_os = "ios") {
+            name == "en0"
+        } else {
+            name.starts_with("wlan")
+        }
+    }
+
+    /// 手机沙盒中无法调用 ifconfig / ip，直接读取 `getifaddrs`。
+    pub(super) fn ipv4_addresses() -> Result<Vec<(String, Ipv4Addr, u8)>, String> {
+        let mut list = ptr::null_mut::<libc::ifaddrs>();
+        // SAFETY: 成功时 getifaddrs 写入链表头，链表在 freeifaddrs 前一直有效。
+        if unsafe { libc::getifaddrs(&mut list) } != 0 {
+            return Err("枚举网络接口失败".to_string());
+        }
+        let mut addresses = Vec::new();
+        let mut cursor = list;
+        while !cursor.is_null() {
+            // SAFETY: cursor 指向 getifaddrs 返回链表中的一个节点。
+            let entry = unsafe { &*cursor };
+            cursor = entry.ifa_next;
+            if entry.ifa_flags & libc::IFF_UP as libc::c_uint == 0
+                || entry.ifa_addr.is_null()
+                || entry.ifa_netmask.is_null()
+                || entry.ifa_name.is_null()
+                // SAFETY: ifa_addr 非空，指向一个 sockaddr。
+                || i32::from(unsafe { (*entry.ifa_addr).sa_family }) != libc::AF_INET
+            {
+                continue;
+            }
+            // SAFETY: 地址族为 AF_INET，地址与掩码都是 sockaddr_in；名称是以 NUL 结尾的 C 字符串。
+            let (address, netmask, name) = unsafe {
+                (
+                    &*entry.ifa_addr.cast::<libc::sockaddr_in>(),
+                    &*entry.ifa_netmask.cast::<libc::sockaddr_in>(),
+                    CStr::from_ptr(entry.ifa_name),
+                )
+            };
+            addresses.push((
+                name.to_string_lossy().into_owned(),
+                Ipv4Addr::from(u32::from_be(address.sin_addr.s_addr)),
+                u32::from_be(netmask.sin_addr.s_addr).count_ones() as u8,
+            ));
+        }
+        // SAFETY: list 来自成功的 getifaddrs，且之后不再访问。
+        unsafe { libc::freeifaddrs(list) };
+        Ok(addresses)
+    }
+}
+
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "ios",
+    target_os = "android"
+)))]
 fn platform_ipv4_interfaces() -> Result<Vec<Ipv4Interface>, String> {
     Err("当前系统不支持网络接口枚举".to_string())
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "ios",
+    target_os = "android"
+)))]
 fn platform_wifi_adapter_available() -> Result<bool, String> {
     Ok(false)
 }

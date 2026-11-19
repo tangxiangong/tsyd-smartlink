@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { dictionaries, localeLabels, normalizeLocale, resolveLocalizedText, translate } from "../src/lib/i18n";
+import { dictionaries, localeLabels, normalizeLocale, resolveLocalizedText, setPhoneHost, translate } from "../src/lib/i18n";
 
 describe("i18n", () => {
   test("normalizes supported and browser-style locale tags", () => {
@@ -21,6 +21,18 @@ describe("i18n", () => {
     expect(translate("en", "app.name")).toBe("TSYD SmartLink");
     expect(translate("en", "app.shortName")).toBe("SmartLink");
     expect(translate("en", "app.title")).toBe("TSYD SmartLink");
+  });
+
+  test("refers to the phone instead of the computer on mobile hosts", () => {
+    setPhoneHost(true);
+    try {
+      expect(translate("zh-CN", "connection.currentWifi")).toBe("当前手机网络");
+      expect(translate("en", "connection.emptyHint")).toBe("Make sure the device is on and near this phone, then scan again.");
+      expect(resolveLocalizedText("zh-CN", "未检测到电脑当前连接的 WiFi")).toBe("未检测到手机当前连接的 Wi-Fi");
+    } finally {
+      setPhoneHost(false);
+    }
+    expect(translate("zh-CN", "connection.currentWifi")).toBe("当前电脑网络");
   });
 
   test("keeps the locale label list and dictionaries in sync", () => {

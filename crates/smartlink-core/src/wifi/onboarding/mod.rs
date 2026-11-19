@@ -3,7 +3,7 @@
 use smartlink_storage::diagnostics;
 use std::{net::Ipv4Addr, time::Duration};
 
-use btleplug::{api::Manager as _, platform::Manager};
+use btleplug::api::Manager as _;
 use futures::future;
 use tokio::time::timeout;
 
@@ -96,7 +96,9 @@ pub async fn wifi_onboarding_capabilities(
                     )
                     .unwrap_or(true)
                 });
-            let softap_reason = if !softap_platform_service_available {
+            let softap_reason = if cfg!(any(target_os = "ios", target_os = "android")) {
+                Some(WifiOnboardingUnavailableReasonCode::PlatformUnsupported)
+            } else if !softap_platform_service_available {
                 Some(WifiOnboardingUnavailableReasonCode::NetworkManagerUnavailable)
             } else if !wifi_adapter_available {
                 Some(WifiOnboardingUnavailableReasonCode::WifiAdapterUnavailable)
@@ -452,7 +454,7 @@ pub async fn wifi_onboarding_cancel(
 }
 
 pub(crate) async fn bluetooth_adapter_available() -> bool {
-    let Ok(manager) = Manager::new().await else {
+    let Ok(manager) = crate::desktop::ble::new_manager().await else {
         return false;
     };
     manager

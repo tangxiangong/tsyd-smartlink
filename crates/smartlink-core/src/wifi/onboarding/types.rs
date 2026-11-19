@@ -28,6 +28,8 @@ pub enum WifiOnboardingUnavailableReasonCode {
     WifiAdapterUnavailable,
     NetworkManagerUnavailable,
     SoftApRouteConflict,
+    /// 手机系统不允许应用自动加入并离开设备热点。
+    PlatformUnsupported,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

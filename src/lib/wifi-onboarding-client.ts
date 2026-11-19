@@ -18,7 +18,8 @@ export type WifiOnboardingUnavailableReasonCode =
   | "bluetoothAdapterUnavailable"
   | "wifiAdapterUnavailable"
   | "networkManagerUnavailable"
-  | "softApRouteConflict";
+  | "softApRouteConflict"
+  | "platformUnsupported";
 
 export type WifiOnboardingErrorCode =
   | "cancelFailed"

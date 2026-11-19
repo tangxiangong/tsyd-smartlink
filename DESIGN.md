@@ -1,11 +1,12 @@
-# SmartLink 桌面端设计规范
+# SmartLink 设计规范
 
-桌面端遵循 NSH 设计指南，外观贴近 macOS 与 Windows 原生应用：系统字体、原生窗口材质、克制的颜色。
+应用遵循 NSH 设计指南，外观贴近各平台原生应用：系统字体、原生控件、克制的颜色。
 颜色只来自 `theme.json` 与 `theme-platforms.json` 的语义令牌；界面代码不写十六进制颜色。
 
 ## 目标平台
 
-macOS、Windows（主要）、Linux。桌面一族：指针与键盘优先，控件紧凑。
+macOS、Windows（主要）、Linux、iOS、Android。桌面一族：指针与键盘优先，控件紧凑。
+手机一族（iOS、Android）：触控优先，布局以微信小程序为参照，按 `platform.os` 区分 iOS 与 Android 的原生细节。
 
 ## 尺寸与层级
 
@@ -15,6 +16,18 @@ macOS、Windows（主要）、Linux。桌面一族：指针与键盘优先，控
   标签用 `MEDIUM`，读数用 `SEMIBOLD`，不使用 `BLACK`/`EXTRA_BOLD` 和字间距放大。
 - 间距：控件内部 4–8pt，同组 12pt，组间 16pt，区块之间 24pt（`gap-6`）。
 - 面板只套一层：已经在对话框或面板内的分区用 `Section plain`，不再画边框卡片。
+
+## 手机端（iOS / Android）
+
+- 触控尺寸：控件高 44pt（iOS）/48dp（Android，`h-11`/`h-12`），正文 15pt，输入 16pt。
+- 布局参照小程序：总览页为标题 + 添加按钮、三列统计卡、已信任设备卡（左侧状态条）与当前连接卡；
+  底部设备栏在 iOS 为浮动圆角条、在 Android 为通栏顶边条，点击弹出设备列表底部面板。
+- 对话框在手机上全部是底部面板（`Modal` 自动转为 `Sheet`），带抓手，可下滑关闭，避让安全区。
+- 页签：iOS 用分段控件，Android 用下划线页签（`Segments underline`）。
+- 日志页在手机上用记录卡片列表（级别徽标 + 时间 + 事件 + 摘要）和上一页/下一页工具栏，
+  替代桌面的 `NativeLogTable` 表格；导出格式选择同样收进底部面板。
+- 移动端没有串口；Android 暂不支持蓝牙与新设备配网，相应入口显示不可用说明，不显示报错。
+- 词条里的“电脑 / computer”在手机上统一改写为“手机 / phone”（`setPhoneHost`），核心层报错也随之适配。
 
 ## 强调
 
@@ -42,6 +55,9 @@ macOS、Windows（主要）、Linux。桌面一族：指针与键盘优先，控
 | 进行中（扫描、连接、刷新、忘记设备） | `Spinner`（`animate-spin`） | 系统默认 |
 | 对话框出现与关闭 | `Dialog animation="fade"` | 平台默认 |
 | 侧栏收起与展开 | `LayoutAnimation` | 150ms easeInEaseOut |
+| 手机端总览与设备页切换 | `LayoutAnimation` | 200ms easeInEaseOut opacity |
+| 手机端设置与帮助页面压入/弹出 | `NavStack` | 平台默认 |
+| 手机端底部面板出现、下滑关闭 | `Sheet` | 平台默认 |
 | 段落控件选中指示 | `Tabs` 指示器滑动 | 平台默认 |
 
 所有动效在“减少动态效果”开启时关闭（`motion-reduce:` 与 `reduceMotion()`）。

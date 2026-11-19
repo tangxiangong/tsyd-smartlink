@@ -268,6 +268,7 @@
   "connection.wifiNetworkRestoreRetry": "重试恢复",
   "connection.wifiCapabilityWifiUnavailable": "Wi-Fi 适配器不可用",
   "connection.wifiCapabilityNetworkManagerUnavailable": "NetworkManager D-Bus 服务不可用",
+  "connection.wifiCapabilityPlatformUnsupported": "手机端不可用",
   "connection.wifiCapabilityRouteConflict": "设备热点网段与本机路由冲突",
   "connection.hostWifiAdapterUnavailable": "本机没有 Wi-Fi 适配器",
   "connection.hostWifiAdapterUnavailableDescription": "仍可连接已经接入局域网的设备，但无法为新设备配网。",
@@ -586,5 +587,16 @@
   "menu.window": "窗口",
   "menu.help": "帮助",
   "logs.module.infusionOperation": "输液操作",
-  "logs.module.infusionAlarm": "输液报警"
+  "logs.module.infusionAlarm": "输液报警",
+  "mobile.emptyDescription": "选择连接方式开始。已连接和已信任的设备会显示在这里。",
+  "mobile.bluetoothUnsupported": "Android 版暂不支持蓝牙连接，请使用 Wi-Fi。",
+  "mobile.back": "返回",
+  "mobile.deviceTitle": "设备监护",
+  "mobile.deviceList": "设备列表",
+  "mobile.deviceCount": "%{count} 台设备",
+  "mobile.deviceCountShort": "%{count} 台",
+  "mobile.currentDevice": "当前设备",
+  "logs.shareAction": "分享文件",
+  "logs.shareFailed": "无法打开分享面板，请重试。",
+  "mobile.androidProvisionUnavailable": "Android 版暂不支持为新设备配网。请先使用电脑端或微信小程序完成配网，再在此扫描同一网络中的设备。"
 }

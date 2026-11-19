@@ -1,12 +1,12 @@
 //! 使用 Wi-Fi 专用系统凭据条目读写设备的配对 PIN。
 
-use keyring::v1::{Entry, Error as KeyringError};
+use super::store::{self, Entry, Error as KeyringError};
 use zeroize::Zeroizing;
 
 const SERVICE_NAME: &str = "com.tsydmed.smartlink.wifi-pairing";
 
 fn entry(device_id: &str) -> Result<Entry, String> {
-    Entry::new(SERVICE_NAME, device_id)
+    store::open(SERVICE_NAME, device_id)
         .map_err(|error| format!("无法访问 WiFi 系统加密凭据库：{error}"))
 }
 

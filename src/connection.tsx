@@ -1,4 +1,4 @@
-import { Scroll, Text, View, cleanup, computed, effect, signal, type JSX } from "nsh";
+import { Scroll, Text, View, cleanup, computed, effect, platform, signal, type JSX } from "nsh";
 import { Button, Tooltip } from "nsh/base";
 import { disconnectBleDevice } from "./lib/ble-client";
 import { defaultDeviceAlias, identifyDevice, type DeviceType } from "./lib/device-identification";
@@ -20,7 +20,7 @@ import {
   allocateWifiOnboardingGeneration, WifiOnboardingController, type WifiOnboardingTelemetryConnector,
 } from "./lib/wifi-onboarding-controller";
 import type { I18nKey } from "./lib/i18n";
-import { Action, Badge, CheckOption, Choice, Copy, EmptyState, Field, Modal, Notice, ProgressBar, Section, Segments, type Option } from "./ui/controls";
+import { Action, Badge, CheckOption, Choice, Copy, EmptyState, Field, Modal, Notice, ProgressBar, Section, Segments, mobile, type Option } from "./ui/controls";
 import { AppIcon, type AppIconName } from "./ui/AppIcon";
 import type { Preferences } from "./preferences";
 import type { Workspace } from "./workspace";
@@ -59,6 +59,7 @@ const unavailable: Record<WifiOnboardingUnavailableReasonCode, I18nKey> = {
   wifiAdapterUnavailable: "connection.wifiCapabilityWifiUnavailable",
   networkManagerUnavailable: "connection.wifiCapabilityNetworkManagerUnavailable",
   softApRouteConflict: "connection.wifiCapabilityRouteConflict",
+  platformUnsupported: "connection.wifiCapabilityPlatformUnsupported",
 };
 const signalLabels = {
   unknown: "connection.signalUnknown", weak: "connection.signalWeak",
@@ -84,6 +85,9 @@ export function trustedLanTarget(device: TrustedWifiDevice): PairingTarget | nul
     }
   };
 }
+
+// Android 宿主无法使用蓝牙，也不能切换手机 Wi-Fi，两种新设备配网方式都不可用。
+const android = platform.os === "android";
 
 /** 页面管理配对草稿和提示，配网控制器负责推进和取消当前操作。 */
 export function ConnectionFlow(props: {
@@ -299,7 +303,8 @@ export function ConnectionFlow(props: {
     { id: "bluetooth", label: t("status.bluetooth"), icon: "bluetooth", disabled: wifiOwnsWork() || !btAvailable(),
       hint: btAvailable() ? undefined : t("connection.wifiCapabilityBluetoothUnavailable") },
     { id: "wifi", label: "Wi-Fi", icon: "wifi", disabled: wifiOwnsWork() },
-    { id: "serial", label: t("serial.label"), disabled: wifiOwnsWork() },
+    // 手机没有串口。
+    ...mobile ? [] : [{ id: "serial" as const, label: t("serial.label"), disabled: wifiOwnsWork() }],
   ];
   const methods = (): Option<WifiOnboardingMethod>[] => (["softap", "ble"] as const).map(method => ({
     id: method,
@@ -348,7 +353,7 @@ export function ConnectionFlow(props: {
           <If when={canCancelOnboarding()}>{cancelAction()}</If>
         </View>
       </If>
-      <Scroll class="min-h-0 shrink" style={{ maxHeight: 520 }}>
+      <Scroll class="min-h-0 shrink" style={mobile ? undefined : { maxHeight: 520 }}>
         <View class="gap-5">
           <If when={kind() === "serial"}>
             <SerialForm preferences={props.preferences} workspace={workspace} onConnected={props.onClose} />
@@ -364,7 +369,7 @@ export function ConnectionFlow(props: {
               <Notice message={lanError()} tone="destructive" />
               <Notice tone="warning" message={lanScanned() && !lanBusy() && !lanError() && lanDevices().length === 0 ? t("connection.wifiLanEmpty") : ""} />
               <If when={lanDevices().length > 0}>
-                <View class="grid grid-cols-2 gap-2">
+                <View class={`grid ${mobile ? "grid-cols-1" : "grid-cols-2"} gap-2`}>
                   <Each of={lanDevices()} key={device => device.deviceId}>{device =>
                     <DeviceChoice icon="wifi"
                       name={identifyDevice(device().advertisedName, locale(), device().profileId).displayName}
@@ -374,6 +379,10 @@ export function ConnectionFlow(props: {
                 </View>
               </If>
             </Section>
+            <If when={android}>
+              <WifiInfo warning title={t("connection.wifiProvisionNewDevice")} detail={t("mobile.androidProvisionUnavailable")} />
+            </If>
+            <If when={!android}>
             <View class="gap-2">
               <View class="flex-row items-center gap-2">
                 <View class="h-px flex-1 bg-border" />
@@ -387,8 +396,9 @@ export function ConnectionFlow(props: {
             </View>
             <WifiInfo title={t("connection.currentWifi")} detail={workspace.isWifiNetworkLoading()
               ? t("connection.currentWifiDetecting") : workspace.currentWifiNetwork()?.ssid ?? t("connection.currentWifiUnavailable")} />
+            </If>
           </If>
-          <If when={kind() !== "serial"}>
+          <If when={kind() !== "serial" && !(android && wifi())}>
             <Section plain title={t("connection.selectDevice")} actions={<Action
               label={t(scanBusy() ? "connection.scanning" : "connection.scan")} icon="search" busy={scanBusy()}
               disabled={wifiOwnsWork() || (wifi() && methodAvailability()?.available === false) || (!softAp() && !btAvailable())}
@@ -398,7 +408,7 @@ export function ConnectionFlow(props: {
                   title={t(scanBusy() ? "connection.scanningTitle" : "connection.emptyTitle")}
                   description={t(scanBusy() ? "connection.scanningHint" : "connection.emptyHint")} />
               }>
-                <View class="grid grid-cols-2 gap-2">
+                <View class={`grid ${mobile ? "grid-cols-1" : "grid-cols-2"} gap-2`}>
                   <If when={softAp()} else={
                     <Each of={workspace.bluetoothDevices()} key={device => device.peripheralId}>{device => {
                       const presentation = computed(() => identifyDevice(device().advertisedName, locale()));

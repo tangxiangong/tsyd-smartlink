@@ -24,6 +24,13 @@ tokio-serial.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
 
+[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+libc.workspace = true
+
+[target.'cfg(target_os = "ios")'.dependencies]
+dispatch2.workspace = true
+objc2-core-location.workspace = true
+
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus.workspace = true
 

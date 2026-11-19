@@ -11,6 +11,8 @@ publish = false
 repository = "https://github.com/tangxiangong/tsyd-smartlink"
 
 [workspace.dependencies]
+android-native-keyring-store = "1"
+apple-native-keyring-store = "1"
 btleplug = "0.13"
 calamine = "0.38"
 chrono = "0.4"
@@ -20,8 +22,13 @@ dispatch2 = "0.3"
 encoding_rs = "0.8"
 futures = "0.3"
 keyring = "4.1"
+keyring-core = "1"
+libc = "0.2"
 nsh-base = "0.6"
 nsh-core = "0.6"
+ndk-context = "0.1"
+nsh-platform-android = { version = "0.6", default-features = false }
+nsh-platform-ios = { version = "0.6", default-features = false }
 nsh-platform-linux = { version = "0.6", default-features = false }
 nsh-platform-macos = { version = "0.6", default-features = false }
 nsh-platform-windows = { version = "0.6", default-features = false }
@@ -29,7 +36,7 @@ objc2-core-location = { version = "0.3", features = ["CLLocationManager"] }
 objc2-core-wlan = "0.3"
 objc2-foundation = "0.3"
 regex = "1"
-rust_xlsxwriter = { version = "0.102", features = ["constant_memory"] }
+rust_xlsxwriter = { version = "0.103", features = ["constant_memory"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 smartlink-core = { path = "crates/smartlink-core" }
@@ -51,5 +58,5 @@ windows-sys = { version = "0.61", features = [
     "Win32_NetworkManagement_WiFi",
     "Win32_System_Threading",
 ] }
-zbus = "5.19"
+zbus = "6.3"
 zeroize = "1.9"

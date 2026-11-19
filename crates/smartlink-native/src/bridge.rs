@@ -2,10 +2,11 @@
 
 use std::{fs, io, path::Path, sync::Arc};
 
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use nsh_core::file_dialog::{FileFilter, SaveDialog};
 use nsh_core::{
     JsonValue,
     element::{background, blocking},
-    file_dialog::{FileFilter, SaveDialog},
     prelude::*,
 };
 use serde_json::json;
@@ -34,9 +35,12 @@ impl SmartLink {
     /// 初始化本地日志，清理上次退出遗留的临时网络配置。
     pub async fn initialize(this: Instance<Self>) -> Result<(), String> {
         let client = this.with(|bridge| Arc::clone(&bridge.client));
-        background(async move { client.initialize().await })
+        // 平台准备失败时仍初始化设备服务，蓝牙与局域网连接不依赖它。
+        let prepared = crate::platform::prepare();
+        let initialized = background(async move { client.initialize().await })
             .await
-            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())?;
+        prepared.and(initialized)
     }
 
     /// 在退出前恢复配网前的 Wi-Fi，并将日志落盘。
@@ -73,30 +77,37 @@ impl SmartLink {
             .map_err(|error| error.to_string())
     }
 
-    /// 由系统保存对话框选择日志导出的文件路径。
+    /// 桌面端由系统保存对话框选择日志导出路径；手机端写入应用文稿目录，完成后经系统分享发出。
     pub async fn save_log_file(name: String, extension: String) -> Result<Option<String>, String> {
         if !matches!(extension.as_str(), "csv" | "txt" | "xlsx") {
             return Err("Unsupported log export format".into());
         }
-        let dialog = SaveDialog::new().file_name(name).filter(FileFilter::new(
-            extension.to_ascii_uppercase(),
-            [extension.as_str()],
-        ));
-        pick_save_path(dialog)
-            .await?
-            .map(|path| {
-                let path = if path.extension().is_none() {
-                    path.with_extension(extension)
-                } else {
-                    path
-                };
-                path.into_os_string()
-                    .into_string()
-                    .map_err(|_| "The selected file name is not valid Unicode".into())
-            })
-            .transpose()
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        return blocking(move || mobile_export_path(&name, &extension))
+            .await
+            .map_err(|error| error.to_string())?
+            .map(Some);
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        {
+            let dialog = SaveDialog::new().file_name(name).filter(FileFilter::new(
+                extension.to_ascii_uppercase(),
+                [extension.as_str()],
+            ));
+            pick_save_path(dialog)
+                .await?
+                .map(|path| {
+                    let path = if path.extension().is_none() {
+                        path.with_extension(extension)
+                    } else {
+                        path
+                    };
+                    path.into_os_string()
+                        .into_string()
+                        .map_err(|_| "The selected file name is not valid Unicode".into())
+                })
+                .transpose()
+        }
     }
-
     /// 解析导出路径及其父目录的别名，用同一标识阻止并发导出覆盖同一文件。
     pub async fn log_export_path_key(path: String) -> Result<String, String> {
         blocking(move || export_path_key(Path::new(&path)))
@@ -122,6 +133,33 @@ impl Default for SmartLink {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// iOS 写入“文件”App 可见的文稿目录；Android 写入应用私有目录，由分享面板交给其他应用。
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn mobile_export_path(name: &str, extension: &str) -> Result<String, String> {
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").ok_or("系统未提供应用目录")?);
+    let directory = if cfg!(target_os = "ios") {
+        home.join("Documents")
+    } else {
+        home.join("exports")
+    };
+    fs::create_dir_all(&directory).map_err(|error| format!("创建导出目录失败：{error}"))?;
+    let file = Path::new(name);
+    let stem = file
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or("SmartLink");
+    let mut path = directory.join(format!("{stem}.{extension}"));
+    let mut copy = 1;
+    while path.exists() {
+        copy += 1;
+        path = directory.join(format!("{stem} ({copy}).{extension}"));
+    }
+    path.into_os_string()
+        .into_string()
+        .map_err(|_| "导出文件名不是有效 Unicode".into())
 }
 
 fn export_path_key(path: &Path) -> io::Result<String> {

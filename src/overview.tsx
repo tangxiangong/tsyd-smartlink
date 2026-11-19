@@ -12,13 +12,13 @@ import { appIconAsset, type AppIconName } from "./ui/AppIcon";
 import type { Workspace } from "./workspace";
 import { rssiSignal } from "./lib/signal";
 
-const deviceIcons = {
+export const deviceIcons = {
   cpr: "cpr-device", infusionPump: "infusion-pump", injectionPump: "injection-pump", unknown: "device",
 } satisfies Record<ReturnType<typeof identifyDevice>["type"], AppIconName>;
 
-const signalBars = { weak: 1, medium: 2, strong: 3, unknown: 0 } as const;
-const signalLabels = { weak: "connection.signalWeak", medium: "connection.signalMedium", strong: "connection.signalStrong", unknown: "connection.signalUnknown" } as const;
-const runTones = { idle: "muted", running: "success", paused: "warning", fault: "destructive", unknown: "info" } as const;
+export const signalBars = { weak: 1, medium: 2, strong: 3, unknown: 0 } as const;
+export const signalLabels = { weak: "connection.signalWeak", medium: "connection.signalMedium", strong: "connection.signalStrong", unknown: "connection.signalUnknown" } as const;
+export const runTones = { idle: "muted", running: "success", paused: "warning", fault: "destructive", unknown: "info" } as const;
 
 export function Overview(props: {
   workspace: Workspace; preferences: Preferences; capabilities: HostLinkCapabilities | null;
@@ -27,18 +27,8 @@ export function Overview(props: {
 }) {
   const workspace = props.workspace;
   const { t, locale } = props.preferences;
-  const busyId = signal<string | null>(null);
-  const online = computed(() => workspace.visibleSessions().filter(session => session.connectionState === "connected"));
-  const trustedSessionIds = computed(() => new Map(online().flatMap(session => session.profile.trustedDeviceId ?
-    [[session.profile.trustedDeviceId, session.profile.sessionId] as const] : [])));
-  const bluetooth = computed(() => buildTrustedDeviceAvailability(workspace.trustedDevices(), workspace.bluetoothDevices(), trustedSessionIds()));
-  const wifi = workspace.trustedWifiDevices;
-  const time = (value: string) => {
-    if (!value) return "--";
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeStyle: "short" }).format(date);
-  };
-  const disabled = () => busyId() !== null || workspace.isConnecting() || props.busy;
+  const { busyId, online, trustedSessionIds, bluetooth, wifi, time, disabled, connectBluetooth, connectWifi } =
+    createTrustedDevices(props);
   const methods = (): { id: ConnectionKind; title: string; icon: AppIconName; unavailable: string | null }[] => [
     { id: "bluetooth", title: t("status.bluetooth"), icon: "bluetooth",
       unavailable: bluetoothKindAvailable(props.capabilities) ? null : t("connection.wifiCapabilityBluetoothUnavailable") },
@@ -48,25 +38,6 @@ export function Overview(props: {
   function addWith(kind: ConnectionKind) {
     workspace.changeConnectionKind(kind);
     props.openAdd();
-  }
-
-  async function connectBluetooth(device: BleDevice, name: string) {
-    if (disabled()) return;
-    busyId.set(device.peripheralId);
-    try {
-      const status = await workspace.connectBluetooth(device, name, undefined, true);
-      if (status === "pairing-required") props.openAdd({ transport: "bluetooth", device });
-    } finally { busyId.set(null); }
-  }
-  async function connectWifi(device: TrustedWifiDevice) {
-    if (disabled()) return;
-    busyId.set(`wifi:${device.deviceId}`);
-    try {
-      if (await workspace.connectTrustedWifi(device) === "pairing-required") {
-        const target = trustedLanTarget(device);
-        if (target) props.openAdd(target);
-      }
-    } finally { busyId.set(null); }
   }
 
   return <OverviewFrame title={t("nav.connectShort")} addLabel={t("overview.add")} statsLabel={t("overview.stats")} addIcon={appIconAsset("plus")}
@@ -148,6 +119,46 @@ export function Overview(props: {
       }}</Each>
     </>}
   />;
+}
+
+/** 桌面与手机总览共用的已信任设备状态和快速连接操作。 */
+export function createTrustedDevices(props: {
+  workspace: Workspace; preferences: Preferences; openAdd: (initial?: PairingTarget) => void; busy: boolean;
+}) {
+  const workspace = props.workspace;
+  const busyId = signal<string | null>(null);
+  const online = computed(() => workspace.visibleSessions().filter(session => session.connectionState === "connected"));
+  const trustedSessionIds = computed(() => new Map(online().flatMap(session => session.profile.trustedDeviceId ?
+    [[session.profile.trustedDeviceId, session.profile.sessionId] as const] : [])));
+  const bluetooth = computed(() => buildTrustedDeviceAvailability(workspace.trustedDevices(), workspace.bluetoothDevices(), trustedSessionIds()));
+  const wifi = workspace.trustedWifiDevices;
+  const time = (value: string) => {
+    if (!value) return "--";
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? value
+      : new Intl.DateTimeFormat(props.preferences.locale(), { dateStyle: "medium", timeStyle: "short" }).format(date);
+  };
+  const disabled = () => busyId() !== null || workspace.isConnecting() || props.busy;
+
+  async function connectBluetooth(device: BleDevice, name: string) {
+    if (disabled()) return;
+    busyId.set(device.peripheralId);
+    try {
+      const status = await workspace.connectBluetooth(device, name, undefined, true);
+      if (status === "pairing-required") props.openAdd({ transport: "bluetooth", device });
+    } finally { busyId.set(null); }
+  }
+  async function connectWifi(device: TrustedWifiDevice) {
+    if (disabled()) return;
+    busyId.set(`wifi:${device.deviceId}`);
+    try {
+      if (await workspace.connectTrustedWifi(device) === "pairing-required") {
+        const target = trustedLanTarget(device);
+        if (target) props.openAdd(target);
+      }
+    } finally { busyId.set(null); }
+  }
+  return { busyId, online, trustedSessionIds, bluetooth, wifi, time, disabled, connectBluetooth, connectWifi };
 }
 
 function ConnectedRow(props: {

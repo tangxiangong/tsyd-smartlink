@@ -1,4 +1,4 @@
-import { Text, View, computed, effect, reduceMotion, signal, windowSize } from "nsh";
+import { Text, View, computed, effect, reduceMotion, signal, windowSize, type JSX } from "nsh";
 import { Button, Dialog } from "nsh/base";
 import { NativeLogExportStatus, NativeLogStorage, NativeLogTable } from "tsyd-smartlink/native";
 import recordIcon from "../shared/assets/icons/clipboard-list.svg";
@@ -15,7 +15,7 @@ import { paginationItems } from "./lib/log-view";
 import type { LogExportFormat } from "./lib/commands";
 import type { HistoryFilters, LogLevel, MachineLog } from "./lib/types";
 import type { Preferences } from "./preferences";
-import { Action, Choice, Copy, DateChoice, InfoLine, Modal } from "./ui/controls";
+import { Action, Choice, Copy, DateChoice, EmptyState, InfoLine, Modal, Notice, Spinner, mobile } from "./ui/controls";
 import { AppIcon } from "./ui/AppIcon";
 import { historyPageSize, type LogController } from "./log-controller";
 
@@ -50,8 +50,8 @@ export function LogView(props: {
   const infusion = props.profileId === 2;
   const syringe = props.profileId === 3;
   const page = logs.page;
-  // 对应旧版桌面三列布局，宽窗口时每个筛选项占六等份之一。
-  const filterWidth = () => windowSize().width >= 1280 ? "16.666%" : "33.333%";
+  // 对应旧版桌面三列布局，宽窗口时每个筛选项占六等份之一；手机端两列，事件独占一行。
+  const filterWidth = (wide = false) => mobile ? wide ? "100%" : "50%" : windowSize().width >= 1280 ? "16.666%" : "33.333%";
   const activeFilterCount = () => {
     const filters = logs.filters();
     return [filters.startDate, filters.endDate, filters.level !== "all",
@@ -122,7 +122,7 @@ export function LogView(props: {
   };
 
   return <View class="gap-5" accessibilityLabel={t("logs.title")}>
-    <Text class="text-xs font-bold uppercase tracking-wide text-primary" role="header">{t("logs.title")}</Text>
+    <If when={!mobile}><Text class="text-xs font-bold uppercase tracking-wide text-primary" role="header">{t("logs.title")}</Text></If>
     <LogStorage controller={logs} preferences={props.preferences} moduleName={moduleName} connected={props.connected} syringe={syringe} />
     <If when={!syringe}>
       <View class="shrink-0 gap-3 rounded-(--radius-card) border border-border bg-card p-4" accessibilityLabel={t("logs.filters")}>
@@ -161,13 +161,13 @@ export function LogView(props: {
               items={[{ value: "", title: t("logs.allModules") }, ...Array.from({ length: infusion ? 2 : 7 }, (_, index) =>
                 ({ value: String(index + 1), title: moduleName(index + 1) }))]}
               onChange={selectModule} /></View>
-            <View class="shrink-0 pr-3" style={{ width: filterWidth() }}><Choice label={t("logs.event")} value={String(logs.filters().eventCode ?? "")} disabled={locked()}
+            <View class="shrink-0 pr-3" style={{ width: filterWidth(true) }}><Choice label={t("logs.event")} value={String(logs.filters().eventCode ?? "")} disabled={locked()}
               items={eventList()} onChange={value => updateFilters({ eventCode: value ? Number(value) : undefined })} /></View>
           </View>
         </If>
       </View>
     </If>
-    <NativeLogTable rows={rows()}
+    <If when={!mobile}><NativeLogTable rows={rows()}
       columns={{ title: t("logs.eventList"), timestamp: t("logs.time"), level: t("logs.level"),
         event: t("logs.record"), summary: t("logs.summary"), detail: t("logs.record") }}
       detailIcon={recordIcon} emptyIcon={searchIcon}
@@ -184,8 +184,38 @@ export function LogView(props: {
         onPress={() => void logs.refresh()} />
       <Action label={t(logs.export.locked() ? "logs.exportingAction" : "logs.exportAction")}
         icon="file-down" variant="primary" disabled={locked() || logs.counting()} onPress={() => selectFormat.set(true)} />
-    </NativeLogTable>
-    <Dialog open={props.active && selectFormat()} accessibilityLabel={t("logs.exportFormatTitle")}
+    </NativeLogTable></If>
+    <If when={mobile}>
+      <MobileLogList rows={rows()} title={t("logs.eventList")} count={countLabel()}
+        counting={logs.counting() ? t("logs.countingFilteredPages") : null}
+        loading={logs.loading() ? t("logs.historyPageQuerying", { page: logs.requestedPage() }) : null}
+        error={logs.queryError()} emptyLabel={t(syringe ? "logs.noRecords" : "logs.noMatches")}
+        pagination={pagination()}
+        onOpen={id => { if (props.active) detail.set(logs.logs().find(entry => entry.id === id) ?? null); }}
+        onPage={requested => { if (!locked()) void logs.query(requested); }}>
+        <Action label={t(logs.loading() ? "logs.refreshingAction" : "logs.storageRefresh")}
+          icon="refresh" iconOnly variant="outline" disabled={locked() || logs.loading() || logs.counting()}
+          onPress={() => void logs.refresh()} />
+        <Action label={t(logs.export.locked() ? "logs.exportingAction" : "logs.exportAction")}
+          icon="file-down" variant="primary" disabled={locked() || logs.counting()} onPress={() => selectFormat.set(true)} />
+      </MobileLogList>
+      <Modal title={t("logs.exportFormatTitle")} open={props.active && selectFormat()} onClose={() => selectFormat.set(false)}>
+        <Copy text={t(syringe ? "logs.exportAllFormatHint" : "logs.exportFormatHint")} />
+        <View class="overflow-hidden rounded-(--radius-card) bg-card">
+          <Each of={formats}>{(format, index) => (
+            <Button class={`min-h-14 flex-row items-center justify-between gap-3 px-4 py-2 active:bg-muted ${index() > 0 ? "border-t border-border" : ""}`}
+              onPress={() => {
+                selectFormat.set(false);
+                void logs.export.start(format() as LogExportFormat);
+              }}>
+              <Text class="text-[15px] font-semibold text-foreground">{format().toUpperCase()}</Text>
+              <Text class="min-w-0 shrink text-right text-[13px] text-muted-foreground">{t(`logs.exportFormat.${format()}`)}</Text>
+            </Button>
+          )}</Each>
+        </View>
+      </Modal>
+    </If>
+    <Dialog open={!mobile && props.active && selectFormat()} accessibilityLabel={t("logs.exportFormatTitle")}
       class="m-auto w-96 max-w-[95%] shrink-1 gap-3 rounded-(--radius-card) border border-border bg-popover p-5"
       backdropClass="bg-overlay" animation={reduceMotion() ? "none" : "fade"}
       onOpenChange={({ open }) => { if (!open) selectFormat.set(false); }}>
@@ -214,6 +244,73 @@ export function LogView(props: {
         <View class="items-end"><Action label={t("connection.close")} variant="quiet" onPress={() => detail.set(null)} /></View>
       </Modal>
     )}</If>
+  </View>;
+}
+
+type LogRow = { id: string; timestamp: string; level: LogLevel; levelLabel: string; event: string; module: string; summary: string };
+type LogPagination = {
+  current: number; label: string; status: string; previousLabel: string; nextLabel: string;
+  canPrevious: boolean; canNext: boolean; locked: boolean;
+};
+const levelStyles: Record<LogLevel, { surface: string; text: string }> = {
+  ERROR: { surface: "bg-destructive/10", text: "text-destructive" },
+  WARN: { surface: "bg-warning/10", text: "text-warning" },
+  INFO: { surface: "bg-info/10", text: "text-info" },
+  DEBUG: { surface: "bg-muted", text: "text-muted-foreground" },
+};
+
+/** 手机端的日志列表：工具栏、记录卡片和上一页/下一页，与小程序的日志页一致。 */
+function MobileLogList(props: {
+  rows: LogRow[]; title: string; count: string; counting: string | null; loading: string | null; error: string;
+  emptyLabel: string; pagination: LogPagination; onOpen: (id: string) => void; onPage: (page: number) => void; children?: JSX.Element;
+}) {
+  const busy = () => props.loading ?? props.counting;
+  return <View class="gap-3" accessibilityLabel={props.title}>
+    <View class="flex-row items-center gap-2">
+      <View class="min-w-0 flex-1 gap-0.5">
+        <Text class="text-base font-semibold text-foreground" role="header">{props.title}</Text>
+        <Text class="text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>{props.count}</Text>
+      </View>
+      {props.children}
+    </View>
+    <If when={busy()}>{label => (
+      <View class="flex-row items-center gap-2 px-1">
+        <Spinner size="sm" tone="muted" />
+        <Text class="text-[13px] text-muted-foreground">{label()}</Text>
+      </View>
+    )}</If>
+    <Notice message={props.error} tone="destructive" />
+    <If when={props.rows.length > 0} else={<View class="rounded-(--radius-card) bg-card">
+      <EmptyState icon="search" title={props.emptyLabel} busy={busy() !== null} />
+    </View>}>
+      <View class="gap-2">
+        <Each of={props.rows} key={row => row.id}>{row => (
+          <Button class="gap-1 rounded-(--radius-card) border border-transparent bg-card px-4 py-3 active:bg-muted"
+            accessibilityLabel={`${row().timestamp} · ${row().levelLabel} · ${row().event}`} onPress={() => props.onOpen(row().id)}>
+            <View class="flex-row items-center gap-2">
+              <View class={`rounded-full px-2 py-0.5 ${levelStyles[row().level].surface}`}>
+                <Text class={`text-xs font-semibold ${levelStyles[row().level].text}`}>{row().levelLabel}</Text>
+              </View>
+              <Text class="min-w-0 flex-1 text-[13px] tabular-nums text-muted-foreground" style={{ numberOfLines: 1 }}>{row().timestamp}</Text>
+              <View class="rotate-180"><AppIcon name="chevron-left" size={14} tone="muted" /></View>
+            </View>
+            <Text class="text-[15px] font-semibold text-foreground" style={{ numberOfLines: 2 }}>{row().event}</Text>
+            <Text class="text-[13px] leading-5 text-muted-foreground" style={{ numberOfLines: 2 }}>
+              {row().summary ? `${row().module} · ${row().summary}` : row().module}
+            </Text>
+          </Button>
+        )}</Each>
+      </View>
+    </If>
+    <View class="flex-row items-center gap-2" role="toolbar" accessibilityLabel={props.pagination.label}>
+      <Action label={props.pagination.previousLabel} icon="chevron-left" iconOnly variant="outline"
+        disabled={!props.pagination.canPrevious} onPress={() => props.onPage(props.pagination.current - 1)} />
+      <Text class="min-w-0 flex-1 text-center text-[13px] tabular-nums text-muted-foreground">{props.pagination.status}</Text>
+      <View class="rotate-180">
+        <Action label={props.pagination.nextLabel} icon="chevron-left" iconOnly variant="outline"
+          disabled={!props.pagination.canNext} onPress={() => props.onPage(props.pagination.current + 1)} />
+      </View>
+    </View>
   </View>;
 }
 
