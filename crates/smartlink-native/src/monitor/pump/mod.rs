@@ -11,7 +11,7 @@ use nsh_core::prelude::*;
 use self::program::{ProgramReadings, stage_panel};
 use super::{
     MetricReading, MonitorTone, ReadingLine, StatusText, badge, copy, heading, notice, section,
-    status_badge, tint,
+    status_badge,
 };
 
 /// 压力读数及设备报警上限。
@@ -162,15 +162,13 @@ fn pump_panel(
         .w_full()
         .min_h(px(240.0))
         .items_center()
-        .shadow_sm()
-        .gap(px(11.0))
-        .py(px(14.0))
-        .border_color(move || tint(theme().border, MonitorTone::Success.color(), 0.3))
+        .gap_3()
+        .py_4()
         .child(
             view()
                 .w_full()
                 .max_w(px(896.0))
-                .gap(px(11.0))
+                .gap_3()
                 .child(
                     view()
                         .min_h(px(44.0))
@@ -212,37 +210,18 @@ fn pump_panel(
 
 fn heading_line(reading: Memo<PumpReading>, syringe: bool) -> View {
     view()
-        .min_h(px(44.0))
+        .min_h(px(32.0))
         .flex_row()
         .items_center()
-        .gap_3()
+        .gap_2()
         .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(
-                    view()
-                        .w(px(4.5))
-                        .h(px(26.0))
-                        .rounded_full()
-                        .bg(move || theme().primary),
-                )
-                .child(
-                    heading(move || reading.with(|reading| reading.title.clone()))
-                        .text_size(px(27.0))
-                        .font_weight(FontWeight::BLACK)
-                        .letter_spacing(px(-0.9))
-                        .text_color(move || theme().primary),
-                ),
-        )
-        .child(
-            view()
-                .h(px(2.0))
+            heading(move || reading.with(|reading| reading.title.clone()))
                 .flex_1()
-                .bg_linear_to_r()
-                .gradient_from(move || theme().primary.opacity(0.42))
-                .gradient_to(move || theme().border),
+                .min_w(px(0.0))
+                .number_of_lines(1)
+                .text_size(px(18.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .role(AccessibilityRole::Header),
         )
         .child(when(move || syringe, move || state_badge(reading, false)))
         .child(when(
@@ -293,8 +272,8 @@ fn setup_line(reading: Memo<PumpReading>) -> View {
                                     .unwrap_or_default()
                             })
                         })
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::EXTRA_BOLD),
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM),
                     )
                     .child(
                         heading(move || {
@@ -306,8 +285,8 @@ fn setup_line(reading: Memo<PumpReading>) -> View {
                                     .unwrap_or_default()
                             })
                         })
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::BLACK),
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD),
                     )
             },
         ))
@@ -315,8 +294,8 @@ fn setup_line(reading: Memo<PumpReading>) -> View {
             move || reading.with(|reading| reading.setup.is_some()),
             move || {
                 copy(move || reading.with(|reading| reading.setup.clone().unwrap_or_default()))
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::EXTRA_BOLD)
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
             },
         ))
 }
@@ -424,7 +403,7 @@ fn treatment_stage(reading: Memo<PumpReading>, diagram: View, syringe: bool) -> 
                         .bottom(px(0.0))
                         .self_center()
                         .text_size(px(13.0))
-                        .font_weight(FontWeight::BLACK)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(move || theme().primary)
                     },
                 )),
@@ -451,9 +430,8 @@ fn rate_readout(reading: Memo<Option<MetricReading>>, centered: bool) -> View {
                         .unwrap_or_default()
                 })
             })
-            .text_size(px(11.0))
-            .font_weight(FontWeight::EXTRA_BOLD)
-            .letter_spacing(px(0.8)),
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM),
         )
         .child(
             view()
@@ -470,9 +448,8 @@ fn rate_readout(reading: Memo<Option<MetricReading>>, centered: bool) -> View {
                         })
                     })
                     .text_size(px(30.0))
-                    .font_weight(FontWeight::BLACK)
-                    .tabular_nums()
-                    .letter_spacing(px(-1.0)),
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .tabular_nums(),
                 )
                 .child(
                     copy(move || {
@@ -483,8 +460,8 @@ fn rate_readout(reading: Memo<Option<MetricReading>>, centered: bool) -> View {
                                 .unwrap_or_default()
                         })
                     })
-                    .text_size(px(10.0))
-                    .font_weight(FontWeight::EXTRA_BOLD),
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM),
                 ),
         )
 }
@@ -515,13 +492,13 @@ fn temperatures(reading: Memo<PumpReading>) -> View {
                     .border_color(move || theme().border)
                     .child(
                         copy(move || line.with(|line| line.label.clone()))
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::EXTRA_BOLD),
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM),
                     )
                     .child(
                         heading(move || line.with(|line| line.value.clone()))
                             .text_lg()
-                            .font_weight(FontWeight::BLACK)
+                            .font_weight(FontWeight::SEMIBOLD)
                             .tabular_nums(),
                     )
             },
@@ -552,12 +529,7 @@ fn countdown(
         .items_center()
         .gap(px(3.0))
         .role(AccessibilityRole::Timer)
-        .child(
-            copy(label)
-                .text_size(px(11.0))
-                .font_weight(FontWeight::EXTRA_BOLD)
-                .letter_spacing(px(0.8)),
-        )
+        .child(copy(label).text_xs().font_weight(FontWeight::MEDIUM))
         .child(
             heading(move || {
                 if let Some(seconds) = remaining.get() {
@@ -573,9 +545,8 @@ fn countdown(
                 if value.is_empty() { "--".into() } else { value }
             })
             .text_2xl()
-            .font_weight(FontWeight::BLACK)
-            .tabular_nums()
-            .letter_spacing(px(0.9)),
+            .font_weight(FontWeight::SEMIBOLD)
+            .tabular_nums(),
         )
 }
 
@@ -594,12 +565,12 @@ fn pressure(reading: Memo<PressureReading>, centered: bool) -> View {
         .gap_2()
         .child(
             copy(move || reading.with(|reading| reading.label.clone()))
-                .text_size(px(11.0))
-                .font_weight(FontWeight::EXTRA_BOLD),
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM),
         )
         .child(when(
             move || fraction.with(Option::is_none),
-            move || heading("--").text_xl().font_weight(FontWeight::BLACK),
+            move || heading("--").text_xl().font_weight(FontWeight::SEMIBOLD),
         ))
         .child(when(
             move || fraction.with(Option::is_some),
@@ -683,8 +654,8 @@ fn pressure_band(reading: Memo<PressureReading>, fraction: Memo<Option<f32>>) ->
                             _ => reading.high.clone(),
                         })
                     })
-                    .text_size(px(10.0))
-                    .font_weight(FontWeight::EXTRA_BOLD)
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(move || {
                         let value = fraction.get().unwrap_or_default();
                         let active = if value < 0.33 {
@@ -720,9 +691,8 @@ fn volumes(reading: Memo<PumpReading>) -> View {
                     .when(right, |volume| volume.items_end())
                     .child(
                         copy(move || volume.with(|volume| volume.label.clone()))
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::EXTRA_BOLD)
-                            .letter_spacing(px(0.8)),
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM),
                     )
                     .child(
                         view()
@@ -731,15 +701,15 @@ fn volumes(reading: Memo<PumpReading>) -> View {
                             .gap_1()
                             .child(
                                 heading(move || volume.with(|volume| volume.value.clone()))
-                                    .font_weight(FontWeight::BLACK)
+                                    .font_weight(FontWeight::SEMIBOLD)
                                     .tabular_nums(),
                             )
                             .child(
                                 copy(move || {
                                     volume.with(|volume| volume.unit.clone().unwrap_or_default())
                                 })
-                                .text_size(px(10.0))
-                                .font_weight(FontWeight::EXTRA_BOLD),
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM),
                             ),
                     )
             },
@@ -763,17 +733,13 @@ fn volumes(reading: Memo<PumpReading>) -> View {
                 .flex_row()
                 .justify_between()
                 .gap_3()
-                .child(
-                    copy(label)
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::BOLD),
-                )
+                .child(copy(label).text_xs().font_weight(FontWeight::MEDIUM))
                 .child(
                     copy(move || {
                         reading.with(|reading| reading.volume_remaining.clone().unwrap_or_default())
                     })
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::BOLD),
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM),
                 ),
         )
 }
@@ -782,9 +748,8 @@ fn detail_grid(reading: Memo<PumpReading>) -> View {
     view()
         .w_full()
         .grid()
-        .grid_template_columns("repeat(auto-fit, minmax(240px, 1fr))")
+        .grid_template_columns("repeat(auto-fit, minmax(200px, 1fr))")
         .border_t_1()
-        .border_b_1()
         .border_color(move || theme().border)
         .child(each(
             move || reading.with(|reading| reading.details.clone()),
@@ -792,24 +757,21 @@ fn detail_grid(reading: Memo<PumpReading>) -> View {
             |detail, index| {
                 view()
                     .min_w(px(0.0))
-                    .min_h(px(88.0))
-                    .gap_2()
-                    .p_3()
+                    .gap_1()
+                    .px_3()
+                    .py_3()
                     .border_l(move || px(if index.get() == 0 { 0.0 } else { 1.0 }))
                     .border_color(move || theme().border)
                     .child(
                         copy(move || detail.with(|detail| detail.label.clone()))
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::EXTRA_BOLD)
-                            .letter_spacing(px(0.6)),
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM),
                     )
                     .child(
-                        view().flex_1().items_center().justify_center().child(
-                            heading(move || detail.with(|detail| detail.value.clone()))
-                                .text_xl()
-                                .font_weight(FontWeight::BLACK)
-                                .tabular_nums(),
-                        ),
+                        heading(move || detail.with(|detail| detail.value.clone()))
+                            .text_lg()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .tabular_nums(),
                     )
             },
         ))

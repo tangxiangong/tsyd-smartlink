@@ -125,10 +125,10 @@ fn device_action(
             theme().foreground
         }
     };
-    let icon_size = if destructive { 20.0 } else { 16.0 };
+    let icon_size = 16.0;
     button()
         .flex_row()
-        .h(px(if destructive { 40.0 } else { 32.0 }))
+        .h_8()
         .flex_shrink(0.0)
         .items_center()
         .justify_center()

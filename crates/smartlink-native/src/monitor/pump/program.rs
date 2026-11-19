@@ -77,7 +77,7 @@ pub(super) fn stage_panel(program: Memo<Option<ProgramReadings>>, syringe: bool)
                         })
                     })
                     .text_sm()
-                    .font_weight(FontWeight::EXTRA_BOLD),
+                    .font_weight(FontWeight::MEDIUM),
                 )
                 .child(when(
                     move || {
@@ -349,7 +349,7 @@ fn stage_marker(stage: ReadSignal<ProgramStage>) -> View {
         .child(
             text(move || stage.with(|stage| stage.id.to_string()))
                 .text_xs()
-                .font_weight(FontWeight::BLACK)
+                .font_weight(FontWeight::SEMIBOLD)
                 .tabular_nums()
                 .text_color(move || match state.get() {
                     StageState::Current => theme().primary_foreground,

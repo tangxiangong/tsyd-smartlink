@@ -109,12 +109,12 @@ pub fn DeviceHeader(props: DeviceHeaderProps, cx: Scope<DeviceHeaderEvent>) -> i
                         .px_2()
                         .py(px(2.0))
                         .app_class("rounded-(--radius-field)")
-                        .bg(move || status_color("info").opacity(0.12))
+                        .bg(move || theme().muted)
                         .child(
                             text(props.model)
                                 .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(move || status_color("info")),
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(move || theme().muted_foreground),
                         ),
                 )
                 .child(when(

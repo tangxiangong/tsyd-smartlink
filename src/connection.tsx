@@ -20,7 +20,7 @@ import {
   allocateWifiOnboardingGeneration, WifiOnboardingController, type WifiOnboardingTelemetryConnector,
 } from "./lib/wifi-onboarding-controller";
 import type { I18nKey } from "./lib/i18n";
-import { Action, Badge, CheckOption, Choice, Copy, Field, Modal, Notice, ProgressBar, Section, Segments, type Option } from "./ui/controls";
+import { Action, Badge, CheckOption, Choice, Copy, EmptyState, Field, Modal, Notice, ProgressBar, Section, Segments, type Option } from "./ui/controls";
 import { AppIcon, type AppIconName } from "./ui/AppIcon";
 import type { Preferences } from "./preferences";
 import type { Workspace } from "./workspace";
@@ -349,7 +349,7 @@ export function ConnectionFlow(props: {
         </View>
       </If>
       <Scroll class="min-h-0 shrink" style={{ maxHeight: 520 }}>
-        <View class="gap-4">
+        <View class="gap-5">
           <If when={kind() === "serial"}>
             <SerialForm preferences={props.preferences} workspace={workspace} onConnected={props.onClose} />
           </If>
@@ -357,9 +357,9 @@ export function ConnectionFlow(props: {
             <If when={hostWifiAdapterMissing(props.capabilities)}>
               <WifiInfo warning title={t("connection.hostWifiAdapterUnavailable")} detail={t("connection.hostWifiAdapterUnavailableDescription")} />
             </If>
-            <Section title={t("connection.wifiLanTitle")}
-              actions={<Action label={t(lanBusy() ? "connection.scanning" : "connection.scan")} icon={lanBusy() ? undefined : "search"}
-                variant="primary" disabled={wifiOwnsWork() || lanBusy()} onPress={() => void scanLan()} />}>
+            <Section plain title={t("connection.wifiLanTitle")}
+              actions={<Action label={t(lanBusy() ? "connection.scanning" : "connection.scan")} icon="search" busy={lanBusy()}
+                disabled={wifiOwnsWork()} onPress={() => void scanLan()} />}>
               <Copy text={t("connection.wifiLanDescription")} small />
               <Notice message={lanError()} tone="destructive" />
               <Notice tone="warning" message={lanScanned() && !lanBusy() && !lanError() && lanDevices().length === 0 ? t("connection.wifiLanEmpty") : ""} />
@@ -389,16 +389,14 @@ export function ConnectionFlow(props: {
               ? t("connection.currentWifiDetecting") : workspace.currentWifiNetwork()?.ssid ?? t("connection.currentWifiUnavailable")} />
           </If>
           <If when={kind() !== "serial"}>
-            <Section title={t("connection.selectDevice")} actions={<Action
-              label={t(scanBusy() ? "connection.scanning" : "connection.scan")}
-              icon={scanBusy() ? undefined : "search"} variant="primary"
-              disabled={wifiOwnsWork() || scanBusy() || (wifi() && methodAvailability()?.available === false) || (!softAp() && !btAvailable())}
+            <Section plain title={t("connection.selectDevice")} actions={<Action
+              label={t(scanBusy() ? "connection.scanning" : "connection.scan")} icon="search" busy={scanBusy()}
+              disabled={wifiOwnsWork() || (wifi() && methodAvailability()?.available === false) || (!softAp() && !btAvailable())}
               onPress={() => void (softAp() ? controller.scanSoftAp() : workspace.refresh())} />}>
               <If when={!emptyDeviceList()} else={
-                <View class="h-48 items-center justify-center rounded-(--radius-card) border border-dashed border-border bg-muted"
-                  role="image" accessibilityLabel={t(scanBusy() ? "connection.scanning" : "connection.empty")}>
-                  <AppIcon name={wifi() ? "wifi" : "bluetooth"} size={40} tone="muted" />
-                </View>
+                <EmptyState class="min-h-48 rounded-(--radius-card) bg-surface-muted" icon={wifi() ? "wifi" : "bluetooth"} busy={scanBusy()}
+                  title={t(scanBusy() ? "connection.scanningTitle" : "connection.emptyTitle")}
+                  description={t(scanBusy() ? "connection.scanningHint" : "connection.emptyHint")} />
               }>
                 <View class="grid grid-cols-2 gap-2">
                   <If when={softAp()} else={

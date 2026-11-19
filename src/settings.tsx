@@ -14,7 +14,7 @@ import { flushRuntimeLogs, frontendLogUnavailable, logError, type DiagnosticHeal
 import { invoke } from "./lib/runtime-host";
 import type { ThemeMode } from "./lib/types";
 import type { Preferences, Translate } from "./preferences";
-import { Action, Badge, Choice, Copy, Modal, Toggle } from "./ui/controls";
+import { Action, Badge, Choice, Copy, Modal, NavigationRow, Toggle } from "./ui/controls";
 import { AppIcon } from "./ui/AppIcon";
 
 const startupCheckDelay = 8000;
@@ -437,8 +437,8 @@ export function Settings(props: {
           accessibilityState={{ expanded: notificationsOpen() }}
           onPress={() => notificationsOpen.update(value => !value)}>
           <Text class="text-sm font-semibold text-foreground">{t("settings.notifications")}</Text>
-          <View style={{ transform: [{ rotate: notificationsOpen() ? "270deg" : "180deg" }] }}>
-            <AppIcon name="chevron-left" size={16} tone="muted" />
+          <View class="transition-transform duration-150 motion-reduce:transition-none" style={{ transform: [{ rotate: notificationsOpen() ? "270deg" : "180deg" }] }}>
+            <AppIcon name="chevron-left" size={14} tone="muted" />
           </View>
         </View>
       </Collapsible>
@@ -480,12 +480,10 @@ export function Settings(props: {
       <SettingsUpdateResult preferences={props.preferences} updates={props.updates} />
     </SettingsGroup>
     <SettingsGroup label={help().title}>
-      <SettingsRow label={help().title} />
-      <View class="flex-row flex-wrap gap-2 px-4 pb-4">
-        <Each of={["start", "troubleshooting", "support"] as const}>{topic =>
-          <Action label={topic() === "start" ? help().title : help().topics[topic()].title} onPress={() => props.onHelp(topic())} />}
-        </Each>
-      </View>
+      <Each of={["start", "troubleshooting", "support"] as const}>{(topic, index) =>
+        <NavigationRow separated={index() > 0} label={topic() === "start" ? help().title : help().topics[topic()].title}
+          onPress={() => props.onHelp(topic())} />}
+      </Each>
     </SettingsGroup>
     <SettingsGroup label={t("toolbar.about")}>
       <SettingsRow label={t("toolbar.about")} hint={`${t("app.name")} · v${props.updates.version}`}>

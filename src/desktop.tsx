@@ -2,7 +2,7 @@ import {
   LayoutAnimation, Overlay, Scroll, Text, View, cleanup, computed, effect, keymap, platform, reduceMotion, signal,
 } from "nsh";
 import { Application, Menu, Window, currentWindow } from "nsh/desktop";
-import { Button, Dialog } from "nsh/base";
+import { Dialog } from "nsh/base";
 import { DesktopShell, SidebarDevice } from "tsyd-smartlink/native";
 import logo from "../shared/assets/logo.png";
 import { createAlarms, AlarmHistory, AlarmNotices } from "./alarms";
@@ -52,6 +52,7 @@ export function SmartLinkDesktop() {
   const forgetting = signal(false);
   const forgetError = signal("");
   const exports = signal<DeviceExport[]>([]);
+  const deviceHeaderBottom = signal(0);
   let shutdown: Promise<void> | undefined;
   let capabilityRequest = 0;
 
@@ -249,7 +250,7 @@ export function SmartLinkDesktop() {
       <If when={workspace.activePage() === "overview"}>
         <Scroll class="flex-1" contentClass="p-5">
           <Overview workspace={workspace} preferences={preferences} capabilities={capabilities()}
-            openAdd={openAdd} forget={chooseForget} busy={adding() || updates.installing() || quitRequested()} notices={
+            openAdd={openAdd} onHelp={openHelp} forget={chooseForget} busy={adding() || updates.installing() || quitRequested()} notices={
               <If when={alarms.active().length > 0}>
                 <AlarmNotices state={alarms} preferences={preferences} showDeviceName />
               </If>
@@ -263,12 +264,14 @@ export function SmartLinkDesktop() {
       </If>
       <Each of={workspace.sessions()} key={session => session.profile.sessionId}>{session => (
         <DeviceScreen session={session()} workspace={workspace} preferences={preferences} checkpoints={checkpoints}
-          registerExport={registerExport} />
+          registerExport={registerExport} onHeaderBottom={deviceHeaderBottom.set} />
       )}</Each>
     </DesktopShell>
 
     <If when={workspace.activePage() !== "overview" && alarms.active().length > 0}>
-      <Overlay class="top-[61px] right-5 w-[352px]" style={{ pointerEvents: "box-none" }}>
+      {/* 设备页的提示放在设备头部下方，不遮挡页签和断开按钮。77 是工作区顶边加滚动内容的内边距。 */}
+      <Overlay class="right-5 w-[352px]" style={{ pointerEvents: "box-none",
+        top: workspace.activePage() === "device" && deviceHeaderBottom() > 0 ? 77 + deviceHeaderBottom() + 8 : 61 }}>
         <AlarmNotices state={alarms} preferences={preferences} showDeviceName={false} />
       </Overlay>
     </If>
@@ -307,15 +310,8 @@ export function SmartLinkDesktop() {
         )}</If>
         <View class="mt-4 flex-row justify-end gap-2">
           <Action label={t("connection.cancel")} variant="quiet" disabled={forgetting()} onPress={() => closeForget(target().reopenDevices)} />
-          <Button class="h-8 flex-row items-center justify-center gap-2 rounded-(--radius) border border-destructive bg-destructive px-3 hover:bg-destructive/85 active:opacity-75 focus-visible:border-ring"
-            disabled={forgetting()} onPress={() => void confirmForget()}>
-            <If when={forgetting()}>
-              <View class="size-4 rounded-full border-2 border-destructive-foreground/35 border-t-destructive-foreground animate-spin motion-reduce:animate-none" />
-            </If>
-            <Text class="text-sm font-semibold text-destructive-foreground">
-              {t(forgetting() ? "device.forgetting" : "device.forgetConfirm")}
-            </Text>
-          </Button>
+          <Action label={t(forgetting() ? "device.forgetting" : "device.forgetConfirm")} variant="danger" busy={forgetting()}
+            onPress={() => void confirmForget()} />
         </View>
       </Dialog>
     )}</If>

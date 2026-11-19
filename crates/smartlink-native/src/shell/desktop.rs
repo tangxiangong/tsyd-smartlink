@@ -101,11 +101,11 @@ pub fn DesktopShell(props: DesktopShellProps, cx: Scope<DesktopShellEvent>) -> i
     let sidebar_max = signal(480.0_f32);
     let main = element_ref();
 
-    let jump_to_main = action(ButtonStyle::Primary)
+    let jump_to_main = action(ButtonStyle::Outline)
         .app_class("absolute left-2 top-2 z-[100] -translate-y-12 focus:translate-y-0 transition-transform duration-150 motion-reduce:transition-none")
         .role(AccessibilityRole::Link)
         .on_press(move || main.focus())
-        .child(action_text(props.skip_label, ButtonStyle::Primary));
+        .child(action_text(props.skip_label, ButtonStyle::Outline));
 
     view()
         .flex_1()

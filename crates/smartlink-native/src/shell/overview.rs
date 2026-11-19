@@ -3,7 +3,7 @@
 use super::{
     ButtonStyle, ShellTone, action, action_text, hinted_action, icon, muted, surface_muted,
 };
-use nsh_base::theme;
+use nsh_base::{button, theme};
 use nsh_core::{
     PointerEvents,
     element::{ImageSrc, SlotElement},
@@ -11,7 +11,7 @@ use nsh_core::{
 };
 
 /// 总览页面的标题、计数与列表内容。
-#[derive(Clone, Debug, PartialEq, Props)]
+#[derive(Clone, Copy, Debug, PartialEq, Props)]
 pub struct OverviewFrameProps {
     /// 页面标题。
     pub title: Prop<SharedString>,
@@ -43,6 +43,21 @@ pub struct OverviewFrameProps {
     /// 无设备时的图标。
     #[prop(default = ImageSrc::from(""))]
     pub empty_icon: Prop<ImageSrc>,
+    /// 既无连接也无已信任设备时的说明。
+    pub empty_description: Prop<SharedString>,
+    /// 连接方式卡片组的无障碍名称。
+    pub methods_label: Prop<SharedString>,
+    /// 空状态中由应用挂载的连接方式卡片。
+    pub method_items: Prop<Option<Slot>>,
+    /// 首次连接步骤的标题。
+    pub steps_title: Prop<SharedString>,
+    /// 首次连接的步骤。
+    pub steps: Prop<Vec<OverviewStep>>,
+    /// 连接指南入口文案。
+    pub guide_label: Prop<SharedString>,
+    /// 连接指南入口尾部图标。
+    #[prop(default = ImageSrc::from(""))]
+    pub guide_icon: Prop<ImageSrc>,
     /// 可信设备区标题。
     pub trusted_title: Prop<SharedString>,
     /// 无可信设备时的占位文案。
@@ -68,6 +83,15 @@ pub struct OverviewFrameProps {
     pub trusted_items: Prop<Option<Slot>>,
 }
 
+/// 首次连接的一个步骤。
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct OverviewStep {
+    /// 步骤名称。
+    pub title: SharedString,
+    /// 步骤说明。
+    pub description: SharedString,
+}
+
 /// 总览页面请求的全局动作。
 #[derive(Clone, Debug, PartialEq, Event)]
 pub enum OverviewFrameEvent {
@@ -75,21 +99,26 @@ pub enum OverviewFrameEvent {
     Add,
     /// 刷新在线状态。
     Refresh,
+    /// 打开连接指南。
+    Guide,
 }
 
-/// 原生总览页面的统计区、可信设备面板及活动连接清单。
+/// 原生总览页面的统计区、当前连接与已信任设备。
 #[component]
 pub fn OverviewFrame(props: OverviewFrameProps, cx: Scope<OverviewFrameEvent>) -> impl IntoElement {
     let add_width = signal(0.0_f32);
+    let no_active = move || props.active_empty.with(Option::is_some);
+    let no_trusted = move || props.trusted_empty.with(Option::is_some);
+    let nothing = move || no_active() && no_trusted();
     view()
         .w_full()
         .max_w(px(1280.0))
         .self_center()
-        .gap_4()
+        .gap_6()
         .child(
             view()
                 .flex_row()
-                .min_h(px(48.0))
+                .min_h(px(40.0))
                 .items_center()
                 .justify_between()
                 .gap_4()
@@ -100,16 +129,18 @@ pub fn OverviewFrame(props: OverviewFrameProps, cx: Scope<OverviewFrameEvent>) -
                             add_width.set(bounds.size.width.0)
                         })
                         .child(
-                            action(ButtonStyle::Primary)
+                            action(ButtonStyle::Accent)
                                 .h_8()
                                 .disabled(props.add_disabled)
                                 .on_press(move || cx.emit(OverviewFrameEvent::Add))
-                                .child(icon(props.add_icon, 16.0, move || theme().foreground))
-                                .child(action_text(props.add_label, ButtonStyle::Primary)),
+                                .child(icon(props.add_icon, 16.0, move || {
+                                    ButtonStyle::Accent.foreground()
+                                }))
+                                .child(action_text(props.add_label, ButtonStyle::Accent)),
                         )
                         .child(props.anchored_notices.place(move |slot| {
                             slot.absolute()
-                                .top(px(-8.0))
+                                .top(px(-4.0))
                                 .right(move || px(add_width.get() + 12.0))
                                 .w(px(352.0))
                                 .z_index(60)
@@ -118,124 +149,320 @@ pub fn OverviewFrame(props: OverviewFrameProps, cx: Scope<OverviewFrameEvent>) -
                 ),
         )
         .child(notice(props.connection_error, ShellTone::Destructive))
-        .child(
-            panel()
-                .grid()
-                .grid_cols(3_u16)
-                .label(props.stats_label)
-                .child(stat(
-                    props.online_label,
-                    props.online,
-                    || theme().primary,
-                    false,
-                ))
-                .child(stat(
-                    props.running_label,
-                    props.running,
-                    || ShellTone::Success.color(),
-                    true,
-                ))
-                .child(stat(
-                    props.alarmed_label,
-                    props.alarmed,
-                    move || {
-                        if props.alarmed.get() > 0 {
-                            theme().destructive
-                        } else {
-                            theme().foreground
-                        }
-                    },
-                    true,
-                )),
-        )
-        .child(
-            panel()
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_4()
-                        .px_5()
-                        .py(px(14.0))
-                        .border_b_1()
-                        .border_color(move || theme().border)
-                        .child(heading(props.trusted_title, 16.0))
-                        .child(
-                            action(ButtonStyle::Primary)
-                                .disabled(props.refresh_disabled)
-                                .on_press(move || cx.emit(OverviewFrameEvent::Refresh))
-                                .child(when(move || props.refreshing.get(), || spinner(12.0)))
-                                .child(when(
-                                    move || !props.refreshing.get(),
-                                    move || {
-                                        icon(props.refresh_icon, 16.0, move || theme().foreground)
-                                    },
-                                ))
-                                .child(action_text(props.refresh_label, ButtonStyle::Primary)),
-                        ),
-                )
-                .child(notice(props.wifi_presence_error, ShellTone::Warning))
-                .child(dynamic(move || {
-                    props.trusted_empty.get().map(|label| {
-                        view()
-                            .min_h(px(144.0))
-                            .items_center()
-                            .justify_center()
-                            .gap_3()
-                            .px_4()
-                            .py_8()
-                            .child(icon(props.empty_icon, 32.0, move || {
-                                theme().muted_foreground
-                            }))
-                            .child(home_empty_text(label))
-                    })
-                }))
-                .child(when(
-                    move || props.trusted_empty.get().is_none(),
-                    move || props.trusted_items.place(|slot| card_grid(slot).p_4()),
-                )),
-        )
-        .child(dynamic(move || {
-            props.active_empty.get().map(|label| {
-                action(ButtonStyle::Quiet)
-                    .flex_col()
-                    .min_h(px(224.0))
-                    .gap_3()
-                    .rounded(move || theme().radius)
-                    .bg(surface_muted)
-                    .border_color(move || theme().border)
-                    .app_class("border-dashed")
-                    .hover(|style| style.border_color(move || theme().primary.opacity(0.4)))
-                    .disabled(props.add_disabled)
-                    .accessibility_label(move || Some(label.clone()))
-                    .on_press(move || cx.emit(OverviewFrameEvent::Add))
-                    .child(
-                        view()
-                            .w_16()
-                            .h_16()
-                            .rounded_2xl()
-                            .items_center()
-                            .justify_center()
-                            .bg(move || theme().muted)
-                            .child(icon(props.empty_icon, 32.0, move || {
-                                theme().muted_foreground
-                            })),
-                    )
-                    .child(home_empty_text(move || {
-                        props.active_empty.get().unwrap_or_default()
-                    }))
-            })
-        }))
+        .child(when(nothing, move || empty_state(props, cx)))
         .child(when(
-            move || props.active_empty.get().is_none(),
+            move || !nothing(),
             move || {
-                view()
-                    .gap_3()
-                    .child(heading(props.active_title, 16.0))
+                panel()
+                    .grid()
+                    .grid_cols(3_u16)
+                    .label(props.stats_label)
+                    .child(stat(
+                        props.online_label,
+                        props.online,
+                        || theme().foreground,
+                        false,
+                    ))
+                    .child(stat(
+                        props.running_label,
+                        props.running,
+                        move || {
+                            if props.running.get() > 0 {
+                                ShellTone::Success.color()
+                            } else {
+                                theme().foreground
+                            }
+                        },
+                        true,
+                    ))
+                    .child(stat(
+                        props.alarmed_label,
+                        props.alarmed,
+                        move || {
+                            if props.alarmed.get() > 0 {
+                                theme().destructive
+                            } else {
+                                theme().foreground
+                            }
+                        },
+                        true,
+                    ))
+            },
+        ))
+        .child(when(
+            move || !no_active(),
+            move || {
+                section_block(heading(props.active_title, 15.0), None::<View>)
                     .child(props.active_items.place(card_grid))
             },
         ))
+        .child(when(
+            move || !no_trusted(),
+            move || {
+                section_block(
+                    heading(props.trusted_title, 15.0),
+                    Some(
+                        action(ButtonStyle::Outline)
+                            .disabled(props.refresh_disabled)
+                            .on_press(move || cx.emit(OverviewFrameEvent::Refresh))
+                            .child(when(move || props.refreshing.get(), || spinner(12.0)))
+                            .child(when(
+                                move || !props.refreshing.get(),
+                                move || icon(props.refresh_icon, 14.0, move || theme().foreground),
+                            ))
+                            .child(action_text(props.refresh_label, ButtonStyle::Outline)),
+                    ),
+                )
+                .child(notice(props.wifi_presence_error, ShellTone::Warning))
+                .child(props.trusted_items.place(card_grid))
+            },
+        ))
+}
+
+/// 既没有连接也没有已信任设备时，用连接方式卡片引导第一次连接。
+fn empty_state(props: OverviewFrameProps, cx: Scope<OverviewFrameEvent>) -> View {
+    view()
+        .gap_4()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .child(
+                    view()
+                        .w_10()
+                        .h_10()
+                        .flex_shrink(0.0)
+                        .rounded_full()
+                        .items_center()
+                        .justify_center()
+                        .bg(move || theme().muted)
+                        .child(icon(props.empty_icon, 20.0, move || {
+                            theme().muted_foreground
+                        })),
+                )
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .gap_1()
+                        .child(
+                            text(move || props.active_empty.get().unwrap_or_default())
+                                .role(AccessibilityRole::Header)
+                                .text_size(px(15.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(move || theme().foreground),
+                        )
+                        .child(
+                            text(props.empty_description)
+                                .text_sm()
+                                .text_color(move || theme().muted_foreground),
+                        ),
+                ),
+        )
+        .child(props.method_items.place(move |slot| {
+            slot.grid()
+                .grid_template_columns("repeat(auto-fit, minmax(220px, 1fr))")
+                .gap_3()
+                .role(AccessibilityRole::Group)
+                .label(props.methods_label)
+        }))
+        .child(
+            section_block(
+                heading(props.steps_title, 15.0),
+                Some(
+                    action(ButtonStyle::Quiet)
+                        .px_2()
+                        .gap_1()
+                        .on_press(move || cx.emit(OverviewFrameEvent::Guide))
+                        .child(
+                            text(props.guide_label)
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(move || theme().primary),
+                        )
+                        .child(icon(props.guide_icon, 14.0, move || theme().primary)),
+                ),
+            )
+            .mt_2()
+            .child(
+                panel()
+                    .grid()
+                    .grid_template_columns("repeat(auto-fit, minmax(220px, 1fr))")
+                    .child(each(
+                        move || props.steps.get(),
+                        |step| step.title.clone(),
+                        |step, index| {
+                            view()
+                                .min_w(px(0.0))
+                                .flex_row()
+                                .items_start()
+                                .gap_3()
+                                .p_4()
+                                .border_l(move || px(if index.get() == 0 { 0.0 } else { 1.0 }))
+                                .border_color(move || theme().border)
+                                .child(
+                                    view()
+                                        .w_6()
+                                        .h_6()
+                                        .flex_shrink(0.0)
+                                        .rounded_full()
+                                        .items_center()
+                                        .justify_center()
+                                        .bg(move || theme().muted)
+                                        .child(
+                                            text(move || (index.get() + 1).to_string())
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .tabular_nums()
+                                                .text_color(move || theme().foreground),
+                                        ),
+                                )
+                                .child(
+                                    view()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .gap_1()
+                                        .child(
+                                            text(move || step.with(|step| step.title.clone()))
+                                                .text_sm()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(move || theme().foreground),
+                                        )
+                                        .child(
+                                            muted(move || {
+                                                step.with(|step| step.description.clone())
+                                            })
+                                            .text_sm(),
+                                        ),
+                                )
+                        },
+                    )),
+            ),
+        )
+}
+
+/// 第一次连接时选择连接方式的卡片。
+#[derive(Clone, Copy, Debug, PartialEq, Props)]
+pub struct OverviewMethodProps {
+    /// 连接方式名称。
+    pub title: Prop<SharedString>,
+    /// 适用场景说明。
+    pub description: Prop<SharedString>,
+    /// 电脑不支持时的原因，替代说明显示。
+    pub unavailable: Prop<Option<SharedString>>,
+    /// 连接方式图标。
+    #[prop(default = ImageSrc::from(""))]
+    pub icon: Prop<ImageSrc>,
+    /// 卡片尾部的前往图标。
+    #[prop(default = ImageSrc::from(""))]
+    pub arrow_icon: Prop<ImageSrc>,
+    /// 有连接正在进行或电脑不支持时禁用。
+    #[prop(default)]
+    pub disabled: Prop<bool>,
+}
+
+/// 连接方式卡片的动作。
+#[derive(Clone, Debug, PartialEq, Event)]
+pub enum OverviewMethodEvent {
+    /// 用这种方式添加设备。
+    Press,
+}
+
+/// 整张卡片可按，打开预选该连接方式的添加设备步骤。
+#[component]
+pub fn OverviewMethod(
+    props: OverviewMethodProps,
+    cx: Scope<OverviewMethodEvent>,
+) -> impl IntoElement {
+    let unavailable = move || props.unavailable.with(Option::is_some);
+    button()
+        .min_w(px(0.0))
+        .min_h(px(132.0))
+        .items_stretch()
+        .gap_3()
+        .p_4()
+        .rounded(move || theme().radius)
+        .border_1()
+        .border_color(move || theme().border)
+        .bg(move || theme().card)
+        .hover(|style| {
+            style
+                .border_color(move || theme().primary.opacity(0.45))
+                .bg(move || theme().primary.opacity(0.04))
+        })
+        .active(|style| style.opacity(0.75))
+        .focus_visible(|style| style.border_color(move || theme().ring))
+        .disabled_style(|style| style.opacity(0.5))
+        .transition_colors()
+        .disabled(move || props.disabled.get())
+        .accessibility_label(move || {
+            let detail = props
+                .unavailable
+                .get()
+                .unwrap_or_else(|| props.description.get());
+            Some(format!("{} · {}", props.title.get(), detail).into())
+        })
+        .on_press(move |_: &()| cx.emit(OverviewMethodEvent::Press))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(
+                    view()
+                        .w_10()
+                        .h_10()
+                        .rounded_lg()
+                        .items_center()
+                        .justify_center()
+                        .bg(move || theme().primary.opacity(0.10))
+                        .child(icon(props.icon, 20.0, move || theme().primary)),
+                )
+                .child(icon(props.arrow_icon, 16.0, move || {
+                    theme().muted_foreground
+                })),
+        )
+        .child(
+            view()
+                .gap_1()
+                .child(
+                    text(props.title)
+                        .text_size(px(15.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || theme().foreground),
+                )
+                .child(
+                    text(move || {
+                        props
+                            .unavailable
+                            .get()
+                            .unwrap_or_else(|| props.description.get())
+                    })
+                    .text_sm()
+                    .text_color(move || {
+                        if unavailable() {
+                            ShellTone::Warning.color()
+                        } else {
+                            theme().muted_foreground
+                        }
+                    }),
+                ),
+        )
+}
+
+/// 区块标题与可选的区块级操作，内容直接排列卡片，不再包一层面板。
+fn section_block(title: Text, trailing: Option<impl IntoElement>) -> View {
+    view().gap_3().child(
+        view()
+            .flex_row()
+            .min_h(px(28.0))
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .child(title)
+            .children(trailing.map(IntoElement::into_element)),
+    )
 }
 
 fn card_grid(slot: SlotElement) -> SlotElement {
@@ -263,13 +490,6 @@ fn heading(label: Prop<SharedString>, size: f32) -> Text {
         .text_color(move || theme().foreground)
 }
 
-fn home_empty_text(label: impl IntoReactive<SharedString>) -> Text {
-    text(label)
-        .text_sm()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(move || theme().muted_foreground)
-}
-
 fn stat(
     label: Prop<SharedString>,
     value: Prop<u32>,
@@ -293,7 +513,11 @@ fn stat(
                 .tabular_nums()
                 .text_color(color),
         )
-        .child(home_empty_text(label))
+        .child(
+            text(label)
+                .text_sm()
+                .text_color(move || theme().muted_foreground),
+        )
 }
 
 fn notice(message: Prop<SharedString>, tone: ShellTone) -> impl IntoElement {
@@ -498,7 +722,7 @@ pub fn OverviewDeviceRow(
                 .min_w(px(0.0))
                 .items_center()
                 .justify_between()
-                .gap_2()
+                .gap_3()
                 .mt(move || px(if props.trusted.get() { 12.0 } else { 16.0 }))
                 .pt_3()
                 .border_t_1()
@@ -564,12 +788,12 @@ pub fn OverviewDeviceRow(
                         .child(when(
                             move || props.trusted.get(),
                             move || {
-                                action(ButtonStyle::Primary)
+                                action(ButtonStyle::Outline)
                                     .px_2()
                                     .disabled(props.primary_disabled)
                                     .on_press(move || cx.emit(OverviewDeviceRowEvent::Primary))
                                     .child(when(move || props.busy.get(), || spinner(12.0)))
-                                    .child(action_text(props.primary_label, ButtonStyle::Primary))
+                                    .child(action_text(props.primary_label, ButtonStyle::Outline))
                                     .child(when(
                                         move || props.open_action.get(),
                                         move || {
@@ -583,7 +807,7 @@ pub fn OverviewDeviceRow(
                             move || {
                                 hinted_action(
                                     props.primary_label,
-                                    action(ButtonStyle::Primary)
+                                    action(ButtonStyle::Outline)
                                         .w_7()
                                         .px_0()
                                         .accessibility_label(move || {

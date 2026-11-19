@@ -13,6 +13,7 @@ const TIME_WIDTH: &str = "w-[10.75rem] shrink-0";
 const LEVEL_WIDTH: &str = "w-16 shrink-0";
 const EVENT_WIDTH: &str = "w-48 min-w-28 shrink";
 const SUMMARY_WIDTH: &str = "min-w-0 flex-1";
+const ACTION_WIDTH: &str = "w-8 shrink-0 items-center";
 
 /// 一条设备日志的显示字段。
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
@@ -130,17 +131,21 @@ pub fn NativeLogTable(
     props: NativeLogTableProps,
     cx: Scope<NativeLogTableEvent>,
 ) -> impl IntoElement {
-    view()
-        .gap_4()
+    // 工具条、表格与分页同属一张表，共用一个面板，用分隔线区分。
+    panel()
+        .overflow_hidden()
         .child(
-            panel()
+            view()
                 .flex_row()
                 .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap_3()
+                .min_h(px(48.0))
                 .px(px(14.0))
-                .py(px(10.0))
+                .py_2()
+                .border_b_1()
+                .border_color(move || theme().border)
                 .child(
                     muted(props.count)
                         .text_xs()
@@ -157,16 +162,17 @@ pub fn NativeLogTable(
         )
         .child(when(
             move || props.error.with(|message| !message.is_empty()),
-            move || error_notice(props.error),
+            move || view().p_3().child(error_notice(props.error)),
         ))
         .child(when(
             move || props.loading.with(Option::is_some),
             move || {
-                panel()
-                    .border_color(move || info_color().opacity(0.25))
-                    .bg(move || info_color().opacity(0.10))
-                    .px_4()
+                view()
+                    .px(px(14.0))
                     .py_3()
+                    .border_b_1()
+                    .border_color(move || theme().border)
+                    .bg(move || info_color().opacity(0.06))
                     .child(progress_bar(
                         move || props.loading.get().unwrap_or_default(),
                         || None,
@@ -176,11 +182,12 @@ pub fn NativeLogTable(
         .child(when(
             move || props.loading.with(Option::is_none) && props.counting.with(Option::is_some),
             move || {
-                panel()
-                    .border_color(move || theme().primary.opacity(0.20))
-                    .bg(move || theme().primary.opacity(0.08))
-                    .px_4()
-                    .py(px(10.0))
+                view()
+                    .px(px(14.0))
+                    .py_2()
+                    .border_b_1()
+                    .border_color(move || theme().border)
+                    .bg(move || theme().primary.opacity(0.06))
                     .child(
                         text(move || props.counting.get().unwrap_or_default())
                             .text_xs()
@@ -193,7 +200,7 @@ pub fn NativeLogTable(
             when(
                 move || props.rows.with(Vec::is_empty),
                 move || {
-                    panel()
+                    view()
                         .min_h(px(288.0))
                         .items_center()
                         .justify_center()
@@ -206,27 +213,30 @@ pub fn NativeLogTable(
                             },
                             move || {
                                 view()
-                                    .flex_row()
                                     .items_center()
-                                    .gap_2()
+                                    .gap_3()
                                     .child(
-                                        image(props.empty_icon)
-                                            .w_5()
-                                            .h_5()
-                                            .tint_color(move || theme().muted_foreground)
-                                            .accessible(false),
+                                        view()
+                                            .w_12()
+                                            .h_12()
+                                            .rounded_full()
+                                            .items_center()
+                                            .justify_center()
+                                            .bg(move || theme().muted)
+                                            .child(
+                                                image(props.empty_icon)
+                                                    .w_6()
+                                                    .h_6()
+                                                    .tint_color(move || theme().muted_foreground)
+                                                    .accessible(false),
+                                            ),
                                     )
                                     .child(muted(props.empty_label))
                             },
                         ))
                 },
             )
-            .otherwise(move || {
-                panel()
-                    .min_h(px(304.0))
-                    .overflow_hidden()
-                    .child(records(props, cx))
-            }),
+            .otherwise(move || view().min_h(px(304.0)).child(records(props, cx))),
         )
         .child(pager(props.pagination, cx))
 }
@@ -256,7 +266,8 @@ fn records(props: NativeLogTableProps, cx: Scope<NativeLogTableEvent>) -> impl I
                     }))
                     .child(column_title(SUMMARY_WIDTH, move || {
                         props.columns.with(|columns| columns.summary.clone())
-                    })),
+                    }))
+                    .child(table_head().app_class(ACTION_WIDTH)),
             ),
         )
         .child(table_body().child(each(
@@ -265,7 +276,7 @@ fn records(props: NativeLogTableProps, cx: Scope<NativeLogTableEvent>) -> impl I
             move |row, index| {
                 table_row()
                     .app_class(ROW_CLASS)
-                    .min_h(px(48.0))
+                    .min_h(px(44.0))
                     .bg(move || {
                         if index.get() % 2 == 1 {
                             theme().muted.opacity(0.45)
@@ -273,7 +284,7 @@ fn records(props: NativeLogTableProps, cx: Scope<NativeLogTableEvent>) -> impl I
                             theme().card
                         }
                     })
-                    .hover(|style| style.bg(move || theme().primary.opacity(0.08)))
+                    .hover(|style| style.bg(move || theme().primary.opacity(0.06)))
                     .child(
                         table_cell().app_class(TIME_WIDTH).child(
                             muted(move || row.with(|entry| entry.timestamp.clone()))
@@ -286,38 +297,23 @@ fn records(props: NativeLogTableProps, cx: Scope<NativeLogTableEvent>) -> impl I
                         move || row.with(|entry| severity_color(&entry.level)),
                     )))
                     .child(
-                        table_cell()
-                            .app_class(EVENT_WIDTH)
-                            .flex_row()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                view()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .gap(px(2.0))
-                                    .child(
-                                        text(move || row.with(|entry| entry.event.clone()))
-                                            .text_sm()
-                                            .font_weight(FontWeight::BOLD)
-                                            .number_of_lines(1)
-                                            .text_color(move || theme().foreground),
-                                    )
-                                    .child(
-                                        muted(move || row.with(|entry| entry.module.clone()))
-                                            .text_xs()
-                                            .number_of_lines(1),
-                                    ),
-                            )
-                            .child(icon_action(
-                                move || props.columns.with(|columns| columns.detail.clone()),
-                                props.detail_icon,
-                                move || {
-                                    cx.emit(NativeLogTableEvent::OpenRecord(
-                                        row.with(|entry| entry.id.clone()),
-                                    ))
-                                },
-                            )),
+                        table_cell().app_class(EVENT_WIDTH).child(
+                            view()
+                                .min_w(px(0.0))
+                                .gap(px(2.0))
+                                .child(
+                                    text(move || row.with(|entry| entry.event.clone()))
+                                        .text_sm()
+                                        .font_weight(FontWeight::BOLD)
+                                        .number_of_lines(1)
+                                        .text_color(move || theme().foreground),
+                                )
+                                .child(
+                                    muted(move || row.with(|entry| entry.module.clone()))
+                                        .text_xs()
+                                        .number_of_lines(1),
+                                ),
+                        ),
                     )
                     .child(
                         table_cell().app_class(SUMMARY_WIDTH).child(
@@ -326,12 +322,23 @@ fn records(props: NativeLogTableProps, cx: Scope<NativeLogTableEvent>) -> impl I
                                 .text_color(move || theme().foreground),
                         ),
                     )
+                    .child(table_cell().app_class(ACTION_WIDTH).child(icon_action(
+                        move || props.columns.with(|columns| columns.detail.clone()),
+                        props.detail_icon,
+                        move || {
+                            cx.emit(NativeLogTableEvent::OpenRecord(
+                                row.with(|entry| entry.id.clone()),
+                            ))
+                        },
+                    )))
             },
         )))
 }
 
 fn pager(pagination: Prop<DeviceLogPagination>, cx: Scope<NativeLogTableEvent>) -> View {
-    panel()
+    view()
+        .border_t_1()
+        .border_color(move || theme().border)
         .flex_row()
         .flex_wrap()
         .items_center()

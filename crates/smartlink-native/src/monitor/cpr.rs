@@ -190,18 +190,13 @@ pub fn CprMonitorPanel(props: CprMonitorPanelProps) -> impl IntoElement {
 }
 
 fn section_heading(label: Prop<SharedString>) -> View {
-    view()
-        .flex_row()
-        .items_center()
-        .gap_3()
-        .child(
-            text(label)
-                .text_sm()
-                .font_weight(FontWeight::EXTRA_BOLD)
-                .letter_spacing(px(1.0))
-                .text_color(move || theme().foreground.opacity(0.65)),
-        )
-        .child(view().h(px(1.0)).flex_1().bg(move || theme().border))
+    view().flex_row().items_center().child(
+        text(label)
+            .text_size(px(15.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .role(AccessibilityRole::Header)
+            .text_color(move || theme().foreground),
+    )
 }
 
 fn status_panel(summary: Prop<CprSummary>, narrow: Memo<bool>) -> View {
@@ -287,8 +282,7 @@ fn status_panel(summary: Prop<CprSummary>, narrow: Memo<bool>) -> View {
                             })
                         })
                         .text_xs()
-                        .font_weight(FontWeight::BOLD)
-                        .letter_spacing(px(1.2)),
+                        .font_weight(FontWeight::MEDIUM),
                     )
                     .child(
                         heading(move || {
@@ -398,27 +392,41 @@ fn metric_card(
         .p(px(14.0))
         .gap_2()
         .overflow_hidden()
-        .shadow_sm()
-        .border_t(px(3.0))
-        .border_t_color(move || metric.with(|metric| metric.tone.color()))
-        .bg_linear_to_b()
-        .gradient_from(move || {
-            metric.with(|metric| {
-                let opacity = if metric.tone == MonitorTone::Success {
-                    0.1
-                } else {
-                    0.12
-                };
-                tint(base_surface(), metric.tone.color(), opacity)
+        // 正常读数保持中性，只有需要留意或无效的读数使用告警表面。
+        .border_color(move || metric.with(|metric| alert_surface(metric.tone).1))
+        .bg(move || {
+            metric.with(|metric| match metric.tone {
+                MonitorTone::Warning | MonitorTone::Destructive => alert_surface(metric.tone).0,
+                _ => base_surface(),
             })
         })
-        .gradient_to(base_surface)
         .transition_colors()
         .child(
-            copy(move || metric.with(|metric| metric.reading.label.clone()))
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .letter_spacing(px(0.9)),
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .child(when(
+                    move || {
+                        metric.with(|metric| {
+                            !matches!(metric.tone, MonitorTone::Muted | MonitorTone::Primary)
+                        })
+                    },
+                    move || {
+                        view()
+                            .w(px(6.0))
+                            .h(px(6.0))
+                            .rounded_full()
+                            .flex_shrink(0.0)
+                            .bg(move || metric.with(|metric| metric.tone.color()))
+                            .accessible(false)
+                    },
+                ))
+                .child(
+                    copy(move || metric.with(|metric| metric.reading.label.clone()))
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM),
+                ),
         )
         .child(when(
             move || compared.get(),
@@ -439,7 +447,7 @@ fn metric_card(
                             })
                         })
                         .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD),
+                        .font_weight(FontWeight::MEDIUM),
                     )
                     .child(
                         heading(move || {
@@ -451,7 +459,9 @@ fn metric_card(
                                     .unwrap_or_default()
                             })
                         })
-                        .font_weight(FontWeight::EXTRA_BOLD)
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || theme().muted_foreground)
                         .tabular_nums(),
                     )
             },
@@ -495,7 +505,7 @@ fn metric_card(
                                         38.0
                                     })
                                 })
-                                .font_weight(FontWeight::EXTRA_BOLD)
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .tabular_nums(),
                         )
                         .child(when(

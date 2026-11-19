@@ -1,10 +1,11 @@
 import { computed, signal, type JSX } from "nsh";
-import { OverviewDeviceRow, OverviewFrame } from "tsyd-smartlink/native";
+import { OverviewDeviceRow, OverviewFrame, OverviewMethod } from "tsyd-smartlink/native";
 import { identifyDevice } from "./lib/device-identification";
 import type { DeviceSession } from "./lib/device-kernel";
-import type { HostLinkCapabilities } from "./lib/host-capabilities";
+import { bluetoothKindAvailable, type HostLinkCapabilities } from "./lib/host-capabilities";
+import type { HelpTopicId } from "./lib/help-content";
 import { buildTrustedDeviceAvailability, trustedBluetoothBlockReason } from "./lib/trusted-device-status";
-import type { BleDevice, TrustedWifiDevice } from "./lib/types";
+import type { BleDevice, ConnectionKind, TrustedWifiDevice } from "./lib/types";
 import { trustedLanTarget, type PairingTarget } from "./connection";
 import type { Preferences } from "./preferences";
 import { appIconAsset, type AppIconName } from "./ui/AppIcon";
@@ -22,7 +23,7 @@ const runTones = { idle: "muted", running: "success", paused: "warning", fault: 
 export function Overview(props: {
   workspace: Workspace; preferences: Preferences; capabilities: HostLinkCapabilities | null;
   openAdd: (initial?: PairingTarget) => void; forget: (id: string, name: string) => void; busy: boolean;
-  notices?: JSX.Element;
+  onHelp: (topic: HelpTopicId) => void; notices?: JSX.Element;
 }) {
   const workspace = props.workspace;
   const { t, locale } = props.preferences;
@@ -38,6 +39,16 @@ export function Overview(props: {
     return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeStyle: "short" }).format(date);
   };
   const disabled = () => busyId() !== null || workspace.isConnecting() || props.busy;
+  const methods = (): { id: ConnectionKind; title: string; icon: AppIconName; unavailable: string | null }[] => [
+    { id: "bluetooth", title: t("status.bluetooth"), icon: "bluetooth",
+      unavailable: bluetoothKindAvailable(props.capabilities) ? null : t("connection.wifiCapabilityBluetoothUnavailable") },
+    { id: "wifi", title: "Wi-Fi", icon: "wifi", unavailable: null },
+    { id: "serial", title: t("serial.label"), icon: "link", unavailable: null },
+  ];
+  function addWith(kind: ConnectionKind) {
+    workspace.changeConnectionKind(kind);
+    props.openAdd();
+  }
 
   async function connectBluetooth(device: BleDevice, name: string) {
     if (disabled()) return;
@@ -66,7 +77,20 @@ export function Overview(props: {
     alarmedLabel={t("overview.alarms")} alarmed={online().filter(session => session.summary.alarmCount > 0).length}
     activeTitle={t("overview.activeConnections")}
     activeEmpty={workspace.visibleSessions().length === 0 ? t("overview.emptyTitle") : null}
-    emptyIcon={appIconAsset("devices")}
+    emptyIcon={appIconAsset("devices")} emptyDescription={t("overview.emptyDescription")}
+    methodsLabel={t("connection.kind")} guideLabel={t("overview.guide")} stepsTitle={t("overview.stepsTitle")}
+    steps={(["choose", "verify", "open"] as const).map(step => ({
+      title: t(`overview.step.${step}`), description: t(`overview.step.${step}Description`),
+    }))}
+    guideIcon={appIconAsset("arrow")} onGuide={() => props.onHelp("start")}
+    methodItems={
+      <Each of={methods()} key={method => method.id}>{method =>
+        <OverviewMethod title={method().title} description={t(`overview.method.${method().id}`)} unavailable={method().unavailable}
+          icon={appIconAsset(method().icon)} arrowIcon={appIconAsset("arrow")}
+          disabled={props.busy || workspace.isConnecting() || method().unavailable !== null}
+          onPress={() => addWith(method().id)} />}
+      </Each>
+    }
     activeItems={
       <Each of={workspace.visibleSessions()} key={session => session.profile.sessionId}>{session =>
         <ConnectedRow session={session()} workspace={workspace} preferences={props.preferences} forget={props.forget} />}

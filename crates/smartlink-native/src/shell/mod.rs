@@ -4,7 +4,7 @@ mod desktop;
 mod overview;
 
 pub use desktop::{DesktopShell, SidebarDevice};
-pub use overview::{OverviewDeviceRow, OverviewFrame};
+pub use overview::{OverviewDeviceRow, OverviewFrame, OverviewMethod};
 
 use nsh_base::{ButtonElement, button, theme, tooltip};
 use nsh_core::{
@@ -38,19 +38,21 @@ impl ShellTone {
     }
 }
 
-#[derive(Clone, Copy)]
+/// 外壳按钮的强调层级：Accent 是页面唯一的主操作，Outline 是普通命令，Quiet 用于导航和工具栏。
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum ButtonStyle {
     Quiet,
-    Primary,
+    Outline,
+    Accent,
     Danger,
 }
 
 impl ButtonStyle {
     fn foreground(self) -> AdaptiveColor {
-        if matches!(self, Self::Danger) {
-            theme().destructive
-        } else {
-            theme().foreground
+        match self {
+            Self::Danger => theme().destructive,
+            Self::Accent => theme().primary_foreground,
+            Self::Quiet | Self::Outline => theme().foreground,
         }
     }
 }
@@ -95,24 +97,23 @@ fn action(style: ButtonStyle) -> ButtonElement {
         .border_1()
         .border_color(move || {
             let theme = theme();
-            if matches!(style, ButtonStyle::Primary) {
-                theme.foreground.opacity(0.22)
-            } else {
-                theme.border.opacity(0.0)
+            match style {
+                ButtonStyle::Outline => theme.foreground.opacity(0.22),
+                ButtonStyle::Accent => theme.primary,
+                ButtonStyle::Quiet | ButtonStyle::Danger => theme.border.opacity(0.0),
             }
         })
-        .bg(move || {
-            if matches!(style, ButtonStyle::Primary) {
-                action_surface()
-            } else {
-                theme().card.opacity(0.0)
-            }
+        .bg(move || match style {
+            ButtonStyle::Outline => action_surface(),
+            ButtonStyle::Accent => theme().primary,
+            ButtonStyle::Quiet | ButtonStyle::Danger => theme().card.opacity(0.0),
         })
         .hover(move |state| {
             state.bg(move || {
                 let theme = theme();
                 match style {
-                    ButtonStyle::Primary => theme.muted,
+                    ButtonStyle::Outline => theme.muted,
+                    ButtonStyle::Accent => theme.primary.opacity(0.88),
                     ButtonStyle::Danger => theme.destructive.opacity(0.10),
                     ButtonStyle::Quiet => theme.primary.opacity(0.10),
                 }

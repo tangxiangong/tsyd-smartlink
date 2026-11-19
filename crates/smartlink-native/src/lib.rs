@@ -32,5 +32,6 @@ fn native(registry: &mut Registry) {
         .register::<shell::DesktopShell>()
         .register::<shell::SidebarDevice>()
         .register::<shell::OverviewFrame>()
-        .register::<shell::OverviewDeviceRow>();
+        .register::<shell::OverviewDeviceRow>()
+        .register::<shell::OverviewMethod>();
 }

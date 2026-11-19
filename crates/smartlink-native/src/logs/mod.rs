@@ -93,8 +93,8 @@ fn action() -> ButtonElement {
 
 fn icon(src: Prop<ImageSrc>) -> impl IntoElement {
     image(src)
-        .w_5()
-        .h_5()
+        .w_4()
+        .h_4()
         .flex_shrink(0.0)
         .tint_color(move || theme().foreground)
         .accessible(false)

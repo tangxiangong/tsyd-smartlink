@@ -31,6 +31,8 @@ export type DeviceExport = { id: string; controller: LogController; session: Acc
 export function DeviceScreen(props: {
   session: DeviceSession; workspace: Workspace; checkpoints: Checkpoints; preferences: Preferences;
   registerExport: (session: DeviceExport) => () => void;
+  /** 设备头部底边在页面内容中的位置，供浮动报警提示避开头部操作。 */
+  onHeaderBottom?: (bottom: number) => void;
 }) {
   const { t, locale } = props.preferences;
   const profile = () => props.session.profile;
@@ -101,7 +103,8 @@ export function DeviceScreen(props: {
           tabs={tabs()} activeTab={tab()} onSelectTab={event => tab.set(event.tab)}
           disconnectLabel={t(disconnectBusy() ? "device.disconnecting" : "device.disconnect")}
           disconnectIcon={disconnectIcon} disconnectBusy={disconnectBusy()} disconnectDisabled={props.workspace.disconnectingSessionId() !== null}
-          onDisconnect={() => void props.workspace.disconnectSession(id)} />
+          onDisconnect={() => void props.workspace.disconnectSession(id)}
+          onLayout={({ bounds }) => { if (isActive()) props.onHeaderBottom?.(bounds.origin.y + bounds.size.height); }} />
         <If when={!serial() && tab() === "device"}>
           <View role="region" accessibilityLabel={t("device.deviceTab")} focusable={isActive()}>
             <VersionInfo profile={profile()} modelName={moduleModel()} preferences={props.preferences}>

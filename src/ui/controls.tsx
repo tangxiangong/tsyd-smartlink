@@ -16,6 +16,21 @@ const tones: Record<Tone, string> = {
   warning: "text-warning", destructive: "text-destructive", info: "text-info",
 };
 
+const spinnerTones = {
+  foreground: "border-foreground/25 border-t-foreground",
+  "primary-foreground": "border-primary-foreground/35 border-t-primary-foreground",
+  "destructive-foreground": "border-destructive-foreground/35 border-t-destructive-foreground",
+  destructive: "border-destructive/25 border-t-destructive",
+  muted: "border-muted-foreground/25 border-t-muted-foreground",
+} as const;
+
+/** 不确定时长的进行中指示。旁边的文字负责说明，指示本身不进入读屏。 */
+export function Spinner(props: { size?: "sm" | "md" | "lg"; tone?: keyof typeof spinnerTones }) {
+  const size = () => props.size === "lg" ? "size-6" : props.size === "sm" ? "size-3" : "size-4";
+  return <View class={`${size()} shrink-0 rounded-full border-2 ${spinnerTones[props.tone ?? "foreground"]} animate-spin motion-reduce:animate-none`}
+    accessible={false} />;
+}
+
 export function Action(props: {
   label: string;
   accessibilityLabel?: string;
@@ -24,18 +39,22 @@ export function Action(props: {
   icon?: AppIconName;
   iconOnly?: boolean;
   disabled?: boolean;
+  busy?: boolean;
   selected?: boolean;
   class?: string;
 }) {
   const iconDanger = () => props.variant === "danger" && props.iconOnly;
   const appearance = () => variants[props.variant ?? "outline"];
+  const iconTone = () => iconDanger() ? "destructive" : appearance().icon;
   return (
     <Button class={`${button} ${press} ${iconDanger() ? "bg-transparent hover:bg-destructive/10" : appearance().surface} ${props.iconOnly ? "w-8 px-0" : ""} ${props.class ?? ""}`}
-      accessibilityLabel={props.accessibilityLabel ?? props.label} disabled={props.disabled} selected={props.selected} onPress={props.onPress}
+      accessibilityLabel={props.accessibilityLabel ?? props.label} disabled={props.disabled || props.busy}
+      selected={props.selected} onPress={props.onPress}
       tooltip={props.iconOnly ? <Tooltip class="rounded-(--radius) border border-border bg-popover px-2 py-1">
         <Text class="text-xs text-popover-foreground">{props.label}</Text>
       </Tooltip> : undefined}>
-      <If when={props.icon}>{name => <AppIcon name={name()} tone={iconDanger() ? "destructive" : appearance().icon} />}</If>
+      <If when={props.busy}><Spinner tone={iconTone()} /></If>
+      <If when={props.busy ? undefined : props.icon}>{name => <AppIcon name={name()} size={16} tone={iconTone()} />}</If>
       <If when={!props.iconOnly}>
         <Text class={`text-sm font-semibold ${appearance().text}`}>{props.label}</Text>
       </If>
@@ -44,8 +63,9 @@ export function Action(props: {
 
 }
 
-export function Section(props: { title?: string; actions?: JSX.Element; children?: JSX.Element; class?: string }) {
-  return <View class={`shrink-0 gap-3 rounded-(--radius-card) border border-border bg-card p-4 ${props.class ?? ""}`}>
+/** 页面内的分区。plain 用于已经处在面板或对话框里的分区，避免卡片套卡片。 */
+export function Section(props: { title?: string; actions?: JSX.Element; children?: JSX.Element; class?: string; plain?: boolean }) {
+  return <View class={`shrink-0 gap-3 ${props.plain ? "" : "rounded-(--radius-card) border border-border bg-card p-4"} ${props.class ?? ""}`}>
     <If when={props.title}>{title => <View class="flex-row items-center justify-between gap-2">
       <Text class="text-base font-bold text-foreground" role="header">{title()}</Text>
       {props.actions}
@@ -123,9 +143,9 @@ export function Choice(props: {
       popupClass="rounded-(--radius) border border-border bg-popover p-1"
       itemClass="h-8 rounded-(--radius) px-2 text-sm text-foreground focus:bg-muted selected:text-primary disabled:opacity-45"
       onChange={event => { if (event.value !== null) props.onChange(event.value); }}
-      trigger={<View class="flex-row h-8 items-center justify-between gap-2 rounded-(--radius-field) border border-input bg-card px-2">
-        <Text class={selected() === undefined && props.placeholder ? "text-sm text-muted-foreground" : "text-sm text-foreground"} style={{ numberOfLines: 1 }}>{title()}</Text>
-        <Text class="text-xs text-muted-foreground">▾</Text>
+      trigger={<View class="flex-row h-8 items-center justify-between gap-2 rounded-(--radius-field) border border-input bg-action-surface px-2 hover:bg-muted transition-colors duration-150 motion-reduce:transition-none">
+        <Text class={selected() === undefined && props.placeholder ? "min-w-0 shrink text-sm text-muted-foreground" : "min-w-0 shrink text-sm text-foreground"} style={{ numberOfLines: 1 }}>{title()}</Text>
+        <View class="shrink-0 -rotate-90"><AppIcon name="chevron-left" size={14} tone="muted" /></View>
       </View>} />
   </View>;
 }
@@ -213,6 +233,34 @@ export function ProgressBar(props: { label: string; percent?: number | null; ton
     indicatorClass={`h-full rounded-full ${color()} ${props.percent == null ? "w-1/4" : ""}`}>
     <Copy small text={props.label} />
   </Progress>;
+}
+
+/** 分组列表中打开下一层内容的一行，整行可按，尾部显示箭头。 */
+export function NavigationRow(props: { label: string; hint?: string; onPress: () => void; separated?: boolean; disabled?: boolean }) {
+  return <View class={props.separated ? "border-t border-border" : ""}>
+    <Button class={`min-h-11 flex-row items-center justify-between gap-4 border border-transparent px-4 py-2 hover:bg-muted ${press}`}
+      accessibilityLabel={props.hint ? `${props.label} · ${props.hint}` : props.label} disabled={props.disabled} onPress={props.onPress}>
+      <View class="min-w-0 flex-1 gap-0.5">
+        <Text class="text-sm text-foreground">{props.label}</Text>
+        <If when={props.hint}>{hint => <Copy small text={hint()} />}</If>
+      </View>
+      <View class="shrink-0 rotate-180"><AppIcon name="chevron-left" size={14} tone="muted" /></View>
+    </Button>
+  </View>;
+}
+
+/** 区域没有内容时的说明与下一步操作。 */
+export function EmptyState(props: { icon: AppIconName; title: string; description?: string; busy?: boolean; action?: JSX.Element; class?: string }) {
+  return <View class={`items-center justify-center gap-3 px-6 py-10 ${props.class ?? ""}`} role="group" accessibilityLabel={props.title}>
+    <View class="size-12 items-center justify-center rounded-full bg-muted">
+      <If when={props.busy} else={<AppIcon name={props.icon} size={24} tone="muted" />}><Spinner size="lg" tone="muted" /></If>
+    </View>
+    <View class="max-w-[360px] items-center gap-1">
+      <Text class="text-center text-sm font-semibold text-foreground">{props.title}</Text>
+      <If when={props.description}>{description => <Text class="text-center text-xs leading-5 text-muted-foreground">{description()}</Text>}</If>
+    </View>
+    <If when={props.action}>{action => <View class="mt-1">{action()}</View>}</If>
+  </View>;
 }
 
 export function InfoLine(props: { label: string; value: string }) {
