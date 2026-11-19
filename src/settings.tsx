@@ -563,6 +563,8 @@ export function HelpWindow(props: {
   const { locale } = props.preferences;
   const content = () => helpContent[locale()];
   const topic = () => content().topics[props.topic ?? "start"];
+  // NSH 会在 open 的依赖更新时重建窗口，主题切换只需要更新正文和目录。
+  const isOpen = computed(() => props.topic !== null);
   const narrow = signal(false);
   let article: ScrollRef | undefined;
   const windows = platform.os === "windows";
@@ -578,7 +580,7 @@ export function HelpWindow(props: {
     article?.scrollTo({ y: 0, animated: false });
   });
 
-  return <Window id="help" open={props.topic !== null} title={content().title}
+  return <Window id="help" open={isOpen()} title={content().title}
     defaultSize={{ width: 900, height: 660 }} minSize={{ width: 640, height: 420 }} defaultPosition="center"
     ref={window => { narrow.set((window.state()?.contentBounds.size.width ?? 900) <= 700); window.focus(); }}
     onBoundsChange={({ bounds }) => narrow.set(bounds.size.width <= 700)}
