@@ -198,9 +198,11 @@ function ReleaseNotesPanel(props: { version: string; notes: string | null; ready
     <If when={props.ready}>
       <Scroll class="max-h-56 shrink" contentClass="px-4 py-3">
         <TextView selectable markdown={props.notes || props.t("update.noReleaseNotes")} options={{ html: false, math: false }}
-          classes={{ root: "text-sm leading-6 text-foreground/75", heading: "mt-3 mb-1 font-bold text-foreground",
+          classes={{
+            root: "text-sm leading-6 text-foreground/75", heading: "mt-3 mb-1 font-bold text-foreground",
             heading1: "text-base", heading2: "text-sm", heading3: "text-sm", paragraph: "my-2",
-            link: "text-primary", code: "rounded-sm bg-muted px-1 font-mono" }}
+            link: "text-primary", code: "rounded-sm bg-muted px-1 font-mono"
+          }}
           onLinkPress={event => { if (/^https?:\/\//i.test(event.url)) void openUrl(event.url); }} />
       </Scroll>
     </If>
