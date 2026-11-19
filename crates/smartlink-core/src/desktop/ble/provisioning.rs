@@ -5,7 +5,6 @@ use std::{net::Ipv4Addr, time::Duration};
 use serde::Serialize;
 use tokio::time::timeout;
 
-use crate::host;
 use crate::wifi::onboarding::{
     WifiOnboardingErrorCode, WifiOnboardingErrorDto, WifiOnboardingErrorField,
     device_wifi_provision_error, valid_device_ipv4,
@@ -41,7 +40,6 @@ pub struct BleWifiProvisionResultDto {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum BleWifiProvisionError {
-    HostCredentials(String),
     DeviceReported(u16),
     TimedOut,
     Transport(String),
@@ -50,11 +48,6 @@ pub(crate) enum BleWifiProvisionError {
 impl BleWifiProvisionError {
     pub(crate) fn into_onboarding_error(self) -> WifiOnboardingErrorDto {
         match self {
-            Self::HostCredentials(_) => WifiOnboardingErrorDto::new(
-                WifiOnboardingErrorCode::HostWifiCredentialsUnavailable,
-                Some(WifiOnboardingErrorField::TargetPassword),
-                true,
-            ),
             Self::DeviceReported(error_code) => device_wifi_provision_error(error_code),
             Self::TimedOut => WifiOnboardingErrorDto::new(
                 WifiOnboardingErrorCode::TimedOut,
@@ -71,9 +64,7 @@ impl BleWifiProvisionError {
 impl std::fmt::Display for BleWifiProvisionError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::HostCredentials(message) | Self::Transport(message) => {
-                formatter.write_str(message)
-            }
+            Self::Transport(message) => formatter.write_str(message),
             Self::DeviceReported(error_code) => write!(
                 formatter,
                 "设备连接 WiFi 失败：{}",
@@ -105,26 +96,7 @@ impl DesktopBleState {
         session.wifi_scan().await
     }
 
-    pub(crate) async fn wifi_provision_current(
-        &self,
-        peripheral_id: &str,
-        provided: Option<host::wifi::WifiCredentials>,
-    ) -> Result<BleWifiProvisionResultDto, BleWifiProvisionError> {
-        let credentials = match provided {
-            Some(credentials) => credentials,
-            None => host::wifi::current_wifi_credentials()
-                .await
-                .map_err(BleWifiProvisionError::HostCredentials)?,
-        };
-        self.wifi_provision_credentials(
-            peripheral_id,
-            &credentials.ssid,
-            credentials.password.as_str(),
-        )
-        .await
-    }
-
-    async fn wifi_provision_credentials(
+    pub(crate) async fn wifi_provision_credentials(
         &self,
         peripheral_id: &str,
         ssid: &str,

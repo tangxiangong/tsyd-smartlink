@@ -43,6 +43,9 @@ pub struct SoftApCandidateDto {
     pub product_suffix: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rssi: Option<i32>,
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mobile_wifi_provisioning: Option<crate::wifi::onboarding::MobileWifiProvisioning>,
 }
 
 pub(crate) struct SoftApOnboardingRequest<'a> {

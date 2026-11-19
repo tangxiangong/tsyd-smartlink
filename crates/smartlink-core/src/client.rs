@@ -231,11 +231,21 @@ impl Client {
             ),
             "wifi_onboarding_start" => asynchronous!(
                 onboarding::wifi_onboarding_start,
-                app(),
                 onboarding(),
                 provisioning(),
                 ble(),
                 request!(),
+                None,
+                diagnostic
+            ),
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            "mobile_wifi_onboarding_start" => asynchronous!(
+                onboarding::wifi_onboarding_start,
+                onboarding(),
+                provisioning(),
+                ble(),
+                request!(),
+                Some(arg(&mut args, "mobileInput")?),
                 diagnostic
             ),
             "wifi_onboarding_finalize" => synchronous!(

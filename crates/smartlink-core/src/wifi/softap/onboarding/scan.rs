@@ -181,6 +181,11 @@ fn normalize_softaps(
             let identity = SoftApIdentity::from_ssid(&network.ssid).ok()?;
             let suffix_text = identity.product_suffix.clone();
             Some(SoftApCandidateDto {
+                #[cfg(any(target_os = "ios", target_os = "android"))]
+                mobile_wifi_provisioning: crate::wifi::onboarding::mobile_wifi_provisioning(
+                    &network.ssid,
+                    None,
+                ),
                 id: network.ssid.clone(),
                 ssid: network.ssid,
                 display_name: identity.display_name(),
@@ -502,6 +507,10 @@ mod tests {
                 display_name: "TS-3003E12345678".to_string(),
                 product_suffix: "12345678".to_string(),
                 rssi: Some(-45),
+                #[cfg(any(target_os = "ios", target_os = "android"))]
+                mobile_wifi_provisioning: Some(
+                    crate::wifi::onboarding::MobileWifiProvisioning::Credentials,
+                ),
             },]
         );
     }

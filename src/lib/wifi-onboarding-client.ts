@@ -77,6 +77,7 @@ export type WifiOnboardingSoftApDevice = {
   displayName: string;
   productSuffix: string;
   rssi: number;
+  mobileWifiProvisioning?: MobileWifiProvisioning;
 };
 
 export type WifiOnboardingEndpoint = {
@@ -95,28 +96,19 @@ export type WifiOnboardingStartResult = {
   networkRecovery: "notRequired" | "restored" | "manualRequired";
 };
 
-/**
- * Phones cannot read saved Wi-Fi passwords, so the user enters the network the device should join.
- * Desktop omits both fields and the backend reads the current network instead.
- */
-export type WifiOnboardingTargetNetwork = {
-  targetSsid: string;
-  targetPassword: string;
-};
-
 export type WifiOnboardingBleStartRequest = {
   generation: number;
   method: "ble";
   peripheralId: string;
   advertisedName: string;
-} & Partial<WifiOnboardingTargetNetwork>;
+};
 
 export type WifiOnboardingSoftApStartRequest = {
   generation: number;
   method: "softap";
   softApSsid: string;
   pairingPin: string;
-} & Partial<WifiOnboardingTargetNetwork>;
+};
 
 export type WifiOnboardingStartRequest =
   | WifiOnboardingBleStartRequest
@@ -125,6 +117,14 @@ export type WifiOnboardingStartRequest =
 export type WifiOnboardingStartInput =
   | Omit<WifiOnboardingBleStartRequest, "generation">
   | Omit<WifiOnboardingSoftApStartRequest, "generation">;
+
+export type MobileWifiProvisioning =
+  | { kind: "credentials" }
+  | { kind: "system"; protocol: "dpp" | "matter" };
+
+export type MobileWifiOnboardingInput =
+  | { kind: "password"; expectedSsid: string; password: string }
+  | Extract<MobileWifiProvisioning, { kind: "system" }>;
 
 export type WifiOnboardingGenerationRequest = {
   generation: number;
@@ -159,6 +159,7 @@ export type WifiOnboardingClient = {
   ): Promise<WifiOnboardingSoftApDevice[]>;
   start(
     request: WifiOnboardingStartRequest,
+    mobileInput?: MobileWifiOnboardingInput,
   ): Promise<WifiOnboardingStartResult>;
   finalize(request: WifiOnboardingGenerationRequest): Promise<void>;
   restoreNetwork(request: WifiOnboardingGenerationRequest): Promise<void>;
@@ -243,11 +244,11 @@ export function normalizeWifiOnboardingError(
 async function invokeNormalized<T>(
   invokeCommand: WifiOnboardingInvoke,
   command: string,
-  request: object,
+  args: Record<string, unknown>,
   fallbackCode: WifiOnboardingErrorCode,
 ): Promise<T> {
   try {
-    return await invokeCommand<T>(command, { request });
+    return await invokeCommand<T>(command, args);
   } catch (error) {
     throw normalizeWifiOnboardingError(error, fallbackCode);
   }
@@ -261,42 +262,42 @@ export function createWifiOnboardingClient(
       invokeNormalized(
         invokeCommand,
         "wifi_onboarding_capabilities",
-        request,
+        { request },
         "internal",
       ),
     scanSoftAp: (request) =>
       invokeNormalized(
         invokeCommand,
         "wifi_onboarding_softap_scan",
-        request,
+        { request },
         "internal",
       ),
-    start: (request) =>
+    start: (request, mobileInput) =>
       invokeNormalized(
         invokeCommand,
-        "wifi_onboarding_start",
-        request,
+        mobileInput ? "mobile_wifi_onboarding_start" : "wifi_onboarding_start",
+        mobileInput ? { request, mobileInput } : { request },
         "internal",
       ),
     finalize: (request) =>
       invokeNormalized(
         invokeCommand,
         "wifi_onboarding_finalize",
-        request,
+        { request },
         "internal",
       ),
     restoreNetwork: (request) =>
       invokeNormalized(
         invokeCommand,
         "wifi_onboarding_restore_network",
-        request,
+        { request },
         "networkRestoreFailed",
       ),
     cancel: (request) =>
       invokeNormalized(
         invokeCommand,
         "wifi_onboarding_cancel",
-        request,
+        { request },
         "cancelFailed",
       ),
   };

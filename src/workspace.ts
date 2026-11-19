@@ -172,7 +172,7 @@ export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoin
     }
   }
 
-  async function refreshCurrentWifiNetwork(feedbackGeneration: number | null) {
+  async function refreshCurrentWifiNetwork(feedbackGeneration: number | null = connectionFeedbackGeneration) {
     // 切换到 Wi-Fi 与设备扫描可能同时发起探测，只显示最后一次的网络结果。
     const requestId = ++wifiNetworkRequestId;
     isWifiNetworkLoading.set(true);
@@ -799,7 +799,7 @@ export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoin
     selectedKind, bluetoothDevices, trustedDevices, trustedWifiDevices, reachableWifiDeviceIds,
     wifiPresenceError, currentWifiNetwork, isWifiNetworkLoading, isRefreshing, isConnecting,
     disconnectingSessionId, sessionNotice, connectionError, toggleSidebar, resetConnectionFeedback,
-    openSession, refresh, changeConnectionKind, connectSerialDevice,
+    openSession, refresh, refreshCurrentWifiNetwork, changeConnectionKind, connectSerialDevice,
     connectWifiDevice, connectOnboardedWifi, connectLanWifi, connectTrustedWifi, connectBluetooth,
     disconnectSession, forgetTrustedDevice,
   };

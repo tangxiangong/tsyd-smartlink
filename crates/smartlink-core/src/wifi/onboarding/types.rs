@@ -147,28 +147,67 @@ pub struct WifiOnboardingGenerationRequest {
     pub generation: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum MobileWifiProvisioning {
+    /// 使用现有 BLE 或 SoftAP 凭据协议，例如采用 2939 固件的 Ai-WB2。
+    Credentials,
+    /// 设备声明支持系统入网，由后续模组的配网发现流程报告。
+    System { protocol: MobileWifiSystemProtocol },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MobileWifiSystemProtocol {
+    Dpp,
+    Matter,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum MobileWifiOnboardingInput {
+    Password {
+        expected_ssid: String,
+        password: String,
+    },
+    /// 根据已鉴权的设备身份，从设备读取 DPP 或 Matter 的引导信息。
+    System { protocol: MobileWifiSystemProtocol },
+}
+
+impl Drop for MobileWifiOnboardingInput {
+    fn drop(&mut self) {
+        if let Self::Password { password, .. } = self {
+            password.zeroize();
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(
     tag = "method",
     rename_all = "lowercase",
-    rename_all_fields = "camelCase"
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
 )]
 pub enum WifiOnboardingStartRequest {
     Ble {
         generation: u64,
         peripheral_id: String,
         advertised_name: String,
-        /// 手机端无法读取系统 Wi-Fi 凭据，由用户输入目标网络；桌面端留空，自动读取。
-        target_ssid: Option<String>,
-        target_password: Option<String>,
     },
     Softap {
         generation: u64,
         soft_ap_ssid: String,
         pairing_pin: String,
-        /// 同 Ble：手机端由用户输入的目标网络凭据。
-        target_ssid: Option<String>,
-        target_password: Option<String>,
     },
 }
 
@@ -187,38 +226,24 @@ impl WifiOnboardingStartRequest {
     }
 }
 
-fn zeroize_option(value: &mut Option<String>) {
-    if let Some(value) = value.as_mut() {
-        value.zeroize();
-    }
-}
-
 impl Drop for WifiOnboardingStartRequest {
     fn drop(&mut self) {
         match self {
             Self::Ble {
                 peripheral_id,
                 advertised_name,
-                target_ssid,
-                target_password,
                 ..
             } => {
                 peripheral_id.zeroize();
                 advertised_name.zeroize();
-                zeroize_option(target_ssid);
-                zeroize_option(target_password);
             }
             Self::Softap {
                 soft_ap_ssid,
                 pairing_pin,
-                target_ssid,
-                target_password,
                 ..
             } => {
                 soft_ap_ssid.zeroize();
                 pairing_pin.zeroize();
-                zeroize_option(target_ssid);
-                zeroize_option(target_password);
             }
         }
     }

@@ -1,5 +1,6 @@
 import {
   normalizeWifiOnboardingError,
+  type MobileWifiOnboardingInput,
   type WifiOnboardingCapabilities,
   type WifiOnboardingClient,
   type WifiOnboardingClientError,
@@ -11,7 +12,6 @@ import {
   type WifiOnboardingStartInput,
   type WifiOnboardingStartRequest,
   type WifiOnboardingStartResult,
-  type WifiOnboardingTargetNetwork,
 } from "./wifi-onboarding-client";
 import type { BleConnectAttemptResult } from "./ble-client";
 import type { BleDevice } from "./types";
@@ -175,7 +175,7 @@ export class WifiOnboardingController {
     operation: WifiOnboardingBleOperation,
     connectTelemetry?: WifiOnboardingTelemetryConnector,
     rollbackPeripheral?: WifiOnboardingBleRollback,
-    targetNetwork?: WifiOnboardingTargetNetwork,
+    mobileInput?: MobileWifiOnboardingInput,
   ): Promise<boolean> {
     if (!this.beginProvisioning("ble")) return false;
     const { generation } = this.state;
@@ -214,9 +214,9 @@ export class WifiOnboardingController {
             method: "ble",
             peripheralId: device.peripheralId,
             advertisedName: device.advertisedName,
-            ...targetNetwork,
           },
           connectTelemetry,
+          mobileInput,
         )) !== null
       );
     } catch (error) {
@@ -228,11 +228,12 @@ export class WifiOnboardingController {
   async start(
     request: WifiOnboardingStartInput,
     connectTelemetry?: WifiOnboardingTelemetryConnector,
+    mobileInput?: MobileWifiOnboardingInput,
   ): Promise<WifiOnboardingStartResult | null> {
     if (!this.beginProvisioning(request.method)) return null;
     const { generation } = this.state;
 
-    return this.startPrepared({ ...request, generation }, connectTelemetry);
+    return this.startPrepared({ ...request, generation }, connectTelemetry, mobileInput);
   }
 
   async restoreNetwork(
@@ -345,11 +346,12 @@ export class WifiOnboardingController {
   private async startPrepared(
     commandRequest: WifiOnboardingStartRequest,
     connectTelemetry?: WifiOnboardingTelemetryConnector,
+    mobileInput?: MobileWifiOnboardingInput,
   ): Promise<WifiOnboardingStartResult | null> {
     const { generation, method } = commandRequest;
     let result: WifiOnboardingStartResult;
     try {
-      result = await this.client.start(commandRequest);
+      result = await this.client.start(commandRequest, mobileInput);
     } catch (error) {
       if (this.canComplete(generation)) {
         const normalized = controllerError(error);

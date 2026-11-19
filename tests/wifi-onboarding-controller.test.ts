@@ -5,6 +5,7 @@ import {
   wifiOnboardingUsesSessionTimeout,
 } from "../src/lib/wifi-onboarding-controller";
 import type {
+  MobileWifiOnboardingInput,
   WifiOnboardingCapabilities,
   WifiOnboardingClient,
   WifiOnboardingMethod,
@@ -139,7 +140,7 @@ describe("WifiOnboardingController", () => {
     }
   });
 
-  test("forwards the phone-entered target network on both provisioning methods", async () => {
+  test("uses the host's current network on both provisioning methods", async () => {
     const requests: unknown[] = [];
     const { client } = createClient({
       start: async (request) => {
@@ -147,22 +148,17 @@ describe("WifiOnboardingController", () => {
         return result(request.generation, request.method);
       },
     });
-    const network = { targetSsid: "Clinic-2G", targetPassword: "clinic pass" };
     const controller = new WifiOnboardingController(client);
     await controller.prepare();
     await controller.start({
       method: "softap",
       softApSsid: "TS-3003E12345678-SETUP",
       pairingPin: "345678",
-      ...network,
     });
     await controller.selectMethod("ble");
     await controller.startBle(
       { peripheralId: "ble-device", advertisedName: "TS-3003E20260001" },
       async () => "connected",
-      undefined,
-      undefined,
-      network,
     );
 
     expect(requests).toEqual([
@@ -171,16 +167,51 @@ describe("WifiOnboardingController", () => {
         method: "softap",
         softApSsid: "TS-3003E12345678-SETUP",
         pairingPin: "345678",
-        ...network,
       },
       {
         generation: 3,
         method: "ble",
         peripheralId: "ble-device",
         advertisedName: "TS-3003E20260001",
-        ...network,
       },
     ]);
+  });
+
+  test("forwards mobile inputs and treats an unavailable system method as a failure", async () => {
+    const inputs: Array<MobileWifiOnboardingInput | undefined> = [];
+    const { client } = createClient({
+      start: async (request, mobileInput) => {
+        inputs.push(mobileInput);
+        if (mobileInput?.kind === "system") {
+          throw { code: "methodUnavailable", field: "method", retryable: false };
+        }
+        return result(request.generation, request.method);
+      },
+    });
+    const controller = new WifiOnboardingController(client);
+    const passwordInput: MobileWifiOnboardingInput = {
+      kind: "password", expectedSsid: "Demo-2G", password: "test password",
+    };
+    const systemInput: MobileWifiOnboardingInput = { kind: "system", protocol: "dpp" };
+
+    await controller.prepare();
+    await controller.start({
+      method: "softap",
+      softApSsid: "TS-3003E12345678-SETUP",
+      pairingPin: "345678",
+    }, undefined, passwordInput);
+    await controller.selectMethod("ble");
+    const connected = await controller.startBle(
+      { peripheralId: "ble-device", advertisedName: "TS-3003E20260001" },
+      async () => "connected",
+      undefined,
+      undefined,
+      systemInput,
+    );
+
+    expect(connected).toBe(false);
+    expect(controller.snapshot().error?.code).toBe("methodUnavailable");
+    expect(inputs).toEqual([passwordInput, systemInput]);
   });
 
   test("keeps generations monotonic across remounted controllers", async () => {

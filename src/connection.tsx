@@ -13,7 +13,7 @@ import type { BleDevice, ConnectionKind, LanWifiDevice, TrustedWifiDevice } from
 import { userFacingErrorText } from "./lib/user-facing-error";
 import { scanLanWifiDevices } from "./lib/wifi-client";
 import {
-  wifiOnboardingClient, type WifiOnboardingErrorCode, type WifiOnboardingMethod,
+  wifiOnboardingClient, type MobileWifiOnboardingInput, type WifiOnboardingErrorCode, type WifiOnboardingMethod,
   type WifiOnboardingSoftApDevice, type WifiOnboardingUnavailableReasonCode,
 } from "./lib/wifi-onboarding-client";
 import {
@@ -107,10 +107,8 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
   const pending = signal<PairingTarget | null>(null);
   const alias = signal("");
   const pin = signal("");
+  const wifiPassword = signal<{ ssid: string; value: string } | null>(null);
   const remember = signal(false);
-  // 手机读不到已保存的 Wi-Fi 密码，配网前由用户填写设备要接入的网络。
-  const targetSsid = signal("");
-  const targetPassword = signal("");
   const submitBusy = signal(false);
   const lanDevices = signal<LanWifiDevice[]>([]);
   const lanBusy = signal(false);
@@ -134,13 +132,22 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
   };
   const interfaceNotice = () => {
     const code = onboarding().error?.code;
+    if (code === "methodUnavailable" && mobileProvisioning()?.kind === "system") {
+      return t("connection.wifiOnboardingSystemUnavailable");
+    }
     if (code === "interfaceUnavailable" || code === "methodUnavailable") return t(errors[code]);
     return workspace.connectionError() === t("error.bluetoothUnavailable") && kind() === "bluetooth"
       ? t("connection.wifiCapabilityBluetoothUnavailable") : "";
   };
+  const mobileWifiCredentialMessage = () => t(workspace.currentWifiNetwork()
+    ? "connection.wifiOnboardingMobileCredentialsUnavailable" : "connection.wifiOnboardingMobileNetworkRequired");
   const errorText = () => {
     const error = onboarding().error;
     const connectionError = workspace.connectionError();
+    if (mobile && error?.code === "hostWifiCredentialsUnavailable") {
+      if (error.field === "targetSsid") return t("connection.wifiOnboardingMobileNetworkChanged");
+      return connectionError || mobileWifiCredentialMessage();
+    }
     return (kind() === "bluetooth" && connectionError === t("error.bluetoothUnavailable") ? "" : connectionError)
       || (error && error.code !== "interfaceUnavailable" && error.code !== "methodUnavailable" ? t(errors[error.code]) : "");
   };
@@ -152,12 +159,43 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
     const target = pending();
     return target?.transport === "softap" || (wifi() && target?.transport === "bluetooth");
   };
-  const asksTargetNetwork = () => mobile && provisioning();
-  const targetNetwork = () => asksTargetNetwork()
-    ? { targetSsid: targetSsid(), targetPassword: targetPassword() } : undefined;
-  const canSubmit = () => !wifiOwnsWork() && (!aliasRequired() || !!alias().trim()) && (asksTargetNetwork()
-    ? !!targetSsid().trim()
-    : pending()?.transport !== "softap" || !!workspace.currentWifiNetwork()?.ssid);
+  const mobileProvisioning = () => {
+    const target = pending();
+    if (!mobile || !wifi() || !target || target.transport === "lan") return null;
+    return target.device.mobileWifiProvisioning ?? null;
+  };
+  const pairingWifiNetwork = () => {
+    const target = pending();
+    const network = workspace.currentWifiNetwork();
+    return target?.transport === "softap" && network?.ssid === target.device.ssid ? null : network;
+  };
+  const passwordSsid = () => {
+    const network = pairingWifiNetwork();
+    return mobileProvisioning()?.kind === "credentials" && network && !network.canShareCredentials
+      ? network.ssid : null;
+  };
+  const mobileInput = (): MobileWifiOnboardingInput | undefined => {
+    const method = mobileProvisioning();
+    if (method?.kind === "system") return method;
+    const ssid = passwordSsid();
+    const draft = wifiPassword();
+    const password = draft?.ssid === ssid ? draft.value : "";
+    if (ssid && (password || pairingWifiNetwork()?.passwordRequired === undefined)) {
+      return { kind: "password", expectedSsid: ssid, password };
+    }
+  };
+  const canSubmit = () => {
+    if (wifiOwnsWork() || (aliasRequired() && !alias().trim())) return false;
+    if (mobile && provisioning()) {
+      if (mobileProvisioning()?.kind === "system") return true;
+      return !workspace.isWifiNetworkLoading() &&
+        (!!pairingWifiNetwork()?.canShareCredentials || !!mobileInput());
+    }
+    return pending()?.transport !== "softap" || !!workspace.currentWifiNetwork()?.ssid;
+  };
+
+  // 再次进入添加设备页时，当前连接可能已经改变。
+  if (mobile && wifi() && !workspace.isWifiNetworkLoading()) void workspace.refreshCurrentWifiNetwork();
 
   let prepared = false;
   let previousScan: string | null = null;
@@ -193,6 +231,7 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
   });
 
   function pair(target: PairingTarget) {
+    wifiPassword.set(null);
     pending.set(target);
     const name = target.transport === "softap" ? target.device.ssid : target.device.advertisedName;
     alias.set(defaultDeviceAlias(name, locale(),
@@ -201,9 +240,6 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
     pin.set("");
     // 每次配对都由用户主动选择是否保存这条连接的凭据。
     remember.set(false);
-    targetPassword.set("");
-    const current = workspace.currentWifiNetwork()?.ssid;
-    if (current) targetSsid.set(current);
   }
 
   async function pickBle(device: BleDevice) {
@@ -274,15 +310,16 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
   function closePairing() {
     pending.set(null);
     pin.set("");
+    wifiPassword.set(null);
     alias.set("");
     remember.set(false);
-    targetPassword.set("");
     workspace.resetConnectionFeedback();
   }
 
   async function submit() {
     const target = pending();
     if (!target || !canSubmit()) return;
+    const input = mobileInput();
     submitBusy.set(true);
     try {
       let connected = false;
@@ -291,19 +328,25 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
         connected = await workspace.connectLanWifi(target.device, name, pin(), remember());
       } else if (target.transport === "softap") {
         await controller.start({
-          method: "softap", softApSsid: target.device.ssid, pairingPin: pin(), ...targetNetwork(),
-        }, connectTelemetry);
+          method: "softap", softApSsid: target.device.ssid, pairingPin: pin(),
+        }, connectTelemetry, input);
         // 设备提交配网后可能还在等待电脑恢复网络，此时保留 PIN、别名和恢复界面。
         connected = controller.snapshot().phase === "connected";
       } else if (wifi()) {
         await controller.startBle(target.device,
           () => workspace.connectWifiDevice(target.device, name, pin()),
-          connectTelemetry, disconnectBleDevice, targetNetwork());
+          connectTelemetry, disconnectBleDevice, input);
         connected = controller.snapshot().phase === "connected";
       } else {
         connected = await workspace.connectBluetooth(target.device, name, pin(), remember()) === "connected";
       }
-      if (connected) { closePairing(); props.onClose(); }
+      if (connected) {
+        closePairing();
+        props.onClose();
+      } else if (mobile && controller.snapshot().error?.code === "hostWifiCredentialsUnavailable") {
+        if (controller.snapshot().error?.field === "targetSsid") wifiPassword.set(null);
+        void workspace.refreshCurrentWifiNetwork();
+      }
     } finally {
       submitBusy.set(false);
     }
@@ -344,6 +387,10 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
   const retryAction = () => <Action label={t("connection.refresh")} icon="refresh" variant={mobile ? "quiet" : "outline"} onPress={() => void controller.retry()} />;
   const currentWifiText = () => workspace.isWifiNetworkLoading()
     ? t("connection.currentWifiDetecting") : workspace.currentWifiNetwork()?.ssid ?? t("connection.currentWifiUnavailable");
+  const mobileWifiNotice = () => {
+    if (workspace.isWifiNetworkLoading() || workspace.currentWifiNetwork()) return "";
+    return t("connection.wifiOnboardingMobileNetworkRequired");
+  };
   const scanBusy = () => softAp() ? onboarding().isScanningSoftAp : workspace.isRefreshing();
   const emptyDeviceList = () => (softAp() ? onboarding().softApDevices : workspace.bluetoothDevices()).length === 0;
   const progressText = () => {
@@ -441,7 +488,11 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
                 onPress={() => void changeWifiMethod(method().id)} />}
             </Each>
           </FormSection>
-          <FormSection>
+          <FormSection footer={mobileWifiNotice()} action={
+            <Action label={t("connection.refreshWifiNetwork")} icon="refresh" variant="quiet"
+              busy={workspace.isWifiNetworkLoading()} disabled={wifiOwnsWork()}
+              onPress={() => void workspace.refreshCurrentWifiNetwork(workspace.resetConnectionFeedback())} />
+          }>
             <ValueRow label={t("connection.currentWifi")} value={currentWifiText()} />
           </FormSection>
         </If>
@@ -510,7 +561,7 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
   /** 手机配对页：设备信息、分组表单、系统开关，主操作在表单末尾；返回即取消。 */
   function PairPage(props: { target: () => PairingTarget }) {
     let pinInput: { focus(): void } | undefined;
-    let passwordInput: { focus(): void } | undefined;
+    let wifiPasswordInput: { focus(): void } | undefined;
     const presentation = () => {
       const target = props.target();
       const name = target.transport === "softap" ? target.device.ssid : target.device.advertisedName;
@@ -518,8 +569,6 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
     };
     const transportLabel = () => props.target().transport === "bluetooth" ? t("status.bluetooth")
       : props.target().transport === "softap" ? t("connection.wifiSoftApSsid") : "Wi-Fi";
-    const networkFooter = () => props.target().transport === "softap"
-      ? `${t("connection.targetWifiHint")}\n${t("connection.softApJoinHint")}` : t("connection.targetWifiHint");
     return <View class="gap-6">
       <View class="flex-row items-center gap-3 px-1">
         <View class="size-12 shrink-0 items-center justify-center rounded-(--radius-card) bg-primary/10">
@@ -532,25 +581,32 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
       </View>
       <Notice message={interfaceNotice()} tone="warning" />
       <Notice message={errorText()} tone="destructive" />
+      <If when={provisioning() && !mobileProvisioning() && pairingWifiNetwork()?.canShareCredentials === false}>
+        <Notice message={t("connection.wifiOnboardingDeviceCapabilityUnknown")} tone="warning" />
+      </If>
+      <If when={provisioning() && mobileProvisioning()?.kind !== "system" && !workspace.isWifiNetworkLoading() && !pairingWifiNetwork()}>
+        <Notice message={t("connection.wifiOnboardingMobileNetworkRequired")} tone="warning" />
+      </If>
       <If when={busy()}><ProgressBar label={progressText()} /></If>
-      <FormSection fields>
+      <FormSection fields footer={props.target().transport === "softap" ? t("connection.softApJoinHint") : undefined}>
         <If when={aliasRequired()}>
           <FormInput label={t("connection.deviceAlias")} value={alias()} onChange={alias.set} maxLength={64}
             returnKeyType="next" onSubmit={() => pinInput?.focus()} disabled={wifiOwnsWork()} />
         </If>
         <FormInput ref={ref => { pinInput = ref; }} separated={aliasRequired()} label={t("connection.bluetoothPairingPin")}
           value={pin()} onChange={updatePin} placeholder={t("connection.pinPlaceholder")} masked numeric maxLength={6}
-          autoComplete="one-time-code" autoFocus={!asksTargetNetwork()} disabled={wifiOwnsWork()} />
+          autoComplete="one-time-code" autoFocus={!aliasRequired()} returnKeyType={passwordSsid() ? "next" : "go"}
+          onSubmit={() => { if (passwordSsid()) wifiPasswordInput?.focus(); else void submit(); }} disabled={wifiOwnsWork()} />
       </FormSection>
-      <If when={asksTargetNetwork()}>
-        <FormSection fields title={t("connection.targetWifiTitle")} footer={networkFooter()}>
-          <FormInput label={t("connection.targetWifiSsid")} value={targetSsid()} onChange={targetSsid.set}
-            placeholder={t("connection.targetWifiSsidPlaceholder")} maxLength={20} returnKeyType="next"
-            onSubmit={() => passwordInput?.focus()} disabled={wifiOwnsWork()} />
-          <FormInput ref={ref => { passwordInput = ref; }} separated label={t("connection.targetWifiPassword")}
-            value={targetPassword()} onChange={targetPassword.set} placeholder={t("connection.targetWifiPasswordPlaceholder")}
+      <If when={passwordSsid()}>{ssid =>
+        <FormSection fields>
+          <ValueRow label={t("connection.currentWifi")} value={ssid()} />
+          <FormInput ref={ref => { wifiPasswordInput = ref; }} label={t("connection.routerWifiPassword")} separated
+            value={wifiPassword()?.ssid === ssid() ? wifiPassword()?.value ?? "" : ""}
+            onChange={value => wifiPassword.set({ ssid: ssid(), value })}
+            placeholder={pairingWifiNetwork()?.passwordRequired === undefined ? t("connection.routerWifiPasswordOptional") : undefined}
             masked maxLength={32} returnKeyType="go" onSubmit={() => void submit()} disabled={wifiOwnsWork()} />
-        </FormSection>
+        </FormSection>}
       </If>
       <FormSection footer={t("connection.trustDeviceHint")}>
         <FormSwitch label={t("connection.trustDevice")} checked={remember()} onChange={remember.set} disabled={wifiOwnsWork()} />

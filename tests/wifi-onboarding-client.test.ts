@@ -3,7 +3,9 @@ import {
   createWifiOnboardingClient,
   normalizeWifiOnboardingError,
   WifiOnboardingClientError,
+  type MobileWifiOnboardingInput,
   type WifiOnboardingInvoke,
+  type WifiOnboardingStartRequest,
 } from "../src/lib/wifi-onboarding-client";
 
 describe("wifi onboarding client", () => {
@@ -53,6 +55,31 @@ describe("wifi onboarding client", () => {
         args: { request: { generation: 4 } },
       },
     ]);
+  });
+
+  test("routes both mobile provisioning inputs through the mobile command", async () => {
+    const calls: Array<{ command: string; args: Record<string, unknown> | undefined }> = [];
+    const client = createWifiOnboardingClient(async (command, args) => {
+      calls.push({ command, args });
+      return undefined as never;
+    });
+    const request: WifiOnboardingStartRequest = {
+      generation: 4,
+      method: "softap",
+      softApSsid: "TS-3003E12345678-SETUP",
+      pairingPin: "345678",
+    };
+    const inputs: MobileWifiOnboardingInput[] = [
+      { kind: "password", expectedSsid: "Demo-2G", password: "test password" },
+      { kind: "system", protocol: "matter" },
+    ];
+
+    for (const input of inputs) await client.start(request, input);
+
+    expect(calls).toEqual(inputs.map(mobileInput => ({
+      command: "mobile_wifi_onboarding_start",
+      args: { request, mobileInput },
+    })));
   });
 
   test("keeps backend failures structured and never exposes raw system text", () => {

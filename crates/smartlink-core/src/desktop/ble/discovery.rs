@@ -33,6 +33,9 @@ pub struct BleDeviceDto {
     pub rssi: Option<i16>,
     pub last_connected: bool,
     pub trusted: bool,
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mobile_wifi_provisioning: Option<crate::wifi::onboarding::MobileWifiProvisioning>,
 }
 
 impl DesktopBleSession {
@@ -124,6 +127,11 @@ impl DesktopBleSession {
                 rssi: properties.rssi,
                 last_connected: last_connected_id == Some(peripheral_id.as_str()),
                 trusted: trusted_record.is_some_and(|record| record.trusted),
+                #[cfg(any(target_os = "ios", target_os = "android"))]
+                mobile_wifi_provisioning: crate::wifi::onboarding::mobile_wifi_provisioning(
+                    configured_name,
+                    None,
+                ),
             });
         }
 

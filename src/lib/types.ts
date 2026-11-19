@@ -1,4 +1,5 @@
 import type { InjectionLogDetail } from "./injection-log";
+import type { MobileWifiProvisioning } from "./wifi-onboarding-client";
 
 export type PageKey = 'overview' | 'device' | 'settings';
 export type ThemeMode = 'light' | 'dark' | 'system';
@@ -34,6 +35,7 @@ export interface BleDevice {
   rssi?: number;
   lastConnected: boolean;
   trusted: boolean;
+  mobileWifiProvisioning?: MobileWifiProvisioning;
 }
 
 export interface BleConnectedDevice {
@@ -93,6 +95,8 @@ export interface BleWifiNetwork {
 
 export interface CurrentWifiNetwork {
   ssid: string;
+  canShareCredentials: boolean;
+  passwordRequired?: boolean;
 }
 
 export interface BleConnectionStateEvent {
