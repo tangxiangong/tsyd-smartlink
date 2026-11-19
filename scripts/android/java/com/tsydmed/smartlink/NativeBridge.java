@@ -70,15 +70,7 @@ public final class NativeBridge {
         if (wifi == null) throw new IllegalStateException("Wi-Fi unavailable");
         require(app, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION);
         switch (action) {
-            case "ssid":
-                if (Build.VERSION.SDK_INT >= 29) {
-                    String bound = LocalNetwork.boundSsid();
-                    if (bound != null) return bound;
-                }
-                return ssid(wifi);
-            case "frequency":
-                if (!first.equals(ssid(wifi))) return null;
-                return Integer.toString(wifi.getConnectionInfo().getFrequency());
+            case "currentNetwork": return currentNetwork(wifi);
             case "scan": return scan(app, wifi);
             case "join":
                 if (Build.VERSION.SDK_INT < 29) throw new UnsupportedOperationException("Android 10 required");
@@ -109,12 +101,28 @@ public final class NativeBridge {
         return result.toString();
     }
 
-    private static String ssid(WifiManager wifi) {
+    private static String currentNetwork(WifiManager wifi) throws org.json.JSONException {
+        String bound = Build.VERSION.SDK_INT >= 29 ? LocalNetwork.boundSsid() : null;
         WifiInfo info = wifi.getConnectionInfo();
+        String name = bound != null ? bound : ssid(info);
+        if (name == null || name.isEmpty()) return null;
+        JSONObject network = new JSONObject().put("ssid", name).put("canShareCredentials", false);
+        if (bound == null && Build.VERSION.SDK_INT >= 31) {
+            int security = info.getCurrentSecurityType();
+            if (security != WifiInfo.SECURITY_TYPE_UNKNOWN) {
+                boolean open = security == WifiInfo.SECURITY_TYPE_OPEN;
+                network.put("canShareCredentials", open).put("passwordRequired", !open);
+            }
+        }
+        return network.toString();
+    }
+
+    private static String ssid(WifiInfo info) {
         String name = info == null ? null : info.getSSID();
-        if (name == null || name.isEmpty() || WifiManager.UNKNOWN_SSID.equals(name)) return null;
+        if (name == null || WifiManager.UNKNOWN_SSID.equals(name)) return null;
+        // 无引号的返回值是字节的十六进制表示，设备协议需要 UTF-8 网络名称。
         return name.startsWith("\"") && name.endsWith("\"") && name.length() >= 2
-            ? name.substring(1, name.length()-1) : name;
+            ? name.substring(1, name.length() - 1) : null;
     }
 
     private static String scan(Context app, WifiManager wifi) throws Exception {

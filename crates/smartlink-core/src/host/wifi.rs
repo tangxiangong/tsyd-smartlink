@@ -25,9 +25,15 @@ const LOCATION_PLATFORM: &str = "";
 const WLAN_ACCESS_DENIED_MARKER: &str = "WLAN_ACCESS_DENIED:";
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(target_os = "android", derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct CurrentWifiNetworkDto {
     pub ssid: String,
+    /// 系统支持为此网络自动获取配网凭据。
+    pub can_share_credentials: bool,
+    /// 系统未提供安全类型时为空，例如 Android 12 之前。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub password_required: Option<bool>,
 }
 
 pub(crate) struct WifiCredentials {
@@ -36,12 +42,31 @@ pub(crate) struct WifiCredentials {
 }
 
 pub async fn current_wifi_network() -> Result<CurrentWifiNetworkDto, String> {
-    current_wifi_ssid_optional()
+    current_wifi_network_optional()
         .await?
-        .ok_or_else(|| "未检测到电脑当前连接的 WiFi".to_string())
-        .map(|ssid| CurrentWifiNetworkDto { ssid })
+        .ok_or_else(|| "未检测到当前连接的 WiFi".to_string())
 }
 
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub(crate) async fn current_wifi_credentials() -> Result<WifiCredentials, String> {
+    current_wifi_network().await?.into_open_credentials()
+}
+
+#[cfg(any(test, target_os = "ios", target_os = "android"))]
+impl CurrentWifiNetworkDto {
+    fn into_open_credentials(self) -> Result<WifiCredentials, String> {
+        // 现有配网协议需要应用提供凭据。只有系统确认开放的网络可以发送空密码。
+        if !self.can_share_credentials {
+            return Err("当前配网方式无法从手机读取此 WiFi 的凭据".into());
+        }
+        Ok(WifiCredentials {
+            ssid: self.ssid,
+            password: Zeroizing::new(String::new()),
+        })
+    }
+}
+
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub(crate) async fn current_wifi_credentials() -> Result<WifiCredentials, String> {
     ensure_wifi_info_access().await?;
     let app_name = "TSYD SmartLink";
@@ -55,11 +80,35 @@ pub(crate) async fn current_wifi_credentials() -> Result<WifiCredentials, String
 }
 
 pub(crate) async fn current_wifi_ssid_optional() -> Result<Option<String>, String> {
+    Ok(current_wifi_network_optional()
+        .await?
+        .map(|network| network.ssid))
+}
+
+async fn current_wifi_network_optional() -> Result<Option<CurrentWifiNetworkDto>, String> {
     ensure_wifi_info_access().await?;
-    let app_name = "TSYD SmartLink";
-    tokio::task::spawn_blocking(move || current_ssid_optional(app_name))
+    tokio::task::spawn_blocking(platform_current_wifi_network)
         .await
         .map_err(|error| format!("读取当前 WiFi 任务失败：{error}"))?
+}
+
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn platform_current_wifi_network() -> Result<Option<CurrentWifiNetworkDto>, String> {
+    Ok(
+        current_ssid_optional("TSYD SmartLink")?.map(|ssid| CurrentWifiNetworkDto {
+            ssid,
+            can_share_credentials: true,
+            password_required: None,
+        }),
+    )
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn platform_current_wifi_network() -> Result<Option<CurrentWifiNetworkDto>, String> {
+    crate::host::android::call("currentNetwork", "", "")?
+        .map(|network| serde_json::from_str(&network))
+        .transpose()
+        .map_err(|error| format!("无法解析 Android 当前 WiFi 状态：{error}"))
 }
 
 pub(crate) async fn current_wifi_is_24ghz(expected_ssid: &str) -> Result<bool, String> {
@@ -130,11 +179,33 @@ async fn apple_has_current_ssid() -> bool {
 
 #[cfg(target_os = "ios")]
 pub(crate) fn ios_current_ssid() -> Result<Option<String>, String> {
-    use objc2_network_extension::NEHotspotNetwork;
+    Ok(platform_current_wifi_network()?.map(|network| network.ssid))
+}
+
+#[cfg(target_os = "ios")]
+fn platform_current_wifi_network() -> Result<Option<CurrentWifiNetworkDto>, String> {
+    use objc2::{runtime::NSObjectProtocol, sel};
+    use objc2_network_extension::{NEHotspotNetwork, NEHotspotNetworkSecurityType};
     let (sender, receiver) = std::sync::mpsc::channel();
     let callback = block2::RcBlock::new(move |network: *mut NEHotspotNetwork| {
-        let name = unsafe { network.as_ref() }.map(|network| unsafe { network.SSID() }.to_string());
-        let _ = sender.send(name.filter(|ssid| !ssid.is_empty()));
+        // NetworkExtension 在回调期间持有对象。securityType 从 iOS 15 起可调用。
+        let details = unsafe { network.as_ref() }.and_then(|network| {
+            let ssid = unsafe { network.SSID() }.to_string();
+            if ssid.is_empty() {
+                return None;
+            }
+            let password_required = network
+                .respondsToSelector(sel!(securityType))
+                .then(|| unsafe { network.securityType() })
+                .filter(|security| *security != NEHotspotNetworkSecurityType::Unknown)
+                .map(|security| security != NEHotspotNetworkSecurityType::Open);
+            Some(CurrentWifiNetworkDto {
+                ssid,
+                can_share_credentials: password_required == Some(false),
+                password_required,
+            })
+        });
+        let _ = sender.send(details);
     });
     unsafe { NEHotspotNetwork::fetchCurrentWithCompletionHandler(&callback) };
     receiver
@@ -174,7 +245,12 @@ pub(crate) async fn ensure_wifi_info_access() -> Result<(), String> {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "ios",
+    target_os = "android"
+)))]
 fn current_ssid(_app_name: &str) -> Result<String, String> {
     current_ssid_optional(_app_name)?.ok_or_else(|| "未检测到电脑当前连接的 WiFi".to_string())
 }
@@ -182,16 +258,6 @@ fn current_ssid(_app_name: &str) -> Result<String, String> {
 #[cfg(target_os = "windows")]
 fn current_ssid_optional(_app_name: &str) -> Result<Option<String>, String> {
     windows_wlan_access::current_ssid()
-}
-
-#[cfg(target_os = "android")]
-fn current_ssid_optional(_: &str) -> Result<Option<String>, String> {
-    crate::host::android::call("ssid", "", "")
-}
-
-#[cfg(target_os = "ios")]
-fn current_ssid_optional(_: &str) -> Result<Option<String>, String> {
-    ios_current_ssid()
 }
 
 #[cfg(not(any(
@@ -787,27 +853,21 @@ fn platform_current_wifi_is_24ghz(_expected_ssid: &str) -> Result<bool, String> 
     Err("当前平台无法读取 WiFi 频段".to_string())
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "ios",
+    target_os = "android"
+)))]
 fn platform_wifi_password(_ssid: &str) -> Result<Zeroizing<String>, String> {
     Err("当前平台暂不支持自动共享 WiFi 凭据".to_string())
 }
 
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "android"))]
 fn platform_current_wifi_is_24ghz(_expected_ssid: &str) -> Result<bool, String> {
-    // iOS 没有读取当前频段的公开接口；设备连上 5 GHz 时配网事务会在关联阶段得到准确报错。
+    // 手机可能连到双频网络的 5 GHz 接入点，交由设备判断同名 2.4 GHz 网络是否可用。
     Ok(true)
-}
-
-#[cfg(target_os = "android")]
-fn platform_current_wifi_is_24ghz(expected: &str) -> Result<bool, String> {
-    // 用户填写的目标网络不是手机当前网络时读不到频段；与 iOS 一样交给设备在关联阶段报错。
-    let Some(frequency) = crate::host::android::call("frequency", expected, "")?
-        .and_then(|f| f.parse::<u32>().ok())
-        .filter(|f| *f > 0)
-    else {
-        return Ok(true);
-    };
-    Ok((2400..2500).contains(&frequency))
 }
 #[cfg(not(any(
     target_os = "android",
@@ -822,6 +882,26 @@ fn platform_current_wifi_is_24ghz(_expected_ssid: &str) -> Result<bool, String> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mobile_only_uses_an_empty_password_for_an_open_network() {
+        let network = super::CurrentWifiNetworkDto {
+            ssid: "Clinic".into(),
+            can_share_credentials: false,
+            password_required: None,
+        };
+        assert!(network.clone().into_open_credentials().is_err());
+
+        let credentials = super::CurrentWifiNetworkDto {
+            can_share_credentials: true,
+            password_required: Some(false),
+            ..network
+        }
+        .into_open_credentials()
+        .unwrap();
+        assert_eq!(credentials.ssid, "Clinic");
+        assert!(credentials.password.is_empty());
+    }
+
     #[test]
     fn windows_profile_parser_decodes_password_entities_in_memory() {
         let profile =

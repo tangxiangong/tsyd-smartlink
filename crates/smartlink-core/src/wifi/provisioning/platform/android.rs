@@ -1,12 +1,15 @@
 use super::super::{NetworkSnapshot, RestoreNetwork};
 use crate::host::android::call;
+use crate::host::wifi::platform_current_wifi_network;
 
 pub(in super::super) fn platform_current_network_snapshot()
 -> Result<Option<NetworkSnapshot>, String> {
-    Ok(call("ssid", "", "")?.map(|ssid| NetworkSnapshot {
-        restore_id: ssid.clone(),
-        ssid,
-    }))
+    Ok(
+        platform_current_wifi_network()?.map(|network| NetworkSnapshot {
+            restore_id: network.ssid.clone(),
+            ssid: network.ssid,
+        }),
+    )
 }
 
 pub(in super::super) fn platform_join_softap(
