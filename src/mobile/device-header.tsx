@@ -1,4 +1,4 @@
-import { Text, View, platform } from "nsh";
+import { Text, View } from "nsh";
 import type { BatteryChargeState } from "../lib/types";
 import type { Preferences } from "../preferences";
 import { Action, Badge, Segments } from "../ui/controls";
@@ -29,7 +29,7 @@ export function MobileDeviceHeader(props: {
         disabled={props.disconnectDisabled} onPress={props.onDisconnect} />
     </View>
     <If when={props.tabs.length > 0}>
-      <Segments fill underline={platform.os === "android"} label={t("device.switcher")} items={props.tabs}
+      <Segments fill label={t("device.switcher")} items={props.tabs}
         value={props.activeTab} onChange={props.onSelectTab} />
     </If>
   </View>;

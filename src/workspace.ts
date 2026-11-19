@@ -1,4 +1,4 @@
-import { cleanup, computed, platform, signal, type Accessor } from "nsh";
+import { cleanup, computed, signal, type Accessor } from "nsh";
 import type { Checkpoints } from "./checkpoints";
 import { createWorkspaceSessions } from "./workspace/sessions";
 import { connectSerial, disconnectSerial, type SerialConnectInput } from "./lib/serial-client";
@@ -62,12 +62,6 @@ function createBootstrappedSession(
       deviceRegistry,
     );
 }
-
-/*
- * Android 宿主未打包 btleplug 的 Java 层，蓝牙不可用；系统也不向应用提供当前 Wi-Fi 名称。
- * 这两项只服务于蓝牙连接与新设备配网，Android 上跳过探测，避免每次刷新都显示错误。
- */
-const androidHost = platform.os === "android";
 
 /** 组合设备事件与会话视图，统一处理配对、断开和连接异常反馈。 */
 export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoints, ready: Promise<unknown>) {
@@ -159,11 +153,11 @@ export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoin
           wifiPresenceError.set(presentError(error, "wifiPresence"));
         });
       const [devices] = await Promise.all([
-        androidHost ? Promise.resolve([]) : scanBleDevices(),
+        scanBleDevices(),
         trustedDevicesRequest,
         trustedWifiDevicesRequest,
         lanPresenceRequest,
-        selectedKind() === "wifi" && !androidHost
+        selectedKind() === "wifi"
           ? refreshCurrentWifiNetwork(feedbackGeneration)
           : Promise.resolve(),
       ]);
@@ -230,7 +224,7 @@ export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoin
     const changed = kind !== selectedKind();
     const generation = resetConnectionFeedback();
     selectedKind.set(kind);
-    if (changed && kind === "wifi" && !androidHost) void refreshCurrentWifiNetwork(generation);
+    if (changed && kind === "wifi") void refreshCurrentWifiNetwork(generation);
   }
 
   async function connectWifi(

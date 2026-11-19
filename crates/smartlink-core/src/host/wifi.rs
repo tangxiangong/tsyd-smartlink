@@ -800,10 +800,13 @@ fn platform_current_wifi_is_24ghz(_expected_ssid: &str) -> Result<bool, String> 
 
 #[cfg(target_os = "android")]
 fn platform_current_wifi_is_24ghz(expected: &str) -> Result<bool, String> {
-    let frequency = crate::host::android::call("frequency", expected, "")?
+    // 用户填写的目标网络不是手机当前网络时读不到频段；与 iOS 一样交给设备在关联阶段报错。
+    let Some(frequency) = crate::host::android::call("frequency", expected, "")?
         .and_then(|f| f.parse::<u32>().ok())
         .filter(|f| *f > 0)
-        .ok_or("无法读取当前 WiFi 频段")?;
+    else {
+        return Ok(true);
+    };
     Ok((2400..2500).contains(&frequency))
 }
 #[cfg(not(any(

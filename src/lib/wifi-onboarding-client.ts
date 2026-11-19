@@ -95,19 +95,28 @@ export type WifiOnboardingStartResult = {
   networkRecovery: "notRequired" | "restored" | "manualRequired";
 };
 
+/**
+ * Phones cannot read saved Wi-Fi passwords, so the user enters the network the device should join.
+ * Desktop omits both fields and the backend reads the current network instead.
+ */
+export type WifiOnboardingTargetNetwork = {
+  targetSsid: string;
+  targetPassword: string;
+};
+
 export type WifiOnboardingBleStartRequest = {
   generation: number;
   method: "ble";
   peripheralId: string;
   advertisedName: string;
-};
+} & Partial<WifiOnboardingTargetNetwork>;
 
 export type WifiOnboardingSoftApStartRequest = {
   generation: number;
   method: "softap";
   softApSsid: string;
   pairingPin: string;
-};
+} & Partial<WifiOnboardingTargetNetwork>;
 
 export type WifiOnboardingStartRequest =
   | WifiOnboardingBleStartRequest

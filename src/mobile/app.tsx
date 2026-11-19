@@ -1,11 +1,11 @@
 import {
-  LayoutAnimation, Scroll, Share, Text, View, cleanup, computed, effect, platform, reduceMotion, safeArea, signal,
+  LayoutAnimation, Scroll, Share, Text, View, cleanup, computed, effect, platform, reduceMotion, safeArea, signal, untracked,
 } from "nsh";
-import { Button, NavPage, NavStack, Sheet, createNavStack } from "nsh/base";
+import { AlertDialog, Button, NavPage, NavStack, Sheet, createNavStack } from "nsh/base";
 import { BackHandler } from "nsh/mobile";
 import { createAlarms, AlarmHistory, AlarmNotices } from "../alarms";
 import { createCheckpoints } from "../checkpoints";
-import { ConnectionFlow, type PairingTarget } from "../connection";
+import type { ConnectionFlowModel, PairingTarget } from "../connection";
 import { DeviceScreen, type DeviceExport } from "../device";
 import { identifyDevice } from "../lib/device-identification";
 import { setPhoneHost } from "../lib/i18n";
@@ -20,13 +20,18 @@ import { deviceIcons } from "../overview";
 import { createPreferences } from "../preferences";
 import { createRuntime } from "../runtime";
 import { About } from "../settings";
-import { Action, Modal, Notice } from "../ui/controls";
+import { Action, Notice } from "../ui/controls";
 import { AppIcon } from "../ui/AppIcon";
 import { createWorkspace } from "../workspace";
 import { MobileHelp, MobileSettings, pageHeader } from "./settings";
+import { MobileAddPage, MobilePairPage } from "./connect";
 import { MobileOverview } from "./overview";
 
-type Route = { page: "home" } | { page: "settings" } | { page: "help"; topic: HelpTopicId };
+type Route = { page: "home" } | { page: "settings" } | { page: "help"; topic: HelpTopicId } | { page: "add" } | { page: "pair" };
+
+// 添加设备与配对各只有一页；固定的路由值让外壳能按值找到并移除它们。
+const addRoute: Route = { page: "add" };
+const pairRoute: Route = { page: "pair" };
 
 const ios = platform.os === "ios";
 const railHeight = 56;
@@ -52,9 +57,7 @@ export function SmartLinkMobile() {
   const adding = signal(false);
   const initialPairing = signal<PairingTarget | null>(null);
   const capabilities = signal<HostLinkCapabilities | null>(null);
-  const forget = signal<{ id: string; name: string; reopenDevices: boolean } | null>(null);
-  const forgetting = signal(false);
-  const forgetError = signal("");
+  const flow = signal<ConnectionFlowModel | null>(null);
   const exports = signal<DeviceExport[]>([]);
   const deviceList = signal(false);
   const historyOpen = alarms.open;
@@ -77,42 +80,46 @@ export function SmartLinkMobile() {
   }
 
   function openAdd(initial?: PairingTarget) {
+    if (adding()) return;
     capabilities.set(null);
     workspace.resetConnectionFeedback();
     if (initial) workspace.changeConnectionKind(initial.transport === "bluetooth" ? "bluetooth" : "wifi");
     else if (workspace.selectedKind() === "serial") workspace.changeConnectionKind("wifi");
     initialPairing.set(initial ?? null);
     adding.set(true);
+    nav.push(addRoute);
     void refreshCapabilities();
   }
-  function closeAdd() {
+  /** 添加页离开导航栈（返回、连接成功）后，恢复首页的能力探测。 */
+  function addPageClosed() {
     adding.set(false);
     initialPairing.set(null);
     void refreshCapabilities();
   }
-  function chooseForget(id: string, name: string) {
-    const reopenDevices = adding();
-    if (reopenDevices) closeAdd();
-    forgetError.set("");
-    forget.set({ id, name, reopenDevices });
+  function showPairing(open: boolean) {
+    if (open) nav.push(pairRoute);
+    else if (nav.routes().includes(pairRoute)) nav.remove(pairRoute);
   }
-  function closeForget(reopenDevices: boolean) {
-    forget.set(null);
-    if (reopenDevices) openAdd();
-  }
-  async function confirmForget() {
-    const target = forget();
-    if (!target || forgetting()) return;
-    forgetting.set(true);
-    forgetError.set("");
+  /** 忘记设备是破坏性操作，用系统确认框（UIAlertController / Material 对话框）。 */
+  async function chooseForget(id: string, name: string) {
+    const { action } = await AlertDialog.show({
+      title: t("device.forgetTitle"),
+      description: `${name}\n${t("device.forgetDescription")}`,
+      actions: [
+        { id: "cancel", label: t("connection.cancel"), role: "cancel" },
+        { id: "forget", label: t("device.forgetConfirm"), role: "destructive" },
+      ],
+    });
+    if (action !== "forget") return;
     try {
-      await workspace.forgetTrustedDevice(target.id);
-      closeForget(target.reopenDevices);
+      await workspace.forgetTrustedDevice(id);
     } catch (error) {
       logError("device.forget.failed", error);
-      forgetError.set(userFacingErrorText(locale(), error, "deviceForget"));
-    } finally {
-      forgetting.set(false);
+      await AlertDialog.show({
+        title: t("device.forgetFailed"),
+        description: userFacingErrorText(locale(), error, "deviceForget"),
+        actions: [{ id: "close", label: t("connection.close"), role: "cancel" }],
+      });
     }
   }
   function registerExport(item: DeviceExport) {
@@ -173,7 +180,7 @@ export function SmartLinkMobile() {
         <If when={workspace.activePage() !== "device"}>
           <Scroll class="flex-1" contentClass="px-4 pt-2" contentStyle={{ paddingBottom: bottomInset() }}>
             <MobileOverview workspace={workspace} preferences={preferences} capabilities={capabilities()}
-              openAdd={openAdd} forget={chooseForget} busy={adding()}
+              openAdd={openAdd} forget={(id, name) => void chooseForget(id, name)} busy={adding()}
               onSettings={() => nav.push({ page: "settings" })} onGuide={() => openHelp("start")} />
           </Scroll>
         </If>
@@ -228,6 +235,15 @@ export function SmartLinkMobile() {
         </NavPage>;
       }
       if (route.page === "help") return <MobileHelp topic={route.topic} preferences={preferences} onTopic={openHelp} />;
+      if (route.page === "add") {
+        return <MobileAddPage workspace={workspace} preferences={preferences} capabilities={capabilities()}
+          initial={initialPairing()} onClose={() => nav.popToRoot()} forget={(id, name) => void chooseForget(id, name)}
+          onFlow={value => { flow.set(value); if (!value) addPageClosed(); }} onPairingChange={showPairing} />;
+      }
+      if (route.page === "pair") {
+        const current = untracked(flow);
+        return current ? <MobilePairPage flow={current} /> : <NavPage class="flex-1 bg-background" headerClass={pageHeader} />;
+      }
       return <Home />;
     }}</NavStack>
 
@@ -259,27 +275,6 @@ export function SmartLinkMobile() {
         showDeviceName={workspace.activePage() !== "device"} />
     </Sheet>
 
-    <If when={adding()}>
-      <ConnectionFlow workspace={workspace} preferences={preferences} capabilities={capabilities()}
-        initial={initialPairing()} onClose={closeAdd} forget={chooseForget} />
-    </If>
-    <If when={forget()}>{target => (
-      <Modal title={t("device.forgetTitle")} open locked={forgetting()} onClose={() => closeForget(target().reopenDevices)}>
-        <View class="flex-row items-center gap-3">
-          <View class="size-12 items-center justify-center rounded-2xl bg-destructive/10">
-            <AppIcon name="trash" size={24} tone="destructive" />
-          </View>
-          <Text class="min-w-0 flex-1 text-base font-semibold text-foreground">{target().name}</Text>
-        </View>
-        <Text class="text-sm leading-6 text-muted-foreground">{t("device.forgetDescription")}</Text>
-        <If when={forgetError()}>{message => <Notice message={message()} tone="destructive" />}</If>
-        <View class="gap-2">
-          <Action label={t(forgetting() ? "device.forgetting" : "device.forgetConfirm")} variant="danger" busy={forgetting()}
-            onPress={() => void confirmForget()} />
-          <Action label={t("connection.cancel")} variant="quiet" disabled={forgetting()} onPress={() => closeForget(target().reopenDevices)} />
-        </View>
-      </Modal>
-    )}</If>
     <About open={aboutOpen()} onClose={() => aboutOpen.set(false)} preferences={preferences} />
   </View>;
 }

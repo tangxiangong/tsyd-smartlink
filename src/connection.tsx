@@ -1,4 +1,4 @@
-import { Scroll, Text, View, cleanup, computed, effect, platform, signal, type JSX } from "nsh";
+import { Scroll, Text, View, cleanup, computed, effect, signal, type JSX } from "nsh";
 import { Button, Tooltip } from "nsh/base";
 import { disconnectBleDevice } from "./lib/ble-client";
 import { defaultDeviceAlias, identifyDevice, type DeviceType } from "./lib/device-identification";
@@ -22,6 +22,7 @@ import {
 import type { I18nKey } from "./lib/i18n";
 import { Action, Badge, CheckOption, Choice, Copy, EmptyState, Field, Modal, Notice, ProgressBar, Section, Segments, mobile, type Option } from "./ui/controls";
 import { AppIcon, type AppIconName } from "./ui/AppIcon";
+import { ChoiceRow, FormHeader, FormInput, FormSection, FormSwitch, ListRow, ValueRow, groupClass } from "./ui/mobile-form";
 import type { Preferences } from "./preferences";
 import type { Workspace } from "./workspace";
 
@@ -86,18 +87,17 @@ export function trustedLanTarget(device: TrustedWifiDevice): PairingTarget | nul
   };
 }
 
-// Android 宿主无法使用蓝牙，也不能切换手机 Wi-Fi，两种新设备配网方式都不可用。
-const android = platform.os === "android";
-
-/** 页面管理配对草稿和提示，配网控制器负责推进和取消当前操作。 */
-export function ConnectionFlow(props: {
+export type ConnectionFlowProps = {
   workspace: Workspace;
   preferences: Preferences;
   capabilities: HostLinkCapabilities | null;
   initial: PairingTarget | null;
   onClose: () => void;
   forget: (id: string, name: string) => void;
-}) {
+};
+
+/** 配对草稿和提示在这里管理，配网控制器负责推进和取消当前操作；桌面与手机只决定呈现方式。 */
+export function createConnectionFlow(props: ConnectionFlowProps) {
   const workspace = props.workspace;
   const { locale, t } = props.preferences;
   const controller = new WifiOnboardingController(wifiOnboardingClient, allocateWifiOnboardingGeneration);
@@ -108,6 +108,9 @@ export function ConnectionFlow(props: {
   const alias = signal("");
   const pin = signal("");
   const remember = signal(false);
+  // 手机读不到已保存的 Wi-Fi 密码，配网前由用户填写设备要接入的网络。
+  const targetSsid = signal("");
+  const targetPassword = signal("");
   const submitBusy = signal(false);
   const lanDevices = signal<LanWifiDevice[]>([]);
   const lanBusy = signal(false);
@@ -145,8 +148,16 @@ export function ConnectionFlow(props: {
     const target = pending();
     return pairingDialogRequiresAlias(kind(), target?.transport === "bluetooth" ? target.device : null, target?.transport === "lan");
   };
-  const canSubmit = () => !wifiOwnsWork() && (!aliasRequired() || !!alias().trim()) &&
-    (pending()?.transport !== "softap" || !!workspace.currentWifiNetwork()?.ssid);
+  const provisioning = () => {
+    const target = pending();
+    return target?.transport === "softap" || (wifi() && target?.transport === "bluetooth");
+  };
+  const asksTargetNetwork = () => mobile && provisioning();
+  const targetNetwork = () => asksTargetNetwork()
+    ? { targetSsid: targetSsid(), targetPassword: targetPassword() } : undefined;
+  const canSubmit = () => !wifiOwnsWork() && (!aliasRequired() || !!alias().trim()) && (asksTargetNetwork()
+    ? !!targetSsid().trim()
+    : pending()?.transport !== "softap" || !!workspace.currentWifiNetwork()?.ssid);
 
   let prepared = false;
   let previousScan: string | null = null;
@@ -160,6 +171,17 @@ export function ConnectionFlow(props: {
     if (wifi() && !prepared) {
       prepared = true;
       void controller.prepare();
+    }
+  });
+  // 首次探测后，默认方式不可用而另一种可用时直接选中可用的那种。
+  let methodChecked = false;
+  effect(() => {
+    const capabilities = onboarding().capabilities;
+    if (methodChecked || !capabilities || pending() || phase() !== "waitingForUserInput") return;
+    methodChecked = true;
+    const other: WifiOnboardingMethod = wifiMethod() === "softap" ? "ble" : "softap";
+    if (!capabilities.methods[wifiMethod()].available && capabilities.methods[other].available) {
+      void controller.selectMethod(other);
     }
   });
   effect(() => {
@@ -179,6 +201,9 @@ export function ConnectionFlow(props: {
     pin.set("");
     // 每次配对都由用户主动选择是否保存这条连接的凭据。
     remember.set(false);
+    targetPassword.set("");
+    const current = workspace.currentWifiNetwork()?.ssid;
+    if (current) targetSsid.set(current);
   }
 
   async function pickBle(device: BleDevice) {
@@ -244,11 +269,14 @@ export function ConnectionFlow(props: {
     return () => { disposed = true; clearTimeout(timer); };
   });
 
+  const updatePin = (value: string) => pin.set(value.replace(/\D/g, "").slice(0, 6));
+
   function closePairing() {
     pending.set(null);
     pin.set("");
     alias.set("");
     remember.set(false);
+    targetPassword.set("");
     workspace.resetConnectionFeedback();
   }
 
@@ -263,14 +291,14 @@ export function ConnectionFlow(props: {
         connected = await workspace.connectLanWifi(target.device, name, pin(), remember());
       } else if (target.transport === "softap") {
         await controller.start({
-          method: "softap", softApSsid: target.device.ssid, pairingPin: pin(),
+          method: "softap", softApSsid: target.device.ssid, pairingPin: pin(), ...targetNetwork(),
         }, connectTelemetry);
         // 设备提交配网后可能还在等待电脑恢复网络，此时保留 PIN、别名和恢复界面。
         connected = controller.snapshot().phase === "connected";
       } else if (wifi()) {
         await controller.startBle(target.device,
           () => workspace.connectWifiDevice(target.device, name, pin()),
-          connectTelemetry, disconnectBleDevice);
+          connectTelemetry, disconnectBleDevice, targetNetwork());
         connected = controller.snapshot().phase === "connected";
       } else {
         connected = await workspace.connectBluetooth(target.device, name, pin(), remember()) === "connected";
@@ -312,6 +340,10 @@ export function ConnectionFlow(props: {
     hint: methodReason(method),
     disabled: wifiOwnsWork() || onboarding().capabilities?.methods[method].available === false,
   }));
+  const retryable = () => phase() === "failed" && !!onboarding().error?.retryable && !recovering();
+  const retryAction = () => <Action label={t("connection.refresh")} icon="refresh" variant={mobile ? "quiet" : "outline"} onPress={() => void controller.retry()} />;
+  const currentWifiText = () => workspace.isWifiNetworkLoading()
+    ? t("connection.currentWifiDetecting") : workspace.currentWifiNetwork()?.ssid ?? t("connection.currentWifiUnavailable");
   const scanBusy = () => softAp() ? onboarding().isScanningSoftAp : workspace.isRefreshing();
   const emptyDeviceList = () => (softAp() ? onboarding().softApDevices : workspace.bluetoothDevices()).length === 0;
   const progressText = () => {
@@ -334,11 +366,22 @@ export function ConnectionFlow(props: {
 
   if (props.initial) pair(props.initial);
 
-  return <>
-    <Modal title={t("overview.addDevice")} open width={768} onClose={() => void close()} locked={wifiOwnsWork()}
-      actions={<Action label={t("connection.close")} icon="close" iconOnly variant="quiet"
-        disabled={wifiOwnsWork()} onPress={() => void close()} />}>
-      <Segments fill label={t("connection.kind")} items={transports()} value={kind()} onChange={workspace.changeConnectionKind} />
+  const submitLabel = (target: PairingTarget) => t(softAp() && target.transport === "softap" ? "connection.wifiSoftApConnect" :
+    wifi() ? "connection.wifiPairConnect" : "connection.bluetoothPairConnect");
+  const scanAction = () => <Action label={t(scanBusy() ? "connection.scanning" : "connection.scan")} icon="search" busy={scanBusy()}
+    variant={mobile ? "quiet" : "outline"}
+    disabled={wifiOwnsWork() || (wifi() && methodAvailability()?.available === false) || (!softAp() && !btAvailable())}
+    onPress={() => void (softAp() ? controller.scanSoftAp() : workspace.refresh())} />;
+  const lanScanAction = () => <Action label={t(lanBusy() ? "connection.scanning" : "connection.scan")} icon="search" busy={lanBusy()}
+    variant={mobile ? "quiet" : "outline"} disabled={wifiOwnsWork()} onPress={() => void scanLan()} />;
+
+  /** 连接方式切换：桌面为分段控件，iOS 为系统分段控件，Android 为下划线页签。 */
+  function Kinds() {
+    return <Segments fill label={t("connection.kind")} items={transports()} value={kind()} onChange={workspace.changeConnectionKind} />;
+  }
+
+  function Status() {
+    return <>
       <Notice message={interfaceNotice()} tone="warning" />
       <Notice message={errorText()} tone="destructive" />
       <If when={recovering()}>
@@ -353,116 +396,227 @@ export function ConnectionFlow(props: {
           <If when={canCancelOnboarding()}>{cancelAction()}</If>
         </View>
       </If>
-      <Scroll class="min-h-0 shrink" style={mobile ? undefined : { maxHeight: 520 }}>
-        <View class="gap-5">
-          <If when={kind() === "serial"}>
-            <SerialForm preferences={props.preferences} workspace={workspace} onConnected={props.onClose} />
+    </>;
+  }
+
+  function Picker() {
+    return <View class={mobile ? "gap-6" : "gap-5"}>
+      <If when={kind() === "serial"}>
+        <SerialForm preferences={props.preferences} workspace={workspace} onConnected={props.onClose} />
+      </If>
+      <If when={wifi()}>
+        <If when={hostWifiAdapterMissing(props.capabilities)}>
+          <WifiInfo warning title={t("connection.hostWifiAdapterUnavailable")} detail={t("connection.hostWifiAdapterUnavailableDescription")} />
+        </If>
+        <ListSection title={t("connection.wifiLanTitle")} description={t("connection.wifiLanDescription")} action={lanScanAction()}>
+          <Notice message={lanError()} tone="destructive" />
+          <Notice tone="warning" message={lanScanned() && !lanBusy() && !lanError() && lanDevices().length === 0 ? t("connection.wifiLanEmpty") : ""} />
+          <If when={lanDevices().length > 0}>
+            <DeviceGroup>
+              <Each of={lanDevices()} key={device => device.deviceId}>{(device, index) =>
+                <DeviceChoice icon="wifi" separated={index() > 0}
+                  name={identifyDevice(device().advertisedName, locale(), device().profileId).displayName}
+                  detail={device().productNumber ?? device().model}
+                  trusted={device().trusted} t={t} disabled={wifiOwnsWork() || lanBusy()} onPress={() => void pickLan(device())} />}
+              </Each>
+            </DeviceGroup>
           </If>
-          <If when={wifi()}>
-            <If when={hostWifiAdapterMissing(props.capabilities)}>
-              <WifiInfo warning title={t("connection.hostWifiAdapterUnavailable")} detail={t("connection.hostWifiAdapterUnavailableDescription")} />
-            </If>
-            <Section plain title={t("connection.wifiLanTitle")}
-              actions={<Action label={t(lanBusy() ? "connection.scanning" : "connection.scan")} icon="search" busy={lanBusy()}
-                disabled={wifiOwnsWork()} onPress={() => void scanLan()} />}>
-              <Copy text={t("connection.wifiLanDescription")} small />
-              <Notice message={lanError()} tone="destructive" />
-              <Notice tone="warning" message={lanScanned() && !lanBusy() && !lanError() && lanDevices().length === 0 ? t("connection.wifiLanEmpty") : ""} />
-              <If when={lanDevices().length > 0}>
-                <View class={`grid ${mobile ? "grid-cols-1" : "grid-cols-2"} gap-2`}>
-                  <Each of={lanDevices()} key={device => device.deviceId}>{device =>
-                    <DeviceChoice icon="wifi"
-                      name={identifyDevice(device().advertisedName, locale(), device().profileId).displayName}
-                      detail={device().productNumber ?? device().model}
-                      trusted={device().trusted} t={t} disabled={wifiOwnsWork() || lanBusy()} onPress={() => void pickLan(device())} />}
-                  </Each>
-                </View>
-              </If>
-            </Section>
-            <If when={android}>
-              <WifiInfo warning title={t("connection.wifiProvisionNewDevice")} detail={t("mobile.androidProvisionUnavailable")} />
-            </If>
-            <If when={!android}>
-            <View class="gap-2">
-              <View class="flex-row items-center gap-2">
-                <View class="h-px flex-1 bg-border" />
-                <Text class="text-xs font-semibold text-muted-foreground" role="header">{t("connection.wifiProvisionNewDevice")}</Text>
-                <View class="h-px flex-1 bg-border" />
-              </View>
-              <Segments cards fill label={t("connection.provisionMethod")} items={methods()} value={wifiMethod()} onChange={value => void changeWifiMethod(value)} />
-              <If when={phase() === "failed" && onboarding().error?.retryable && !recovering()}>
-                <Action label={t("connection.refresh")} icon="refresh" onPress={() => void controller.retry()} />
-              </If>
+        </ListSection>
+        <If when={mobile} else={<>
+          <View class="gap-2">
+            <View class="flex-row items-center gap-2">
+              <View class="h-px flex-1 bg-border" />
+              <Text class="text-xs font-semibold text-muted-foreground" role="header">{t("connection.wifiProvisionNewDevice")}</Text>
+              <View class="h-px flex-1 bg-border" />
             </View>
-            <WifiInfo title={t("connection.currentWifi")} detail={workspace.isWifiNetworkLoading()
-              ? t("connection.currentWifiDetecting") : workspace.currentWifiNetwork()?.ssid ?? t("connection.currentWifiUnavailable")} />
-            </If>
-          </If>
-          <If when={kind() !== "serial" && !(android && wifi())}>
-            <Section plain title={t("connection.selectDevice")} actions={<Action
-              label={t(scanBusy() ? "connection.scanning" : "connection.scan")} icon="search" busy={scanBusy()}
-              disabled={wifiOwnsWork() || (wifi() && methodAvailability()?.available === false) || (!softAp() && !btAvailable())}
-              onPress={() => void (softAp() ? controller.scanSoftAp() : workspace.refresh())} />}>
-              <If when={!emptyDeviceList()} else={
-                <EmptyState class="min-h-48 rounded-(--radius-card) bg-surface-muted" icon={wifi() ? "wifi" : "bluetooth"} busy={scanBusy()}
-                  title={t(scanBusy() ? "connection.scanningTitle" : "connection.emptyTitle")}
-                  description={t(scanBusy() ? "connection.scanningHint" : "connection.emptyHint")} />
+            <Segments cards fill label={t("connection.provisionMethod")} items={methods()} value={wifiMethod()} onChange={value => void changeWifiMethod(value)} />
+            <If when={retryable()}>{retryAction()}</If>
+          </View>
+          <WifiInfo title={t("connection.currentWifi")} detail={currentWifiText()} />
+        </>}>
+          <FormSection title={t("connection.wifiProvisionNewDevice")} action={retryable() ? retryAction() : undefined}>
+            <Each of={methods()} key={method => method.id}>{(method, index) =>
+              <ChoiceRow title={method().label} detail={method().hint || t(method().id === "softap" ? "connection.provisionSoftApDetail" : "connection.provisionBleDetail")}
+                warning={!!method().hint} selected={wifiMethod() === method().id} disabled={method().disabled} separated={index() > 0}
+                onPress={() => void changeWifiMethod(method().id)} />}
+            </Each>
+          </FormSection>
+          <FormSection>
+            <ValueRow label={t("connection.currentWifi")} value={currentWifiText()} />
+          </FormSection>
+        </If>
+      </If>
+      <If when={kind() !== "serial"}>
+        <ListSection title={t("connection.selectDevice")} action={scanAction()}>
+          <If when={!emptyDeviceList()} else={
+            <EmptyState class={mobile ? `min-h-44 ${groupClass}` : "min-h-48 rounded-(--radius-card) bg-surface-muted"}
+              icon={wifi() ? "wifi" : "bluetooth"} busy={scanBusy()}
+              title={t(scanBusy() ? "connection.scanningTitle" : "connection.emptyTitle")}
+              description={t(scanBusy() ? "connection.scanningHint" : "connection.emptyHint")} />
+          }>
+            <DeviceGroup>
+              <If when={softAp()} else={
+                <Each of={workspace.bluetoothDevices()} key={device => device.peripheralId}>{(device, index) => {
+                  const presentation = computed(() => identifyDevice(device().advertisedName, locale()));
+                  return <DeviceChoice icon={deviceIcons[presentation().type]} name={device().alias ?? presentation().displayName}
+                    detail={device().advertisedName} trusted={device().trusted} signal={rssiSignal(device().rssi)} t={t}
+                    separated={index() > 0} disabled={wifiOwnsWork() || (wifi() && methodAvailability()?.available === false)}
+                    forget={device().trusted ? () => props.forget(device().peripheralId, device().alias ?? device().advertisedName) : undefined}
+                    onPress={() => void pickBle(device())} />;
+                }}</Each>
               }>
-                <View class={`grid ${mobile ? "grid-cols-1" : "grid-cols-2"} gap-2`}>
-                  <If when={softAp()} else={
-                    <Each of={workspace.bluetoothDevices()} key={device => device.peripheralId}>{device => {
-                      const presentation = computed(() => identifyDevice(device().advertisedName, locale()));
-                      return <DeviceChoice icon={deviceIcons[presentation().type]} name={device().alias ?? presentation().displayName}
-                        detail={device().advertisedName} trusted={device().trusted} signal={rssiSignal(device().rssi)} t={t}
-                        disabled={wifiOwnsWork() || (wifi() && methodAvailability()?.available === false)}
-                        forget={device().trusted ? () => props.forget(device().peripheralId, device().alias ?? device().advertisedName) : undefined}
-                        onPress={() => void pickBle(device())} />;
-                    }}</Each>
-                  }>
-                    <Each of={onboarding().softApDevices} key={device => device.id}>{device => {
-                      const presentation = computed(() => identifyDevice(device().ssid, locale()));
-                      return <DeviceChoice icon={deviceIcons[presentation().type]} name={presentation().displayName} detail={device().ssid}
-                        signal={rssiSignal(device().rssi)} t={t} disabled={wifiOwnsWork() || methodAvailability()?.available === false}
-                        onPress={() => {
-                          workspace.resetConnectionFeedback();
-                          pair({ transport: "softap", device: device() });
-                        }} />;
-                    }}</Each>
-                  </If>
-                </View>
+                <Each of={onboarding().softApDevices} key={device => device.id}>{(device, index) => {
+                  const presentation = computed(() => identifyDevice(device().ssid, locale()));
+                  return <DeviceChoice icon={deviceIcons[presentation().type]} name={presentation().displayName} detail={device().ssid}
+                    signal={rssiSignal(device().rssi)} t={t} separated={index() > 0}
+                    disabled={wifiOwnsWork() || methodAvailability()?.available === false}
+                    onPress={() => {
+                      workspace.resetConnectionFeedback();
+                      pair({ transport: "softap", device: device() });
+                    }} />;
+                }}</Each>
               </If>
-            </Section>
+            </DeviceGroup>
           </If>
+        </ListSection>
+      </If>
+    </View>;
+  }
+
+  /** 桌面配对对话框的内容。 */
+  function PairDialog(props: { target: () => PairingTarget }) {
+    return <>
+      <Text class="text-sm font-semibold text-muted-foreground" style={{ numberOfLines: 1 }}>{pairingIdentity(props.target())}</Text>
+      <Notice message={interfaceNotice()} tone="warning" />
+      <Notice message={errorText()} tone="destructive" />
+      <If when={busy()}><ProgressBar label={progressText()} /></If>
+      <If when={aliasRequired()}>
+        <Field label={t("connection.deviceAlias")} value={alias()} onChange={alias.set} maxLength={64}
+          onSubmit={() => void submit()} autoFocus disabled={wifiOwnsWork()} />
+      </If>
+      <Field label={t("connection.bluetoothPairingPin")} value={pin()} onChange={updatePin}
+        onSubmit={() => void submit()} masked numeric maxLength={6} autoComplete="one-time-code"
+        autoFocus={!aliasRequired()} disabled={wifiOwnsWork()} />
+      <CheckOption label={t("connection.trustDevice")} hint={t("connection.trustDeviceHint")}
+        checked={remember()} onChange={remember.set} disabled={wifiOwnsWork()} />
+      <View class="flex-row justify-end gap-2">
+        <Action label={t("connection.cancel")} variant="quiet" disabled={wifiOwnsWork() && !canCancelOnboarding()}
+          onPress={() => { if (canCancelOnboarding()) void cancelOnboarding(); else closePairing(); }} />
+        <Action label={submitLabel(props.target())} variant="primary" disabled={!canSubmit()} onPress={() => void submit()} />
+      </View>
+    </>;
+  }
+
+  /** 手机配对页：设备信息、分组表单、系统开关，主操作在表单末尾；返回即取消。 */
+  function PairPage(props: { target: () => PairingTarget }) {
+    let pinInput: { focus(): void } | undefined;
+    let passwordInput: { focus(): void } | undefined;
+    const presentation = () => {
+      const target = props.target();
+      const name = target.transport === "softap" ? target.device.ssid : target.device.advertisedName;
+      return identifyDevice(name, locale(), target.transport === "lan" ? target.device.profileId : undefined);
+    };
+    const transportLabel = () => props.target().transport === "bluetooth" ? t("status.bluetooth")
+      : props.target().transport === "softap" ? t("connection.wifiSoftApSsid") : "Wi-Fi";
+    const networkFooter = () => props.target().transport === "softap"
+      ? `${t("connection.targetWifiHint")}\n${t("connection.softApJoinHint")}` : t("connection.targetWifiHint");
+    return <View class="gap-6">
+      <View class="flex-row items-center gap-3 px-1">
+        <View class="size-12 shrink-0 items-center justify-center rounded-(--radius-card) bg-primary/10">
+          <AppIcon name={deviceIcons[presentation().type]} size={26} tone="primary" />
         </View>
+        <View class="min-w-0 flex-1 gap-0.5">
+          <Text class="text-[17px] font-semibold text-foreground" style={{ numberOfLines: 1 }}>{pairingIdentity(props.target())}</Text>
+          <Text class="text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>{transportLabel()}</Text>
+        </View>
+      </View>
+      <Notice message={interfaceNotice()} tone="warning" />
+      <Notice message={errorText()} tone="destructive" />
+      <If when={busy()}><ProgressBar label={progressText()} /></If>
+      <FormSection fields>
+        <If when={aliasRequired()}>
+          <FormInput label={t("connection.deviceAlias")} value={alias()} onChange={alias.set} maxLength={64}
+            returnKeyType="next" onSubmit={() => pinInput?.focus()} disabled={wifiOwnsWork()} />
+        </If>
+        <FormInput ref={ref => { pinInput = ref; }} separated={aliasRequired()} label={t("connection.bluetoothPairingPin")}
+          value={pin()} onChange={updatePin} placeholder={t("connection.pinPlaceholder")} masked numeric maxLength={6}
+          autoComplete="one-time-code" autoFocus={!asksTargetNetwork()} disabled={wifiOwnsWork()} />
+      </FormSection>
+      <If when={asksTargetNetwork()}>
+        <FormSection fields title={t("connection.targetWifiTitle")} footer={networkFooter()}>
+          <FormInput label={t("connection.targetWifiSsid")} value={targetSsid()} onChange={targetSsid.set}
+            placeholder={t("connection.targetWifiSsidPlaceholder")} maxLength={20} returnKeyType="next"
+            onSubmit={() => passwordInput?.focus()} disabled={wifiOwnsWork()} />
+          <FormInput ref={ref => { passwordInput = ref; }} separated label={t("connection.targetWifiPassword")}
+            value={targetPassword()} onChange={targetPassword.set} placeholder={t("connection.targetWifiPasswordPlaceholder")}
+            masked maxLength={32} returnKeyType="go" onSubmit={() => void submit()} disabled={wifiOwnsWork()} />
+        </FormSection>
+      </If>
+      <FormSection footer={t("connection.trustDeviceHint")}>
+        <FormSwitch label={t("connection.trustDevice")} checked={remember()} onChange={remember.set} disabled={wifiOwnsWork()} />
+      </FormSection>
+      <View class="gap-2">
+        <Action label={submitLabel(props.target())} variant="primary" busy={busy()} disabled={!canSubmit()} onPress={() => void submit()} />
+        <If when={canCancelOnboarding()}>
+          <Action label={t("connection.cancelProvisioning")} variant="quiet" onPress={() => void cancelOnboarding()} />
+        </If>
+      </View>
+    </View>;
+  }
+
+  return {
+    t, pending, recovering, wifiOwnsWork, pairingTitle, close, closePairing,
+    Kinds, Status, Picker, PairDialog, PairPage,
+  };
+}
+
+export type ConnectionFlowModel = ReturnType<typeof createConnectionFlow>;
+
+/** 桌面：添加设备与配对是两个对话框。 */
+export function ConnectionFlow(props: ConnectionFlowProps) {
+  const flow = createConnectionFlow(props);
+  const t = flow.t;
+  return <>
+    <Modal title={t("overview.addDevice")} open width={768} onClose={() => void flow.close()} locked={flow.wifiOwnsWork()}
+      actions={<Action label={t("connection.close")} icon="close" iconOnly variant="quiet"
+        disabled={flow.wifiOwnsWork()} onPress={() => void flow.close()} />}>
+      <flow.Kinds />
+      <flow.Status />
+      <Scroll class="min-h-0 shrink" style={{ maxHeight: 520 }}>
+        <flow.Picker />
       </Scroll>
     </Modal>
-    <If when={recovering() ? null : pending()}>{target => (
-      <Modal title={pairingTitle()} width={448} open locked={wifiOwnsWork()} onClose={closePairing}>
-        <Text class="text-sm font-semibold text-muted-foreground" style={{ numberOfLines: 1 }}>{pairingIdentity(target())}</Text>
-        <Notice message={interfaceNotice()} tone="warning" />
-        <Notice message={errorText()} tone="destructive" />
-        <If when={busy()}><ProgressBar label={progressText()} /></If>
-        <If when={aliasRequired()}>
-          <Field label={t("connection.deviceAlias")} value={alias()} onChange={alias.set} maxLength={64}
-            onSubmit={() => void submit()} autoFocus disabled={wifiOwnsWork()} />
-        </If>
-        <Field label={t("connection.bluetoothPairingPin")} value={pin()} onChange={value => pin.set(value.replace(/\D/g, "").slice(0, 6))}
-          onSubmit={() => void submit()} masked numeric maxLength={6} autoComplete="one-time-code"
-          autoFocus={!aliasRequired()} disabled={wifiOwnsWork()} />
-        <CheckOption label={t("connection.trustDevice")} hint={t("connection.trustDeviceHint")}
-          checked={remember()} onChange={remember.set} disabled={wifiOwnsWork()} />
-        <View class="flex-row justify-end gap-2">
-          <Action label={t("connection.cancel")} variant="quiet" disabled={wifiOwnsWork() && !canCancelOnboarding()}
-            onPress={() => { if (canCancelOnboarding()) void cancelOnboarding(); else closePairing(); }} />
-          <Action label={t(softAp() && target().transport === "softap" ? "connection.wifiSoftApConnect" :
-            wifi() ? "connection.wifiPairConnect" : "connection.bluetoothPairConnect")}
-            variant="primary" disabled={!canSubmit()} onPress={() => void submit()} />
-        </View>
+    <If when={flow.recovering() ? null : flow.pending()}>{target => (
+      <Modal title={flow.pairingTitle()} width={448} open locked={flow.wifiOwnsWork()} onClose={flow.closePairing}>
+        <flow.PairDialog target={target} />
       </Modal>
     )}</If>
   </>;
 }
 
+/** 列表区块：桌面为带标题的区块；手机为分组标题 + 内容 + 脚注说明。 */
+function ListSection(props: { title: string; description?: string; action?: JSX.Element; children?: JSX.Element }) {
+  if (!mobile) {
+    return <Section plain title={props.title} actions={props.action}>
+      <If when={props.description}>{description => <Copy text={description()} small />}</If>
+      {props.children}
+    </Section>;
+  }
+  return <View class="shrink-0 gap-2">
+    <FormHeader title={props.title} action={props.action} />
+    {props.children}
+    <If when={props.description}>{description =>
+      <Text class="px-4 text-[13px] leading-[18px] text-muted-foreground">{description()}</Text>}
+    </If>
+  </View>;
+}
+
+/** 设备列表：桌面为两列卡片，手机为一组列表行。 */
+function DeviceGroup(props: { children?: JSX.Element }) {
+  return <View class={mobile ? groupClass : "grid grid-cols-2 gap-2"}>
+    {props.children}
+  </View>;
+}
 function WifiInfo(props: { title: string; detail: string; warning?: boolean; actions?: JSX.Element }) {
   return <View class={`flex-row shrink-0 items-center gap-3 rounded-(--radius-card) border p-3 ${props.warning
     ? "border-warning-border bg-warning-surface" : "border-primary/25 bg-primary/5"}`}
@@ -480,12 +634,28 @@ function WifiInfo(props: { title: string; detail: string; warning?: boolean; act
 
 function DeviceChoice(props: {
   icon: AppIconName; name: string; detail: string; trusted?: boolean; disabled: boolean; signal?: SignalLevel;
-  t: Preferences["t"]; onPress: () => void; forget?: () => void;
+  separated?: boolean; t: Preferences["t"]; onPress: () => void; forget?: () => void;
 }) {
   const strength = () => props.signal === "strong" ? 3 : props.signal === "medium" ? 2 : props.signal === "weak" ? 1 : 0;
   const signalLabel = () => props.signal ? props.t(signalLabels[props.signal]) : undefined;
   const label = () => [props.t("connection.connect"), props.name, props.detail,
     props.trusted ? props.t("connection.trusted") : null, signalLabel()].filter(Boolean).join(" · ");
+  if (mobile) {
+    return <ListRow icon={props.icon} title={props.name} detail={props.detail} accessibilityLabel={label()}
+      separated={props.separated} disabled={props.disabled} onPress={props.onPress}
+      accessory={<View class="shrink-0 flex-row items-center gap-2">
+        <If when={props.trusted}><Badge label={props.t("connection.trusted")} tone="success" /></If>
+        <If when={props.signal}>{level => (
+          <View class="flex-row items-end gap-0.5" accessible={false}>
+            <Each of={[6, 10, 14]}>{(height, index) => <View
+              class={`w-1 rounded-sm ${signalColors[level()]} ${index() < strength() ? "" : "opacity-20"}`}
+              style={{ height: height() }} />}</Each>
+          </View>
+        )}</If>
+      </View>}
+      trailing={props.forget ? <Action label={props.t("device.forget")} icon="trash" iconOnly variant="danger"
+        disabled={props.disabled} onPress={() => props.forget?.()} /> : undefined} />;
+  }
   return <View class="flex-row min-w-0 items-center gap-1 rounded-(--radius-card) border border-border bg-card p-2 hover:border-primary/40">
     <Button class="min-w-0 flex-1 flex-row items-center gap-3 rounded-(--radius) border border-transparent p-1 focus-visible:border-ring active:opacity-75 disabled:opacity-45"
       disabled={props.disabled} accessibilityLabel={label()} onPress={props.onPress}>

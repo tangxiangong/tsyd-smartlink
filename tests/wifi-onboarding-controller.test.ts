@@ -139,6 +139,50 @@ describe("WifiOnboardingController", () => {
     }
   });
 
+  test("forwards the phone-entered target network on both provisioning methods", async () => {
+    const requests: unknown[] = [];
+    const { client } = createClient({
+      start: async (request) => {
+        requests.push(request);
+        return result(request.generation, request.method);
+      },
+    });
+    const network = { targetSsid: "Clinic-2G", targetPassword: "clinic pass" };
+    const controller = new WifiOnboardingController(client);
+    await controller.prepare();
+    await controller.start({
+      method: "softap",
+      softApSsid: "TS-3003E12345678-SETUP",
+      pairingPin: "345678",
+      ...network,
+    });
+    await controller.selectMethod("ble");
+    await controller.startBle(
+      { peripheralId: "ble-device", advertisedName: "TS-3003E20260001" },
+      async () => "connected",
+      undefined,
+      undefined,
+      network,
+    );
+
+    expect(requests).toEqual([
+      {
+        generation: 1,
+        method: "softap",
+        softApSsid: "TS-3003E12345678-SETUP",
+        pairingPin: "345678",
+        ...network,
+      },
+      {
+        generation: 3,
+        method: "ble",
+        peripheralId: "ble-device",
+        advertisedName: "TS-3003E20260001",
+        ...network,
+      },
+    ]);
+  });
+
   test("keeps generations monotonic across remounted controllers", async () => {
     const { client, calls } = createClient();
     let sharedGeneration = 100;

@@ -1,5 +1,6 @@
 import { Text, View, effect, platform, reduceMotion, safeArea, signal, type JSX } from "nsh";
 import { Button, Checkbox, DatePicker, Dialog, Input, Progress, Select, Sheet, Switch, Tab, Tabs, Tooltip, type SelectItem } from "nsh/base";
+import { SegmentedControl } from "nsh/mobile";
 import { AppIcon, type AppIconName, type Tone } from "./AppIcon";
 
 /** 手机端按 iOS 44pt / Android 48dp 的触控尺寸放大控件，桌面端保持紧凑。 */
@@ -179,27 +180,31 @@ export function CheckOption(props: { label: string; hint: string; checked: boole
 }
 
 export type Option<T> = { id: T; label: string; icon?: AppIconName; disabled?: boolean; hint?: string };
+/**
+ * 选项切换。手机上用系统样式：iOS 为原生分段控件，Android 为 Material 下划线页签；
+ * `cards` 是配网方式这类带说明的选择卡，在各平台保持一致。
+ */
 export function Segments<T extends string>(props: {
   label: string;
   items: readonly Option<T>[];
   value: T;
   fill?: boolean;
   cards?: boolean;
-  /** Android 的页签样式：底部指示条而非分段控件。 */
-  underline?: boolean;
   onChange: (value: T) => void;
 }) {
+  if (platform.os === "ios" && !props.cards) return <NativeSegments {...props} />;
+  const underline = platform.os === "android" && !props.cards;
   const hasHints = () => props.items.some(item => item.hint);
-  const container = () => props.cards ? "gap-2" : props.underline ? "border-b border-border"
+  const container = () => props.cards ? "gap-2" : underline ? "border-b border-border"
     : "gap-1 rounded-(--radius) border border-border bg-muted p-1";
-  const indicator = () => props.cards ? undefined : props.underline ? "bottom-0 h-[3px] rounded-t-full bg-primary"
+  const indicator = () => props.cards ? undefined : underline ? "bottom-0 h-[3px] rounded-t-full bg-primary"
     : "inset-y-1 rounded-(--radius) bg-card";
   return <View role="group" accessibilityLabel={props.label}>
     <Tabs class={`flex-row shrink-0 ${container()} ${props.fill ? "w-full" : ""}`} indicatorClass={indicator()}>
       <Each of={props.items} key={item => item.id}>{item => (
         <Tab selected={props.value === item().id} disabled={item().disabled}
           accessibilityLabel={item().hint ? `${item().label} · ${item().hint}` : item().label}
-          class={`items-center justify-center gap-0.5 ${props.underline ? "h-12 border-transparent" : "rounded-(--radius)"} border px-3 ${press} ${props.underline ? "" : props.cards ? "min-h-12 border-border bg-card selected:border-primary selected:bg-primary/5" : hasHints() ? "min-h-12 border-transparent" : mobile ? "h-10 border-transparent" : "h-8 border-transparent"} ${props.fill ? "min-w-0 flex-1" : ""}`}
+          class={`items-center justify-center gap-0.5 ${underline ? "h-12 border-transparent" : "rounded-(--radius)"} border px-3 ${press} ${underline ? "" : props.cards ? "min-h-12 border-border bg-card selected:border-primary selected:bg-primary/5" : hasHints() ? "min-h-12 border-transparent" : mobile ? "h-10 border-transparent" : "h-8 border-transparent"} ${props.fill ? "min-w-0 flex-1" : ""}`}
           onPress={() => props.onChange(item().id)}>
           <View class="flex-row items-center justify-center gap-2">
             <If when={item().icon}>{icon => <AppIcon name={icon()} />}</If>
@@ -212,8 +217,20 @@ export function Segments<T extends string>(props: {
   </View>;
 }
 
-export function Modal(props: {
-  title: string;
+function NativeSegments<T extends string>(props: { label: string; items: readonly Option<T>[]; value: T; fill?: boolean; onChange: (value: T) => void }) {
+  const hinted = () => props.items.filter(item => item.hint);
+  return <View class="shrink-0 gap-1.5" role="group" accessibilityLabel={props.label}>
+    <SegmentedControl class={props.fill ? "w-full" : "self-start"}
+      items={props.items.map(item => ({ title: item.label, disabled: item.disabled }))}
+      selectedIndex={Math.max(0, props.items.findIndex(item => item.id === props.value))}
+      onChange={({ index }) => { const item = props.items[index]; if (item) props.onChange(item.id); }} />
+    <Each of={hinted()} key={item => item.id}>{item =>
+      <Text class="text-[13px] text-warning">{`${item().label} · ${item().hint}`}</Text>}
+    </Each>
+  </View>;
+}
+
+export function Modal(props: {  title: string;
   open: boolean;
   onClose: () => void;
   locked?: boolean;

@@ -11,6 +11,7 @@ import {
   type WifiOnboardingStartInput,
   type WifiOnboardingStartRequest,
   type WifiOnboardingStartResult,
+  type WifiOnboardingTargetNetwork,
 } from "./wifi-onboarding-client";
 import type { BleConnectAttemptResult } from "./ble-client";
 import type { BleDevice } from "./types";
@@ -174,6 +175,7 @@ export class WifiOnboardingController {
     operation: WifiOnboardingBleOperation,
     connectTelemetry?: WifiOnboardingTelemetryConnector,
     rollbackPeripheral?: WifiOnboardingBleRollback,
+    targetNetwork?: WifiOnboardingTargetNetwork,
   ): Promise<boolean> {
     if (!this.beginProvisioning("ble")) return false;
     const { generation } = this.state;
@@ -212,6 +214,7 @@ export class WifiOnboardingController {
             method: "ble",
             peripheralId: device.peripheralId,
             advertisedName: device.advertisedName,
+            ...targetNetwork,
           },
           connectTelemetry,
         )) !== null

@@ -35,9 +35,7 @@ export function MobileOverview(props: {
   const alarmed = () => trusted.online().filter(session => session.summary.alarmCount > 0).length;
   const trustedCount = () => trusted.bluetooth().length + trusted.wifi().length;
   const firstRun = () => sessions().length === 0 && trustedCount() === 0;
-  // NSH 0.6 的 Android 宿主无法声明蓝牙权限，也无法加载 btleplug 的 Java 层。
-  const bluetoothUnsupported = platform.os === "android";
-  const bluetoothBlocked = () => bluetoothUnsupported || !bluetoothKindAvailable(props.capabilities);
+  const bluetoothBlocked = () => !bluetoothKindAvailable(props.capabilities);
 
   function addWith(kind: ConnectionKind) {
     workspace.changeConnectionKind(kind);
@@ -71,7 +69,7 @@ export function MobileOverview(props: {
         <Text class="text-sm leading-5 text-muted-foreground">{t("mobile.emptyDescription")}</Text>
         <View class="overflow-hidden rounded-(--radius-card) border border-border bg-card">
           <MethodRow icon="bluetooth" title={t("status.bluetooth")}
-            description={bluetoothUnsupported ? t("mobile.bluetoothUnsupported") : t("overview.method.bluetooth")}
+            description={bluetoothBlocked() ? t("connection.wifiCapabilityBluetoothUnavailable") : t("overview.method.bluetooth")}
             warning={bluetoothBlocked()} disabled={props.busy || bluetoothBlocked()} onPress={() => addWith("bluetooth")} />
           <View class="ml-16 h-px bg-border" />
           <MethodRow icon="wifi" title="Wi-Fi" description={t("overview.method.wifi")}
@@ -94,8 +92,7 @@ export function MobileOverview(props: {
         <Notice message={workspace.wifiPresenceError()} tone="warning" />
         <Each of={trusted.bluetooth()} key={row => row.trustedDevice.peripheralId}>{row => {
           const device = () => row().trustedDevice;
-          const block = () => bluetoothUnsupported && row().presence !== "connected" ? "adapterUnavailable"
-            : trustedBluetoothBlockReason(row().presence, props.capabilities);
+          const block = () => trustedBluetoothBlockReason(row().presence, props.capabilities);
           const type = () => identifyDevice(device().advertisedName, locale());
           const connecting = () => trusted.busyId() === device().peripheralId;
           const offline = () => block() === "adapterUnavailable" || row().presence === "offline";
