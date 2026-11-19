@@ -15,6 +15,9 @@ use smartlink_protocol::wifi::softap::SoftApIdentity;
 
 use super::{PLATFORM_SCAN_ACTIVE, SoftApCandidateDto};
 
+#[cfg(any(target_os = "ios", target_os = "android"))]
+const SOFTAP_SCAN_TIMEOUT: Duration = Duration::from_secs(120);
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 const SOFTAP_SCAN_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,10 +45,10 @@ impl Drop for PlatformScanPermit {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 struct ScannedNetwork {
     ssid: String,
-    rssi: i32,
+    rssi: Option<i32>,
 }
 
 pub async fn wifi_onboarding_softap_scan(
@@ -68,6 +71,9 @@ pub async fn wifi_onboarding_softap_scan(
             let _operation = state.try_operation()?;
             state.set_phase(request.generation, WifiOnboardingPhase::Preparing)?;
             let scan_result = tokio::time::timeout(SOFTAP_SCAN_TIMEOUT, async {
+                // AccessorySetupKit discovers accessories with its own system picker.
+                // iOS needs location access later to identify the network to restore.
+                #[cfg(not(target_os = "ios"))]
                 host::wifi::ensure_wifi_info_access()
                     .await
                     .map_err(|error| SoftApScanFailure::Interface(error.to_string()))?;
@@ -125,7 +131,7 @@ pub async fn wifi_onboarding_softap_scan(
             let candidates = normalize_softaps(networks);
             let visible = candidates
                 .iter()
-                .map(|candidate| format!("{:?}@{}dBm", candidate.ssid, candidate.rssi))
+                .map(|candidate| format!("{:?}@{:?}dBm", candidate.ssid, candidate.rssi))
                 .collect::<Vec<_>>()
                 .join(",");
             diagnostics::event(
@@ -221,7 +227,7 @@ fn platform_scan_softaps() -> Result<Vec<ScannedNetwork>, String> {
         .filter_map(|network| {
             Some(ScannedNetwork {
                 ssid: unsafe { network.ssid() }?.to_string(),
-                rssi: unsafe { network.rssiValue() } as i32,
+                rssi: Some(unsafe { network.rssiValue() } as i32),
             })
         })
         .collect())
@@ -234,7 +240,7 @@ fn platform_scan_softaps() -> Result<Vec<ScannedNetwork>, String> {
             .into_iter()
             .map(|network| ScannedNetwork {
                 ssid: network.ssid,
-                rssi: network.rssi,
+                rssi: Some(network.rssi),
             })
             .collect()
     })
@@ -374,7 +380,7 @@ mod windows_wlan {
                 if let Some(ssid) = ssid(&network.dot11Ssid) {
                     networks.push(ScannedNetwork {
                         ssid,
-                        rssi: (network.wlanSignalQuality.min(100) as i32 / 2) - 100,
+                        rssi: Some((network.wlanSignalQuality.min(100) as i32 / 2) - 100),
                     });
                 }
             }
@@ -392,7 +398,39 @@ fn platform_scan_softaps() -> Result<Vec<ScannedNetwork>, String> {
     windows_wlan::scan()
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+#[cfg(target_os = "android")]
+fn platform_scan_softaps() -> Result<Vec<ScannedNetwork>, String> {
+    let payload = crate::host::android::call("scan", "", "")?.ok_or("WiFi 扫描失败")?;
+    serde_json::from_str(&payload).map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "ios")]
+fn platform_scan_softaps() -> Result<Vec<ScannedNetwork>, String> {
+    unsafe extern "C" {
+        fn smartlink_pick_hotspot(output: *mut std::ffi::c_char, capacity: usize) -> i32;
+    }
+    let mut output = [0; 33];
+    // SAFETY: the native picker copies at most capacity bytes and terminates the SSID on success.
+    match unsafe { smartlink_pick_hotspot(output.as_mut_ptr(), output.len()) } {
+        0 => Ok(Vec::new()),
+        1 => Ok(vec![ScannedNetwork {
+            ssid: unsafe { std::ffi::CStr::from_ptr(output.as_ptr()) }
+                .to_str()
+                .map_err(|e| e.to_string())?
+                .to_owned(),
+            rssi: None,
+        }]),
+        _ => Err("iOS 设备热点选择失败".into()),
+    }
+}
+
+#[cfg(not(any(
+    target_os = "ios",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux"
+)))]
 fn platform_scan_softaps() -> Result<Vec<ScannedNetwork>, String> {
     Err("当前系统不支持设备热点扫描".to_string())
 }
@@ -436,11 +474,11 @@ mod tests {
         let networks = normalize_softaps([
             ScannedNetwork {
                 ssid: "TS-3003E12345678-SETUP".to_string(),
-                rssi: -70,
+                rssi: Some(-70),
             },
             ScannedNetwork {
                 ssid: "TS-3003E12345678-SETUP".to_string(),
-                rssi: -45,
+                rssi: Some(-45),
             },
         ]);
 
@@ -453,7 +491,7 @@ mod tests {
     fn normalization_exposes_only_the_product_identity() {
         let networks = normalize_softaps([ScannedNetwork {
             ssid: "TS-3003E12345678-SETUP".to_string(),
-            rssi: -45,
+            rssi: Some(-45),
         }]);
 
         assert_eq!(
@@ -463,7 +501,7 @@ mod tests {
                 ssid: "TS-3003E12345678-SETUP".to_string(),
                 display_name: "TS-3003E12345678".to_string(),
                 product_suffix: "12345678".to_string(),
-                rssi: -45,
+                rssi: Some(-45),
             },]
         );
     }

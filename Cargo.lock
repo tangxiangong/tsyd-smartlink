@@ -3789,15 +3789,21 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 name = "smartlink-core"
 version = "0.6.0"
 dependencies = [
+ "block2",
  "btleplug",
+ "cc",
  "chrono",
  "dirs",
  "dispatch2",
  "futures",
+ "jni 0.22.4",
  "libc",
+ "ndk-context",
+ "objc2",
  "objc2-core-location",
  "objc2-core-wlan",
  "objc2-foundation",
+ "objc2-network-extension",
  "regex",
  "serde",
  "serde_json",
@@ -3816,7 +3822,6 @@ dependencies = [
 name = "smartlink-native"
 version = "0.6.0"
 dependencies = [
- "libc",
  "ndk-context",
  "nsh-base",
  "nsh-core",

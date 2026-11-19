@@ -98,12 +98,12 @@ async fn macos_location_authorization_status(
     let (status_tx, status_rx) = tokio::sync::oneshot::channel();
     dispatch2::DispatchQueue::main().exec_async(move || {
         // CoreLocation authorization must be requested from the application main thread.
-        let manager = unsafe { CLLocationManager::new() };
-        let status = unsafe { manager.authorizationStatus() };
+        thread_local! {
+            static MANAGER: objc2::rc::Retained<CLLocationManager> = unsafe { CLLocationManager::new() };
+        }
+        let status = MANAGER.with(|manager| unsafe { manager.authorizationStatus() });
         if request_if_undetermined && status == CLAuthorizationStatus::NotDetermined {
-            unsafe { manager.requestWhenInUseAuthorization() };
-            // CoreLocation requires the manager to stay alive while the system prompt is open.
-            std::mem::forget(manager);
+            MANAGER.with(|manager| unsafe { manager.requestWhenInUseAuthorization() });
         }
         let _ = status_tx.send(status);
     });
@@ -113,10 +113,39 @@ async fn macos_location_authorization_status(
         .map_err(|_| format!("{LOCATION_PLATFORM}定位权限请求未完成"))
 }
 
+#[cfg(target_os = "macos")]
+async fn apple_has_current_ssid() -> bool {
+    ssid::get_ssid().is_some_and(|ssid| !ssid.trim().is_empty())
+}
+
+#[cfg(target_os = "ios")]
+async fn apple_has_current_ssid() -> bool {
+    tokio::task::spawn_blocking(ios_current_ssid)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .flatten()
+        .is_some()
+}
+
+#[cfg(target_os = "ios")]
+pub(crate) fn ios_current_ssid() -> Result<Option<String>, String> {
+    use objc2_network_extension::NEHotspotNetwork;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let callback = block2::RcBlock::new(move |network: *mut NEHotspotNetwork| {
+        let name = unsafe { network.as_ref() }.map(|network| unsafe { network.SSID() }.to_string());
+        let _ = sender.send(name.filter(|ssid| !ssid.is_empty()));
+    });
+    unsafe { NEHotspotNetwork::fetchCurrentWithCompletionHandler(&callback) };
+    receiver
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .map_err(|_| "读取当前 Wi-Fi 名称超时".into())
+}
+
 /// iOS 与 macOS 都要求定位授权后才返回当前 Wi-Fi 名称。
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) async fn ensure_wifi_info_access() -> Result<(), String> {
-    if ssid::get_ssid().is_some_and(|ssid| !ssid.trim().is_empty()) {
+    if apple_has_current_ssid().await {
         return Ok(());
     }
 
@@ -138,7 +167,7 @@ pub(crate) async fn ensure_wifi_info_access() -> Result<(), String> {
         }
 
         tokio::time::sleep(MACOS_LOCATION_AUTH_POLL_INTERVAL).await;
-        if ssid::get_ssid().is_some_and(|ssid| !ssid.trim().is_empty()) {
+        if apple_has_current_ssid().await {
             return Ok(());
         }
         status = macos_location_authorization_status(false).await?;
@@ -155,7 +184,23 @@ fn current_ssid_optional(_app_name: &str) -> Result<Option<String>, String> {
     windows_wlan_access::current_ssid()
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+#[cfg(target_os = "android")]
+fn current_ssid_optional(_: &str) -> Result<Option<String>, String> {
+    crate::host::android::call("ssid", "", "")
+}
+
+#[cfg(target_os = "ios")]
+fn current_ssid_optional(_: &str) -> Result<Option<String>, String> {
+    ios_current_ssid()
+}
+
+#[cfg(not(any(
+    target_os = "ios",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux"
+)))]
 fn current_ssid_optional(_app_name: &str) -> Result<Option<String>, String> {
     Ok(ssid::get_ssid().filter(|ssid| !ssid.trim().is_empty()))
 }
@@ -747,7 +792,27 @@ fn platform_wifi_password(_ssid: &str) -> Result<Zeroizing<String>, String> {
     Err("当前平台暂不支持自动共享 WiFi 凭据".to_string())
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+#[cfg(target_os = "ios")]
+fn platform_current_wifi_is_24ghz(_expected_ssid: &str) -> Result<bool, String> {
+    // iOS 没有读取当前频段的公开接口；设备连上 5 GHz 时配网事务会在关联阶段得到准确报错。
+    Ok(true)
+}
+
+#[cfg(target_os = "android")]
+fn platform_current_wifi_is_24ghz(expected: &str) -> Result<bool, String> {
+    let frequency = crate::host::android::call("frequency", expected, "")?
+        .and_then(|f| f.parse::<u32>().ok())
+        .filter(|f| *f > 0)
+        .ok_or("无法读取当前 WiFi 频段")?;
+    Ok((2400..2500).contains(&frequency))
+}
+#[cfg(not(any(
+    target_os = "android",
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "ios"
+)))]
 fn platform_current_wifi_is_24ghz(_expected_ssid: &str) -> Result<bool, String> {
     Err("当前平台无法读取 WiFi 频段".to_string())
 }

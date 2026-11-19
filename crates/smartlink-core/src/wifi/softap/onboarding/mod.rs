@@ -41,7 +41,8 @@ pub struct SoftApCandidateDto {
     pub ssid: String,
     pub display_name: String,
     pub product_suffix: String,
-    pub rssi: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rssi: Option<i32>,
 }
 
 pub(crate) struct SoftApOnboardingRequest<'a> {

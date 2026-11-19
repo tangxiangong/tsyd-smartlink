@@ -7,7 +7,9 @@
     "check": "nsh check --tsc node_modules/.bin/tsc",
     "build": "nsh build",
     "dev": "nsh dev",
-    "package": "nsh package"
+    "package": "nsh package",
+    "package:android": "bash scripts/android/package.sh",
+    "package:ios": "IPHONEOS_DEPLOYMENT_TARGET=15.0 nsh package --target ios"
   },
   "devDependencies": {
     "cos-nodejs-sdk-v5": "3.0.0",

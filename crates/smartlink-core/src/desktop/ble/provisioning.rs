@@ -108,10 +108,14 @@ impl DesktopBleState {
     pub(crate) async fn wifi_provision_current(
         &self,
         peripheral_id: &str,
+        provided: Option<host::wifi::WifiCredentials>,
     ) -> Result<BleWifiProvisionResultDto, BleWifiProvisionError> {
-        let credentials = host::wifi::current_wifi_credentials()
-            .await
-            .map_err(BleWifiProvisionError::HostCredentials)?;
+        let credentials = match provided {
+            Some(credentials) => credentials,
+            None => host::wifi::current_wifi_credentials()
+                .await
+                .map_err(BleWifiProvisionError::HostCredentials)?,
+        };
         self.wifi_provision_credentials(
             peripheral_id,
             &credentials.ssid,

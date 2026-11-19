@@ -35,12 +35,10 @@ impl SmartLink {
     /// 初始化本地日志，清理上次退出遗留的临时网络配置。
     pub async fn initialize(this: Instance<Self>) -> Result<(), String> {
         let client = this.with(|bridge| Arc::clone(&bridge.client));
-        // 平台准备失败时仍初始化设备服务，蓝牙与局域网连接不依赖它。
-        let prepared = crate::platform::prepare();
-        let initialized = background(async move { client.initialize().await })
+        crate::platform::prepare()?;
+        background(async move { client.initialize().await })
             .await
-            .map_err(|error| error.to_string())?;
-        prepared.and(initialized)
+            .map_err(|error| error.to_string())?
     }
 
     /// 在退出前恢复配网前的 Wi-Fi，并将日志落盘。
@@ -57,6 +55,7 @@ impl SmartLink {
         command: String,
         args: JsonValue,
     ) -> Result<JsonValue, String> {
+        crate::platform::prepare()?;
         let client = this.with(|bridge| Arc::clone(&bridge.client));
         background(async move {
             match client.invoke(&command, args).await {

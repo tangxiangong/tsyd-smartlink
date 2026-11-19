@@ -445,6 +445,8 @@ mod tests {
                     let chunk = read_test_frame(&mut second).await;
                     assert_eq!(chunk.profile_id(), profile_id);
                     assert_eq!(chunk.frame_type(), FrameType::WifiProvisionChunk);
+                    assert_eq!(begin.payload(), &[6, 8]);
+                    assert_eq!(chunk.payload(), b"\0iPhonepassword");
                     write_test_frame(
                         &mut second,
                         CprFrame::new_for_profile(profile_id, FrameType::Ack, chunk.seq(), &[])

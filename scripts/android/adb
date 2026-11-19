@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# adb 封装：nsh 安装 APK 前注入权限与桥接 dex（scripts/android/patch-apk.sh）。
+set -euo pipefail
+REAL_SDK="${SMARTLINK_REAL_ANDROID_SDK:-/opt/homebrew/share/android-commandlinetools}"
+REAL_ADB="$REAL_SDK/platform-tools/adb"
+REPO="$(cd "$(dirname "$0")/../.." && pwd)"
+
+args=("$@")
+install_at=-1
+for i in "${!args[@]}"; do
+  if [ "${args[$i]}" = "install" ]; then
+    install_at=$i
+  fi
+done
+
+if [ "$install_at" -lt 0 ]; then
+  exec "$REAL_ADB" "${args[@]}"
+fi
+
+last=$((${#args[@]} - 1))
+aapt2="$REAL_SDK/build-tools/$(ls "$REAL_SDK/build-tools" | sort -V | tail -1)/aapt2"
+manifest=$("$aapt2" dump xmltree "${args[$last]}" --file AndroidManifest.xml)
+if [[ "$manifest" != *'com.tsydmed.smartlink.SmartLinkProvider'* ]]; then
+  args[$last]=$("$REPO/scripts/android/patch-apk.sh" "${args[$last]}")
+fi
+
+exec "$REAL_ADB" "${args[@]}"

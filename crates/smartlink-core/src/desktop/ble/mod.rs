@@ -74,12 +74,11 @@ use self::{
     telemetry::{BleBatteryDetails, BleStatusEvent},
 };
 
-/// btleplug 的 Android 后端要求宿主打包其 Java 类并在 JNI_OnLoad 中初始化，NSH 宿主不提供这两项；
-/// 未初始化时创建管理器会直接 panic，因此在 Android 上明确返回不可用。
 pub(crate) async fn new_manager() -> Result<Manager, String> {
     #[cfg(target_os = "android")]
-    return Err("当前平台暂不支持蓝牙连接".into());
-    #[cfg(not(target_os = "android"))]
+    tokio::task::spawn_blocking(|| crate::host::android::call("ble", "", ""))
+        .await
+        .map_err(|err| err.to_string())??;
     Manager::new()
         .await
         .map_err(|error| format!("无法初始化蓝牙管理器：{error}"))

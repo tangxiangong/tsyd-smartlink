@@ -769,7 +769,10 @@ fn network_unreachable() -> WifiOnboardingErrorDto {
     )
 }
 
-fn validate_credentials(ssid: &[u8], password: &[u8]) -> Result<(), WifiOnboardingErrorDto> {
+pub(in crate::wifi) fn validate_credentials(
+    ssid: &[u8],
+    password: &[u8],
+) -> Result<(), WifiOnboardingErrorDto> {
     if ssid.is_empty() || ssid.len() > WIFI_SSID_MAX_LEN || ssid.iter().any(u8::is_ascii_control) {
         return Err(WifiOnboardingErrorDto::new(
             WifiOnboardingErrorCode::WifiCredentialsRejected,

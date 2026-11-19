@@ -376,37 +376,41 @@ pub fn broadcast_reply_blocked() -> Option<bool> {
     None
 }
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(target_os = "android")]
 fn platform_ipv4_interfaces() -> Result<Vec<Ipv4Interface>, String> {
-    let interfaces = mobile::ipv4_addresses()?
+    let json = super::android::call("interfaces", "", "")?.ok_or("Android 未返回网络接口")?;
+    let links: Vec<(String, Ipv4Addr, u8, bool)> = serde_json::from_str(&json)
+        .map_err(|error| format!("Android 网络接口数据无效：{error}"))?;
+    Ok(links
         .into_iter()
-        .filter_map(|(name, address, prefix_length)| {
-            let default_name = mobile::is_wifi(&name).then_some(name.as_str());
-            interface(&name, address, prefix_length, default_name).ok()
+        .filter_map(|(name, address, prefix, preferred)| {
+            interface(&name, address, prefix, preferred.then_some(name.as_str())).ok()
         })
-        .collect();
-    Ok(interfaces)
+        .collect())
 }
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(target_os = "android")]
 fn platform_wifi_adapter_available() -> Result<bool, String> {
-    Ok(mobile::ipv4_addresses()?
-        .iter()
-        .any(|(name, _, _)| mobile::is_wifi(name)))
+    Ok(super::android::call("wifiEnabled", "", "")?.as_deref() == Some("true"))
 }
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(target_os = "ios")]
+fn platform_ipv4_interfaces() -> Result<Vec<Ipv4Interface>, String> {
+    Ok(mobile::ipv4_addresses()?
+        .into_iter()
+        .filter(|(name, _, _)| name == "en0")
+        .filter_map(|(name, address, prefix)| interface(&name, address, prefix, Some(&name)).ok())
+        .collect())
+}
+
+#[cfg(target_os = "ios")]
+fn platform_wifi_adapter_available() -> Result<bool, String> {
+    Ok(!platform_ipv4_interfaces()?.is_empty())
+}
+
+#[cfg(target_os = "ios")]
 mod mobile {
     use std::{ffi::CStr, net::Ipv4Addr, ptr};
-
-    /// 手机上的 Wi-Fi 接口名固定：iOS 为 `en0`，Android 为 `wlan*`。
-    pub(super) fn is_wifi(name: &str) -> bool {
-        if cfg!(target_os = "ios") {
-            name == "en0"
-        } else {
-            name.starts_with("wlan")
-        }
-    }
 
     /// 手机沙盒中无法调用 ifconfig / ip，直接读取 `getifaddrs`。
     pub(super) fn ipv4_addresses() -> Result<Vec<(String, Ipv4Addr, u8)>, String> {

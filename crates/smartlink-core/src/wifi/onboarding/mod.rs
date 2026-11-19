@@ -3,6 +3,7 @@
 use smartlink_storage::diagnostics;
 use std::{net::Ipv4Addr, time::Duration};
 
+#[cfg(not(target_os = "android"))]
 use btleplug::api::Manager as _;
 use futures::future;
 use tokio::time::timeout;
@@ -36,7 +37,22 @@ fn softap_platform_service_available() -> bool {
     crate::host::network_manager::is_available().is_ok()
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "android")]
+fn softap_platform_service_available() -> bool {
+    crate::host::android::call("supportsHotspot", "", "")
+        .ok()
+        .flatten()
+        .as_deref()
+        == Some("true")
+}
+#[cfg(target_os = "ios")]
+fn softap_platform_service_available() -> bool {
+    unsafe extern "C" {
+        fn smartlink_has_hotspot_picker() -> bool;
+    }
+    unsafe { smartlink_has_hotspot_picker() }
+}
+#[cfg(not(any(target_os = "ios", target_os = "linux", target_os = "android")))]
 fn softap_platform_service_available() -> bool {
     true
 }
@@ -96,7 +112,9 @@ pub async fn wifi_onboarding_capabilities(
                     )
                     .unwrap_or(true)
                 });
-            let softap_reason = if cfg!(any(target_os = "ios", target_os = "android")) {
+            let softap_reason = if cfg!(any(target_os = "ios", target_os = "android"))
+                && !softap_platform_service_available
+            {
                 Some(WifiOnboardingUnavailableReasonCode::PlatformUnsupported)
             } else if !softap_platform_service_available {
                 Some(WifiOnboardingUnavailableReasonCode::NetworkManagerUnavailable)
@@ -132,6 +150,32 @@ pub async fn wifi_onboarding_capabilities(
     .await
 }
 
+/// 在打开平台网络服务前验证调用方提供的凭据。
+fn request_credentials(
+    target_ssid: &Option<String>,
+    target_password: &Option<String>,
+) -> Result<Option<host::wifi::WifiCredentials>, WifiOnboardingErrorDto> {
+    match (target_ssid, target_password) {
+        (None, None) => Ok(None),
+        (Some(ssid), Some(password)) => {
+            softap::transport::validate_credentials(ssid.as_bytes(), password.as_bytes())?;
+            Ok(Some(host::wifi::WifiCredentials {
+                ssid: ssid.clone(),
+                password: zeroize::Zeroizing::new(password.clone()),
+            }))
+        }
+        _ => Err(WifiOnboardingErrorDto::new(
+            WifiOnboardingErrorCode::HostWifiCredentialsUnavailable,
+            Some(if target_ssid.is_none() {
+                WifiOnboardingErrorField::TargetSsid
+            } else {
+                WifiOnboardingErrorField::TargetPassword
+            }),
+            false,
+        )),
+    }
+}
+
 pub async fn wifi_onboarding_start(
     _app: EventSink,
     onboarding_state: &WifiOnboardingState,
@@ -155,9 +199,14 @@ pub async fn wifi_onboarding_start(
                 WifiOnboardingStartRequest::Ble {
                     peripheral_id,
                     advertised_name,
+                    target_ssid,
+                    target_password,
                     ..
                 } => match desktop_ble_state
-                    .wifi_provision_current(peripheral_id)
+                    .wifi_provision_current(
+                        peripheral_id,
+                        request_credentials(target_ssid, target_password)?,
+                    )
                     .await
                 {
                     Ok(endpoint) => {
@@ -189,30 +238,42 @@ pub async fn wifi_onboarding_start(
                 WifiOnboardingStartRequest::Softap {
                     soft_ap_ssid,
                     pairing_pin,
+                    target_ssid,
+                    target_password,
                     ..
                 } => {
+                    crate::desktop::wifi::validate_pairing_pin(pairing_pin).map_err(|_| {
+                        WifiOnboardingErrorDto::new(
+                            WifiOnboardingErrorCode::PairingPinInvalid,
+                            Some(WifiOnboardingErrorField::SoftApDevice),
+                            true,
+                        )
+                    })?;
                     let target_credentials =
-                        host::wifi::current_wifi_credentials()
-                            .await
-                            .map_err(|raw_error| {
-                                diagnostics::event(
-                                    "ERROR",
-                                    "onboarding.host_credentials.failed",
-                                    &format!("generation={generation} raw_error={raw_error:?}"),
-                                );
-                                if host::wifi::is_wlan_access_denied(&raw_error) {
-                                    return WifiOnboardingErrorDto::new(
-                                        WifiOnboardingErrorCode::WlanAccessDenied,
-                                        Some(WifiOnboardingErrorField::Interface),
-                                        true,
+                        match request_credentials(target_ssid, target_password)? {
+                            Some(credentials) => credentials,
+                            None => host::wifi::current_wifi_credentials().await.map_err(
+                                |raw_error| {
+                                    diagnostics::event(
+                                        "ERROR",
+                                        "onboarding.host_credentials.failed",
+                                        &format!("generation={generation} raw_error={raw_error:?}"),
                                     );
-                                }
-                                WifiOnboardingErrorDto::new(
-                                    WifiOnboardingErrorCode::HostWifiCredentialsUnavailable,
-                                    Some(WifiOnboardingErrorField::TargetPassword),
-                                    true,
-                                )
-                            })?;
+                                    if host::wifi::is_wlan_access_denied(&raw_error) {
+                                        return WifiOnboardingErrorDto::new(
+                                            WifiOnboardingErrorCode::WlanAccessDenied,
+                                            Some(WifiOnboardingErrorField::Interface),
+                                            true,
+                                        );
+                                    }
+                                    WifiOnboardingErrorDto::new(
+                                        WifiOnboardingErrorCode::HostWifiCredentialsUnavailable,
+                                        Some(WifiOnboardingErrorField::TargetPassword),
+                                        true,
+                                    )
+                                },
+                            )?,
+                        };
                     if !host::wifi::current_wifi_is_24ghz(&target_credentials.ssid)
                     .await
                     .map_err(|raw_error| {
@@ -453,6 +514,17 @@ pub async fn wifi_onboarding_cancel(
     .await
 }
 
+#[cfg(target_os = "android")]
+pub(crate) async fn bluetooth_adapter_available() -> bool {
+    tokio::task::spawn_blocking(|| crate::host::android::call("bleAvailable", "", ""))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .flatten()
+        .as_deref()
+        == Some("true")
+}
+#[cfg(not(target_os = "android"))]
 pub(crate) async fn bluetooth_adapter_available() -> bool {
     let Ok(manager) = crate::desktop::ble::new_manager().await else {
         return false;
@@ -506,6 +578,105 @@ mod tests {
 
         assert_eq!(request.generation(), 7);
         assert_eq!(request.method(), WifiOnboardingMethod::Softap);
+    }
+
+    #[test]
+    fn user_provided_target_credentials_are_optional_but_must_come_in_pairs() {
+        let request: WifiOnboardingStartRequest = serde_json::from_value(serde_json::json!({
+            "generation": 8,
+            "method": "softap",
+            "softApSsid": "TS-3003E12345678-SETUP",
+            "pairingPin": "345678",
+            "targetSsid": "Office",
+            "targetPassword": "secret"
+        }))
+        .unwrap();
+        let WifiOnboardingStartRequest::Softap {
+            target_ssid,
+            target_password,
+            ..
+        } = &request
+        else {
+            panic!("expected softap request");
+        };
+        let Some(credentials) = super::request_credentials(target_ssid, target_password).unwrap()
+        else {
+            panic!("用户提供的目标凭据应被采用");
+        };
+        assert_eq!(credentials.ssid, "Office");
+        assert_eq!(credentials.password.as_str(), "secret");
+
+        let incomplete: WifiOnboardingStartRequest = serde_json::from_value(serde_json::json!({
+            "generation": 8,
+            "method": "ble",
+            "peripheralId": "AA-BB",
+            "advertisedName": "TS-CPR100",
+            "targetSsid": "Office"
+        }))
+        .unwrap();
+        let WifiOnboardingStartRequest::Ble {
+            target_ssid,
+            target_password,
+            ..
+        } = &incomplete
+        else {
+            panic!("expected ble request");
+        };
+        match super::request_credentials(target_ssid, target_password) {
+            Err(error) => assert_eq!(
+                error.code,
+                WifiOnboardingErrorCode::HostWifiCredentialsUnavailable
+            ),
+            Ok(_) => panic!("只提供 SSID 时必须返回字段错误"),
+        }
+    }
+
+    #[test]
+    fn native_onboarding_rejects_invalid_inputs_before_platform_access() {
+        use serde_json::json;
+        crate::desktop::host::async_runtime::block_on(async {
+            for (method, pin, ssid, password, code, field) in [
+                (
+                    "softap",
+                    "bad",
+                    "Office",
+                    "valid",
+                    "pairingPinInvalid",
+                    "softApDevice",
+                ),
+                (
+                    "softap",
+                    "123456",
+                    "Office",
+                    "bad\n",
+                    "wifiCredentialsRejected",
+                    "targetPassword",
+                ),
+                (
+                    "ble",
+                    "123456",
+                    "连接网络名称超出上限",
+                    "valid",
+                    "wifiCredentialsRejected",
+                    "targetSsid",
+                ),
+            ] {
+                let client = crate::client::Client::new();
+                let error = client
+                    .invoke(
+                        "wifi_onboarding_start",
+                        json!({"request":{
+                            "method":method, "generation":1, "softApSsid":"TS-3003E-SETUP",
+                            "pairingPin":pin, "peripheralId":"test", "advertisedName":"TS-3003E",
+                            "targetSsid":ssid, "targetPassword":password
+                        }}),
+                    )
+                    .await
+                    .unwrap_err();
+                assert_eq!(error["code"], code);
+                assert_eq!(error["field"], field);
+            }
+        });
     }
 
     #[test]

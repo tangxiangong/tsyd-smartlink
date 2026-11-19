@@ -253,6 +253,11 @@ pub(crate) async fn join_softap_with_password(
                 );
                 break profile_id;
             }
+            // A mobile join belongs to one system consent dialog. A declined or
+            // expired request must return control before another request is made.
+            Err(error) if cfg!(any(target_os = "android", target_os = "ios")) => {
+                return Err(restore_after_failure(state, &restore, error).await);
+            }
             Err(error) => last_join_error = error,
         }
         diagnostics::event(

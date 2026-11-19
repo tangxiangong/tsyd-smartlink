@@ -158,11 +158,17 @@ pub enum WifiOnboardingStartRequest {
         generation: u64,
         peripheral_id: String,
         advertised_name: String,
+        /// 手机端无法读取系统 Wi-Fi 凭据，由用户输入目标网络；桌面端留空，自动读取。
+        target_ssid: Option<String>,
+        target_password: Option<String>,
     },
     Softap {
         generation: u64,
         soft_ap_ssid: String,
         pairing_pin: String,
+        /// 同 Ble：手机端由用户输入的目标网络凭据。
+        target_ssid: Option<String>,
+        target_password: Option<String>,
     },
 }
 
@@ -181,24 +187,38 @@ impl WifiOnboardingStartRequest {
     }
 }
 
+fn zeroize_option(value: &mut Option<String>) {
+    if let Some(value) = value.as_mut() {
+        value.zeroize();
+    }
+}
+
 impl Drop for WifiOnboardingStartRequest {
     fn drop(&mut self) {
         match self {
             Self::Ble {
                 peripheral_id,
                 advertised_name,
+                target_ssid,
+                target_password,
                 ..
             } => {
                 peripheral_id.zeroize();
                 advertised_name.zeroize();
+                zeroize_option(target_ssid);
+                zeroize_option(target_password);
             }
             Self::Softap {
                 soft_ap_ssid,
                 pairing_pin,
+                target_ssid,
+                target_password,
                 ..
             } => {
                 soft_ap_ssid.zeroize();
                 pairing_pin.zeroize();
+                zeroize_option(target_ssid);
+                zeroize_option(target_password);
             }
         }
     }

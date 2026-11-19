@@ -497,7 +497,7 @@ fn endpoint(request: &WifiConnectRequest) -> Result<String, String> {
     Ok(format!("{host}:{}", request.port))
 }
 
-fn validate_pairing_pin(pairing_pin: &str) -> Result<(), String> {
+pub(crate) fn validate_pairing_pin(pairing_pin: &str) -> Result<(), String> {
     if pairing_pin.len() == PAIRING_PIN_LEN && pairing_pin.bytes().all(|byte| byte.is_ascii_digit())
     {
         Ok(())
