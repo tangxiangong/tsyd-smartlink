@@ -14,6 +14,7 @@ import { flushRuntimeLogs, frontendLogUnavailable, logError, type DiagnosticHeal
 import { invoke } from "./lib/runtime-host";
 import type { ThemeMode } from "./lib/types";
 import type { Preferences, Translate } from "./preferences";
+import { macosLiquidGlass } from "./ui/appearance";
 import { Action, Badge, Choice, Copy, Modal, NavigationRow, Toggle } from "./ui/controls";
 import { AppIcon } from "./ui/AppIcon";
 
@@ -568,6 +569,7 @@ export function HelpWindow(props: {
   const narrow = signal(false);
   let article: ScrollRef | undefined;
   const windows = platform.os === "windows";
+  const hasWindowMaterial = windows || platform.os === "macos";
 
   function navigate(id: HelpTopicId) {
     if (props.topic === id) article?.scrollTo({ y: 0, animated: false });
@@ -582,11 +584,13 @@ export function HelpWindow(props: {
 
   return <Window id="help" open={isOpen()} title={content().title}
     defaultSize={{ width: 900, height: 660 }} minSize={{ width: 640, height: 420 }} defaultPosition="center"
+    backdrop={hasWindowMaterial ? "window" : undefined}
     ref={window => { narrow.set((window.state()?.contentBounds.size.width ?? 900) <= 700); window.focus(); }}
     onBoundsChange={({ bounds }) => narrow.set(bounds.size.width <= 700)}
     onOpenChange={event => { if (!event.open) props.setTopic(null); }}>
-    <View class="flex-row min-h-0 flex-1 bg-background">
-      <Scroll class="shrink-0 border-r border-border bg-sidebar" style={{ width: narrow() ? 160 : 190 }}
+    <View class="flex-row min-h-0 flex-1">
+      <Scroll class={`shrink-0 border-r border-border ${macosLiquidGlass ? "bg-transparent" : hasWindowMaterial ? "bg-chrome-fill" : "bg-sidebar"}`}
+        style={{ width: narrow() ? 160 : 190, glassEffect: macosLiquidGlass ? "regular" : undefined }}
         contentClass="px-[10px] py-[14px]">
         <Tabs class="gap-0.5" accessibilityLabel={content().contents}>
           <Each of={helpTopicIds}>{id => (
@@ -602,7 +606,7 @@ export function HelpWindow(props: {
           )}</Each>
         </Tabs>
       </Scroll>
-      <Scroll class="min-w-0 flex-1 border border-transparent focus-visible:border-ring" focusable
+      <Scroll class="min-w-0 flex-1 border border-transparent bg-background focus-visible:border-ring" focusable
         role="region" accessibilityLabel={topic().title} ref={scroll => { article = scroll; }}
         contentClass={narrow() ? "p-5" : "px-8 pb-10 pt-7"}>
         <HelpArticle topic={props.topic ?? "start"} openRequest={props.openRequest} narrow={narrow()} preferences={props.preferences} />

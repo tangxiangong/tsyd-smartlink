@@ -1,7 +1,8 @@
 import { Text, View, effect, platform, reduceMotion, safeArea, signal, type JSX } from "nsh";
-import { Button, Checkbox, DatePicker, Dialog, Input, Progress, Select, Sheet, Switch, Tab, Tabs, Tooltip, type SelectItem } from "nsh/base";
+import { Button, Checkbox, DatePicker, Dialog, Input, Progress, Select, Sheet, Switch, Tab, Tabs, Tooltip, type SelectEntry, type SelectItem } from "nsh/base";
 import { SegmentedControl } from "nsh/mobile";
 import { AppIcon, type AppIconName, type Tone } from "./AppIcon";
+import { floatingSurfaceClass, floatingSurfaceStyle, macosLiquidGlass } from "./appearance";
 
 /** 手机端按 iOS 44pt / Android 48dp 的触控尺寸放大控件，桌面端保持紧凑。 */
 export const mobile = !platform.desktop;
@@ -9,6 +10,12 @@ const press = "active:opacity-75 focus-visible:border-ring disabled:opacity-45 t
 const button = `flex-row shrink-0 items-center justify-center gap-2 rounded-(--radius) border border-transparent ${mobile ? "h-11 px-4" : "h-8 px-3"}`;
 const controlHeight = mobile ? "h-11" : "h-8";
 const controlText = mobile ? "text-[15px]" : "text-sm";
+const macos = platform.os === "macos";
+const popupBackground = floatingSurfaceClass ?? "bg-popover";
+const choicePopupFrame = macosLiquidGlass ? "rounded-(--radius-dialog) shadow-md" : "rounded-(--radius) border border-border";
+const choiceItemHeight = macos ? "min-h-8 py-1" : controlHeight;
+const choiceSelection = macos ? "group selected:font-semibold"
+  : platform.os === "windows" ? "selected:font-semibold" : "selected:text-primary";
 const variants = {
   primary: { surface: "bg-primary hover:opacity-85", text: "text-primary-foreground", icon: "primary-foreground" },
   quiet: { surface: "bg-transparent hover:bg-muted selected:bg-muted", text: "text-foreground", icon: "foreground" },
@@ -130,6 +137,13 @@ export function Field(props: {
   </View>;
 }
 
+function renderMacChoice(item: SelectEntry) {
+  return <View class="min-w-0 flex-1 flex-row items-center gap-1">
+    <Text class="w-4 shrink-0 text-center font-semibold opacity-0 group-selected:opacity-100" accessible={false}>✓</Text>
+    <Text class="min-w-0 flex-1">{item.title}</Text>
+  </View>;
+}
+
 export function Choice(props: {
   label: string;
   value: string | null;
@@ -146,8 +160,9 @@ export function Choice(props: {
     <If when={!props.hideLabel}><Text class="text-xs font-semibold text-muted-foreground">{props.label}</Text></If>
     <Select accessibilityLabel={props.label} value={props.value} items={props.items}
       class="w-full disabled:opacity-45" disabled={props.disabled} onOpen={props.onOpen}
-      popupClass="rounded-(--radius) border border-border bg-popover p-1"
-      itemClass={`${controlHeight} rounded-(--radius) px-2 ${controlText} text-foreground focus:bg-muted selected:text-primary disabled:opacity-45`}
+      popupClass={`${choicePopupFrame} ${popupBackground} p-1`} popupStyle={floatingSurfaceStyle}
+      itemClass={`${choiceItemHeight} rounded-(--radius) px-2 ${controlText} text-foreground focus:bg-muted ${choiceSelection} disabled:opacity-45`}
+      renderItem={macos ? renderMacChoice : undefined}
       onChange={event => { if (event.value !== null) props.onChange(event.value); }}
       trigger={<View class={`flex-row ${controlHeight} items-center justify-between gap-2 rounded-(--radius-field) border border-input bg-action-surface px-2 hover:bg-muted transition-colors duration-150 motion-reduce:transition-none`}>
         <Text class={`min-w-0 shrink ${controlText} ${selected() === undefined && props.placeholder ? "text-muted-foreground" : "text-foreground"}`} style={{ numberOfLines: 1 }}>{title()}</Text>
@@ -330,7 +345,7 @@ export function DateChoice(props: {
       dateFormat="%Y-%m-%d" align="start" offset={6}
       disabledMatcher={{ before: props.before, after: props.after }}
       previousAccessibilityLabel={props.previousMonthLabel} nextAccessibilityLabel={props.nextMonthLabel}
-      popupClass="rounded-(--radius-card) border border-border bg-popover p-3 shadow-md"
+      popupClass={`rounded-(--radius-card) border border-border ${popupBackground} p-3 shadow-md`} popupStyle={floatingSurfaceStyle}
       headerClass="flex-row items-center gap-2 justify-between" rowClass="flex-row gap-1"
       monthClass="gap-1" itemClass={`${mobile ? "h-10 min-w-10" : "h-8 min-w-8"} rounded-(--radius) border border-transparent text-xs text-foreground tabular-nums hover:bg-muted selected:bg-primary selected:text-primary-foreground disabled:opacity-45 focus-visible:border-ring`}
       trigger={<View class={`${controlHeight} w-full flex-row items-center justify-between gap-2 rounded-(--radius-field) border border-input bg-action-surface px-2 hover:bg-muted focus-visible:border-ring active:opacity-75`}>

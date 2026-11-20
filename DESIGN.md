@@ -16,6 +16,8 @@ macOS、Windows（主要）、Linux、iOS、Android。桌面一族：指针与�
   标签用 `MEDIUM`，读数用 `SEMIBOLD`，不使用 `BLACK`/`EXTRA_BOLD` 和字间距放大。
 - 间距：控件内部 4–8pt，同组 12pt，组间 16pt，区块之间 24pt（`gap-6`）。
 - 面板只套一层：已经在对话框或面板内的分区用 `Section plain`，不再画边框卡片。
+- 桌面窗口使用系统窗口材质。macOS 26 起，侧栏、工具栏导航按钮和临时浮层使用标准液态玻璃，旧系统使用 AppKit 模糊材质。
+- Windows 主窗和帮助窗口使用 Mica，下拉菜单、日期选择器和紧凑浮层使用窗内背景模糊。监护工作区、表格、报警条目和长表单使用实底。
 
 ## 手机端（iOS / Android）
 

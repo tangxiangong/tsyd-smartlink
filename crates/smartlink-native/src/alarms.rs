@@ -55,6 +55,12 @@ pub fn AlarmHistoryContent(
     props: AlarmHistoryContentProps,
     cx: Scope<AlarmHistoryContentEvent>,
 ) -> impl IntoElement {
+    // macOS 的历史浮层要容纳设备名、标题和两行说明，较长记录仍由列表滚动展示。
+    let row_estimate = if cfg!(target_os = "macos") {
+        96.0
+    } else {
+        64.0
+    };
     view()
         .label(props.title)
         .role(AccessibilityRole::Region)
@@ -230,11 +236,11 @@ pub fn AlarmHistoryContent(
                         .rows
                         .with(|rows| rows.iter().map(|row| row.key.clone()).collect::<Vec<_>>())
                 })
-                .estimated_item_size(px(64.0))
+                .estimated_item_size(px(row_estimate))
                 .h(move || {
                     px(props
                         .rows
-                        .with(|rows| (rows.len() as f32 * 64.0).min(304.0)))
+                        .with(|rows| (rows.len() as f32 * row_estimate).min(304.0)))
                 })
                 .min_h(px(0.0))
                 .flex_shrink(1.0)

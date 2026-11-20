@@ -15,6 +15,7 @@ import { paginationItems } from "./lib/log-view";
 import type { LogExportFormat } from "./lib/commands";
 import type { HistoryFilters, LogLevel, MachineLog } from "./lib/types";
 import type { Preferences } from "./preferences";
+import { compactDialogBackdropClass, compactDialogSurfaceClass, compactDialogTextClass, floatingSurfaceStyle } from "./ui/appearance";
 import { Action, Choice, Copy, DateChoice, EmptyState, InfoLine, Modal, Notice, Spinner, mobile } from "./ui/controls";
 import { AppIcon } from "./ui/AppIcon";
 import { historyPageSize, type LogController } from "./log-controller";
@@ -216,11 +217,12 @@ export function LogView(props: {
       </Modal>
     </If>
     <Dialog open={!mobile && props.active && selectFormat()} accessibilityLabel={t("logs.exportFormatTitle")}
-      class="m-auto w-96 max-w-[95%] shrink-1 gap-3 rounded-(--radius-card) border border-border bg-popover p-5"
-      backdropClass="bg-overlay" animation={reduceMotion() ? "none" : "fade"}
+      class={`m-auto w-96 max-w-[95%] shrink-1 gap-3 rounded-(--radius-card) border border-border ${compactDialogSurfaceClass ?? "bg-popover"} p-5`}
+      style={floatingSurfaceStyle}
+      backdropClass={compactDialogBackdropClass} animation={reduceMotion() ? "none" : "fade"}
       onOpenChange={({ open }) => { if (!open) selectFormat.set(false); }}>
       <Text class="text-lg font-extrabold text-popover-foreground" role="header">{t("logs.exportFormatTitle")}</Text>
-      <Copy text={t(syringe ? "logs.exportAllFormatHint" : "logs.exportFormatHint")} />
+      <Text class={`text-sm ${compactDialogTextClass}`}>{t(syringe ? "logs.exportAllFormatHint" : "logs.exportFormatHint")}</Text>
       <Each of={formats}>{format => (
         <Button class="min-h-9 flex-row items-center justify-between gap-3 rounded-(--radius) border border-border bg-card px-3 py-1.5 hover:bg-muted focus-visible:border-ring active:opacity-75"
           onPress={() => {

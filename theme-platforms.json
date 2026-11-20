@@ -64,7 +64,7 @@
       "error-surface": "#f3e4e3",
       "warning-border": "#744b0084",
       "error-border": "#a7221784",
-      "chrome-fill": "#e1e4eaf0"
+      "chrome-fill": "#f3f3f3e8"
     },
     "dark": {
       "surface": "#272727",
@@ -87,7 +87,7 @@
       "error-surface": "#3d302f",
       "warning-border": "#f2c16684",
       "error-border": "#ff918784",
-      "chrome-fill": "#1c1e22f5"
+      "chrome-fill": "#1c1e22e0"
     }
   },
   "ios": {

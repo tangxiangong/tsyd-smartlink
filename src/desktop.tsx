@@ -18,6 +18,7 @@ import { createPreferences } from "./preferences";
 import { createRuntime } from "./runtime";
 import { createUpdates, Settings, HelpWindow, About, UpdateDialog } from "./settings";
 import { helpContent, type HelpTopicId } from "./lib/help-content";
+import { compactDialogBackdropClass, compactDialogSurfaceClass, compactDialogTextClass, floatingSurfaceStyle } from "./ui/appearance";
 import { Action, Notice } from "./ui/controls";
 import { AppIcon, appIconAsset, deviceIcon } from "./ui/AppIcon";
 import { createWorkspace } from "./workspace";
@@ -59,9 +60,7 @@ export function SmartLinkDesktop() {
   const win = currentWindow();
   const mac = platform.os === "macos";
   if (mac) {
-    win.set({ titleBar: { style: "hidden", height: 56, controlsOffset: { x: 16, y: 22 } }, backdrop: "window" });
-  } else if (platform.os === "windows") {
-    win.set({ backdrop: "window" });
+    win.set({ titleBar: { style: "hidden", height: 56, controlsOffset: { x: 16, y: 22 } } });
   }
   effect(() => win.set({ title: t("app.title") }));
   void ready.then(() => { if (capabilityRequest === 0) return refreshCapabilities(); });
@@ -225,8 +224,8 @@ export function SmartLinkDesktop() {
       alarmsLabel={t("status.activeAlarms", { count: alarmCount() })}
       historyLabel={historyLabel()} historyOpen={alarms.open()}
       skipLabel={t("app.skipToMain")} sessionNotice={workspace.sessionNotice()}
-      historyPanel={<AlarmHistory state={alarms} preferences={preferences} sourceId={alarmSource()}
-        showDeviceName={workspace.activePage() === "overview"} />}
+      renderHistoryPanel={showDeviceName => <AlarmHistory state={alarms} preferences={preferences} sourceId={alarmSource()}
+        showDeviceName={showDeviceName} />}
       warningLabel={`${t("realtime.warning")} ${alarmHistoryCounts().warning}`} faultLabel={`${t("realtime.faultLabel")} ${alarmHistoryCounts().error}`}
       navigationLabel={t("device.switcher")} overviewLabel={t("nav.connectShort")}
       settingsLabel={t("settings.title")} resizeLabel={t("device.resizeSidebar")}
@@ -295,8 +294,8 @@ export function SmartLinkDesktop() {
     </If>
     <If when={forget()}>{target => (
       <Dialog open accessibilityLabel={t("device.forgetTitle")}
-        class="m-auto max-h-[90%] max-w-[95%] shrink-1 rounded-(--radius-dialog) border border-border bg-surface p-6"
-        style={{ width: 448 }} backdropClass="bg-overlay" animation={reduceMotion() ? "none" : "fade"}
+        class={`m-auto max-h-[90%] max-w-[95%] shrink-1 rounded-(--radius-dialog) border border-border ${compactDialogSurfaceClass ?? "bg-surface"} p-6`}
+        style={{ ...floatingSurfaceStyle, width: 448 }} backdropClass={compactDialogBackdropClass} animation={reduceMotion() ? "none" : "fade"}
         closeOnEscape={!forgetting()} closeOnBackdropPress={!forgetting()}
         onOpenChange={({ open }) => { if (!open) closeForget(target().reopenDevices); }}>
         <View class="size-12 items-center justify-center rounded-2xl bg-destructive/10">
@@ -304,7 +303,7 @@ export function SmartLinkDesktop() {
         </View>
         <Text class="mt-4 text-xl font-semibold text-foreground" role="header">{t("device.forgetTitle")}</Text>
         <Text class="mt-2 text-sm font-semibold text-foreground">{target().name}</Text>
-        <Text class="mt-2 text-sm leading-6 text-muted-foreground">{t("device.forgetDescription")}</Text>
+        <Text class={`mt-2 text-sm leading-6 ${compactDialogTextClass}`}>{t("device.forgetDescription")}</Text>
         <If when={forgetError()}>{message => (
           <View class="mt-4"><Notice message={message()} tone="destructive" /></View>
         )}</If>

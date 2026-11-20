@@ -8,16 +8,36 @@ use nsh_base::{
     PopoverEvent, ResizeHandleState, popover, resize_handle as native_resize_handle, theme,
 };
 use nsh_core::{
-    AccessibilityActionDef, AccessibilityValue, ResizeMode,
+    AccessibilityActionDef, AccessibilityValue, GlassEffect, ResizeMode,
     element::{
-        ImageSrc,
+        ImageSrc, Renderer,
         desktop::{title_bar, window_state},
     },
+    platform::Os,
     prelude::*,
 };
 
 const SIDEBAR_MIN: f32 = 160.0;
 const SIDEBAR_STEP: f32 = 10.0;
+
+fn macos_liquid_glass() -> bool {
+    os() == Os::MacOs && os_version().0 >= 26
+}
+
+fn floating_surface<S: Styled>(surface: S, fill: fn() -> AdaptiveColor) -> S {
+    match os() {
+        Os::MacOs => surface
+            .glass_effect(GlassEffect::Regular)
+            .backdrop_blur(px(24.0))
+            .style_when(macos_liquid_glass(), |style| {
+                style.bg(move || fill().opacity(0.4))
+            }),
+        Os::Windows => surface
+            .backdrop_blur(px(24.0))
+            .bg(move || fill().opacity(0.9)),
+        _ => surface.bg(fill),
+    }
+}
 
 /// 当前页面和顶栏的本地化显示数据。
 #[derive(Clone, Copy, Debug, PartialEq, Props)]
@@ -36,8 +56,8 @@ pub struct DesktopShellProps {
     pub history_label: Prop<Option<SharedString>>,
     /// 历史面板的展开状态。
     pub history_open: Prop<bool>,
-    /// 报警历史的原生列表内容。
-    pub history_panel: Prop<Option<Slot>>,
+    /// 展开时渲染报警历史列表，参数指示是否显示设备名。
+    pub render_history_panel: Prop<Option<Renderer<bool>>>,
     /// 跳过导航时的入口名称。
     pub skip_label: Prop<SharedString>,
     /// 当前会话的全局通知。
@@ -110,7 +130,7 @@ pub fn DesktopShell(props: DesktopShellProps, cx: Scope<DesktopShellEvent>) -> i
     view()
         .flex_1()
         .min_h(px(0.0))
-        // 顶栏、导轨和工作区外缘共用同一层窗口材质。
+        // 窗口材质透过外壳底色，工作区单独保持实底。
         .bg(chrome_color)
         .child(jump_to_main)
         .child(toolbar(props, cx))
@@ -178,6 +198,9 @@ fn toolbar(props: DesktopShellProps, cx: Scope<DesktopShellEvent>) -> View {
                 .w_9()
                 .h_9()
                 .px_0()
+                .style_when(macos_liquid_glass(), |style| {
+                    style.rounded_full().glass_effect(GlassEffect::Regular)
+                })
                 .accessibility_label(move || Some(props.toggle_label.get()))
                 .on_press(move || cx.emit(DesktopShellEvent::ToggleSidebar))
                 .child(icon(props.toggle_icon, 16.0, toolbar_foreground)),
@@ -310,16 +333,18 @@ fn alarm_history_button(
     props: DesktopShellProps,
     cx: Scope<DesktopShellEvent>,
 ) -> impl IntoElement {
-    let trigger = action(ButtonStyle::Quiet)
-        .h_10()
-        .px(px(10.0))
-        .gap(px(6.0))
-        .rounded_full()
-        .border_color(move || ShellTone::Warning.color().opacity(0.5))
-        .bg(move || theme().card)
-        .accessibility_label(props.history_label)
-        .child(badge(props.warning_label, || ShellTone::Warning).self_center())
-        .child(badge(props.fault_label, || ShellTone::Destructive).self_center());
+    let trigger = floating_surface(
+        action(ButtonStyle::Quiet)
+            .h_10()
+            .px(px(10.0))
+            .gap(px(6.0))
+            .rounded_full()
+            .border_color(move || ShellTone::Warning.color().opacity(0.5)),
+        || theme().card,
+    )
+    .accessibility_label(props.history_label)
+    .child(badge(props.warning_label, || ShellTone::Warning).self_center())
+    .child(badge(props.fault_label, || ShellTone::Destructive).self_center());
     let panel = element_ref();
 
     popover()
@@ -333,7 +358,12 @@ fn alarm_history_button(
         .offset(px(10.0))
         .margin(px(20.0))
         .close_on_press_outside(false)
-        .popup_class("w-[400px] max-w-full overflow-hidden rounded-(--radius) border border-border bg-popover shadow-2xl")
+        .popup_class(if macos_liquid_glass() {
+            "w-[400px] max-w-full overflow-hidden rounded-(--radius-dialog) shadow-md"
+        } else {
+            "w-[400px] max-w-full overflow-hidden rounded-(--radius) border border-border shadow-2xl"
+        })
+        .popup_style(|style| floating_surface(style, || theme().popover))
         .trigger(trigger)
         .on_open(move || panel.focus())
         .on_open_change(move |event: &PopoverEvent| {
@@ -342,7 +372,16 @@ fn alarm_history_button(
             }
         })
         // Popover 在 Escape、胶囊切换或清除全部时负责还原触发器焦点。
-        .child(props.history_panel.place(move |slot| slot.focusable(true).element_ref(&panel)))
+        .child(dynamic(move || {
+            props.render_history_panel.get().map(|render| {
+                render
+                    .render("alarm-history", props.overview_active.get())
+                    .role(AccessibilityRole::Region)
+                    .optional_label(props.history_label)
+                    .focusable(true)
+                    .element_ref(&panel)
+            })
+        }))
 }
 
 fn sidebar(
@@ -352,12 +391,26 @@ fn sidebar(
     cx: Scope<DesktopShellEvent>,
 ) -> View {
     let collapsed = props.collapsed;
+    let liquid_glass = macos_liquid_glass();
     view()
         .w(move || px(if collapsed.get() { 56.0 } else { width.get() }))
         .min_h(px(0.0))
         .flex_shrink(0.0)
         .px_2()
         .py_3()
+        .app_class(if liquid_glass {
+            "rounded-(--radius-workspace)"
+        } else {
+            ""
+        })
+        .style_when(liquid_glass, |style| {
+            style
+                .mt_1()
+                .mr(px(6.0))
+                .mb(px(6.0))
+                .glass_effect(GlassEffect::Regular)
+                .bg(|| chrome_color().opacity(0.4))
+        })
         .role(AccessibilityRole::Navigation)
         .label(props.navigation_label)
         .child(navigation_button(

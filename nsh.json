@@ -14,6 +14,7 @@
   },
   "theme": "./theme.json",
   "window": {
+    "backdrop": "window",
     "defaultSize": {
       "width": 1200,
       "height": 900
