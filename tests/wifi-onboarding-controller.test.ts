@@ -29,6 +29,7 @@ function capabilities(
     generation,
     bluetoothAdapterAvailable: unavailable !== "ble",
     wifiAdapterAvailable: unavailable !== "softap",
+    currentWifiPasswordSaved: false,
     currentWifiSsid: "Clinic-2G",
     systemProvisioningProtocols: [],
     methods: {
@@ -72,6 +73,7 @@ function createClient(overrides: Partial<WifiOnboardingClient> = {}) {
       calls.capabilities.push(generation);
       return capabilities(generation);
     },
+    forgetSavedPassword: async () => {},
     scanSoftAp: async ({ generation }) => {
       calls.scans.push(generation);
       return [];
@@ -213,6 +215,37 @@ describe("WifiOnboardingController", () => {
     expect(connected).toBe(false);
     expect(controller.snapshot().error?.code).toBe("methodUnavailable");
     expect(inputs).toEqual([passwordInput, systemInput]);
+  });
+
+  test("reuses a saved password and requests fresh input after rejection", async () => {
+    const inputs: Array<MobileWifiOnboardingInput | undefined> = [];
+    const { client } = createClient({
+      capabilities: async ({ generation }) => ({ ...capabilities(generation), currentWifiPasswordSaved: true }),
+      start: async (_, input) => {
+        inputs.push(input);
+        throw { code: "wifiAuthenticationFailed", retryable: true };
+      },
+    });
+    const controller = new WifiOnboardingController(client);
+    await controller.prepare();
+    await controller.start({ method: "softap", softApSsid: "TS-3003E12345678-SETUP", pairingPin: "345678" });
+    expect(inputs).toEqual([{ kind: "savedPassword", expectedSsid: "Clinic-2G" }]);
+    expect(controller.snapshot().capabilities?.currentWifiPasswordSaved).toBe(false);
+  });
+
+  test("marks the current network saved only after the keyring accepts the password", async () => {
+    for (const wifiPasswordSaved of [false, true]) {
+      const { client } = createClient({
+        start: async request => ({ ...result(request.generation, request.method), wifiPasswordSaved }),
+      });
+      const controller = new WifiOnboardingController(client);
+      await controller.prepare();
+      await controller.start(
+        { method: "softap", softApSsid: "TS-3003E12345678-SETUP", pairingPin: "345678" },
+        undefined, { kind: "password", expectedSsid: "Clinic-2G", password: "test-only" },
+      );
+      expect(controller.snapshot().capabilities?.currentWifiPasswordSaved).toBe(wifiPasswordSaved);
+    }
   });
 
   test("keeps generations monotonic across remounted controllers", async () => {

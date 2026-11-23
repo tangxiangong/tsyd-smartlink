@@ -3,6 +3,7 @@
 mod alarms;
 mod bridge;
 mod device;
+mod legacy_storage;
 mod logs;
 mod monitor;
 mod platform;
@@ -15,6 +16,8 @@ use nsh_core::prelude::*;
 fn native(registry: &mut Registry) {
     registry
         .assets(release::NOTES_ASSETS)
+        .module::<release::Release>()
+        .module::<legacy_storage::LegacyStorage>()
         .class::<bridge::SmartLink>()
         .register::<monitor::MonitorMetric>()
         .register::<monitor::CprMonitorPanel>()

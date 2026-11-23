@@ -8,7 +8,7 @@ import {
 import type { ThemeMode } from "./lib/types";
 import { logError } from "./lib/runtime-log";
 
-const localeKey = "tsyd-smartlink.locale";
+export const localeKey = "tsyd-smartlink.locale";
 const themeKey = "tsyd-smartlink.theme";
 export type Translate = (key: I18nKey, values?: TranslationValues) => string;
 
@@ -26,7 +26,7 @@ export function createPreferences() {
     );
     setLocale(savedLocale === null ? locale() : normalizeLocale(savedLocale));
     if (savedTheme === "light" || savedTheme === "dark") theme.set(savedTheme);
-    notifications.set(loadNotificationSettings({ getItem: () => storedNotifications, setItem() {} }));
+    notifications.set(loadNotificationSettings({ getItem: () => storedNotifications }));
   }
 
   function selectLocale(value: string) {

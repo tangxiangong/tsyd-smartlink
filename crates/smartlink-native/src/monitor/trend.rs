@@ -43,7 +43,7 @@ impl TrendKind {
             Self::Depth => "chart-1",
             Self::Rate => "chart-2",
             Self::TidalVolume => "chart-3",
-            Self::Etco2 => "warning",
+            Self::Etco2 => "chart-4",
         }
     }
 }
@@ -196,9 +196,9 @@ fn y_axis(ticks: Memo<Vec<f64>>, right: bool) -> impl IntoElement {
             display(Some(value)).into()
         })))
         .label_class(Some(if right {
-            "text-[11px] font-extrabold text-muted-foreground pl-1".into()
+            "text-[11px] font-semibold text-muted-foreground pl-1".into()
         } else {
-            "text-[11px] font-extrabold text-muted-foreground pr-1".into()
+            "text-[11px] font-semibold text-muted-foreground pr-1".into()
         }))
         .line_class(Some("w-px bg-border".into()))
         .tick_class(Some("w-1.5 h-px bg-border".into()))
@@ -396,7 +396,7 @@ pub(super) fn chart(
                         })
                     })))
                     .label_class(Some(
-                        "text-[11px] font-bold text-muted-foreground pt-1".into(),
+                        "text-[11px] font-semibold text-muted-foreground pt-1".into(),
                     ))
                     .line_class(Some("h-px bg-border".into()))
                     .tick_class(Some("h-1 w-px bg-border".into()))
@@ -444,7 +444,7 @@ pub(super) fn chart(
                 .flex_none()
                 .truncate()
                 .text_sm()
-                .font_weight(FontWeight::BOLD)
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(move || theme().foreground),
         )
         .child(

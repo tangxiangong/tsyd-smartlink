@@ -106,7 +106,7 @@ fn minimized_export(
                 .child(
                     text(props.title)
                         .text_xs()
-                        .font_weight(FontWeight::EXTRA_BOLD)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(move || theme().foreground),
                 )
                 .child(
@@ -165,7 +165,7 @@ fn expanded_export(
                         .min_w(px(0.0))
                         .child(
                             text(props.title)
-                                .font_weight(FontWeight::EXTRA_BOLD)
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_sm()
                                 .number_of_lines(1)
                                 .text_color(move || theme().foreground),
@@ -184,7 +184,7 @@ fn expanded_export(
                                 })
                         })
                         .text_sm()
-                        .font_weight(FontWeight::EXTRA_BOLD)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(move || theme().primary)
                         .app_class("tabular-nums")
                     },

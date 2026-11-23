@@ -1,9 +1,12 @@
 //! 按旧版呈现右下报警历史和重叠提醒，由会话状态处理关闭、清除和通知。
 
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::{PointerEvents, prelude::*};
 
-use crate::platform::control_target_size;
+use crate::{
+    platform::control_target_size,
+    shell::{ButtonStyle, action as shell_action},
+};
 
 /// 一条报警历史的显示内容。
 #[derive(Clone, Debug, PartialEq, JsObject)]
@@ -82,8 +85,8 @@ pub fn AlarmHistoryContent(
                         .text_color(move || theme().foreground),
                 )
                 .child(
-                    button()
-                        .app_class(ACTION_CLASS)
+                    shell_action(ButtonStyle::Danger)
+                        .h(target_size)
                         .min_h(target_size)
                         .px_2()
                         .disabled(move || props.rows.with(Vec::is_empty))
@@ -207,8 +210,8 @@ pub fn AlarmHistoryContent(
                                             .tabular_nums(),
                                         )
                                         .child(
-                                            button()
-                                                .app_class(ACTION_CLASS)
+                                            shell_action(ButtonStyle::Danger)
+                                                .h(target_size)
                                                 .min_h(target_size)
                                                 .px_2()
                                                 .disabled(move || row.with(Option::is_none))
@@ -252,8 +255,6 @@ pub fn AlarmHistoryContent(
             },
         ))
 }
-
-const ACTION_CLASS: &str = "h-6 shrink-0 items-center justify-center rounded-(--radius) border border-transparent hover:bg-destructive/10 active:opacity-75 focus-visible:border-ring disabled:opacity-45";
 
 /// 一条当前报警的简短提示。
 #[derive(Clone, Debug, PartialEq, JsObject)]
@@ -383,10 +384,11 @@ pub fn AlarmNoticeList(
                     .child(when(
                         move || row.with(|value| value.dismiss_label.is_some()),
                         move || {
-                            button()
-                                .app_class(ACTION_CLASS)
+                            shell_action(ButtonStyle::Danger)
                                 .w(dismiss_target)
+                                .h(dismiss_target)
                                 .min_h(dismiss_target)
+                                .px_0()
                                 .rounded_full()
                                 .accessibility_label(move || {
                                     row.with(|value| value.dismiss_label.clone())
@@ -414,7 +416,7 @@ fn severity_tag(
         .rounded_full()
         .px_2()
         .py(px(2.0))
-        .bg(move || severity_color(error()).opacity(0.12))
+        .bg(move || severity_surface(error()))
         .child(
             text(label)
                 .text_xs()
@@ -435,5 +437,18 @@ fn severity_color(error: bool) -> AdaptiveColor {
         theme.destructive
     } else {
         theme.color("warning").unwrap_or(theme.foreground)
+    }
+}
+
+fn severity_surface(error: bool) -> AdaptiveColor {
+    let theme = theme();
+    if error {
+        theme
+            .color("error-surface")
+            .unwrap_or_else(|| theme.destructive.opacity(0.14))
+    } else {
+        theme
+            .color("warning-surface")
+            .unwrap_or_else(|| severity_color(false).opacity(0.14))
     }
 }

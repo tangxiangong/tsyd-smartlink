@@ -16,6 +16,7 @@ import info from "../../shared/assets/icons/info.svg";
 import infusionPump from "../../shared/assets/icons/infusion-pump.svg";
 import injectionPump from "../../shared/assets/icons/injection-pump.svg";
 import language from "../../shared/assets/icons/language.svg";
+import menu from "../../shared/assets/icons/menu.svg";
 import link from "../../shared/assets/icons/link.svg";
 import moon from "../../shared/assets/icons/moon.svg";
 import plus from "../../shared/assets/icons/plus.svg";
@@ -48,6 +49,7 @@ const assets = {
   "infusion-pump": infusionPump,
   "injection-pump": injectionPump,
   language,
+  menu,
   link,
   moon,
   plus,

@@ -1,14 +1,15 @@
 //! 顶栏、侧栏、设备选项及可调整的侧栏分隔线。
 
 use super::{
-    ButtonStyle, ShellTone, action, action_text, badge, chrome_color, hinted_action, icon,
+    ButtonStyle, ShellTone, action, action_text, badge, chrome_color, hinted_action, icon, muted,
     workspace_color,
 };
 use nsh_base::{
     PopoverEvent, ResizeHandleState, popover, resize_handle as native_resize_handle, theme,
 };
 use nsh_core::{
-    AccessibilityActionDef, AccessibilityValue, GlassEffect, ResizeMode,
+    AccessibilityActionDef, AccessibilityValue, GlassEffect, MacOsBackdrop, MacOsBackdropBlending,
+    MacOsBackdropMaterial, MacOsBackdropState, ResizeMode,
     element::{
         ImageSrc, Renderer,
         desktop::{title_bar, window_state},
@@ -24,17 +25,30 @@ fn macos_liquid_glass() -> bool {
     os() == Os::MacOs && os_version().0 >= 26
 }
 
+fn macos_legacy_backdrop() -> bool {
+    os() == Os::MacOs && os_version().0 < 26
+}
+
+fn macos_backdrop(
+    material: MacOsBackdropMaterial,
+    blending: MacOsBackdropBlending,
+) -> MacOsBackdrop {
+    let mut backdrop = MacOsBackdrop::default();
+    backdrop.material = material;
+    backdrop.blending = blending;
+    backdrop.state = MacOsBackdropState::FollowsWindowActiveState;
+    backdrop
+}
+
 fn floating_surface<S: Styled>(surface: S, fill: fn() -> AdaptiveColor) -> S {
     match os() {
-        Os::MacOs => surface
+        Os::MacOs if macos_liquid_glass() => surface
             .glass_effect(GlassEffect::Regular)
-            .backdrop_blur(px(24.0))
-            .style_when(macos_liquid_glass(), |style| {
-                style.bg(move || fill().opacity(0.4))
-            }),
+            .backdrop_blur(px(24.0)),
+        Os::MacOs => surface.backdrop_blur(px(24.0)),
         Os::Windows => surface
             .backdrop_blur(px(24.0))
-            .bg(move || fill().opacity(0.9)),
+            .bg(move || fill().opacity(0.92)),
         _ => surface.bg(fill),
     }
 }
@@ -94,6 +108,12 @@ pub struct DesktopShellProps {
     /// 设置入口图标。
     #[prop(default = ImageSrc::from(""))]
     pub settings_icon: Prop<ImageSrc>,
+    /// Windows 与 Linux 工具栏末端“主菜单”按钮的名称；为空时不显示（macOS 用系统菜单栏）。
+    #[prop(default = None)]
+    pub menu_label: Prop<Option<SharedString>>,
+    /// 主菜单按钮图标。
+    #[prop(default = ImageSrc::from(""))]
+    pub menu_icon: Prop<ImageSrc>,
     /// 由应用会话按键挂载的设备行。
     pub device_items: Prop<Option<Slot>>,
     /// 当前工作区页面。
@@ -109,6 +129,9 @@ pub enum DesktopShellEvent {
     Overview,
     /// 打开设置。
     Settings,
+    /// 打开主菜单（Windows、Linux）。
+    #[args(x, y)]
+    Menu(f32, f32),
     /// 用户切换历史面板的展开状态。
     #[args(open)]
     AlarmHistoryOpen(bool),
@@ -117,9 +140,10 @@ pub enum DesktopShellEvent {
 /// 原生桌面窗口的工具栏、导航及内容布局。
 #[component]
 pub fn DesktopShell(props: DesktopShellProps, cx: Scope<DesktopShellEvent>) -> impl IntoElement {
-    let sidebar_width = signal(200.0_f32);
+    let sidebar_width = signal(208.0_f32);
     let sidebar_max = signal(480.0_f32);
     let main = element_ref();
+    let mac = os() == Os::MacOs;
 
     let jump_to_main = action(ButtonStyle::Outline)
         .app_class("absolute left-2 top-2 z-[100] -translate-y-12 focus:translate-y-0 transition-transform duration-150 motion-reduce:transition-none")
@@ -130,10 +154,13 @@ pub fn DesktopShell(props: DesktopShellProps, cx: Scope<DesktopShellEvent>) -> i
     view()
         .flex_1()
         .min_h(px(0.0))
-        // 窗口材质透过外壳底色，工作区单独保持实底。
+        // 窗口材质透过外壳底色（macOS 透明 / Windows 极低不透明度透出 Mica），工作区单独保持实底。
         .bg(chrome_color)
         .child(jump_to_main)
-        .child(toolbar(props, cx))
+        .child(when(
+            move || !floating_sidebar(props),
+            move || toolbar(props, cx),
+        ))
         .child(
             view()
                 .flex_row()
@@ -147,35 +174,57 @@ pub fn DesktopShell(props: DesktopShellProps, cx: Scope<DesktopShellEvent>) -> i
                         sidebar_width.set(limit);
                     }
                 })
-                .child(sidebar(props, sidebar_width, sidebar_max, cx))
+                .child(when(
+                    move || !mac || !props.collapsed.get(),
+                    move || sidebar(props, sidebar_width, sidebar_max, cx),
+                ))
                 .child(
                     view()
                         .flex_1()
                         .min_h(px(0.0))
                         .min_w(px(0.0))
-                        .mt_1()
-                        .mr(px(6.0))
-                        .mb(px(6.0))
-                        .app_class("rounded-(--radius-workspace)")
-                        .border_1()
-                        .border_color(move || theme().border)
-                        .bg(workspace_color)
-                        .overflow_hidden()
-                        .role(AccessibilityRole::Region)
-                        .focusable(true)
-                        .focus_visible(|style| style.border_color(move || theme().ring))
-                        .element_ref(&main)
                         .child(when(
-                            move || !props.session_notice.get().is_empty(),
-                            move || session_notice(props.session_notice),
+                            move || floating_sidebar(props),
+                            move || toolbar(props, cx),
                         ))
-                        .child(props.children),
+                        .child(workspace_panel(props, main, mac)),
                 ),
         )
         .child(when(
             move || props.history_label.get().is_some(),
             move || alarm_history_button(props, cx),
         ))
+}
+
+fn workspace_panel(props: DesktopShellProps, main: ElementRef, mac: bool) -> View {
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .min_w(px(0.0))
+        .mt_1()
+        .ml(move || {
+            px(if mac && props.collapsed.get() {
+                6.0
+            } else {
+                0.0
+            })
+        })
+        .mr(px(6.0))
+        .mb(px(6.0))
+        .app_class("rounded-(--radius-workspace)")
+        .border_1()
+        .border_color(move || theme().border)
+        .bg(workspace_color)
+        .overflow_hidden()
+        .role(AccessibilityRole::Region)
+        .focusable(true)
+        .focus_visible(|style| style.border_color(move || theme().ring))
+        .element_ref(&main)
+        .child(when(
+            move || !props.session_notice.get().is_empty(),
+            move || session_notice(props.session_notice),
+        ))
+        .child(props.children)
 }
 
 fn toolbar(props: DesktopShellProps, cx: Scope<DesktopShellEvent>) -> View {
@@ -185,30 +234,24 @@ fn toolbar(props: DesktopShellProps, cx: Scope<DesktopShellEvent>) -> View {
         .flex_shrink(0.0)
         .items_center()
         .gap_3()
-        .pl(move || px(toolbar_left()))
-        .pr(px(if cfg!(target_os = "windows") {
-            16.0
-        } else {
-            20.0
-        }))
+        .pl(move || {
+            px(if floating_sidebar(props) {
+                12.0
+            } else {
+                toolbar_left()
+            })
+        })
+        .pr(move || px(toolbar_right()))
         .role(AccessibilityRole::Toolbar)
-        .child(hinted_action(
-            props.toggle_label,
-            action(ButtonStyle::Quiet)
-                .w_9()
-                .h_9()
-                .px_0()
-                .style_when(macos_liquid_glass(), |style| {
-                    style.rounded_full().glass_effect(GlassEffect::Regular)
-                })
-                .accessibility_label(move || Some(props.toggle_label.get()))
-                .on_press(move || cx.emit(DesktopShellEvent::ToggleSidebar))
-                .child(icon(props.toggle_icon, 16.0, toolbar_foreground)),
+        // macOS 26 展开时，红绿灯与侧栏按钮位于浮动侧栏顶部；收起后回到工具栏。
+        .child(when(
+            move || !floating_sidebar(props),
+            move || sidebar_toggle(props, cx),
         ))
         .child(
             action(ButtonStyle::Quiet)
                 .h_7()
-                .px_0()
+                .px_1()
                 .gap(px(10.0))
                 .on_press(move || cx.emit(DesktopShellEvent::Overview))
                 .child(
@@ -233,13 +276,7 @@ fn toolbar(props: DesktopShellProps, cx: Scope<DesktopShellEvent>) -> View {
                         .text_color(toolbar_foreground),
                 ),
         )
-        .child(
-            view()
-                .h_8()
-                .min_w(px(16.0))
-                .flex_1()
-                .window_drag(cfg!(target_os = "macos")),
-        )
+        .child(view().h_full().min_w(px(16.0)).flex_1().window_drag(true))
         .child(
             view()
                 .flex_row()
@@ -257,29 +294,89 @@ fn toolbar(props: DesktopShellProps, cx: Scope<DesktopShellEvent>) -> View {
                     move || status_capsule(props.alarms_label, || ShellTone::Destructive),
                 )),
         )
+        // GNOME 的主菜单 / Windows 的“更多”：标题栏隐藏后承载关于、检查更新、帮助与退出。
+        .child(when(
+            move || props.menu_label.get().is_some(),
+            move || {
+                let label = move || props.menu_label.get().unwrap_or_default();
+                let trigger = element_ref();
+                hinted_action(
+                    label,
+                    action(ButtonStyle::Quiet)
+                        .w_9()
+                        .h_9()
+                        .px_0()
+                        .element_ref(&trigger)
+                        .accessibility_label(move || Some(label()))
+                        .on_press(move || {
+                            spawn(async move {
+                                if let Some(measurement) = trigger.measure().await {
+                                    cx.emit(DesktopShellEvent::Menu(
+                                        measurement.page.x.0,
+                                        measurement.page.y.0 + measurement.frame.size.height.0,
+                                    ));
+                                }
+                            });
+                        })
+                        .child(icon(props.menu_icon, 16.0, toolbar_foreground)),
+                )
+            },
+        ))
+}
+
+/// macOS 26 的浮动侧栏布局：侧栏自窗口顶部起，红绿灯与侧栏按钮在侧栏顶部，工具栏只在侧栏右侧。
+fn floating_sidebar(props: DesktopShellProps) -> bool {
+    macos_liquid_glass() && !props.collapsed.get()
+}
+
+fn sidebar_toggle(props: DesktopShellProps, cx: Scope<DesktopShellEvent>) -> View {
+    hinted_action(
+        props.toggle_label,
+        action(ButtonStyle::Quiet)
+            .w_9()
+            .h_9()
+            .px_0()
+            .style_when(macos_liquid_glass(), |style| {
+                style.rounded_full().glass_effect(GlassEffect::Regular)
+            })
+            .accessibility_label(move || Some(props.toggle_label.get()))
+            .on_press(move || cx.emit(DesktopShellEvent::ToggleSidebar))
+            .child(icon(props.toggle_icon, 16.0, toolbar_foreground)),
+    )
 }
 
 fn toolbar_height() -> f32 {
-    if cfg!(target_os = "macos") && title_bar().top.0 > 0.0 {
-        56.0
-    } else if cfg!(target_os = "windows") {
-        48.0
-    } else {
-        52.0
+    match os() {
+        Os::MacOs if title_bar().top.0 > 0.0 => 56.0,
+        Os::Windows => 48.0,
+        Os::Linux => 46.0,
+        _ => 52.0,
     }
 }
 
 fn toolbar_left() -> f32 {
-    if cfg!(target_os = "macos") {
+    if os() == Os::MacOs {
         let titlebar = title_bar();
         if titlebar.top.0 > 0.0 {
             return 88.0_f32.max(titlebar.left.0);
         }
     }
-    if cfg!(target_os = "windows") {
-        16.0
-    } else {
-        20.0
+    match os() {
+        Os::Windows => 14.0,
+        Os::Linux => (title_bar().left.0 + 12.0).max(16.0),
+        _ => 20.0,
+    }
+}
+
+fn toolbar_right() -> f32 {
+    let right = title_bar().right.0;
+    if right > 0.0 {
+        return right + 12.0;
+    }
+    match os() {
+        Os::Windows => 16.0,
+        Os::Linux => 16.0,
+        _ => 20.0,
     }
 }
 
@@ -292,16 +389,44 @@ fn toolbar_foreground() -> AdaptiveColor {
     }
 }
 
-fn status_capsule(label: Prop<SharedString>, tone: impl Fn() -> ShellTone + 'static) -> View {
+fn status_capsule(
+    label: Prop<SharedString>,
+    tone: impl Fn() -> ShellTone + Copy + 'static,
+) -> View {
+    let liquid_glass = macos_liquid_glass();
     view()
+        .flex_row()
         .h(px(30.0))
         .items_center()
         .justify_center()
-        .px(px(10.4))
+        .gap(px(6.0))
+        .px(px(11.0))
         .rounded_full()
-        .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().card)
+        .style_when(liquid_glass, |style| {
+            style.glass_effect(GlassEffect::Regular)
+        })
+        .style_when(!liquid_glass, |style| {
+            style
+                .border_1()
+                .border_color(move || theme().border)
+                .bg(move || theme().card)
+        })
+        .transition_colors()
+        .child(
+            view()
+                .w(px(6.0))
+                .h(px(6.0))
+                .flex_shrink(0.0)
+                .rounded_full()
+                .bg(move || {
+                    if tone() == ShellTone::Muted {
+                        theme().foreground.opacity(0.32)
+                    } else {
+                        tone().color()
+                    }
+                })
+                .accessible(false),
+        )
         .child(
             text(label)
                 .text_xs()
@@ -333,18 +458,33 @@ fn alarm_history_button(
     props: DesktopShellProps,
     cx: Scope<DesktopShellEvent>,
 ) -> impl IntoElement {
-    let trigger = floating_surface(
-        action(ButtonStyle::Quiet)
-            .h_10()
-            .px(px(10.0))
-            .gap(px(6.0))
-            .rounded_full()
-            .border_color(move || ShellTone::Warning.color().opacity(0.5)),
-        || theme().card,
-    )
-    .accessibility_label(props.history_label)
-    .child(badge(props.warning_label, || ShellTone::Warning).self_center())
-    .child(badge(props.fault_label, || ShellTone::Destructive).self_center());
+    let liquid_glass = macos_liquid_glass();
+    let legacy_mac = macos_legacy_backdrop();
+    let trigger = view()
+        .rounded_full()
+        .overflow_hidden()
+        .when(legacy_mac, |wrapper| {
+            wrapper.macos_backdrop(macos_backdrop(
+                MacOsBackdropMaterial::Popover,
+                MacOsBackdropBlending::WithinWindow,
+            ))
+        })
+        .child(
+            floating_surface(
+                action(ButtonStyle::Quiet)
+                    .h_10()
+                    .px(px(10.0))
+                    .gap(px(6.0))
+                    .rounded_full()
+                    .style_when(!liquid_glass, |style| {
+                        style.border_color(move || ShellTone::Warning.color().opacity(0.5))
+                    }),
+                || theme().card,
+            )
+            .accessibility_label(props.history_label)
+            .child(badge(props.warning_label, || ShellTone::Warning).self_center())
+            .child(badge(props.fault_label, || ShellTone::Destructive).self_center()),
+        );
     let panel = element_ref();
 
     popover()
@@ -358,7 +498,7 @@ fn alarm_history_button(
         .offset(px(10.0))
         .margin(px(20.0))
         .close_on_press_outside(false)
-        .popup_class(if macos_liquid_glass() {
+        .popup_class(if liquid_glass {
             "w-[400px] max-w-full overflow-hidden rounded-(--radius-dialog) shadow-md"
         } else {
             "w-[400px] max-w-full overflow-hidden rounded-(--radius) border border-border shadow-2xl"
@@ -371,11 +511,12 @@ fn alarm_history_button(
                 cx.emit(DesktopShellEvent::AlarmHistoryOpen(*open));
             }
         })
-        // Popover 在 Escape、胶囊切换或清除全部时负责还原触发器焦点。
+        // 不在 dynamic 中追踪 overview_active，避免总览与设备页切换时反复销毁重建面板；
+        // showDeviceName 由 TSX 侧直接响应当前页面。
         .child(dynamic(move || {
             props.render_history_panel.get().map(|render| {
                 render
-                    .render("alarm-history", props.overview_active.get())
+                    .render("alarm-history", props.overview_active.get_untracked())
                     .role(AccessibilityRole::Region)
                     .optional_label(props.history_label)
                     .focusable(true)
@@ -392,6 +533,7 @@ fn sidebar(
 ) -> View {
     let collapsed = props.collapsed;
     let liquid_glass = macos_liquid_glass();
+    let legacy_mac = macos_legacy_backdrop();
     view()
         .w(move || px(if collapsed.get() { 56.0 } else { width.get() }))
         .min_h(px(0.0))
@@ -405,11 +547,32 @@ fn sidebar(
         })
         .style_when(liquid_glass, |style| {
             style
-                .mt_1()
+                .mt(px(6.0))
+                .ml(px(6.0))
                 .mr(px(6.0))
                 .mb(px(6.0))
+                .pt_0()
                 .glass_effect(GlassEffect::Regular)
-                .bg(|| chrome_color().opacity(0.4))
+        })
+        .child(when(
+            move || liquid_glass,
+            move || {
+                // 红绿灯（系统按 controlsOffset 放置）右侧放侧栏按钮，其余部分可拖动窗口。
+                view()
+                    .flex_row()
+                    .h(px(toolbar_height() - 6.0))
+                    .flex_shrink(0.0)
+                    .items_center()
+                    .pl(move || px((title_bar().left.0 - 6.0).max(72.0)))
+                    .child(view().h_full().flex_1().window_drag(true))
+                    .child(sidebar_toggle(props, cx))
+            },
+        ))
+        .when(legacy_mac, |rail| {
+            rail.macos_backdrop(macos_backdrop(
+                MacOsBackdropMaterial::Sidebar,
+                MacOsBackdropBlending::BehindWindow,
+            ))
         })
         .role(AccessibilityRole::Navigation)
         .label(props.navigation_label)
@@ -431,7 +594,7 @@ fn sidebar(
             scroll()
                 .flex_1()
                 .min_h(px(0.0))
-                .child(props.device_items.place(|slot| slot.gap_2())),
+                .child(props.device_items.place(|slot| slot.gap_1())),
         )
         .child(
             view()
@@ -475,14 +638,19 @@ fn navigation_button(
     )
 }
 
+fn sidebar_row_height() -> f32 {
+    match os() {
+        Os::Windows => 40.0,
+        Os::Linux => 38.0,
+        _ => 32.0,
+    }
+}
+
 fn sidebar_action(collapsed: Prop<bool>, selected: Prop<bool>) -> nsh_base::ButtonElement {
+    let windows = os() == Os::Windows;
     let row = action(ButtonStyle::Quiet)
         .w_full()
-        .h(px(if cfg!(target_os = "windows") {
-            40.0
-        } else {
-            36.0
-        }))
+        .h(px(sidebar_row_height()))
         .px(move || px(if collapsed.get() { 0.0 } else { 10.0 }))
         .justify_start()
         .style_when(collapsed, |style| style.justify_center())
@@ -490,26 +658,24 @@ fn sidebar_action(collapsed: Prop<bool>, selected: Prop<bool>) -> nsh_base::Butt
             style.bg(move || {
                 let theme = theme();
                 if window_state().is_some_and(|state| !state.focused) {
-                    theme.border
-                } else if cfg!(target_os = "windows") {
-                    theme.foreground.opacity(0.07)
+                    theme.border.opacity(0.6)
                 } else {
-                    theme.primary.opacity(0.14)
+                    theme.sidebar_accent
                 }
             })
         })
         .selected(selected);
-    if cfg!(target_os = "windows") {
+    if windows {
         row.child(when(
             move || selected.get(),
             || {
                 view()
                     .absolute()
-                    .left_0()
+                    .left(px(2.0))
                     .self_center()
                     .w(px(3.0))
                     .h_4()
-                    .rounded(px(2.0))
+                    .rounded_full()
                     .bg(move || theme().primary)
                     .accessible(false)
             },
@@ -583,6 +749,7 @@ fn resize_handle(label: Prop<SharedString>, width: Signal<f32>, maximum: Signal<
         })
         .hover(|style| style.bg(move || theme().primary.opacity(0.4)))
         .focus_visible(|style| style.bg(move || theme().ring))
+        .transition_colors()
         .on_focus(move || focused.set(true))
         .on_blur(move || focused.set(false))
         .child(
@@ -637,27 +804,47 @@ pub enum SidebarDeviceEvent {
 /// 由 Rust 呈现连接和报警状态的设备导航项。
 #[component]
 pub fn SidebarDevice(props: SidebarDeviceProps, cx: Scope<SidebarDeviceEvent>) -> impl IntoElement {
-    let name = move || {
+    let accessible_name = move || {
         let label = format!("{} · {}", props.name.get(), props.status.get());
         match props.alarms.get() {
             Some(alarms) => format!("{label} · {alarms}").into(),
             None => label.into(),
         }
     };
+    let subtitle = move || props.alarms.get().unwrap_or_else(|| props.status.get());
 
-    // 收起时仍把连接状态和报警包含在按钮的无障碍名称中。
+    // 展开时显示设备名与简明状态文字，不依赖 6px 色点单独传达状态；收起时保留完整无障碍说明。
     let device = sidebar_action(props.collapsed, props.selected)
+        .style_when(
+            move || !props.collapsed.get(),
+            |style| style.h(px(46.0)).py_1(),
+        )
         .gap(px(10.0))
-        .accessibility_label(move || Some(name()))
+        .accessibility_label(move || Some(accessible_name()))
         .on_press(move || cx.emit(SidebarDeviceEvent::Open))
         .child(icon(props.icon, 16.0, move || theme().foreground))
         .child(when(
             move || !props.collapsed.get(),
             move || {
-                action_text(props.name, ButtonStyle::Quiet)
+                view()
                     .flex_1()
                     .min_w(px(0.0))
-                    .number_of_lines(1)
+                    .gap(px(1.0))
+                    .child(action_text(props.name, ButtonStyle::Quiet).number_of_lines(1))
+                    .child(
+                        muted(subtitle)
+                            .text_size(px(11.0))
+                            .number_of_lines(1)
+                            .text_color(move || {
+                                if props.alarms.get().is_some()
+                                    || props.tone.get() == ShellTone::Destructive
+                                {
+                                    theme().destructive
+                                } else {
+                                    theme().muted_foreground
+                                }
+                            }),
+                    )
             },
         ))
         .child(
@@ -674,12 +861,12 @@ pub fn SidebarDevice(props: SidebarDeviceProps, cx: Scope<SidebarDeviceEvent>) -
                     if props.alarms.get().is_some() {
                         theme().destructive
                     } else if props.tone.get() == ShellTone::Muted {
-                        theme().foreground.opacity(0.25)
+                        theme().foreground.opacity(0.32)
                     } else {
                         props.tone.get().color()
                     }
                 })
                 .accessible(false),
         );
-    hinted_action(name, device)
+    hinted_action(accessible_name, device)
 }

@@ -33,5 +33,6 @@ apple-native-keyring-store = { workspace = true, features = ["protected"] }
 android-native-keyring-store.workspace = true
 
 [dev-dependencies]
+keyring-core.workspace = true
 calamine.workspace = true
 futures.workspace = true

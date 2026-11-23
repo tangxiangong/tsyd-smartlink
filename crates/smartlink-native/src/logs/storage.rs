@@ -1,7 +1,9 @@
 //! 绘制日志存储的总占用、设备保留水位和各模块所占比例。
 
-use nsh_base::{theme, tooltip};
+use nsh_base::theme;
 use nsh_core::{element::ImageSrc, prelude::*};
+
+use crate::shell::tooltip_box;
 
 use super::{action_label, ghost_action, icon, muted, panel, progress_track};
 
@@ -196,7 +198,7 @@ fn usage_bars(usage: Prop<Option<DeviceLogStorageUsage>>) -> View {
         .gap_2()
         .child(
             view()
-                .app_class("relative h-6 w-full rounded-(--radius) bg-border")
+                .app_class("relative h-6 w-full rounded-(--radius) bg-usage-free")
                 .child(
                     view()
                         .flex_row()
@@ -233,9 +235,9 @@ fn usage_bars(usage: Prop<Option<DeviceLogStorageUsage>>) -> View {
                                 .items_end()
                                 .px_2()
                                 .label(free_text)
-                                .tooltip(segment_tooltip(free_text))
+                                .tooltip(tooltip_box(free_text))
                                 .child(
-                                    muted(move || {
+                                    text(move || {
                                         usage.with(|value| {
                                             value
                                                 .as_ref()
@@ -244,8 +246,10 @@ fn usage_bars(usage: Prop<Option<DeviceLogStorageUsage>>) -> View {
                                         })
                                     })
                                     .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
                                     .app_class("tabular-nums")
-                                    .number_of_lines(1),
+                                    .number_of_lines(1)
+                                    .text_color(move || theme().foreground),
                                 ),
                         ),
                 )
@@ -262,7 +266,7 @@ fn usage_bars(usage: Prop<Option<DeviceLogStorageUsage>>) -> View {
                         })
                         .accessible(true)
                         .label(watermark_text)
-                        .tooltip(segment_tooltip(watermark_text)),
+                        .tooltip(tooltip_box(watermark_text)),
                 ),
         )
         .child(when(
@@ -308,7 +312,7 @@ fn usage_bars(usage: Prop<Option<DeviceLogStorageUsage>>) -> View {
                                         })
                                         .role(AccessibilityRole::Image)
                                         .label(detail)
-                                        .tooltip(segment_tooltip(detail))
+                                        .tooltip(tooltip_box(detail))
                                 },
                             )),
                     )
@@ -351,14 +355,4 @@ fn segment_color(index: u32) -> AdaptiveColor {
     theme()
         .color(token)
         .unwrap_or_else(|| theme().muted_foreground)
-}
-
-fn segment_tooltip(label: impl IntoReactive<SharedString>) -> nsh_base::TooltipElement {
-    tooltip()
-        .app_class("rounded-(--radius) border border-border bg-popover px-2 py-1")
-        .child(
-            text(label)
-                .text_xs()
-                .text_color(move || theme().popover_foreground),
-        )
 }

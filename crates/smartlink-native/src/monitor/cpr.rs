@@ -295,7 +295,7 @@ fn status_panel(summary: Prop<CprSummary>, narrow: Memo<bool>) -> View {
                             })
                         })
                         .text_2xl()
-                        .font_weight(FontWeight::EXTRA_BOLD)
+                        .font_weight(FontWeight::BOLD)
                         .tabular_nums(),
                     )
             },
@@ -357,7 +357,7 @@ fn fault_panel(summary: Prop<CprSummary>) -> View {
                         })
                     })
                     .text_sm()
-                    .font_weight(FontWeight::EXTRA_BOLD)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(move || tone().color()),
                 ),
         )
@@ -551,7 +551,7 @@ fn sensor_card(sensor: ReadSignal<CprSensor>) -> View {
                 .bg(move || color().opacity(0.1))
                 .child(
                     heading(move || sensor.with(|sensor| sensor.marker.clone()))
-                        .font_weight(FontWeight::BLACK)
+                        .font_weight(FontWeight::BOLD)
                         .text_color(color),
                 ),
         )
@@ -607,7 +607,7 @@ fn sensor_card(sensor: ReadSignal<CprSensor>) -> View {
                                             reading.with(|reading| reading.value.clone())
                                         })
                                         .text_2xl()
-                                        .font_weight(FontWeight::EXTRA_BOLD)
+                                        .font_weight(FontWeight::BOLD)
                                         .tabular_nums(),
                                     )
                                     .child(
@@ -617,13 +617,13 @@ fn sensor_card(sensor: ReadSignal<CprSensor>) -> View {
                                             })
                                         })
                                         .text_xs()
-                                        .font_weight(FontWeight::BOLD),
+                                        .font_weight(FontWeight::SEMIBOLD),
                                     ),
                             )
                             .child(
                                 copy(move || reading.with(|reading| reading.label.clone()))
                                     .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD),
+                                    .font_weight(FontWeight::MEDIUM),
                             )
                     },
                 ))),

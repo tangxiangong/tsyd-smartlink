@@ -6,9 +6,10 @@ mod overview;
 pub use desktop::{DesktopShell, SidebarDevice};
 pub use overview::{OverviewDeviceRow, OverviewFrame, OverviewMethod};
 
-use nsh_base::{ButtonElement, button, theme, tooltip};
+use nsh_base::{ButtonElement, TooltipElement, button, theme, tooltip};
 use nsh_core::{
     element::{Image, ImageSrc},
+    platform::Os,
     prelude::*,
 };
 
@@ -25,7 +26,7 @@ pub enum ShellTone {
 }
 
 impl ShellTone {
-    fn color(self) -> AdaptiveColor {
+    pub(crate) fn color(self) -> AdaptiveColor {
         let theme = theme();
         match self {
             Self::Muted => theme.muted_foreground,
@@ -40,7 +41,7 @@ impl ShellTone {
 
 /// 外壳按钮的强调层级：Accent 是页面唯一的主操作，Outline 是普通命令，Quiet 用于导航和工具栏。
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ButtonStyle {
+pub(crate) enum ButtonStyle {
     Quiet,
     Outline,
     Accent,
@@ -48,7 +49,7 @@ enum ButtonStyle {
 }
 
 impl ButtonStyle {
-    fn foreground(self) -> AdaptiveColor {
+    pub(crate) fn foreground(self) -> AdaptiveColor {
         match self {
             Self::Danger => theme().destructive,
             Self::Accent => theme().primary_foreground,
@@ -57,7 +58,7 @@ impl ButtonStyle {
     }
 }
 
-fn chrome_color() -> AdaptiveColor {
+pub(crate) fn chrome_color() -> AdaptiveColor {
     let theme = theme();
     theme
         .color("chrome-fill")
@@ -65,35 +66,53 @@ fn chrome_color() -> AdaptiveColor {
         .unwrap_or(theme.sidebar)
 }
 
-fn workspace_color() -> AdaptiveColor {
+pub(crate) fn workspace_color() -> AdaptiveColor {
     let theme = theme();
     theme.color("workspace").unwrap_or(theme.background)
 }
 
-fn surface_muted() -> AdaptiveColor {
+pub(crate) fn surface_muted() -> AdaptiveColor {
     let theme = theme();
     theme.color("surface-muted").unwrap_or(theme.muted)
 }
 
-fn action_surface() -> AdaptiveColor {
+pub(crate) fn action_surface() -> AdaptiveColor {
     let theme = theme();
     theme.color("action-surface").unwrap_or(theme.card)
 }
 
-fn action(style: ButtonStyle) -> ButtonElement {
+pub(crate) fn control_height() -> f32 {
+    match os() {
+        Os::Windows => 32.0,
+        Os::Linux => 34.0,
+        _ => 28.0,
+    }
+}
+
+pub(crate) fn control_font_size() -> f32 {
+    match os() {
+        Os::Windows | Os::Linux => 14.0,
+        _ => 13.0,
+    }
+}
+
+pub(crate) fn control_radius() -> f32 {
+    match os() {
+        Os::Windows => 4.0,
+        _ => 6.0,
+    }
+}
+
+pub(crate) fn action(style: ButtonStyle) -> ButtonElement {
     button()
         .flex_row()
-        .h_7()
+        .h(px(control_height()))
         .flex_shrink(0.0)
         .items_center()
         .justify_center()
         .px_3()
         .gap_2()
-        .rounded(px(if cfg!(target_os = "windows") {
-            4.0
-        } else {
-            6.0
-        }))
+        .rounded(px(control_radius()))
         .border_1()
         .border_color(move || {
             let theme = theme();
@@ -115,7 +134,7 @@ fn action(style: ButtonStyle) -> ButtonElement {
                     ButtonStyle::Outline => theme.muted,
                     ButtonStyle::Accent => theme.primary.opacity(0.88),
                     ButtonStyle::Danger => theme.destructive.opacity(0.10),
-                    ButtonStyle::Quiet => theme.primary.opacity(0.10),
+                    ButtonStyle::Quiet => theme.foreground.opacity(0.06),
                 }
             })
         })
@@ -123,11 +142,7 @@ fn action(style: ButtonStyle) -> ButtonElement {
         .selected_style(|state| {
             state.bg(move || {
                 let theme = theme();
-                if cfg!(target_os = "windows") {
-                    theme.foreground.opacity(0.07)
-                } else {
-                    theme.primary.opacity(0.14)
-                }
+                theme.foreground.opacity(0.08)
             })
         })
         .focus_visible(|state| state.border_color(move || theme().ring))
@@ -135,7 +150,11 @@ fn action(style: ButtonStyle) -> ButtonElement {
         .transition_colors()
 }
 
-fn icon(source: Prop<ImageSrc>, size: f32, color: impl Fn() -> AdaptiveColor + 'static) -> Image {
+pub(crate) fn icon(
+    source: Prop<ImageSrc>,
+    size: f32,
+    color: impl Fn() -> AdaptiveColor + 'static,
+) -> Image {
     image(source)
         .w(px(size))
         .h(px(size))
@@ -144,33 +163,34 @@ fn icon(source: Prop<ImageSrc>, size: f32, color: impl Fn() -> AdaptiveColor + '
         .accessible(false)
 }
 
-fn action_text(label: impl IntoReactive<SharedString>, style: ButtonStyle) -> Text {
+pub(crate) fn action_text(label: impl IntoReactive<SharedString>, style: ButtonStyle) -> Text {
     text(label)
-        .text_size(px(if cfg!(target_os = "windows") {
-            14.0
-        } else {
-            13.0
-        }))
+        .text_size(px(control_font_size()))
         .font_weight(FontWeight::MEDIUM)
         .text_color(move || style.foreground())
 }
 
-fn hinted_action(label: impl IntoReactive<SharedString>, button: ButtonElement) -> View {
+pub(crate) fn tooltip_box(label: impl IntoReactive<SharedString>) -> TooltipElement {
+    tooltip()
+        .app_class("rounded-(--radius) border border-border bg-popover px-2 py-1")
+        .child(
+            text(label)
+                .text_xs()
+                .text_color(move || theme().popover_foreground),
+        )
+}
+
+pub(crate) fn hinted_action(label: impl IntoReactive<SharedString>, button: ButtonElement) -> View {
     view()
         .flex_shrink(0.0)
-        .tooltip(
-            tooltip()
-                .app_class("rounded-(--radius) border border-border bg-popover px-2 py-1")
-                .child(
-                    text(label)
-                        .text_xs()
-                        .text_color(move || theme().popover_foreground),
-                ),
-        )
+        .tooltip(tooltip_box(label))
         .child(button)
 }
 
-fn badge(label: impl IntoReactive<SharedString>, tone: impl Fn() -> ShellTone + 'static) -> View {
+pub(crate) fn badge(
+    label: impl IntoReactive<SharedString>,
+    tone: impl Fn() -> ShellTone + 'static,
+) -> View {
     view()
         .self_start()
         .flex_shrink(0.0)
@@ -188,7 +208,7 @@ fn badge(label: impl IntoReactive<SharedString>, tone: impl Fn() -> ShellTone + 
         )
 }
 
-fn muted(label: impl IntoReactive<SharedString>) -> Text {
+pub(crate) fn muted(label: impl IntoReactive<SharedString>) -> Text {
     text(label)
         .text_xs()
         .text_color(move || theme().muted_foreground)

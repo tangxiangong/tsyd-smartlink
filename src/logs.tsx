@@ -1,5 +1,4 @@
-import { Text, View, computed, effect, reduceMotion, signal, windowSize, type JSX } from "nsh";
-import { Button, Dialog } from "nsh/base";
+import { Text, View, computed, effect, signal, windowSize, type JSX } from "nsh";
 import { NativeLogExportStatus, NativeLogStorage, NativeLogTable } from "tsyd-smartlink/native";
 import recordIcon from "../shared/assets/icons/clipboard-list.svg";
 import closeIcon from "../shared/assets/icons/close.svg";
@@ -15,8 +14,8 @@ import { paginationItems } from "./lib/log-view";
 import type { LogExportFormat } from "./lib/commands";
 import type { HistoryFilters, LogLevel, MachineLog } from "./lib/types";
 import type { Preferences } from "./preferences";
-import { compactDialogBackdropClass, compactDialogSurfaceClass, compactDialogTextClass, floatingSurfaceStyle } from "./ui/appearance";
-import { Action, Choice, Copy, DateChoice, EmptyState, InfoLine, Modal, Notice, Spinner, mobile } from "./ui/controls";
+import { continuousCornerStyle, isIos } from "./ui/appearance";
+import { Action, Choice, CompactDialog, Copy, DateChoice, EmptyState, InfoLine, Modal, Notice, Spinner, mobile, Tap } from "./ui/controls";
 import { AppIcon } from "./ui/AppIcon";
 import { historyPageSize, type LogController } from "./log-controller";
 
@@ -123,25 +122,29 @@ export function LogView(props: {
   };
 
   return <View class="gap-5" accessibilityLabel={t("logs.title")}>
-    <If when={!mobile}><Text class="text-xs font-bold uppercase tracking-wide text-primary" role="header">{t("logs.title")}</Text></If>
+    <If when={!mobile}><Text class="text-xs font-medium text-primary" role="header">{t("logs.title")}</Text></If>
     <LogStorage controller={logs} preferences={props.preferences} moduleName={moduleName} connected={props.connected} syringe={syringe} />
     <If when={!syringe}>
-      <View class="shrink-0 gap-3 rounded-(--radius-card) border border-border bg-card p-4" accessibilityLabel={t("logs.filters")}>
+      <View class={`shrink-0 gap-3 rounded-(--radius-card) ${isIos ? "" : "border border-border"} bg-card p-4`}
+        style={continuousCornerStyle} accessibilityLabel={t("logs.filters")}>
         <View class={`min-h-8 flex-row items-center justify-between gap-3 ${showFilters() ? "border-b border-border pb-3" : ""}`}>
-          <Button class="min-w-0 flex-1 flex-row items-center gap-2.5 rounded-(--radius) border border-transparent hover:bg-muted/50 focus-visible:border-ring active:opacity-75"
-            accessibilityLabel={t("logs.filters")} selected={showFilters()} onPress={() => showFilters.update(value => !value)}>
-            <View class="size-8 shrink-0 items-center justify-center rounded-(--radius-card) bg-primary/10">
+          <Tap class="min-w-0 flex-1 flex-row items-center gap-2.5 rounded-(--radius) py-0.5 hover:bg-muted/50 "
+            accessibilityLabel={t("logs.filters")} expanded={showFilters()} onPress={() => showFilters.update(value => !value)}>
+            <View class="size-8 shrink-0 items-center justify-center rounded-(--radius-card) bg-primary/10" style={continuousCornerStyle}>
               <AppIcon name="sliders" size={16} tone="primary" />
             </View>
-            <Text class="text-sm font-extrabold text-foreground">{t("logs.filters")}</Text>
+            <Text class="text-sm font-semibold text-foreground">{t("logs.filters")}</Text>
             <If when={activeFilterCount() > 0}>
-              <Text class="rounded-full bg-primary px-2 py-0.5 text-xs font-bold text-primary-foreground">
+              <Text class="rounded-full bg-primary px-2 py-0.5 text-xs font-semibold tabular-nums text-primary-foreground">
                 {t("logs.activeFilterCount", { count: activeFilterCount() })}
               </Text>
             </If>
             <View class="flex-1" />
-            <Text class="px-1 text-sm text-muted-foreground" accessible={false}>{showFilters() ? "⌃" : "⌄"}</Text>
-          </Button>
+            <View class="px-1 transition-transform duration-150 motion-reduce:transition-none"
+              style={{ transform: [{ rotate: showFilters() ? "90deg" : "270deg" }] }} accessible={false}>
+              <AppIcon name="chevron-left" size={14} tone="muted" />
+            </View>
+          </Tap>
           <Action label={t("logs.clearFilters")} icon="refresh" variant="quiet"
             disabled={locked() || activeFilterCount() === 0} onPress={logs.clearFilters} />
         </View>
@@ -150,10 +153,12 @@ export function LogView(props: {
             <View class="shrink-0 pr-3" style={{ width: filterWidth() }}><DateChoice label={t("logs.startDate")} ariaLabel={t("logs.startDateAria")}
               value={logs.filters().startDate} after={logs.filters().endDate || undefined}
               previousMonthLabel={t("datePicker.previousMonth")} nextMonthLabel={t("datePicker.nextMonth")}
+              emptyLabel={t("logs.dateAny")} clearLabel={t("logs.clearDate")} applyLabel={t("logs.applyDate")} cancelLabel={t("common.cancel")}
               onChange={value => updateFilters({ startDate: value })} disabled={locked()} /></View>
             <View class="shrink-0 pr-3" style={{ width: filterWidth() }}><DateChoice label={t("logs.endDate")} ariaLabel={t("logs.endDateAria")}
               value={logs.filters().endDate} before={logs.filters().startDate || undefined}
               previousMonthLabel={t("datePicker.previousMonth")} nextMonthLabel={t("datePicker.nextMonth")}
+              emptyLabel={t("logs.dateAny")} clearLabel={t("logs.clearDate")} applyLabel={t("logs.applyDate")} cancelLabel={t("common.cancel")}
               onChange={value => updateFilters({ endDate: value })} disabled={locked()} /></View>
             <View class="shrink-0 pr-3" style={{ width: filterWidth() }}><Choice compact label={t("logs.level")} value={logs.filters().level} disabled={locked()}
               items={[{ value: "all", title: t("logs.allLevels") }, ...levels.map(entry => ({ value: entry.level, title: t(entry.label) }))]}
@@ -202,42 +207,44 @@ export function LogView(props: {
       </MobileLogList>
       <Modal title={t("logs.exportFormatTitle")} open={props.active && selectFormat()} onClose={() => selectFormat.set(false)}>
         <Copy text={t(syringe ? "logs.exportAllFormatHint" : "logs.exportFormatHint")} />
-        <View class="overflow-hidden rounded-(--radius-card) bg-card">
+        <View class={`overflow-hidden rounded-(--radius-card) ${isIos ? "" : "border border-border"} bg-card`} style={continuousCornerStyle}>
           <Each of={formats}>{(format, index) => (
-            <Button class={`min-h-14 flex-row items-center justify-between gap-3 px-4 py-2 active:bg-muted ${index() > 0 ? "border-t border-border" : ""}`}
+            <Tap feedback="wash" class={`min-h-14 flex-row items-center justify-between gap-3 px-4 py-2 ${index() > 0 ? "border-t border-border" : ""}`}
               onPress={() => {
                 selectFormat.set(false);
                 void logs.export.start(format() as LogExportFormat);
               }}>
               <Text class="text-[15px] font-semibold text-foreground">{format().toUpperCase()}</Text>
               <Text class="min-w-0 shrink text-right text-[13px] text-muted-foreground">{t(`logs.exportFormat.${format()}`)}</Text>
-            </Button>
+            </Tap>
           )}</Each>
         </View>
       </Modal>
     </If>
-    <Dialog open={!mobile && props.active && selectFormat()} accessibilityLabel={t("logs.exportFormatTitle")}
-      class={`m-auto w-96 max-w-[95%] shrink-1 gap-3 rounded-(--radius-card) border border-border ${compactDialogSurfaceClass ?? "bg-popover"} p-5`}
-      style={floatingSurfaceStyle}
-      backdropClass={compactDialogBackdropClass} animation={reduceMotion() ? "none" : "fade"}
-      onOpenChange={({ open }) => { if (!open) selectFormat.set(false); }}>
-      <Text class="text-lg font-extrabold text-popover-foreground" role="header">{t("logs.exportFormatTitle")}</Text>
-      <Text class={`text-sm ${compactDialogTextClass}`}>{t(syringe ? "logs.exportAllFormatHint" : "logs.exportFormatHint")}</Text>
-      <Each of={formats}>{format => (
-        <Button class="min-h-9 flex-row items-center justify-between gap-3 rounded-(--radius) border border-border bg-card px-3 py-1.5 hover:bg-muted focus-visible:border-ring active:opacity-75"
-          onPress={() => {
-            selectFormat.set(false);
-            void logs.export.start(format() as LogExportFormat);
-          }}>
-          <Text class="text-sm font-bold text-foreground">{format().toUpperCase()}</Text>
-          <Text class="text-xs text-muted-foreground">{t(`logs.exportFormat.${format()}`)}</Text>
-        </Button>
-      )}</Each>
-      <Action label={t("common.cancel")} variant="quiet" onPress={() => selectFormat.set(false)} />
-    </Dialog>
+    <CompactDialog open={!mobile && props.active && selectFormat()} width={384}
+      title={t("logs.exportFormatTitle")}
+      description={t(syringe ? "logs.exportAllFormatHint" : "logs.exportFormatHint")}
+      onClose={() => selectFormat.set(false)}>
+      <View class="gap-2">
+        <Each of={formats}>{format => (
+          <Tap class="min-h-10 flex-row items-center justify-between gap-3 rounded-(--radius) border border-border bg-card px-3.5 py-2 hover:bg-muted "
+            style={continuousCornerStyle}
+            onPress={() => {
+              selectFormat.set(false);
+              void logs.export.start(format() as LogExportFormat);
+            }}>
+            <Text class="text-sm font-semibold text-foreground">{format().toUpperCase()}</Text>
+            <Text class="text-xs text-muted-foreground">{t(`logs.exportFormat.${format()}`)}</Text>
+          </Tap>
+        )}</Each>
+      </View>
+      <View class="flex-row justify-end">
+        <Action label={t("common.cancel")} variant="quiet" onPress={() => selectFormat.set(false)} />
+      </View>
+    </CompactDialog>
     <If when={props.active ? detail() : null}>{record => (
       <Modal title={record().event} open onClose={() => detail.set(null)}>
-        <View selectable class="gap-1 rounded-(--radius) border border-border bg-muted/55 px-3 py-2">
+        <View selectable class="gap-1 rounded-(--radius) border border-border bg-muted/55 px-3 py-2" style={continuousCornerStyle}>
           <InfoLine label={t("logs.time")} value={formatLogTimestamp(record())} />
           <InfoLine label={t("logs.module")} value={record().module} />
           <InfoLine label={t("logs.level")} value={t(levelLabel(record().level))} />
@@ -261,12 +268,13 @@ const levelStyles: Record<LogLevel, { surface: string; text: string }> = {
   DEBUG: { surface: "bg-muted", text: "text-muted-foreground" },
 };
 
-/** 手机端的日志列表：工具栏、记录卡片和上一页/下一页，与小程序的日志页一致。 */
+/** 手机端的日志列表：工具栏、记录卡片和上一页/下一页。 */
 function MobileLogList(props: {
   rows: LogRow[]; title: string; count: string; counting: string | null; loading: string | null; error: string;
   emptyLabel: string; pagination: LogPagination; onOpen: (id: string) => void; onPage: (page: number) => void; children?: JSX.Element;
 }) {
   const busy = () => props.loading ?? props.counting;
+  const cardBorder = isIos ? "border border-transparent" : "border border-border";
   return <View class="gap-3" accessibilityLabel={props.title}>
     <View class="flex-row items-center gap-2">
       <View class="min-w-0 flex-1 gap-0.5">
@@ -282,12 +290,13 @@ function MobileLogList(props: {
       </View>
     )}</If>
     <Notice message={props.error} tone="destructive" />
-    <If when={props.rows.length > 0} else={<View class="rounded-(--radius-card) bg-card">
+    <If when={props.rows.length > 0} else={<View class={`rounded-(--radius-card) ${isIos ? "" : "border border-border"} bg-card`} style={continuousCornerStyle}>
       <EmptyState icon="search" title={props.emptyLabel} busy={busy() !== null} />
     </View>}>
       <View class="gap-2">
         <Each of={props.rows} key={row => row.id}>{row => (
-          <Button class="gap-1 rounded-(--radius-card) border border-transparent bg-card px-4 py-3 active:bg-muted"
+          <Tap feedback="wash" class={`gap-1 rounded-(--radius-card) ${cardBorder} bg-card px-4 py-3 `}
+            style={continuousCornerStyle}
             accessibilityLabel={`${row().timestamp} · ${row().levelLabel} · ${row().event}`} onPress={() => props.onOpen(row().id)}>
             <View class="flex-row items-center gap-2">
               <View class={`rounded-full px-2 py-0.5 ${levelStyles[row().level].surface}`}>
@@ -300,7 +309,7 @@ function MobileLogList(props: {
             <Text class="text-[13px] leading-5 text-muted-foreground" style={{ numberOfLines: 2 }}>
               {row().summary ? `${row().module} · ${row().summary}` : row().module}
             </Text>
-          </Button>
+          </Tap>
         )}</Each>
       </View>
     </If>

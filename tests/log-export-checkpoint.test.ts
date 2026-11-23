@@ -4,6 +4,8 @@ import {
   createLogExportReservations,
   estimateLogExportRemainingSeconds,
   loadLogExportCheckpoint,
+  loadStoredLogExportCheckpoint,
+  logExportCheckpointStorageKey,
   logExportDeviceKey,
   saveLogExportCheckpoint,
   type LogExportCheckpoint,
@@ -73,6 +75,14 @@ describe("log export checkpoints", () => {
 
     clearLogExportCheckpoint(value.deviceKey, storage);
     expect(loadLogExportCheckpoint(value.deviceKey, storage)).toBeNull();
+  });
+
+  test("imports a saved cursor only under its original device key", () => {
+    const value = checkpoint();
+    const raw = JSON.stringify(value);
+    expect(loadStoredLogExportCheckpoint(logExportCheckpointStorageKey(value.deviceKey), raw)).toEqual(value);
+    expect(loadStoredLogExportCheckpoint(logExportCheckpointStorageKey("product:another"), raw)).toBeNull();
+    expect(loadStoredLogExportCheckpoint("tsyd-smartlink.log-export.v1:%FF", raw)).toBeNull();
   });
 
   test("rejects malformed or cross-device checkpoints", () => {

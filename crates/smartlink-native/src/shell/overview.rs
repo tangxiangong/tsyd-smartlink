@@ -382,7 +382,7 @@ pub fn OverviewMethod(
         .items_stretch()
         .gap_3()
         .p_4()
-        .rounded(move || theme().radius)
+        .app_class("rounded-(--radius-card)")
         .border_1()
         .border_color(move || theme().border)
         .bg(move || theme().card)
@@ -475,7 +475,7 @@ fn card_grid(slot: SlotElement) -> SlotElement {
 fn panel() -> View {
     view()
         .flex_shrink(0.0)
-        .rounded(move || theme().radius)
+        .app_class("rounded-(--radius-card)")
         .overflow_hidden()
         .border_1()
         .border_color(move || theme().border)
@@ -618,7 +618,7 @@ pub fn OverviewDeviceRow(
 ) -> impl IntoElement {
     view()
         .min_w(px(0.0))
-        .rounded(move || theme().radius)
+        .app_class("rounded-(--radius-card)")
         .overflow_hidden()
         .border_1()
         .border_color(move || {
@@ -635,7 +635,8 @@ pub fn OverviewDeviceRow(
                 theme().card
             }
         })
-        .hover(|style| style.border_color(move || theme().primary))
+        .hover(|style| style.border_color(move || theme().primary.opacity(0.65)))
+        .transition_colors()
         .p_4()
         .child(when(
             move || props.trusted.get(),
@@ -830,8 +831,31 @@ fn card_status(label: Prop<SharedString>, tone: Prop<ShellTone>) -> View {
         .px_2()
         .py(px(2.0))
         .rounded_full()
-        .bg(move || tone.get().color().opacity(0.12))
-        .child(text(label).text_xs().text_color(move || tone.get().color()))
+        .bg(move || {
+            let theme = theme();
+            match tone.get() {
+                ShellTone::Destructive => theme
+                    .color("error-surface")
+                    .unwrap_or_else(|| theme.destructive.opacity(0.14)),
+                ShellTone::Warning => theme
+                    .color("warning-surface")
+                    .unwrap_or_else(|| ShellTone::Warning.color().opacity(0.14)),
+                ShellTone::Muted => theme.muted,
+                other => other.color().opacity(0.12),
+            }
+        })
+        .child(
+            text(label)
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || {
+                    if tone.get() == ShellTone::Muted {
+                        theme().muted_foreground
+                    } else {
+                        tone.get().color()
+                    }
+                }),
+        )
 }
 
 fn card_icon_action(
@@ -876,8 +900,9 @@ fn signal_meter(bars: Prop<u16>, label: Prop<Option<SharedString>>) -> View {
             let level = bars.get();
             let tone = match level {
                 3 => ShellTone::Success,
-                2 => ShellTone::Warning,
-                _ => ShellTone::Destructive,
+                2 => ShellTone::Primary,
+                1 => ShellTone::Warning,
+                _ => ShellTone::Muted,
             };
             tone.color().opacity(if index <= level { 1.0 } else { 0.2 })
         })

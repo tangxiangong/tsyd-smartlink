@@ -1,7 +1,7 @@
-import { batch, cleanup } from "nsh";
+import { batch, cleanup, platform } from "nsh";
 import { SmartLink } from "tsyd-smartlink/native";
 import { configureRuntimeHost, type RuntimeHost } from "./lib/runtime-host";
-import { logError } from "./lib/runtime-log";
+import { flushRuntimeLogs, logError } from "./lib/runtime-log";
 
 type Event = { name: string; payload: unknown };
 type Response = { ok: true; value: unknown } | { ok: false; error: unknown };
@@ -10,7 +10,9 @@ type Response = { ok: true; value: unknown } | { ok: false; error: unknown };
 export function createRuntime() {
   const client = new SmartLink();
   const listeners = new Map<string, Set<(event: { payload: unknown }) => void>>();
+  let stopped = false;
   let disposed = false;
+  let shutdownTask: Promise<void> | undefined;
   const host: RuntimeHost = {
     available: () => !disposed,
     async invoke<T>(command: string, args?: Record<string, unknown>) {
@@ -30,17 +32,34 @@ export function createRuntime() {
     },
   };
   configureRuntimeHost(host);
-  cleanup(() => {
+  const initialized = client.initialize();
+
+  function shutdown() {
+    shutdownTask ??= initialized.catch(() => undefined)
+      .then(flushRuntimeLogs).catch(error => logError("diagnostics.flush.failed", error))
+      .then(() => client.shutdown()).catch(error => logError("shutdown.failed", error));
+    return shutdownTask;
+  }
+  function dispose() {
     disposed = true;
-    listeners.clear();
     client.dispose();
+  }
+
+  cleanup(() => {
+    stopped = true;
+    listeners.clear();
+    if (platform.os === "ios" || platform.os === "android") {
+      void shutdown().finally(dispose);
+    } else {
+      dispose();
+    }
   });
 
   async function receiveEvents() {
-    while (!disposed) {
+    while (!stopped) {
       try {
         const events = await client.events() as Event[];
-        if (disposed) return;
+        if (stopped) return;
         // 同一批遥测只触发一次重新计算，事件仍按设备发送顺序派发。
         batch(() => {
           for (const { name, payload } of events) {
@@ -51,7 +70,7 @@ export function createRuntime() {
           }
         });
       } catch (error) {
-        if (disposed) return;
+        if (stopped) return;
         logError("event.receive.failed", error);
         await new Promise<void>(resolve => setTimeout(resolve, 1000));
       }
@@ -59,5 +78,5 @@ export function createRuntime() {
   }
 
   void receiveEvents();
-  return client;
+  return { client, initialized, shutdown };
 }

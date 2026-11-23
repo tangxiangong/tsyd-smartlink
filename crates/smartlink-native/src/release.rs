@@ -1,4 +1,10 @@
-use nsh_core::element::{AssetFile, AssetKind};
+use nsh_core::{
+    element::{AssetFile, AssetKind},
+    prelude::*,
+    runtime::UpdaterHost,
+};
+use nsh_updater::{Config, Manifest, notes_for, open_notes, verify};
+use url::Url;
 
 // 直接打包当前版本已有的双语说明，避免维护第二份正文。
 pub const NOTES_ASSETS: &[AssetFile] = &[
@@ -13,3 +19,154 @@ pub const NOTES_ASSETS: &[AssetFile] = &[
         kind: AssetKind::File,
     },
 ];
+
+/// 读取与当前安装版本匹配的发布说明。
+#[module]
+pub(crate) struct Release;
+
+#[module]
+impl Release {
+    /// 从当前安装包配置的签名更新源读取本版本发布说明。
+    pub(crate) async fn current_notes(
+        locale: String,
+        sys: System,
+    ) -> Result<Option<String>, String> {
+        let Some(host) = sys.updater else {
+            return Ok(None);
+        };
+        blocking(move || current_notes(host.as_ref(), &locale))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+}
+
+fn current_notes(host: &dyn UpdaterHost, locale: &str) -> Result<Option<String>, String> {
+    let Some(bytes) = host.config() else {
+        return Ok(None);
+    };
+    let config = Config::parse(&bytes).map_err(|error| error.to_string())?;
+    let (Some(key), Some(signature_url)) = (config.public_key.as_deref(), config.signature_url())
+    else {
+        return Ok(None);
+    };
+    let manifest_url = config.manifest_url();
+    let bytes = get_release_metadata(host, &manifest_url)?;
+    let signature = get_release_metadata(host, &signature_url)?;
+    verify(key, &bytes, &signature).map_err(|error| error.to_string())?;
+    let manifest: Manifest = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+    if manifest.id != config.id {
+        return Err("Release manifest belongs to a different app".into());
+    }
+    if manifest.version != config.version {
+        return Ok(None);
+    }
+
+    let notes = if let Some(file) = notes_for(&manifest.localized_notes, locale) {
+        let url = Url::parse(&manifest_url)
+            .and_then(|base| base.join(&file.url))
+            .map_err(|error| error.to_string())?;
+        if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+            return Err("Release notes require an HTTPS URL without credentials".into());
+        }
+        let bytes = get_release_metadata(host, url.as_str())?;
+        Some(open_notes(file, bytes).map_err(|error| error.to_string())?)
+    } else {
+        manifest.notes
+    };
+    Ok(notes.filter(|notes| !notes.trim().is_empty()))
+}
+
+fn get_release_metadata(host: &dyn UpdaterHost, url: &str) -> Result<Vec<u8>, String> {
+    const MAX_BYTES: usize = 1 << 20;
+    let mut bytes = Vec::new();
+    host.get(url, &mut |chunk, _| {
+        if chunk.len() > MAX_BYTES - bytes.len() {
+            return Err("Release metadata exceeds 1 MiB".into());
+        }
+        bytes.extend_from_slice(chunk);
+        Ok(())
+    })?;
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_core::runtime::UpdaterSink;
+
+    const SECRET: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+    const PUBLIC: &str = "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=";
+    const MANIFEST_URL: &str = "https://updates.example.test/releases/latest.json";
+    const NOTES: &str = "本版本发布说明";
+
+    struct Feed {
+        manifest: Vec<u8>,
+        signature: String,
+        localized_notes: &'static str,
+    }
+
+    impl Feed {
+        fn new(version: &str) -> Self {
+            let manifest = serde_json::to_vec(&serde_json::json!({
+                "id": "com.tsydmed.smartlink",
+                "version": version,
+                "notes": "Release notes for this version",
+                "localizedNotes": {
+                    "zh-CN": { "url": "zh-CN.md", "sha256": nsh_updater::sha256(NOTES.as_bytes()) }
+                }
+            }))
+            .unwrap();
+            let signature = nsh_updater::sign(SECRET, &manifest).unwrap();
+            Self {
+                manifest,
+                signature,
+                localized_notes: NOTES,
+            }
+        }
+    }
+
+    impl UpdaterHost for Feed {
+        fn config(&self) -> Option<Vec<u8>> {
+            Some(
+                format!(
+                    r#"{{"id":"com.tsydmed.smartlink","version":"0.6.0","url":"{MANIFEST_URL}","publicKey":"{PUBLIC}"}}"#
+                )
+                .into_bytes(),
+            )
+        }
+
+        fn get(&self, url: &str, sink: UpdaterSink<'_>) -> Result<(), String> {
+            let bytes = match url {
+                MANIFEST_URL => &self.manifest,
+                "https://updates.example.test/releases/latest.json.sig" => {
+                    self.signature.as_bytes()
+                }
+                "https://updates.example.test/releases/zh-CN.md" => self.localized_notes.as_bytes(),
+                _ => return Err(format!("Unexpected release URL: {url}")),
+            };
+            sink(bytes, None)
+        }
+    }
+
+    #[test]
+    fn reads_localized_notes_for_installed_version() {
+        let notes = current_notes(&Feed::new("0.6.0"), "zh-CN").unwrap();
+        assert_eq!(notes.as_deref(), Some(NOTES));
+    }
+
+    #[test]
+    fn ignores_notes_for_a_different_version() {
+        assert_eq!(current_notes(&Feed::new("0.6.1"), "zh-CN").unwrap(), None);
+    }
+
+    #[test]
+    fn rejects_unverified_manifest_or_notes() {
+        let mut feed = Feed::new("0.6.0");
+        feed.localized_notes = "不同的说明";
+        assert!(current_notes(&feed, "zh-CN").is_err());
+
+        let mut feed = Feed::new("0.6.0");
+        feed.manifest.push(b' ');
+        assert!(current_notes(&feed, "en").is_err());
+    }
+}

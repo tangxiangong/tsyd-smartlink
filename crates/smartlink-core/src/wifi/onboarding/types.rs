@@ -179,8 +179,13 @@ pub enum MobileWifiOnboardingInput {
         expected_ssid: String,
         password: String,
     },
+    SavedPassword {
+        expected_ssid: String,
+    },
     /// 根据已鉴权的设备身份，从设备读取 DPP 或 Matter 的引导信息。
-    System { protocol: MobileWifiSystemProtocol },
+    System {
+        protocol: MobileWifiSystemProtocol,
+    },
 }
 
 impl Drop for MobileWifiOnboardingInput {
@@ -268,6 +273,8 @@ pub struct WifiOnboardingEndpointDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WifiOnboardingStartResultDto {
+    /// Set only after the system credential store accepts the password.
+    pub wifi_password_saved: bool,
     pub generation: u64,
     pub method: WifiOnboardingMethod,
     pub endpoint: WifiOnboardingEndpointDto,
@@ -297,6 +304,7 @@ pub struct WifiOnboardingCapabilitiesDto {
     pub generation: u64,
     pub bluetooth_adapter_available: bool,
     pub wifi_adapter_available: bool,
+    pub current_wifi_password_saved: bool,
     pub current_wifi_ssid: Option<String>,
     pub system_provisioning_protocols: Vec<MobileWifiSystemProtocol>,
     pub methods: WifiOnboardingMethodsDto,

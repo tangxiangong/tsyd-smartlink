@@ -169,13 +169,31 @@ fn device_tabs(
     current: Prop<DeviceTab>,
     select: impl Fn(DeviceTab) + Copy + 'static,
 ) -> impl IntoElement {
-    let windows = os() == Os::Windows;
+    let platform = os();
+    let windows = platform == Os::Windows;
+    let linux = platform == Os::Linux;
+    let tab_height = match platform {
+        Os::Windows => 36.0,
+        Os::Linux => 34.0,
+        _ => 28.0,
+    };
+    let tab_font = match platform {
+        Os::Windows | Os::Linux => 14.0,
+        _ => 13.0,
+    };
+    let tab_radius = match platform {
+        Os::Windows => 4.0,
+        Os::Linux => 6.0,
+        _ => 5.0,
+    };
     tabs()
         .accessibility_label(move || Some(label.get()))
         .indicator_class(if windows {
             "bottom-0 mx-4 h-[3px] rounded-full bg-primary"
+        } else if linux {
+            "inset-y-0 rounded-[6px] border border-border bg-card shadow-xs"
         } else {
-            "inset-y-0 rounded-[5px] border border-border bg-card"
+            "inset-y-0 rounded-[5px] border border-border bg-card shadow-xs"
         })
         .flex_row()
         .items_center()
@@ -185,7 +203,7 @@ fn device_tabs(
         .when(!windows, |group| {
             group
                 .p(px(2.0))
-                .rounded(px(7.0))
+                .rounded(px(if linux { 8.0 } else { 7.0 }))
                 .border_1()
                 .border_color(move || theme().border)
                 .bg(move || theme().muted)
@@ -201,26 +219,19 @@ fn device_tabs(
                     .flex_1()
                     .items_center()
                     .justify_center()
-                    .min_h(px(if windows { 36.0 } else { 28.0 }))
+                    .min_h(px(tab_height))
                     .px_3()
-                    .rounded(px(if windows { 4.0 } else { 5.0 }))
+                    .rounded(px(tab_radius))
                     .focus_visible(|style| {
                         style.outline(px(1.0)).outline_color(move || theme().ring)
                     })
-                    .hover(move |style| {
-                        style.bg(move || {
-                            if windows {
-                                theme().foreground.opacity(0.05)
-                            } else {
-                                surface()
-                            }
-                        })
-                    })
+                    .hover(move |style| style.bg(move || theme().foreground.opacity(0.06)))
                     .active(|style| style.opacity(0.75))
+                    .transition_colors()
                     .on_press(move |_: &()| item.with(|value| select(value.id)))
                     .child(
                         text(move || item.with(|value| value.label.clone()))
-                            .text_size(px(if windows { 14.0 } else { 13.0 }))
+                            .text_size(px(tab_font))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(move || {
                                 if selected() {

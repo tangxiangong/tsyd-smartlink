@@ -85,7 +85,10 @@ pub fn DeviceBatteryDetails(
     props: DeviceBatteryDetailsProps,
     cx: Scope<DeviceBatteryDetailsEvent>,
 ) -> impl IntoElement {
+    let width = signal(720.0_f32);
+    let stacked = computed(move || width.get() < 520.0);
     detail_section()
+        .on_layout(move |bounds: &Bounds<Points>| width.set(bounds.size.width.0))
         .child(
             detail_header()
                 .bg(muted_surface)
@@ -119,16 +122,30 @@ pub fn DeviceBatteryDetails(
         ))
         .child(
             view()
-                .flex_row()
+                .style_with(move |style| {
+                    if stacked.get() {
+                        style.flex_col()
+                    } else {
+                        style.flex_row()
+                    }
+                })
                 .child(
                     view()
                         .min_w(px(0.0))
                         .min_h(px(160.0))
-                        .flex_1()
-                        .flex_grow(0.8)
                         .gap_2()
                         .p_5()
-                        .border_r(px(1.0))
+                        .style_with(move |style| {
+                            if stacked.get() {
+                                style.border_b(px(1.0)).border_r(px(0.0))
+                            } else {
+                                style
+                                    .flex_1()
+                                    .flex_grow(0.8)
+                                    .border_r(px(1.0))
+                                    .border_b(px(0.0))
+                            }
+                        })
                         .border_color(move || theme().border)
                         .child(detail_label(props.health_title))
                         .child(
@@ -152,8 +169,13 @@ pub fn DeviceBatteryDetails(
                     view()
                         .min_w(px(0.0))
                         .min_h(px(160.0))
-                        .flex_1()
-                        .flex_grow(1.2)
+                        .style_with(move |style| {
+                            if stacked.get() {
+                                style
+                            } else {
+                                style.flex_1().flex_grow(1.2)
+                            }
+                        })
                         .gap_3()
                         .p_5()
                         .child(

@@ -4,8 +4,10 @@ mod export;
 mod storage;
 mod table;
 
-use nsh_base::{ButtonElement, button, progress, theme, tooltip};
+use nsh_base::{ButtonElement, progress, theme};
 use nsh_core::{element::ImageSrc, prelude::*};
+
+use crate::shell::{ButtonStyle, action as shell_action, action_text, hinted_action};
 
 pub use export::NativeLogExportStatus;
 pub use storage::NativeLogStorage;
@@ -27,7 +29,11 @@ fn error_notice(message: impl IntoReactive<SharedString>) -> View {
         .border_l(px(3.0))
         .border_color(move || theme().destructive.opacity(0.35))
         .border_l_color(move || theme().destructive)
-        .bg(move || theme().destructive.opacity(0.07))
+        .bg(move || {
+            theme()
+                .color("error-surface")
+                .unwrap_or_else(|| theme().destructive.opacity(0.08))
+        })
         .role(AccessibilityRole::Alert)
         .child(
             text(message)
@@ -66,29 +72,17 @@ fn progress_track(
             "{height} overflow-hidden rounded-(--radius) bg-border"
         ))
         .indicator_class(move || {
-            let width = if percent().is_some() { "" } else { "w-1/4" };
+            let width = if percent().is_some() {
+                ""
+            } else {
+                "w-1/3 animate-pulse motion-reduce:animate-none"
+            };
             Some(format!("h-full {width} rounded-(--radius) {indicator}").into())
         })
 }
 
 fn action() -> ButtonElement {
-    button()
-        .app_class("transition-colors duration-150 motion-reduce:transition-none")
-        .flex_row()
-        .h_8()
-        .flex_shrink(0.0)
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .px_3()
-        .rounded(move || theme().radius)
-        .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().card)
-        .hover(|style| style.bg(move || theme().muted))
-        .active(|style| style.opacity(0.75))
-        .focus_visible(|style| style.border_color(move || theme().ring))
-        .disabled_style(|style| style.opacity(0.45))
+    shell_action(ButtonStyle::Outline)
 }
 
 fn icon(src: Prop<ImageSrc>) -> impl IntoElement {
@@ -101,9 +95,7 @@ fn icon(src: Prop<ImageSrc>) -> impl IntoElement {
 }
 
 fn ghost_action() -> ButtonElement {
-    action()
-        .bg(move || theme().card.opacity(0.0))
-        .border_color(move || theme().border.opacity(0.0))
+    shell_action(ButtonStyle::Quiet)
 }
 
 fn icon_action(
@@ -111,33 +103,22 @@ fn icon_action(
     src: Prop<ImageSrc>,
     on_press: impl Fn() + 'static,
 ) -> View {
-    view()
-        .flex_shrink(0.0)
-        .tooltip(
-            tooltip()
-                .app_class("rounded-(--radius) border border-border bg-popover px-2 py-1")
-                .child(
-                    text(label)
-                        .text_xs()
-                        .text_color(move || theme().popover_foreground),
-                ),
-        )
-        .child(
-            ghost_action()
-                .w_8()
-                .px_0()
-                .accessibility_label(move || Some(label()))
-                .on_press(move |_: &()| on_press())
-                .child(icon(src)),
-        )
+    hinted_action(
+        label,
+        ghost_action()
+            .w_8()
+            .px_0()
+            .accessibility_label(move || Some(label()))
+            .on_press(move |_: &()| on_press())
+            .child(icon(src)),
+    )
 }
 
 fn action_label(
     label: impl IntoReactive<SharedString>,
     color: impl Fn() -> AdaptiveColor + 'static,
 ) -> Text {
-    text(label)
-        .text_sm()
+    action_text(label, ButtonStyle::Outline)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color)
 }

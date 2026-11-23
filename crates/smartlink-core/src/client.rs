@@ -239,6 +239,11 @@ impl Client {
                 diagnostic
             ),
             #[cfg(any(target_os = "ios", target_os = "android"))]
+            "wifi_onboarding_forget_saved_password" => {
+                let ssid: String = arg(&mut args, "ssid")?;
+                result(trust::credentials::onboarding::forget(&ssid).await)
+            }
+            #[cfg(any(target_os = "ios", target_os = "android"))]
             "mobile_wifi_onboarding_start" => asynchronous!(
                 onboarding::wifi_onboarding_start,
                 onboarding(),

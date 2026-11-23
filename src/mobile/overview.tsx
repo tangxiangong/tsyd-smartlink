@@ -1,5 +1,4 @@
-import { Text, View, platform, type JSX } from "nsh";
-import { Button } from "nsh/base";
+import { Text, View, type JSX } from "nsh";
 import type { DeviceSession } from "../lib/device-kernel";
 import { identifyDevice } from "../lib/device-identification";
 import { bluetoothKindAvailable, type HostLinkCapabilities } from "../lib/host-capabilities";
@@ -9,23 +8,27 @@ import type { ConnectionKind } from "../lib/types";
 import type { PairingTarget } from "../connection";
 import { createTrustedDevices, deviceIcons, runTones, signalBars, signalLabels } from "../overview";
 import type { Preferences } from "../preferences";
-import { Action, Badge, Notice, touchTargetHeight } from "../ui/controls";
+import { Action, Badge, Notice, touchTargetHeight, Tap } from "../ui/controls";
 import { AppIcon, type AppIconName, type Tone } from "../ui/AppIcon";
+import { continuousCornerStyle, isIos } from "../ui/appearance";
 import type { Workspace } from "../workspace";
 
-const ios = platform.os === "ios";
+const ios = isIos;
+const cardBorder = ios ? "" : "border border-border";
 const presenceStrip: Record<"connected" | "online" | "offline", string> = {
   connected: "bg-success", online: "bg-info", offline: "bg-border",
 };
 const signalColors: Record<SignalLevel, string> = {
-  unknown: "bg-muted-foreground", weak: "bg-destructive", medium: "bg-warning", strong: "bg-success",
+  unknown: "bg-muted-foreground", weak: "bg-warning", medium: "bg-primary", strong: "bg-success",
 };
 
-/** 手机总览：与小程序一致，标题行、状态统计、已信任设备、当前连接自上而下排列。 */
+/** 手机总览：标题行、状态统计、已信任设备、当前连接自上而下排列；iOS 为无外描边分组卡片，Android 为 Material 3 卡片。 */
 export function MobileOverview(props: {
   workspace: Workspace; preferences: Preferences; capabilities: HostLinkCapabilities | null;
   openAdd: (initial?: PairingTarget) => void; forget: (id: string, name: string) => void; busy: boolean;
   onSettings: () => void; onGuide: () => void;
+  /** iOS：标题、添加与设置已在系统大标题导航栏中，不再画页面内标题行。 */
+  headerInBar?: boolean;
 }) {
   const workspace = props.workspace;
   const { t, locale } = props.preferences;
@@ -43,7 +46,7 @@ export function MobileOverview(props: {
   }
 
   return <View class="gap-6">
-    <View class="min-h-14 flex-row items-center justify-between gap-3">
+    <If when={!props.headerInBar}><View class="min-h-14 flex-row items-center justify-between gap-3">
       <Text class={`min-w-0 flex-1 text-foreground ${ios ? "text-[30px] font-bold" : "text-2xl font-medium"}`} role="header">
         {t("nav.connectShort")}
       </Text>
@@ -52,10 +55,11 @@ export function MobileOverview(props: {
           onPress={() => props.openAdd()} />
         <Action label={t("settings.title")} icon="settings" iconOnly variant="quiet" onPress={props.onSettings} />
       </View>
-    </View>
+    </View></If>
     <Notice message={!props.busy ? workspace.connectionError() : ""} tone="destructive" />
 
-    <View class="flex-row rounded-(--radius-card) border border-border bg-card py-4" role="group" accessibilityLabel={t("overview.stats")}>
+    <View class={`flex-row rounded-(--radius-card) ${cardBorder} bg-card py-4`} style={continuousCornerStyle}
+      role="group" accessibilityLabel={t("overview.stats")}>
       <Stat label={t("overview.online")} value={trusted.online().length} tone="primary" />
       <View class="w-px bg-border" />
       <Stat label={t("overview.running")} value={running()} tone={running() > 0 ? "success" : undefined} />
@@ -66,20 +70,20 @@ export function MobileOverview(props: {
     <If when={firstRun()}>
       <View class="gap-3">
         <SectionTitle title={t("overview.emptyTitle")} />
-        <Text class="text-sm leading-5 text-muted-foreground">{t("mobile.emptyDescription")}</Text>
-        <View class="overflow-hidden rounded-(--radius-card) border border-border bg-card">
+        <Text class="px-1 text-sm leading-5 text-muted-foreground">{t("mobile.emptyDescription")}</Text>
+        <View class={`overflow-hidden rounded-(--radius-card) ${cardBorder} bg-card`} style={continuousCornerStyle}>
           <MethodRow icon="bluetooth" title={t("status.bluetooth")}
             description={bluetoothBlocked() ? t("connection.wifiCapabilityBluetoothUnavailable") : t("overview.method.bluetooth")}
             warning={bluetoothBlocked()} disabled={props.busy || bluetoothBlocked()} onPress={() => addWith("bluetooth")} />
-          <View class="ml-16 h-px bg-border" />
+          <View class={`${ios ? "ml-16" : ""} h-px bg-border`} />
           <MethodRow icon="wifi" title="Wi-Fi" description={t("overview.method.wifi")}
             disabled={props.busy} onPress={() => addWith("wifi")} />
         </View>
-        <Button class={`${touchTargetHeight} flex-row items-center gap-1 self-start rounded-(--radius) border border-transparent active:opacity-60`}
+        <Tap class={`${touchTargetHeight} flex-row items-center gap-1 self-start rounded-(--radius) px-1 `}
           accessibilityLabel={t("overview.guide")} onPress={props.onGuide}>
           <Text class="text-[15px] font-semibold text-primary">{t("overview.guide")}</Text>
           <AppIcon name="arrow" size={16} tone="primary" />
-        </Button>
+        </Tap>
       </View>
     </If>
 
@@ -136,15 +140,16 @@ export function MobileOverview(props: {
       <View class="gap-3">
         <SectionTitle title={t("overview.activeConnections")} />
         <If when={sessions().length > 0} else={
-          <Button class="min-h-32 items-center justify-center gap-3 rounded-(--radius-card) border border-border bg-card p-6 active:opacity-70"
+          <Tap class={`min-h-32 items-center justify-center gap-3 rounded-(--radius-card) ${cardBorder} bg-card p-6 `}
+            style={continuousCornerStyle}
             accessibilityLabel={`${t("overview.emptyTitle")} · ${t("overview.addDevice")}`} disabled={props.busy}
             onPress={() => props.openAdd()}>
             <View class="size-12 items-center justify-center rounded-full bg-muted">
               <AppIcon name="devices" size={24} tone="muted" />
             </View>
             <Text class="text-sm font-semibold text-foreground">{t("overview.emptyTitle")}</Text>
-            <Text class="text-[13px] text-primary">{t("overview.addDevice")}</Text>
-          </Button>
+            <Text class="text-[13px] font-medium text-primary">{t("overview.addDevice")}</Text>
+          </Tap>
         }>
           <Each of={sessions()} key={session => session.profile.sessionId}>{session =>
             <SessionCard session={session()} workspace={workspace} preferences={props.preferences} forget={props.forget} />}
@@ -160,13 +165,13 @@ function Stat(props: { label: string; value: number; tone?: Tone }) {
     : props.tone === "destructive" ? "text-destructive" : "text-foreground";
   return <View class="min-w-0 flex-1 items-center gap-1 px-2" accessible accessibilityLabel={`${props.label} ${props.value}`}>
     <Text class={`text-2xl font-semibold tabular-nums ${color()}`}>{String(props.value)}</Text>
-    <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>{props.label}</Text>
+    <Text class="text-xs font-medium text-muted-foreground" style={{ numberOfLines: 1 }}>{props.label}</Text>
   </View>;
 }
 
 function SectionTitle(props: { title: string; action?: JSX.Element }) {
-  return <View class="min-h-8 flex-row items-center justify-between gap-3">
-    <Text class="text-sm font-semibold text-muted-foreground" role="header">{props.title}</Text>
+  return <View class="min-h-8 flex-row items-center justify-between gap-3 px-1">
+    <Text class={ios ? "text-[13px] font-medium text-muted-foreground" : "text-sm font-medium text-primary"} role="header">{props.title}</Text>
     {props.action}
   </View>;
 }
@@ -174,17 +179,18 @@ function SectionTitle(props: { title: string; action?: JSX.Element }) {
 function MethodRow(props: {
   icon: AppIconName; title: string; description: string; warning?: boolean; disabled?: boolean; onPress: () => void;
 }) {
-  return <Button class="min-h-[72px] flex-row items-center gap-3 border border-transparent px-4 py-3 active:bg-muted disabled:opacity-60"
+  return <Tap feedback="wash" class="min-h-[72px] flex-row items-center gap-3 px-4 py-3 "
     accessibilityLabel={`${props.title} · ${props.description}`} disabled={props.disabled} onPress={props.onPress}>
-    <View class="size-10 shrink-0 items-center justify-center rounded-(--radius) bg-primary/10">
+    <View class="size-10 shrink-0 items-center justify-center rounded-(--radius) bg-primary/10" style={continuousCornerStyle}>
       <AppIcon name={props.icon} tone="primary" />
     </View>
     <View class="min-w-0 flex-1 gap-0.5">
       <Text class="text-[15px] font-semibold text-foreground">{props.title}</Text>
       <Text class={`text-[13px] leading-5 ${props.warning ? "text-warning" : "text-muted-foreground"}`}>{props.description}</Text>
     </View>
-    <View class="shrink-0 rotate-180"><AppIcon name="chevron-left" size={14} tone="muted" /></View>
-  </Button>;
+    {/* 进入下一层的箭头是 iOS 惯例，Material 列表不画。 */}
+    <If when={ios}><View class="shrink-0 rotate-180"><AppIcon name="chevron-left" size={14} tone="muted" /></View></If>
+  </Tap>;
 }
 
 function SignalBars(props: { level: SignalLevel; label: string }) {
@@ -202,12 +208,13 @@ function TrustedCard(props: {
   forgetDisabled: boolean; onForget: () => void;
 }) {
   const { t } = props.preferences;
-  return <View class={`flex-row overflow-hidden rounded-(--radius-card) border border-border ${props.offline ? "bg-surface-muted" : "bg-card"}`}
+  return <View class={`flex-row overflow-hidden rounded-(--radius-card) ${cardBorder} ${props.offline ? "bg-surface-muted" : "bg-card"}`}
+    style={continuousCornerStyle}
     role="group" accessibilityLabel={`${props.title} · ${props.status}`}>
     <View class={`w-1 ${presenceStrip[props.strip]}`} accessible={false} />
     <View class="min-w-0 flex-1 gap-3 py-3 pl-3 pr-4">
       <View class="flex-row items-center gap-3">
-        <View class={`size-11 shrink-0 items-center justify-center rounded-(--radius-card) ${props.offline ? "bg-muted" : "bg-primary/10"}`}>
+        <View class={`size-11 shrink-0 items-center justify-center rounded-(--radius-card) ${props.offline ? "bg-muted" : "bg-primary/10"}`} style={continuousCornerStyle}>
           <AppIcon name={props.icon} size={24} tone={props.offline ? "muted" : "primary"} />
         </View>
         <View class="min-w-0 flex-1 gap-0.5">
@@ -237,10 +244,10 @@ function SessionCard(props: {
   const type = () => identifyDevice(profile().advertisedName, locale(), profile().profileId);
   const disconnecting = () => props.workspace.disconnectingSessionId() === profile().sessionId;
   const open = () => props.workspace.openSession(profile().sessionId);
-  return <View class="overflow-hidden rounded-(--radius-card) border border-border bg-card">
-    <Button class="flex-row items-center gap-3 border border-transparent p-4 active:bg-muted"
+  return <View class={`overflow-hidden rounded-(--radius-card) ${cardBorder} bg-card`} style={continuousCornerStyle}>
+    <Tap feedback="wash" class="flex-row items-center gap-3 p-4 "
       accessibilityLabel={`${t("device.open")} ${profile().alias}`} onPress={open}>
-      <View class="size-12 shrink-0 items-center justify-center rounded-(--radius-card) bg-primary/10">
+      <View class="size-12 shrink-0 items-center justify-center rounded-(--radius-card) bg-primary/10" style={continuousCornerStyle}>
         <AppIcon name={deviceIcons[type().type]} size={26} tone="primary" />
       </View>
       <View class="min-w-0 flex-1 gap-1">
@@ -250,8 +257,8 @@ function SessionCard(props: {
         </View>
         <Text class="text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>{profile().productNumber ?? type().displayName}</Text>
       </View>
-      <View class="shrink-0 rotate-180"><AppIcon name="chevron-left" size={14} tone="muted" /></View>
-    </Button>
+      <If when={ios}><View class="shrink-0 rotate-180"><AppIcon name="chevron-left" size={14} tone="muted" /></View></If>
+    </Tap>
     <View class="min-h-12 flex-row items-center gap-2 border-t border-border px-4">
       <AppIcon name={profile().transport === "bluetooth" ? "bluetooth" : "wifi"} size={16} tone="muted" />
       <Text class="min-w-0 flex-1 text-xs text-muted-foreground">

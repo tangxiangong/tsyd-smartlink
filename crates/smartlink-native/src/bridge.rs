@@ -126,6 +126,17 @@ impl SmartLink {
         .map_err(|error| error.to_string())??;
         open_path(directory).await
     }
+
+    /// NSH 写入独立的应用运行日志，记录界面的未捕获异常和 Promise 拒绝。
+    pub fn has_runtime_log() -> bool {
+        nsh_core::log_file::path().is_some_and(Path::is_file)
+    }
+
+    /// 用系统默认应用打开 NSH 运行日志。
+    pub async fn open_runtime_log() -> Result<(), String> {
+        let path = nsh_core::log_file::path().ok_or("Application runtime log is unavailable")?;
+        open_path(path.to_owned()).await
+    }
 }
 
 impl Default for SmartLink {

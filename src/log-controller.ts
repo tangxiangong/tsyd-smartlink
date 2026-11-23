@@ -249,9 +249,19 @@ function createExport(
   const busy = signal(false);
   const minimized = signal(false);
   const locked = computed(() => busy() || checkpoint() !== null);
-  const eta = computed(() => {
+  const eta = signal<number | null>(null);
+  effect(() => {
     const state = checkpoint();
-    return state ? estimateLogExportRemainingSeconds(state.scanned, state.total, state.activeElapsedMs) : null;
+    const estimate = state ? estimateLogExportRemainingSeconds(state.scanned, state.total, state.activeElapsedMs) : null;
+    eta.set(estimate);
+    if (phase() !== "streaming" || estimate === null || estimate <= 0) return;
+    const started = Date.now();
+    const timer = setInterval(() => {
+      const seconds = Math.max(0, estimate - Math.floor((Date.now() - started) / 1000));
+      eta.set(seconds);
+      if (seconds === 0) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
   });
   const percent = computed(() => {
     const state = checkpoint();

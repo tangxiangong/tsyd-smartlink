@@ -324,6 +324,7 @@ pub async fn run_softap_onboarding(
     );
     let network_recovery = WifiOnboardingNetworkRecovery::Restored;
     Ok(WifiOnboardingStartResultDto {
+        wifi_password_saved: false,
         generation,
         method: WifiOnboardingMethod::Softap,
         endpoint,

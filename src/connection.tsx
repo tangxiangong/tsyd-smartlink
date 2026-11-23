@@ -1,5 +1,4 @@
-import { Keyboard, Scroll, Text, View, cleanup, computed, effect, platform, signal, type JSX } from "nsh";
-import { Button, Tooltip } from "nsh/base";
+import { Keyboard, List, Scroll, Text, View, cleanup, computed, effect, platform, signal, type JSX } from "nsh";
 import { InputAccessoryView } from "nsh/mobile";
 import { disconnectBleDevice } from "./lib/ble-client";
 import { defaultDeviceAlias, identifyDevice, type DeviceType } from "./lib/device-identification";
@@ -21,9 +20,10 @@ import {
   allocateWifiOnboardingGeneration, WifiOnboardingController, type WifiOnboardingTelemetryConnector,
 } from "./lib/wifi-onboarding-controller";
 import type { I18nKey } from "./lib/i18n";
-import { Action, Badge, CheckOption, Choice, Copy, EmptyState, Field, Modal, Notice, ProgressBar, Section, Segments, mobile, type Option } from "./ui/controls";
+import { Action, Badge, CheckOption, Choice, Copy, EmptyState, Field, Modal, Notice, ProgressBar, Section, Segments, Tap, TooltipLabel, mobile, type Option } from "./ui/controls";
 import { AppIcon, type AppIconName } from "./ui/AppIcon";
-import { ChoiceRow, FormHeader, FormInput, FormSection, FormSwitch, ListRow, ValueRow, groupClass } from "./ui/mobile-form";
+import { continuousCornerStyle } from "./ui/appearance";
+import { ChoiceRow, FormActionRow, FormHeader, FormInput, FormSection, FormSwitch, ListRow, ValueRow, groupClass } from "./ui/mobile-form";
 import type { Preferences } from "./preferences";
 import type { Workspace } from "./workspace";
 
@@ -68,11 +68,22 @@ const signalLabels = {
   medium: "connection.signalMedium", strong: "connection.signalStrong",
 } as const;
 const signalColors: Record<SignalLevel, string> = {
-  unknown: "bg-muted-foreground", weak: "bg-destructive", medium: "bg-warning", strong: "bg-success",
+  unknown: "bg-muted-foreground", weak: "bg-warning", medium: "bg-primary", strong: "bg-success",
 };
 const deviceIcons: Record<DeviceType, AppIconName> = {
   cpr: "cpr-device", infusionPump: "infusion-pump", injectionPump: "injection-pump", unknown: "device",
 };
+
+/** 与配网控制器判断“已保存密码失效”的错误码保持一致；关联失败可能来自频段或信号，不视为密码错误。 */
+function isPasswordFailure(code: WifiOnboardingErrorCode | undefined, field: string | null | undefined): boolean {
+  if (field === "targetPassword") return true;
+  return code === "wifiAuthenticationFailed" || code === "wifiCredentialsRejected";
+}
+
+/** 已保存的密码在本机不可读（被系统清除或钥匙串不可用），需要重新输入。 */
+function isSavedPasswordUnavailable(code: WifiOnboardingErrorCode | undefined, field: string | null | undefined): boolean {
+  return code === "hostWifiCredentialsUnavailable" && field !== "targetSsid";
+}
 
 export type PairingTarget =
   | { transport: "bluetooth"; device: BleDevice }
@@ -109,6 +120,12 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
   const alias = signal("");
   const pin = signal("");
   const wifiPassword = signal<{ ssid: string; value: string } | null>(null);
+  // 移动端已保存 Wi-Fi 密码：是否已保存由配网控制器的 capabilities 维护（成功回执、忘记、失效都会更新），
+  // 这里只保存“改为手动输入”的草稿状态，以及已保存密码失效后回退到输入态的提示。
+  const editingWifiPasswordForSsid = signal<string | null>(null);
+  const savedPasswordRejected = signal(false);
+  const forgettingPassword = signal(false);
+  const forgetPasswordError = signal("");
   const remember = signal(false);
   const submitBusy = signal(false);
   const lanDevices = signal<LanWifiDevice[]>([]);
@@ -145,8 +162,13 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
   const mobileWifiCredentialMessage = () => t(workspace.currentWifiNetwork()
     ? "connection.wifiOnboardingMobileCredentialsUnavailable" : "connection.wifiOnboardingMobileNetworkRequired");
   const errorText = () => {
+    if (forgetPasswordError()) return forgetPasswordError();
     const error = onboarding().error;
     const connectionError = workspace.connectionError();
+    if (mobile && savedPasswordRejected()) {
+      if (isSavedPasswordUnavailable(error?.code, error?.field)) return t("connection.savedWifiPasswordUnavailable");
+      if (isPasswordFailure(error?.code, error?.field)) return t("connection.savedWifiPasswordRejected");
+    }
     if (mobile && error?.code === "hostWifiCredentialsUnavailable") {
       if (error.field === "targetSsid") return t("connection.wifiOnboardingMobileNetworkChanged");
       return connectionError || mobileWifiCredentialMessage();
@@ -179,18 +201,35 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
     return mobileProvisioning()?.kind === "credentials" && network && !network.canShareCredentials
       ? network.ssid : null;
   };
+  const hasSavedWifiPassword = () => {
+    const ssid = passwordSsid();
+    const caps = onboarding().capabilities;
+    return !!ssid && caps?.currentWifiPasswordSaved === true && caps.currentWifiSsid === ssid;
+  };
+  const usingSavedWifiPassword = () => {
+    const ssid = passwordSsid();
+    return !!ssid && hasSavedWifiPassword() && editingWifiPasswordForSsid() !== ssid;
+  };
+  const passwordError = () => {
+    const error = onboarding().error;
+    return savedPasswordRejected() || isPasswordFailure(error?.code, error?.field);
+  };
   const mobileInput = (): MobileWifiOnboardingInput | undefined => {
     const method = mobileProvisioning();
     if (method?.kind === "system") return method;
     const ssid = passwordSsid();
+    if (!ssid) return undefined;
+    if (usingSavedWifiPassword()) {
+      return { kind: "savedPassword", expectedSsid: ssid };
+    }
     const draft = wifiPassword();
     const password = draft?.ssid === ssid ? draft.value : "";
-    if (ssid && (password || pairingWifiNetwork()?.passwordRequired === undefined)) {
+    if (password || pairingWifiNetwork()?.passwordRequired === undefined) {
       return { kind: "password", expectedSsid: ssid, password };
     }
   };
   const canSubmit = () => {
-    if (wifiOwnsWork() || (aliasRequired() && !alias().trim())) return false;
+    if (wifiOwnsWork() || forgettingPassword() || (aliasRequired() && !alias().trim())) return false;
     if (mobile && provisioning()) {
       const method = mobileProvisioning();
       if (method?.kind === "system") return systemProvisioningAvailable(method.protocol);
@@ -238,6 +277,9 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
 
   function pair(target: PairingTarget) {
     wifiPassword.set(null);
+    editingWifiPasswordForSsid.set(null);
+    savedPasswordRejected.set(false);
+    forgetPasswordError.set("");
     pending.set(target);
     const name = target.transport === "softap" ? target.device.ssid : target.device.advertisedName;
     alias.set(defaultDeviceAlias(name, locale(),
@@ -286,6 +328,24 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
     }
   }
 
+  async function forgetSavedWifiPassword(ssid: string) {
+    if (forgettingPassword() || wifiOwnsWork()) return;
+    forgettingPassword.set(true);
+    forgetPasswordError.set("");
+    try {
+      // 控制器删除本机加密保存的密码，并把当前网络的 currentWifiPasswordSaved 置为 false。
+      await controller.forgetSavedPassword(ssid);
+      editingWifiPasswordForSsid.set(ssid);
+      wifiPassword.set({ ssid, value: "" });
+      savedPasswordRejected.set(false);
+    } catch (error) {
+      void recordUiErrorDiagnosticEvent("general", error);
+      forgetPasswordError.set(t("connection.forgetSavedWifiPasswordFailed"));
+    } finally {
+      forgettingPassword.set(false);
+    }
+  }
+
   const connectTelemetry: WifiOnboardingTelemetryConnector = async (endpoint, result, cancelled) => {
     if (!await workspace.connectOnboardedWifi(endpoint, result, cancelled,
       alias().trim() || result.advertisedName, pin(), remember())) throw new Error("Telemetry connection failed");
@@ -317,6 +377,9 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
     pending.set(null);
     pin.set("");
     wifiPassword.set(null);
+    editingWifiPasswordForSsid.set(null);
+    savedPasswordRejected.set(false);
+    forgetPasswordError.set("");
     alias.set("");
     remember.set(false);
     workspace.resetConnectionFeedback();
@@ -326,6 +389,9 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
     const target = pending();
     if (!target || !canSubmit()) return;
     const input = mobileInput();
+    const submittedSavedPassword = input?.kind === "savedPassword";
+    savedPasswordRejected.set(false);
+    forgetPasswordError.set("");
     submitBusy.set(true);
     try {
       let connected = false;
@@ -349,9 +415,26 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
       if (connected) {
         closePairing();
         props.onClose();
-      } else if (mobile && controller.snapshot().error?.code === "hostWifiCredentialsUnavailable") {
-        if (controller.snapshot().error?.field === "targetSsid") wifiPassword.set(null);
-        void workspace.refreshCurrentWifiNetwork();
+      } else if (mobile) {
+        const snapshotError = controller.snapshot().error;
+        const savedPasswordFailed = submittedSavedPassword && (isPasswordFailure(snapshotError?.code, snapshotError?.field)
+          || isSavedPasswordUnavailable(snapshotError?.code, snapshotError?.field));
+        if (savedPasswordFailed) {
+          // 控制器已清除失效的保存状态；这里切回空白的手动输入，并提示重新输入。
+          const ssid = passwordSsid();
+          if (ssid) {
+            editingWifiPasswordForSsid.set(ssid);
+            wifiPassword.set({ ssid, value: "" });
+          }
+          savedPasswordRejected.set(true);
+        }
+        if (snapshotError?.code === "hostWifiCredentialsUnavailable") {
+          if (snapshotError.field === "targetSsid") {
+            wifiPassword.set(null);
+            editingWifiPasswordForSsid.set(null);
+          }
+          void workspace.refreshCurrentWifiNetwork();
+        }
       }
     } finally {
       submitBusy.set(false);
@@ -430,7 +513,7 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
     accessibilityLabel={t("connection.scanLanDevices")}
     variant={mobile ? "quiet" : "outline"} disabled={wifiOwnsWork()} onPress={() => void scanLan()} />;
 
-  /** 连接方式切换：桌面为分段控件，iOS 为系统分段控件，Android 为下划线页签。 */
+  /** 连接方式切换：桌面为分段控件/Fluent 下划线页签，iOS 为系统分段控件，Android 为 M3 下划线页签。 */
   function Kinds() {
     return <Segments fill label={t("connection.kind")} items={transports()} value={kind()} onChange={workspace.changeConnectionKind} />;
   }
@@ -467,21 +550,19 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
           <Notice message={lanError()} tone="destructive" />
           <Notice tone="warning" message={lanScanned() && !lanBusy() && !lanError() && lanDevices().length === 0 ? t("connection.wifiLanEmpty") : ""} />
           <If when={lanDevices().length > 0}>
-            <DeviceGroup>
-              <Each of={lanDevices()} key={device => device.deviceId}>{(device, index) =>
-                <DeviceChoice icon="wifi" separated={index() > 0}
-                  name={identifyDevice(device().advertisedName, locale(), device().profileId).displayName}
-                  detail={device().productNumber ?? device().model}
-                  trusted={device().trusted} t={t} disabled={wifiOwnsWork() || lanBusy()} onPress={() => void pickLan(device())} />}
-              </Each>
-            </DeviceGroup>
+            <DeviceList items={lanDevices()} key={device => device.deviceId}>{(device, index) =>
+              <DeviceChoice icon="wifi" separated={index() > 0}
+                name={identifyDevice(device().advertisedName, locale(), device().profileId).displayName}
+                detail={device().productNumber ?? device().model}
+                trusted={device().trusted} t={t} disabled={wifiOwnsWork() || lanBusy()} onPress={() => void pickLan(device())} />}
+            </DeviceList>
           </If>
         </ListSection>
         <If when={mobile} else={<>
           <View class="gap-2">
             <View class="flex-row items-center gap-2">
               <View class="h-px flex-1 bg-border" />
-              <Text class="text-xs font-semibold text-muted-foreground" role="header">{t("connection.wifiProvisionNewDevice")}</Text>
+              <Text class="text-xs font-medium text-muted-foreground" role="header">{t("connection.wifiProvisionNewDevice")}</Text>
               <View class="h-px flex-1 bg-border" />
             </View>
             <Segments cards fill label={t("connection.provisionMethod")} items={methods()} value={wifiMethod()} onChange={value => void changeWifiMethod(value)} />
@@ -501,7 +582,7 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
               busy={workspace.isWifiNetworkLoading()} disabled={wifiOwnsWork()}
               onPress={() => void workspace.refreshCurrentWifiNetwork(workspace.resetConnectionFeedback())} />
           }>
-            <ValueRow label={t("connection.currentWifi")} value={currentWifiText()} />
+            <ValueRow label={t("connection.currentWifi")} value={currentWifiText()} icon="wifi" tone={workspace.currentWifiNetwork() ? "primary" : "muted"} />
           </FormSection>
         </If>
       </If>
@@ -513,18 +594,17 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
               title={t(scanBusy() ? "connection.scanningTitle" : "connection.emptyTitle")}
               description={t(scanBusy() ? "connection.scanningHint" : "connection.emptyHint")} />
           }>
-            <DeviceGroup>
-              <If when={softAp()} else={
-                <Each of={workspace.bluetoothDevices()} key={device => device.peripheralId}>{(device, index) => {
+            <If when={softAp()} else={
+                <DeviceList items={workspace.bluetoothDevices()} key={device => device.peripheralId}>{(device, index) => {
                   const presentation = computed(() => identifyDevice(device().advertisedName, locale()));
                   return <DeviceChoice icon={deviceIcons[presentation().type]} name={device().alias ?? presentation().displayName}
                     detail={device().advertisedName} trusted={device().trusted} signal={rssiSignal(device().rssi)} t={t}
                     separated={index() > 0} disabled={wifiOwnsWork() || (wifi() && methodAvailability()?.available === false)}
                     forget={device().trusted ? () => props.forget(device().peripheralId, device().alias ?? device().advertisedName) : undefined}
                     onPress={() => void pickBle(device())} />;
-                }}</Each>
+                }}</DeviceList>
               }>
-                <Each of={onboarding().softApDevices} key={device => device.id}>{(device, index) => {
+                <DeviceList items={onboarding().softApDevices} key={device => device.id}>{(device, index) => {
                   const presentation = computed(() => identifyDevice(device().ssid, locale()));
                   return <DeviceChoice icon={deviceIcons[presentation().type]} name={presentation().displayName} detail={device().ssid}
                     signal={rssiSignal(device().rssi)} t={t} separated={index() > 0}
@@ -533,9 +613,8 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
                       workspace.resetConnectionFeedback();
                       pair({ transport: "softap", device: device() });
                     }} />;
-                }}</Each>
+                }}</DeviceList>
               </If>
-            </DeviceGroup>
           </If>
         </ListSection>
       </If>
@@ -571,6 +650,13 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
     let pinInput: { focus(): void } | undefined;
     let wifiPasswordInput: { focus(): void } | undefined;
     const pinAccessory = platform.os === "ios" ? "pairing-pin-actions" : undefined;
+    const needsManualPassword = () => !!passwordSsid() && !usingSavedWifiPassword();
+    effect(() => {
+      // 当已保存密码认证失败并自动切回手动输入态时，平滑聚焦到密码输入框便于立即修正。
+      if (savedPasswordRejected() && needsManualPassword()) {
+        setTimeout(() => wifiPasswordInput?.focus(), 80);
+      }
+    });
     const presentation = () => {
       const target = props.target();
       const name = target.transport === "softap" ? target.device.ssid : target.device.advertisedName;
@@ -580,7 +666,7 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
       : props.target().transport === "softap" ? t("connection.wifiSoftApSsid") : "Wi-Fi";
     return <View class="gap-6">
       <View class="flex-row items-center gap-3 px-1">
-        <View class="size-12 shrink-0 items-center justify-center rounded-(--radius-card) bg-primary/10">
+        <View class="size-12 shrink-0 items-center justify-center rounded-(--radius-card) bg-primary/10" style={continuousCornerStyle}>
           <AppIcon name={deviceIcons[presentation().type]} size={26} tone="primary" />
         </View>
         <View class="min-w-0 flex-1 gap-0.5">
@@ -604,22 +690,50 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
         </If>
         <FormInput ref={ref => { pinInput = ref; }} separated={aliasRequired()} label={t("connection.bluetoothPairingPin")}
           value={pin()} onChange={updatePin} placeholder={t("connection.pinPlaceholder")} masked numeric maxLength={6}
-          inputAccessoryViewID={pinAccessory} autoComplete="one-time-code" autoFocus={!aliasRequired()} returnKeyType={passwordSsid() ? "next" : "go"}
-          onSubmit={() => { if (passwordSsid()) wifiPasswordInput?.focus(); else void submit(); }} disabled={wifiOwnsWork()} />
+          inputAccessoryViewID={pinAccessory} autoComplete="one-time-code" autoFocus={!aliasRequired()} returnKeyType={needsManualPassword() ? "next" : "go"}
+          onSubmit={() => { if (needsManualPassword()) wifiPasswordInput?.focus(); else void submit(); }} disabled={wifiOwnsWork()} />
       </FormSection>
       {pinAccessory && <InputAccessoryView nativeID={pinAccessory} class="flex-row justify-end border-t border-border bg-surface px-2">
-        <Action label={t(passwordSsid() ? "mobile.keyboardNext" : "mobile.keyboardDone")} variant="quiet"
-          onPress={() => { if (passwordSsid()) wifiPasswordInput?.focus(); else Keyboard.dismiss(); }} />
+        <Action label={t(needsManualPassword() ? "mobile.keyboardNext" : "mobile.keyboardDone")} variant="quiet"
+          onPress={() => { if (needsManualPassword()) wifiPasswordInput?.focus(); else Keyboard.dismiss(); }} />
       </InputAccessoryView>}
       <If when={passwordSsid()}>{ssid =>
-        <FormSection fields>
-          <ValueRow label={t("connection.currentWifi")} value={ssid()} />
-          <FormInput ref={ref => { wifiPasswordInput = ref; }} label={t("connection.routerWifiPassword")} separated
-            value={wifiPassword()?.ssid === ssid() ? wifiPassword()?.value ?? "" : ""}
-            onChange={value => wifiPassword.set({ ssid: ssid(), value })}
-            placeholder={pairingWifiNetwork()?.passwordRequired === undefined ? t("connection.routerWifiPasswordOptional") : undefined}
-            masked maxLength={32} returnKeyType="go" onSubmit={() => void submit()} disabled={wifiOwnsWork()} />
-        </FormSection>}
+        <If when={usingSavedWifiPassword()} else={
+          <FormSection title={t("connection.currentWifi")} fields footer={t("connection.routerWifiPasswordSaveHint")}>
+            <ValueRow label={t("connection.currentWifi")} value={ssid()} icon="wifi" tone="primary" />
+            <FormInput ref={ref => { wifiPasswordInput = ref; }} label={t("connection.routerWifiPassword")} separated
+              value={wifiPassword()?.ssid === ssid() ? wifiPassword()?.value ?? "" : ""}
+              onChange={value => {
+                savedPasswordRejected.set(false);
+                wifiPassword.set({ ssid: ssid(), value });
+              }}
+              error={passwordError()}
+              placeholder={pairingWifiNetwork()?.passwordRequired === undefined ? t("connection.routerWifiPasswordOptional") : undefined}
+              masked maxLength={32} returnKeyType="go" onSubmit={() => void submit()} disabled={wifiOwnsWork()} />
+            <If when={hasSavedWifiPassword()}>
+              <FormActionRow separated label={t("connection.useSavedWifiPassword")} tone="primary" disabled={wifiOwnsWork()}
+                onPress={() => {
+                  savedPasswordRejected.set(false);
+                  editingWifiPasswordForSsid.set(null);
+                  wifiPassword.set(null);
+                }} />
+            </If>
+          </FormSection>
+        }>
+          <FormSection title={t("connection.currentWifi")} footer={t("connection.savedWifiPasswordReadyHint")}>
+            <ValueRow label={t("connection.currentWifi")} value={ssid()} icon="wifi" tone="primary" />
+            <ValueRow separated label={t("connection.routerWifiPassword")} value={t("connection.savedWifiPasswordStatus")} icon="info" tone="success" />
+            <FormActionRow separated label={t("connection.changeWifiPassword")} tone="primary" disabled={wifiOwnsWork() || forgettingPassword()}
+              onPress={() => {
+                savedPasswordRejected.set(false);
+                editingWifiPasswordForSsid.set(ssid());
+                wifiPassword.set({ ssid: ssid(), value: "" });
+                setTimeout(() => wifiPasswordInput?.focus(), 60);
+              }} />
+            <FormActionRow separated label={t("connection.forgetSavedWifiPassword")} tone="destructive" disabled={wifiOwnsWork() || forgettingPassword()}
+              onPress={() => void forgetSavedWifiPassword(ssid())} />
+          </FormSection>
+        </If>}
       </If>
       <FormSection footer={t("connection.trustDeviceHint")}>
         <FormSwitch label={t("connection.trustDevice")} checked={remember()} onChange={remember.set} disabled={wifiOwnsWork()} />
@@ -680,21 +794,30 @@ function ListSection(props: { title: string; description?: string; action?: JSX.
   </View>;
 }
 
-/** 设备列表：桌面为两列卡片，手机为一组列表行。 */
-function DeviceGroup(props: { children?: JSX.Element }) {
-  return <View class={mobile ? groupClass : "grid grid-cols-2 gap-2"}>
-    {props.children}
-  </View>;
+/** 随所在页面或对话框滚动的扫描结果，桌面双列、手机单列。 */
+function DeviceList<T>(props: {
+  items: readonly T[];
+  key: (item: T) => string;
+  children: (item: () => T, index: () => number) => JSX.Element;
+}) {
+  if (mobile) {
+    return <View class={groupClass} style={continuousCornerStyle}>
+      <List each={props.items} viewport="parent" keyExtractor={item => props.key(item)}>{props.children}</List>
+    </View>;
+  }
+  return <List each={props.items} viewport="parent" numColumns={2} estimatedItemSize={68}
+    contentStyle={{ gap: 8 }} keyExtractor={props.key}>{props.children}</List>;
 }
 function WifiInfo(props: { title: string; detail: string; warning?: boolean; actions?: JSX.Element }) {
   return <View class={`flex-row shrink-0 items-center gap-3 rounded-(--radius-card) border p-3 ${props.warning
     ? "border-warning-border bg-warning-surface" : "border-primary/25 bg-primary/5"}`}
+    style={continuousCornerStyle}
     role={props.warning ? "alert" : undefined}>
-    <View class={`size-10 shrink-0 items-center justify-center rounded-(--radius) ${props.warning ? "bg-warning/10" : "bg-primary/10"}`}>
+    <View class={`size-10 shrink-0 items-center justify-center rounded-(--radius) ${props.warning ? "bg-warning/10" : "bg-primary/10"}`} style={continuousCornerStyle}>
       <AppIcon name="wifi" tone={props.warning ? "warning" : "primary"} />
     </View>
     <View class="min-w-0 flex-1 gap-1">
-      <Text class={props.warning ? "text-sm font-semibold text-foreground" : "text-xs font-semibold text-muted-foreground"}>{props.title}</Text>
+      <Text class={props.warning ? "text-sm font-semibold text-foreground" : "text-xs font-medium text-muted-foreground"}>{props.title}</Text>
       <Text class={props.warning ? "text-xs text-muted-foreground" : "text-base font-semibold text-foreground"}>{props.detail}</Text>
     </View>
     {props.actions}
@@ -725,10 +848,11 @@ function DeviceChoice(props: {
       trailing={props.forget ? <Action label={props.t("device.forget")} icon="trash" iconOnly variant="danger"
         disabled={props.disabled} onPress={() => props.forget?.()} /> : undefined} />;
   }
-  return <View class="flex-row min-w-0 items-center gap-1 rounded-(--radius-card) border border-border bg-card p-2 hover:border-primary/40">
-    <Button class="min-w-0 flex-1 flex-row items-center gap-3 rounded-(--radius) border border-transparent p-1 focus-visible:border-ring active:opacity-75 disabled:opacity-45"
+  return <View class="flex-row min-w-0 items-center gap-1 rounded-(--radius-card) border border-border bg-card p-2 hover:border-primary/40 transition-colors duration-150 motion-reduce:transition-none"
+    style={continuousCornerStyle}>
+    <Tap class="min-w-0 flex-1 flex-row items-center gap-3 rounded-(--radius) p-1 "
       disabled={props.disabled} accessibilityLabel={label()} onPress={props.onPress}>
-      <View class="size-11 shrink-0 items-center justify-center rounded-(--radius-card) bg-primary/10">
+      <View class="size-11 shrink-0 items-center justify-center rounded-(--radius-card) bg-primary/10" style={continuousCornerStyle}>
         <AppIcon name={props.icon} tone="primary" />
       </View>
       <View class="min-w-0 flex-1 gap-1">
@@ -740,15 +864,13 @@ function DeviceChoice(props: {
       </View>
       <If when={props.signal}>{level => (
         <View class="flex-row shrink-0 items-end gap-0.5" accessible={false}
-          tooltip={<Tooltip class="rounded-(--radius) border border-border bg-popover px-2 py-1">
-            <Text class="text-xs text-popover-foreground">{signalLabel()}</Text>
-          </Tooltip>}>
+          tooltip={<TooltipLabel label={signalLabel() ?? ""} />}>
           <Each of={[6, 10, 14]}>{(height, index) => <View
             class={`w-1 rounded-sm ${signalColors[level()]} ${index() < strength() ? "" : "opacity-20"}`}
             style={{ height: height() }} />}</Each>
         </View>
       )}</If>
-    </Button>
+    </Tap>
     <If when={props.forget}>{forget => <Action label={props.t("device.forget")} icon="trash" iconOnly variant="danger" disabled={props.disabled} onPress={() => forget()()} />}</If>
   </View>;
 }

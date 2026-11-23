@@ -124,26 +124,25 @@ fn usage_total(row: Prop<DeviceDetailRow>) -> View {
 }
 
 fn weekly_usage(week: Prop<Vec<DeviceDetailRow>>) -> View {
-    // 按日期顺序每行放两天，最后一天仍保持一列的宽度。
-    (0..4).fold(view(), |list, row| {
-        let cell = |index| {
-            view().flex_1().min_w(px(0.0)).child(when(
-                move || week.with(|days| days.len() > index),
-                move || {
-                    usage_day(move || {
-                        week.with(|days| days.get(index).cloned().unwrap_or_default())
-                    })
-                },
-            ))
-        };
-        list.child(
-            view()
-                .flex_row()
-                .gap_8()
-                .child(cell(row * 2))
-                .child(cell(row * 2 + 1)),
-        )
-    })
+    let width = signal(640.0_f32);
+    let narrow = computed(move || width.get() < 440.0);
+    // 宽屏每行放两天，移动端或窄屏退回单列，避免两列挤压日期和时长。
+    view()
+        .grid()
+        .grid_cols(move || if narrow.get() { 1u16 } else { 2u16 })
+        .app_class(move || {
+            Some(SharedString::from(if narrow.get() {
+                "gap-x-0"
+            } else {
+                "gap-x-8"
+            }))
+        })
+        .on_layout(move |bounds: &Bounds<Points>| width.set(bounds.size.width.0))
+        .child(each(
+            week,
+            |day| day.label.clone(),
+            |day, _| usage_day(move || day.get()),
+        ))
 }
 
 fn usage_day(row: impl Fn() -> DeviceDetailRow + Copy + 'static) -> View {

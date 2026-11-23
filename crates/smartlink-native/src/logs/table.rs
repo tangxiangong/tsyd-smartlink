@@ -244,7 +244,7 @@ pub fn NativeLogTable(
 fn column_title(width: &'static str, label: impl IntoReactive<SharedString>) -> TableHeadElement {
     table_head()
         .app_class(width)
-        .child(muted(label).text_xs().font_weight(FontWeight::BOLD))
+        .child(muted(label).text_xs().font_weight(FontWeight::SEMIBOLD))
 }
 
 fn records(props: NativeLogTableProps, cx: Scope<NativeLogTableEvent>) -> impl IntoElement {
@@ -285,6 +285,7 @@ fn records(props: NativeLogTableProps, cx: Scope<NativeLogTableEvent>) -> impl I
                         }
                     })
                     .hover(|style| style.bg(move || theme().primary.opacity(0.06)))
+                    .transition_colors()
                     .child(
                         table_cell().app_class(TIME_WIDTH).child(
                             muted(move || row.with(|entry| entry.timestamp.clone()))
@@ -304,7 +305,7 @@ fn records(props: NativeLogTableProps, cx: Scope<NativeLogTableEvent>) -> impl I
                                 .child(
                                     text(move || row.with(|entry| entry.event.clone()))
                                         .text_sm()
-                                        .font_weight(FontWeight::BOLD)
+                                        .font_weight(FontWeight::SEMIBOLD)
                                         .number_of_lines(1)
                                         .text_color(move || theme().foreground),
                                 )

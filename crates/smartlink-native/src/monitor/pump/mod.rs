@@ -745,22 +745,38 @@ fn volumes(reading: Memo<PumpReading>) -> View {
 }
 
 fn detail_grid(reading: Memo<PumpReading>) -> View {
+    let width = signal(640.0_f32);
+    let single_col = computed(move || width.get() < 440.0);
     view()
         .w_full()
         .grid()
         .grid_template_columns("repeat(auto-fit, minmax(200px, 1fr))")
         .border_t_1()
         .border_color(move || theme().border)
+        .on_layout(move |bounds: &Bounds<Points>| width.set(bounds.size.width.0))
         .child(each(
             move || reading.with(|reading| reading.details.clone()),
             |detail| detail.id.clone(),
-            |detail, index| {
+            move |detail, index| {
                 view()
                     .min_w(px(0.0))
                     .gap_1()
                     .px_3()
                     .py_3()
-                    .border_l(move || px(if index.get() == 0 { 0.0 } else { 1.0 }))
+                    .border_l(move || {
+                        px(if !single_col.get() && index.get() > 0 {
+                            1.0
+                        } else {
+                            0.0
+                        })
+                    })
+                    .border_t(move || {
+                        px(if single_col.get() && index.get() > 0 {
+                            1.0
+                        } else {
+                            0.0
+                        })
+                    })
                     .border_color(move || theme().border)
                     .child(
                         copy(move || detail.with(|detail| detail.label.clone()))

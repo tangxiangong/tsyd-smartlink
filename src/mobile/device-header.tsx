@@ -2,6 +2,7 @@ import { Text, View } from "nsh";
 import type { BatteryChargeState } from "../lib/types";
 import type { Preferences } from "../preferences";
 import { Action, Badge, Segments } from "../ui/controls";
+import { continuousCornerStyle, isIos } from "../ui/appearance";
 
 type Tab = "monitor" | "device" | "logs";
 
@@ -13,7 +14,8 @@ export function MobileDeviceHeader(props: {
   disconnectLabel: string; disconnectBusy: boolean; disconnectDisabled: boolean; onDisconnect: () => void;
 }) {
   const { t } = props.preferences;
-  return <View class="gap-3 rounded-(--radius-card) border border-border bg-card px-4 pb-3 pt-4">
+  return <View class={`gap-3 rounded-(--radius-card) ${isIos ? "" : "border border-border"} bg-card px-4 pb-3 pt-4`}
+    style={continuousCornerStyle}>
     <View class="flex-row items-center gap-3">
       <View class="min-w-0 flex-1 gap-1.5">
         <Text class="text-xl font-semibold text-foreground" role="header" style={{ numberOfLines: 1 }}>{props.alias}</Text>

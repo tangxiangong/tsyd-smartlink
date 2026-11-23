@@ -23,7 +23,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function loadNotificationSettings(storage: SettingsStorage): NotificationSettings {
+export function loadNotificationSettings(storage: Pick<SettingsStorage, "getItem">): NotificationSettings {
   const settings = defaultNotificationSettings();
   try {
     const raw = storage.getItem(notificationSettingsKey);

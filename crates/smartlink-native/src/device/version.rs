@@ -26,7 +26,10 @@ pub struct DeviceVersionProps {
 /// 绘制可选取的设备版本和连接信息。
 #[component]
 pub fn DeviceVersion(props: DeviceVersionProps) -> impl IntoElement {
+    let width = signal(720.0_f32);
+    let compact = computed(move || width.get() < 640.0);
     panel()
+        .on_layout(move |bounds: &Bounds<Points>| width.set(bounds.size.width.0))
         .child(
             detail_header()
                 .bg(muted_surface)
@@ -40,21 +43,49 @@ pub fn DeviceVersion(props: DeviceVersionProps) -> impl IntoElement {
         )
         .child(
             view()
-                .flex_row()
+                .grid()
+                .grid_cols(move || {
+                    if compact.get() {
+                        2u16
+                    } else {
+                        props.fields.with(|fields| fields.len().clamp(1, 5) as u16)
+                    }
+                })
                 .selectable(true)
                 .bg(muted_surface)
                 .child(each(
                     props.fields,
                     |field| field.label.clone(),
-                    |field, index| {
+                    move |field, index| {
                         let value = move || field.with(|row| row.value.clone());
                         view()
                             .min_w(px(0.0))
-                            .flex_1()
                             .gap(px(6.0))
-                            .border_l(move || px(if index.get() == 0 { 0.0 } else { 1.0 }))
+                            .border_l(move || {
+                                let i = index.get();
+                                px(if compact.get() {
+                                    if i % 2 == 1 { 1.0 } else { 0.0 }
+                                } else if i == 0 {
+                                    0.0
+                                } else {
+                                    1.0
+                                })
+                            })
+                            .border_t(move || {
+                                px(if compact.get() && index.get() >= 2 {
+                                    1.0
+                                } else {
+                                    0.0
+                                })
+                            })
                             .border_color(move || theme().border)
-                            .p_5()
+                            .style_with(move |style| {
+                                if compact.get() {
+                                    style.p_4()
+                                } else {
+                                    style.p_5()
+                                }
+                            })
                             .child(detail_label(move || {
                                 field.with(|value| value.label.clone())
                             }))

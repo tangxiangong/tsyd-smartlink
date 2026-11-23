@@ -161,7 +161,7 @@ function infusionReading(state: InfusionPumpState, preferences: Preferences): Pu
     ? { ...observed, presetVolumeMl: calculateProgramPresetVolume(observed.programStages) }
     : observed;
   const show = state.live && telemetry.runState !== "idle";
-  const running = show && telemetry.runState === "running" && telemetry.flowRateMlPerHour > 0;
+  const running = show && telemetry.runState === "running";
   const visualization = calculateInfusionVisualization(telemetry);
   const definitions = parameterDefinitions(telemetry, visualization);
   const parameters = infusionVisibleParameterIds(telemetry.mode).map(id => localizedParameter(definitions[id], locale()));
@@ -213,7 +213,8 @@ function infusionReading(state: InfusionPumpState, preferences: Preferences): Pu
       flowRate: telemetry.flowRateMlPerHour.toFixed(1), dropRate: visualization.dropsPerMinute.toFixed(0),
       accumulated: telemetry.accumulatedVolumeMl.toFixed(2), preset: telemetry.presetVolumeMl.toFixed(0),
     }) : t("infusion.status.idle"),
-    flowMs: running && visualization.dropIntervalSeconds > 0 ? finite(visualization.dropIntervalSeconds * 1000) : null,
+    flowMs: running && telemetry.flowRateMlPerHour > 0 && visualization.dropIntervalSeconds > 0
+      ? finite(visualization.dropIntervalSeconds * 1000) : null,
     fillFraction: completion === null ? null : 1 - completion / 100,
     pressure: pressureReading(t, show ? telemetry.pressureKpa : null, show ? telemetry.pressureScaleMaxKpa : null),
     volumes: [

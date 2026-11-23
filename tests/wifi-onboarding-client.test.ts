@@ -71,6 +71,7 @@ describe("wifi onboarding client", () => {
     };
     const inputs: MobileWifiOnboardingInput[] = [
       { kind: "password", expectedSsid: "Demo-2G", password: "test password" },
+      { kind: "savedPassword", expectedSsid: "Demo-2G" },
       { kind: "system", protocol: "matter" },
     ];
 

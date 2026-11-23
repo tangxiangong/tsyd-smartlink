@@ -1,8 +1,8 @@
 import { Clipboard, Image, Scroll, Text, View, appInfo, cleanup, computed, effect, openUrl, platform, resource, signal, type Accessor, type JSX, type ScrollRef } from "nsh";
 import { Window } from "nsh/desktop";
-import { AlertDialog, Collapsible, Progress, Tab, Tabs, TextView } from "nsh/base";
+import { AlertDialog, TextView } from "nsh/base";
 import { checkForUpdate, downloadUpdate, installAndRestart, shellInfo, type AppUpdate, type UpdateProgress } from "nsh/updater";
-import { SmartLink } from "tsyd-smartlink/native";
+import { Release, SmartLink } from "tsyd-smartlink/native";
 import applicationIcon from "../assets/icons/icon.png";
 import brandLogo from "../shared/assets/logo.png";
 import { companyContact, helpContent, helpTopicIds, type HelpTopicId } from "./lib/help-content";
@@ -14,8 +14,8 @@ import { flushRuntimeLogs, frontendLogUnavailable, logError, type DiagnosticHeal
 import { invoke } from "./lib/runtime-host";
 import type { ThemeMode } from "./lib/types";
 import type { Preferences, Translate } from "./preferences";
-import { macosLiquidGlass } from "./ui/appearance";
-import { Action, Badge, Choice, Copy, Modal, NavigationRow, RadioChoices, Toggle } from "./ui/controls";
+import { continuousCornerStyle, isIos, isLinux, isMacos, isWindows, macosLiquidGlass, macosSidebarBackdrop } from "./ui/appearance";
+import { Action, Badge, Choice, CollapsibleSection, Copy, Modal, NavigationRow, ProgressBar, RadioChoices, SidebarTabs, Toggle, mobile } from "./ui/controls";
 import { AppIcon } from "./ui/AppIcon";
 
 const startupCheckDelay = 8000;
@@ -46,6 +46,7 @@ export function createUpdates(
   const progress = signal<UpdateProgress | null>(null);
   const installBlocked = () => online() > 0 || connectionBusy();
   const version = appInfo().version ?? "--";
+  const installedVersion = shellInfo().version;
   let pendingCheck: Promise<{ status: UpdateStatus; manual: boolean }> | null = null;
   let manualCheck = false;
   let menuChecking = false;
@@ -62,11 +63,31 @@ export function createUpdates(
     }));
     return Object.fromEntries(entries);
   });
+  const currentNotes = resource(
+    () => installedVersion && (status() === "latest" || dialogMode() === "notes")
+      ? preferences.locale()
+      : null,
+    async (locale, { signal }) => {
+      try {
+        const notes = await Release.currentNotes(locale);
+        return { locale, notes: releaseNotesForDisplay(notes, installedVersion ?? undefined) };
+      } catch (error) {
+        if (!signal.aborted) logError("update.notes.failed", error);
+        return { locale, notes: null };
+      }
+    },
+  );
+  const installedNotes = (locale: Locale) => {
+    const remote = currentNotes();
+    return (remote?.locale === locale ? remote.notes : null)
+      ?? releaseNotesForDisplay(bundledNotes()?.[locale]);
+  };
+  const installedNotesLoading = () => currentNotes.loading() || bundledNotes.loading();
 
   async function fetchUpdate() {
     checking.set(true);
     try {
-      if (!shellInfo().version) {
+      if (!installedVersion) {
         if (manualCheck) status.set("unconfigured");
         return { status: "unconfigured", manual: manualCheck } as const;
       }
@@ -74,6 +95,7 @@ export function createUpdates(
       const update = await checkForUpdate({ locale });
       selectedUpdate.set(update ? { update, locale } : null);
       const next = update ? "available" : "latest";
+      if (next === "latest" && status() === "latest" && !currentNotes.loading()) currentNotes.refetch();
       status.set(next);
       return { status: next, manual: manualCheck } as const;
     } catch (error) {
@@ -177,7 +199,7 @@ export function createUpdates(
   return {
     result, localizedNotes, localizedNotesReady, checking, downloading, installing, status, dialogMode, installFailed, progress, version,
     online, installBlocked, check, checkInline, install,
-    bundledNotes, dialog: () => dialogMode() !== null || menuAlertOpen(),
+    installedNotes, installedNotesLoading, dialog: () => dialogMode() !== null || menuAlertOpen(),
     showReleaseNotes: () => { if (!downloading()) dialogMode.set("notes"); },
     closeDialog: () => dialogMode.set(null),
   };
@@ -186,13 +208,13 @@ export function createUpdates(
 export type Updates = ReturnType<typeof createUpdates>;
 
 function ReleaseNotesPanel(props: { version: string; notes: string | null; ready: boolean; t: Translate }) {
-  return <View class="shrink-1 overflow-hidden rounded-(--radius-card) border border-border bg-surface-muted">
+  return <View class="shrink-1 overflow-hidden rounded-(--radius-card) border border-border bg-surface-muted" style={continuousCornerStyle}>
     <View class="flex-row items-center justify-between gap-3 border-b border-border bg-surface px-4 py-3">
       <View class="min-w-0 flex-row items-center gap-2">
-        <View class="size-7 shrink-0 items-center justify-center rounded-(--radius-field) bg-primary/10">
+        <View class="size-7 shrink-0 items-center justify-center rounded-(--radius-field) bg-primary/10" style={continuousCornerStyle}>
           <AppIcon name="update" size={16} tone="primary" />
         </View>
-        <Text class="text-sm font-extrabold text-foreground" role="header">{props.t("update.releaseNotes")}</Text>
+        <Text class="text-sm font-semibold text-foreground" role="header">{props.t("update.releaseNotes")}</Text>
       </View>
       <Badge label={`v${props.version}`} />
     </View>
@@ -200,7 +222,7 @@ function ReleaseNotesPanel(props: { version: string; notes: string | null; ready
       <Scroll class="max-h-56 shrink" contentClass="px-4 py-3">
         <TextView selectable markdown={props.notes || props.t("update.noReleaseNotes")} options={{ html: false, math: false }}
           classes={{
-            root: "text-sm leading-6 text-foreground/75", heading: "mt-3 mb-1 font-bold text-foreground",
+            root: "text-sm leading-6 text-foreground/80", heading: "mt-3 mb-1 font-semibold text-foreground",
             heading1: "text-base", heading2: "text-sm", heading3: "text-sm", paragraph: "my-2",
             link: "text-primary", code: "rounded-sm bg-muted px-1 font-mono"
           }}
@@ -217,19 +239,16 @@ function UpdateDownloadProgress(props: { updates: Updates; t: Translate }) {
     const length = total();
     return !props.updates.installing() && length !== null && length > 0 ? Math.min(100, Math.round(100 * (received() ?? 0) / length)) : null;
   };
-  const label = () => props.t(props.updates.installing() ? "update.installing" : "update.downloading");
+  const label = () => {
+    const base = props.t(props.updates.installing() ? "update.installing" : "update.downloading");
+    return percent() !== null ? `${base} ${percent()}%` : base;
+  };
   const bytes = () => {
     const length = total();
     const size = (props.updates.installing() ? length : null) ?? received();
-    return size === null ? null : `${formatBytes(size)}${length !== null ? ` / ${formatBytes(length)}` : ""}`;
+    return size === null ? undefined : `${formatBytes(size)}${length !== null ? ` / ${formatBytes(length)}` : ""}`;
   };
-  return <View class="gap-2">
-    <Text class="text-[13px] text-foreground">{label()}{percent() !== null ? ` ${percent()}%` : ""}</Text>
-    <Progress accessibilityLabel={label()} value={percent() ?? undefined} indeterminate={percent() === null}
-      trackClass="h-1.5 overflow-hidden rounded-full bg-border"
-      indicatorClass={`h-full rounded-full bg-primary ${percent() === null ? "w-1/4 animate-pulse motion-reduce:animate-none" : ""}`} />
-    <If when={bytes()}>{size => <Text class="text-[13px] text-muted-foreground tabular-nums">{size()}</Text>}</If>
-  </View>;
+  return <ProgressBar compact label={label()} secondaryLabel={bytes()} percent={percent()} />;
 }
 
 function UpdateConnectionNotice(props: { updates: Updates; t: Translate }) {
@@ -242,7 +261,7 @@ function UpdateConnectionNotice(props: { updates: Updates; t: Translate }) {
 
 function displayedUpdateNotes(updates: Updates, locale: Locale, currentOnly = false) {
   return !currentOnly && updates.result() ? releaseNotesForDisplay(updates.localizedNotes(), updates.version)
-    : releaseNotesForDisplay(updates.bundledNotes()?.[locale]);
+    : updates.installedNotes(locale);
 }
 
 export function UpdateDialog(props: { preferences: Preferences; updates: Updates }) {
@@ -262,25 +281,34 @@ export function UpdateDialog(props: { preferences: Preferences; updates: Updates
       default: return t("toolbar.checkUpdates");
     }
   };
-  const dialogActionClass = platform.os === "windows" ? "min-w-20" : "h-7 min-w-[72px]";
+  const installActionLabel = () => {
+    if (update.downloading()) return t("update.updating");
+    return t(available()?.canInstall === false ? "update.openDownloadPage" : "update.downloadAndInstall");
+  };
+  const dialogActionClass = mobile ? undefined : isWindows ? "min-w-20" : "min-w-[76px]";
   return <Modal title={currentOnly() ? t("update.releaseNotes") : summary()}
     open={update.dialogMode() !== null} onClose={update.closeDialog} locked={update.downloading()} width={672}>
     <If when={!currentOnly()}>
       <Copy text={available() ? `v${update.version} → v${latestVersion()}` : `v${update.version}`} />
     </If>
     <ReleaseNotesPanel t={t} version={latestVersion()} notes={notes()}
-      ready={available() ? update.localizedNotesReady() : !update.bundledNotes.loading()} />
+      ready={available() ? update.localizedNotesReady() : notes() !== null || !update.installedNotesLoading()} />
+    <If when={available()?.canInstall === false}>
+      <Copy small text={t("update.browserDownloadHint")} />
+    </If>
     <If when={available()}><UpdateConnectionNotice updates={update} t={t} /></If>
     <If when={update.downloading()}><UpdateDownloadProgress t={t} updates={update} /></If>
     <If when={!currentOnly() && update.installFailed()}><SettingsNotice error text={t("update.installFailed")} /></If>
     <View class="flex-row flex-wrap items-center justify-end gap-2">
-      <Action class={dialogActionClass} label={t(available() ? "update.later" : "connection.close")}
+      <Action class={dialogActionClass} variant={available() ? "quiet" : "outline"}
+        label={t(available() ? "update.later" : "connection.close")}
         disabled={update.downloading()} onPress={update.closeDialog} />
       <If when={!currentOnly() && update.status() === "failed"}>
-        <Action class={dialogActionClass} label={t("update.retry")} onPress={update.checkInline} />
+        <Action class={dialogActionClass} variant="primary" label={t("update.retry")} onPress={update.checkInline} />
       </If>
       <If when={available()}>
-        <Action class={dialogActionClass} label={t(update.downloading() ? "update.updating" : "update.downloadAndInstall")}
+        <Action class={dialogActionClass} variant="primary" busy={update.downloading()}
+          label={installActionLabel()}
           disabled={update.checking() || update.downloading() || update.installBlocked()} onPress={() => void update.install()} />
       </If>
     </View>
@@ -293,20 +321,27 @@ function SettingsUpdateResult(props: { preferences: Preferences; updates: Update
   const result = () => update.status() === "available" || update.status() === "latest";
   const latestVersion = () => update.result()?.version ?? update.version;
   const notes = computed(() => displayedUpdateNotes(update, locale()));
+  const installActionLabel = () => {
+    if (update.downloading()) return t("update.updating");
+    return t(update.result()?.canInstall === false ? "update.openDownloadPage" : "update.downloadAndInstall");
+  };
   return <If when={result() || update.status() === "failed" || update.status() === "unconfigured" || update.installFailed()}>
     <View class="gap-3 px-4 pb-4">
       <If when={update.status() === "failed"}><SettingsNotice error text={t("update.failed")} /></If>
       <If when={update.status() === "unconfigured"}><SettingsNotice error text={t("update.sourceUnavailable")} /></If>
       <If when={result()}>
-        <Text class="text-[13px] text-foreground">
+        <Text class="text-[13px] font-medium text-foreground">
           {t(update.status() === "available" ? "update.available" : "update.latest")} · v{latestVersion()}
         </Text>
         <ReleaseNotesPanel t={t} version={latestVersion()} notes={notes()}
-          ready={update.result() ? update.localizedNotesReady() : !update.bundledNotes.loading()} />
+          ready={update.result() ? update.localizedNotesReady() : notes() !== null || !update.installedNotesLoading()} />
       </If>
       <If when={update.result()}>
+        <If when={update.result()?.canInstall === false}>
+          <Copy small text={t("update.browserDownloadHint")} />
+        </If>
         <UpdateConnectionNotice updates={update} t={t} />
-        <Action class="self-start" variant="primary" label={t(update.downloading() ? "update.updating" : "update.downloadAndInstall")}
+        <Action class="self-start" variant="primary" busy={update.downloading()} label={installActionLabel()}
           disabled={update.checking() || update.downloading() || update.installBlocked()} onPress={() => void update.install()} />
       </If>
       <If when={update.downloading()}><UpdateDownloadProgress t={t} updates={update} /></If>
@@ -374,11 +409,13 @@ export function createDiagnosticsSettings() {
       if (!disposed) notice.set("debugFailed");
     } finally { if (!disposed) debugBusy.set(false); }
   }
-  async function openFolder() {
+  async function openFolder(runtimeLog = false) {
     if (opening()) return;
     opening.set(true);
     notice.set(null);
-    try { await SmartLink.openDiagnostics(); }
+    try {
+      await (runtimeLog ? SmartLink.openRuntimeLog() : SmartLink.openDiagnostics());
+    }
     catch (error) {
       logError("diagnostics.open.failed", error);
       if (!disposed) notice.set("openFailed");
@@ -408,7 +445,7 @@ export function Settings(props: {
     </If>
     <SettingsGroup label={t("settings.general")}>
       <SettingsRow label={t("toolbar.language")}>
-        {platform.os === "linux"
+        {isLinux
           ? <RadioChoices label={t("toolbar.language")} value={locale()} items={languages} onChange={props.preferences.selectLocale} />
           : <View class="w-36"><Choice hideLabel label={t("toolbar.language")} value={locale()}
             items={languages} onChange={props.preferences.selectLocale} /></View>}
@@ -422,11 +459,11 @@ export function Settings(props: {
       </SettingsRow>
     </SettingsGroup>
     <SettingsGroup label={t("settings.notifications")}>
-      <Collapsible open={notificationsOpen()} content={
-        <View class="gap-3 px-4 pb-3">
-          <Each of={notificationDeviceTypes}>{device => (
-            <View class="overflow-hidden rounded-(--radius-field) border border-border">
-              <Text role="header" class="px-3 pt-2 text-sm font-semibold text-foreground">{t(`settings.notifications.${device()}`)}</Text>
+      <CollapsibleSection open={notificationsOpen()} content={
+        <View class="border-t border-border pb-1">
+          <Each of={notificationDeviceTypes}>{(device, index) => (
+            <View class={index() > 0 ? "border-t border-border" : ""}>
+              <Text role="header" class="px-4 pt-3 pb-0.5 text-xs font-semibold text-muted-foreground">{t(`settings.notifications.${device()}`)}</Text>
               <SettingsRow compact label={t("realtime.warning")}>
                 <Toggle hideLabel label={`${t(`settings.notifications.${device()}`)} · ${t("realtime.warning")}`}
                   checked={props.preferences.notifications()[device()].warning}
@@ -440,13 +477,15 @@ export function Settings(props: {
             </View>
           )}</Each>
           <If when={props.preferences.notificationSaveFailed()}>
-            <SettingsNotice error text={t("settings.notificationsSaveFailed")} />
+            <View class="px-4 pb-3 pt-1">
+              <SettingsNotice error text={t("settings.notificationsSaveFailed")} />
+            </View>
           </If>
         </View>
       }>
-        <View class="flex-row items-center justify-between gap-6 border border-transparent px-4 py-3 hover:bg-muted focus-visible:border-ring"
-          style={{ minHeight: platform.os === "windows" ? 60 : 56 }}
-          role="button" accessibilityLabel={t("settings.notifications")}
+        <View class="flex-row items-center justify-between gap-6 border border-transparent px-4 py-3 hover:bg-muted focus-visible:border-ring transition-colors duration-150 motion-reduce:transition-none"
+          style={{ minHeight: isWindows ? 60 : 56 }}
+          role="button" accessible focusable accessibilityLabel={t("settings.notifications")}
           accessibilityState={{ expanded: notificationsOpen() }}
           onPress={() => notificationsOpen.update(value => !value)}>
           <Text class="text-sm font-semibold text-foreground">{t("settings.notifications")}</Text>
@@ -454,7 +493,7 @@ export function Settings(props: {
             <AppIcon name="chevron-left" size={14} tone="muted" />
           </View>
         </View>
-      </Collapsible>
+      </CollapsibleSection>
     </SettingsGroup>
     <SettingsGroup label={t("settings.cache")}>
       <SettingsRow label={t("settings.cache")}>
@@ -469,6 +508,9 @@ export function Settings(props: {
         <Toggle hideLabel label={t("settings.debugLogs")} checked={health()?.debugEnabled ?? false}
           disabled={debugBusy() || !health()} onChange={value => void debug(value)} />
       </SettingsRow>
+      <If when={SmartLink.hasRuntimeLog()}>
+        <NavigationRow separated label={t("settings.runtimeLog")} disabled={opening()} onPress={() => void openFolder(true)} />
+      </If>
       <If when={!health()?.available || frontendLogUnavailable() || !!health()?.droppedEvents || notice() !== null}>
         <View class="gap-3 px-4 pb-3">
           <If when={!health()?.available || frontendLogUnavailable()}>
@@ -515,22 +557,29 @@ export function Settings(props: {
 }
 
 export function SettingsGroup(props: { label: string; children?: JSX.Element }) {
-  const radius = platform.os === "windows" ? "rounded-sm" : "rounded-(--radius-settings)";
+  const frame = isIos
+    ? "rounded-(--radius-settings) bg-card"
+    : "rounded-(--radius-settings) border border-border bg-card";
   return <View role="group" accessibilityLabel={props.label}
-    class={`shrink-0 overflow-hidden ${radius} border border-border bg-surface`}>
+    class={`shrink-0 overflow-hidden ${frame}`} style={continuousCornerStyle}>
     {props.children}
   </View>;
 }
 
 export function SettingsRow(props: { label: string; hint?: string; children?: JSX.Element; separated?: boolean; compact?: boolean }) {
-  const height = () => props.compact ? 44 : platform.os === "windows" ? 60 : 56;
-  return <View class={`flex-row items-center justify-between gap-6 px-4 ${props.compact ? "py-2" : "py-3"} ${props.separated ? "border-t border-border" : ""}`}
-    style={{ minHeight: height() }}>
-    <View class="min-w-0 flex-1 gap-1">
-      <Text class="text-sm text-foreground">{props.label}</Text>
-      <If when={props.hint}>{hint => <Copy small text={hint()} />}</If>
+  const height = () => props.compact ? 44 : isWindows ? 60 : 56;
+  return <View>
+    <If when={props.separated}>
+      <View class="absolute right-0 top-0 h-px bg-border" style={{ left: isIos ? 16 : 0 }} accessible={false} />
+    </If>
+    <View class={`flex-row items-center justify-between gap-6 px-4 ${props.compact ? "py-2" : "py-3"}`}
+      style={{ minHeight: height() }}>
+      <View class="min-w-0 flex-1 gap-1">
+        <Text class="text-sm text-foreground">{props.label}</Text>
+        <If when={props.hint}>{hint => <Copy small text={hint()} />}</If>
+      </View>
+      {props.children}
     </View>
-    {props.children}
   </View>;
 }
 
@@ -545,15 +594,15 @@ export function About(props: { open: boolean; onClose: () => void; preferences: 
   return <Modal title={t("toolbar.about")} open={props.open} onClose={props.onClose} width={360}>
     <View class="items-center gap-2" selectable>
       <Image src={applicationIcon} class="size-16 object-contain" accessible={false} />
-      <Text class="text-center text-lg font-bold text-foreground">{app.name ?? "TSYD SmartLink"}</Text>
-      <Text class="text-center text-sm text-muted-foreground">{`v${app.version ?? "--"}`}</Text>
+      <Text class="text-center text-lg font-semibold text-foreground">{app.name ?? "TSYD SmartLink"}</Text>
+      <Text class="text-center text-sm tabular-nums text-muted-foreground">{`v${app.version ?? "--"}`}</Text>
       <View class="mt-2 items-center gap-1">
-        <Text class="text-center text-xs text-muted-foreground">通盛易达</Text>
+        <Text class="text-center text-xs text-muted-foreground">{t("about.company")}</Text>
         <Text class="text-center text-xs text-muted-foreground">{companyContact.website}</Text>
         <Text class="text-center text-xs text-muted-foreground">{`${companyContact.phone} · ${companyContact.email}`}</Text>
       </View>
     </View>
-    <View class="flex-row justify-end"><Action label={t("connection.close")} onPress={props.onClose} /></View>
+    <View class="flex-row justify-end"><Action label={t("connection.close")} variant="primary" onPress={props.onClose} /></View>
   </Modal>;
 }
 
@@ -572,8 +621,13 @@ export function HelpWindow(props: {
   const isOpen = computed(() => props.topic !== null);
   const narrow = signal(false);
   let article: ScrollRef | undefined;
-  const windows = platform.os === "windows";
-  const hasWindowMaterial = windows || platform.os === "macos";
+  const hasWindowMaterial = isWindows || isMacos;
+  const sidebarClass = macosLiquidGlass
+    ? "m-2 rounded-(--radius-workspace) bg-transparent"
+    : isMacos
+      ? "border-r border-border bg-transparent"
+      : `border-r border-border ${isWindows ? "bg-chrome-fill" : "bg-sidebar"}`;
+  const topics = computed(() => helpTopicIds.map(id => ({ id, label: content().topics[id].title })));
 
   function navigate(id: HelpTopicId) {
     if (props.topic === id) article?.scrollTo({ y: 0, animated: false });
@@ -592,25 +646,17 @@ export function HelpWindow(props: {
     ref={window => { narrow.set((window.state()?.contentBounds.size.width ?? 900) <= 700); window.focus(); }}
     onBoundsChange={({ bounds }) => narrow.set(bounds.size.width <= 700)}
     onOpenChange={event => { if (!event.open) props.setTopic(null); }}>
-    <View class="flex-row min-h-0 flex-1">
-      <Scroll class={`shrink-0 border-r border-border ${macosLiquidGlass ? "bg-transparent" : hasWindowMaterial ? "bg-chrome-fill" : "bg-sidebar"}`}
-        style={{ width: narrow() ? 160 : 190, glassEffect: macosLiquidGlass ? "regular" : undefined }}
-        contentClass="px-[10px] py-[14px]">
-        <Tabs class="gap-0.5" accessibilityLabel={content().contents}>
-          <Each of={helpTopicIds}>{id => (
-            <Tab selected={props.topic === id()} onPress={() => navigate(id())}
-              class={`relative min-h-[30px] w-full flex-row items-center border border-transparent px-[10px] py-1.5 hover:bg-muted selected:bg-sidebar-accent focus-visible:border-ring ${windows ? "rounded-[3px]" : "rounded-[5px]"}`}>
-              <If when={windows && props.topic === id()}>
-                <View class="absolute bottom-0 left-0 top-0 w-[3px] bg-primary" accessible={false} />
-              </If>
-              <Text class={`min-w-0 text-[13px] text-foreground ${props.topic === id() ? "font-semibold" : "font-normal"}`}>
-                {content().topics[id()].title}
-              </Text>
-            </Tab>
-          )}</Each>
-        </Tabs>
+    <View class={`flex-row min-h-0 flex-1 ${macosLiquidGlass ? "bg-workspace" : ""}`}>
+      <Scroll class={`shrink-0 ${sidebarClass}`}
+        macos={macosSidebarBackdrop}
+        style={{
+          width: narrow() ? 160 : 196,
+          ...(macosLiquidGlass ? { glassEffect: "regular", borderCurve: "continuous" } : undefined),
+        }}
+        contentClass="px-[10px] py-[12px]">
+        <SidebarTabs label={content().contents} items={topics()} value={props.topic ?? "start"} onChange={navigate} />
       </Scroll>
-      <Scroll class="min-w-0 flex-1 border border-transparent bg-background focus-visible:border-ring" focusable
+      <Scroll class="min-w-0 flex-1 border border-transparent bg-workspace focus-visible:border-ring" focusable
         role="region" accessibilityLabel={topic().title} ref={scroll => { article = scroll; }}
         contentClass={narrow() ? "p-5" : "px-8 pb-10 pt-7"}>
         <HelpArticle topic={props.topic ?? "start"} openRequest={props.openRequest} narrow={narrow()} preferences={props.preferences} />

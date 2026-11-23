@@ -67,6 +67,7 @@ export type WifiOnboardingCapabilities = {
   generation: number;
   bluetoothAdapterAvailable: boolean;
   wifiAdapterAvailable: boolean;
+  currentWifiPasswordSaved: boolean;
   currentWifiSsid: string | null;
   systemProvisioningProtocols: MobileWifiSystemProtocol[];
   methods: Record<WifiOnboardingMethod, WifiOnboardingMethodCapability>;
@@ -87,6 +88,7 @@ export type WifiOnboardingEndpoint = {
 };
 
 export type WifiOnboardingStartResult = {
+  wifiPasswordSaved?: boolean;
   generation: number;
   method: WifiOnboardingMethod;
   endpoint: WifiOnboardingEndpoint;
@@ -126,6 +128,7 @@ export type MobileWifiProvisioning =
   | { kind: "system"; protocol: MobileWifiSystemProtocol };
 
 export type MobileWifiOnboardingInput =
+  | { kind: "savedPassword"; expectedSsid: string }
   | { kind: "password"; expectedSsid: string; password: string }
   | Extract<MobileWifiProvisioning, { kind: "system" }>;
 
@@ -157,6 +160,7 @@ export type WifiOnboardingClient = {
   capabilities(
     request: WifiOnboardingGenerationRequest,
   ): Promise<WifiOnboardingCapabilities>;
+  forgetSavedPassword(ssid: string): Promise<void>;
   scanSoftAp(
     request: WifiOnboardingGenerationRequest,
   ): Promise<WifiOnboardingSoftApDevice[]>;
@@ -268,6 +272,7 @@ export function createWifiOnboardingClient(
         { request },
         "internal",
       ),
+    forgetSavedPassword: (ssid) => invokeNormalized(invokeCommand, "wifi_onboarding_forget_saved_password", { ssid }, "internal"),
     scanSoftAp: (request) =>
       invokeNormalized(
         invokeCommand,

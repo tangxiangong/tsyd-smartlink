@@ -71,6 +71,16 @@ export function loadLogExportCheckpoint(
   }
 }
 
+export function loadStoredLogExportCheckpoint(key: string, value: string): LogExportCheckpoint | null {
+  if (!key.startsWith(LOG_EXPORT_STORAGE_PREFIX)) return null;
+  try {
+    const deviceKey = decodeURIComponent(key.slice(LOG_EXPORT_STORAGE_PREFIX.length));
+    return loadLogExportCheckpoint(deviceKey, { getItem: () => value });
+  } catch {
+    return null;
+  }
+}
+
 export function clearLogExportCheckpoint(
   deviceKey: string,
   storage: LogExportCheckpointStorage,

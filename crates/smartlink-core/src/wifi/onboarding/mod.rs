@@ -10,6 +10,8 @@ use tokio::time::timeout;
 
 use crate::{desktop::host::EventSink, host, host::interfaces, wifi::provisioning, wifi::softap};
 
+use smartlink_storage::trust::credentials::onboarding as passwords;
+
 mod state;
 mod types;
 
@@ -130,6 +132,12 @@ pub async fn wifi_onboarding_capabilities(
                 generation: request.generation,
                 bluetooth_adapter_available,
                 wifi_adapter_available,
+                current_wifi_password_saved: match current_wifi_ssid.as_deref() {
+                    Some(ssid) if cfg!(any(target_os = "ios", target_os = "android")) => {
+                        passwords::load(ssid).await.ok().flatten().is_some()
+                    }
+                    _ => false,
+                },
                 current_wifi_ssid,
                 system_provisioning_protocols: Vec::new(),
                 methods: WifiOnboardingMethodsDto {
@@ -252,10 +260,10 @@ pub async fn wifi_onboarding_start(
             // 必须在加入设备热点之前读取手机或电脑当前连接的网络。
             let target_credentials = match mobile_input.as_ref() {
                 None => host::wifi::current_wifi_credentials().await,
-                Some(MobileWifiOnboardingInput::Password {
-                    expected_ssid,
-                    password,
-                }) => {
+                Some(
+                    MobileWifiOnboardingInput::Password { expected_ssid, .. }
+                    | MobileWifiOnboardingInput::SavedPassword { expected_ssid },
+                ) => {
                     let name = match &request {
                         WifiOnboardingStartRequest::Ble {
                             advertised_name, ..
@@ -275,6 +283,29 @@ pub async fn wifi_onboarding_start(
                     {
                         return Err(mobile_network_changed());
                     }
+                    if current.ssid != *expected_ssid || current.can_share_credentials {
+                        return Err(mobile_network_changed());
+                    }
+                    let saved;
+                    let password =
+                        if let Some(MobileWifiOnboardingInput::Password { password, .. }) =
+                            &mobile_input
+                        {
+                            password.as_str()
+                        } else {
+                            saved = passwords::load(expected_ssid)
+                                .await
+                                .ok()
+                                .flatten()
+                                .ok_or_else(|| {
+                                    WifiOnboardingErrorDto::new(
+                                        WifiOnboardingErrorCode::HostWifiCredentialsUnavailable,
+                                        Some(WifiOnboardingErrorField::TargetPassword),
+                                        true,
+                                    )
+                                })?;
+                            saved.as_str()
+                        };
                     Ok(mobile_password_credentials(
                         current,
                         expected_ssid,
@@ -336,6 +367,7 @@ pub async fn wifi_onboarding_start(
                         onboarding_state
                             .set_phase(generation, WifiOnboardingPhase::WaitingForDeviceNetwork)?;
                         Ok(WifiOnboardingStartResultDto {
+                            wifi_password_saved: false,
                             generation,
                             method: WifiOnboardingMethod::Ble,
                             endpoint,
@@ -419,7 +451,19 @@ pub async fn wifi_onboarding_start(
             }
         };
         match result {
-            Ok(result) => {
+            Ok(mut result) => {
+                if let Some(MobileWifiOnboardingInput::Password {
+                    expected_ssid,
+                    password,
+                }) = &mobile_input
+                    && !password.is_empty()
+                {
+                    result.wifi_password_saved =
+                        passwords::save(expected_ssid, password).await.is_ok();
+                    if !result.wifi_password_saved {
+                        diagnostics::event("WARN", "onboarding.password.save_failed", "");
+                    }
+                }
                 diagnostics::event(
                     "INFO",
                     "onboarding.start.succeeded",
@@ -454,6 +498,17 @@ pub async fn wifi_onboarding_start(
                 Ok(result)
             }
             Err(error) => {
+                if let Some(MobileWifiOnboardingInput::SavedPassword { expected_ssid }) =
+                    &mobile_input
+                    && matches!(
+                        error.code,
+                        WifiOnboardingErrorCode::WifiAuthenticationFailed
+                            | WifiOnboardingErrorCode::WifiCredentialsRejected
+                    )
+                    && passwords::forget(expected_ssid).await.is_err()
+                {
+                    diagnostics::event("WARN", "onboarding.password.forget_failed", "");
+                }
                 diagnostics::event(
                     "ERROR",
                     "onboarding.start.failed",

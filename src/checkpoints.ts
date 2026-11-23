@@ -1,7 +1,7 @@
 import { platform, Storage } from "nsh";
 import { SmartLink } from "tsyd-smartlink/native";
 import {
-  createLogExportReservations, LOG_EXPORT_STORAGE_PREFIX, loadLogExportCheckpoint, logExportCheckpointStorageKey,
+  createLogExportReservations, LOG_EXPORT_STORAGE_PREFIX, loadStoredLogExportCheckpoint, logExportCheckpointStorageKey,
   logExportDeviceKey, serializeLogExportCheckpoint, type LogExportCheckpoint,
 } from "./lib/log-export-checkpoint";
 import type { DeviceProfile } from "./lib/device-kernel/types";
@@ -50,14 +50,8 @@ export function createCheckpoints() {
       for (const key of keys) {
         const item = await Storage.getItem(key);
         if (item === null) continue;
-        let deviceKey: string;
-        try {
-          deviceKey = decodeURIComponent(key.slice(LOG_EXPORT_STORAGE_PREFIX.length));
-        } catch {
-          continue;
-        }
-        const saved = loadLogExportCheckpoint(deviceKey, { getItem: () => item });
-        if (saved) cache.set(deviceKey, saved);
+        const saved = loadStoredLogExportCheckpoint(key, item);
+        if (saved) cache.set(saved.deviceKey, saved);
       }
       initialized = true;
     },

@@ -10,8 +10,10 @@ pub use header::DeviceHeader;
 pub use usage::DeviceUsageDetails;
 pub use version::DeviceVersion;
 
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::{element::ImageSrc, prelude::*};
+
+use crate::shell::{ButtonStyle, action as shell_action, action_text};
 
 /// 带名称和文本值的设备详情项。
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
@@ -83,11 +85,7 @@ fn muted(label: impl IntoReactive<SharedString>) -> Text {
 }
 
 fn detail_label(label: impl IntoReactive<SharedString>) -> Text {
-    muted(label)
-        .text_xs()
-        .uppercase()
-        .letter_spacing(px(0.8))
-        .font_weight(FontWeight::SEMIBOLD)
+    muted(label).text_xs().font_weight(FontWeight::MEDIUM)
 }
 
 fn measurement_value(row: Prop<DeviceDetailRow>) -> Text {
@@ -118,41 +116,14 @@ fn device_action(
     destructive: bool,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    let color = move || {
-        if destructive {
-            theme().destructive
-        } else {
-            theme().foreground
-        }
+    let style = if destructive {
+        ButtonStyle::Danger
+    } else {
+        ButtonStyle::Outline
     };
+    let color = move || style.foreground();
     let icon_size = 16.0;
-    button()
-        .flex_row()
-        .h_8()
-        .flex_shrink(0.0)
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .px_3()
-        .app_class("rounded-(--radius-field)")
-        .when(!destructive, |action| {
-            action
-                .border_1()
-                .border_color(move || theme().border)
-                .bg(move || theme().color("action-surface").unwrap_or(theme().card))
-        })
-        .hover(move |style| {
-            style.bg(move || {
-                if destructive {
-                    theme().destructive.opacity(0.1)
-                } else {
-                    theme().muted
-                }
-            })
-        })
-        .active(|style| style.opacity(0.75))
-        .focus_visible(|style| style.outline(px(1.0)).outline_color(move || theme().ring))
-        .disabled_style(|style| style.opacity(0.45))
+    shell_action(style)
         .accessibility_label(move || Some(label.get()))
         .disabled(disabled)
         .on_press(move |_: &()| on_press())
@@ -164,12 +135,7 @@ fn device_action(
             move || !busy.get(),
             move || icon(src, icon_size, color),
         ))
-        .child(
-            text(label)
-                .text_size(px(13.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(color),
-        )
+        .child(action_text(label, style).font_weight(FontWeight::SEMIBOLD))
 }
 
 fn loading_icon(size: f32, color: impl Fn() -> AdaptiveColor + Copy + 'static) -> View {

@@ -2,15 +2,15 @@ import {
   LayoutAnimation, Overlay, Scroll, Text, View, cleanup, computed, effect, keymap, platform, reduceMotion, signal,
 } from "nsh";
 import { Application, Menu, Window, currentWindow } from "nsh/desktop";
-import { Dialog } from "nsh/base";
 import { DesktopShell, SidebarDevice } from "tsyd-smartlink/native";
 import logo from "../shared/assets/logo.png";
 import { createAlarms, AlarmHistory, AlarmNotices } from "./alarms";
 import { createCheckpoints } from "./checkpoints";
 import { ConnectionFlow, type PairingTarget } from "./connection";
 import { DeviceScreen, type DeviceExport } from "./device";
+import { migrateLegacyStorage } from "./legacy-storage";
 import { probeHostLinkCapabilities, type HostLinkCapabilities } from "./lib/host-capabilities";
-import { logError, logRuntime, flushRuntimeLogs } from "./lib/runtime-log";
+import { logError, logRuntime } from "./lib/runtime-log";
 import { userFacingErrorText } from "./lib/user-facing-error";
 import { ExportStatus } from "./logs";
 import { Overview } from "./overview";
@@ -18,8 +18,8 @@ import { createPreferences } from "./preferences";
 import { createRuntime } from "./runtime";
 import { createUpdates, Settings, HelpWindow, About, UpdateDialog } from "./settings";
 import { helpContent, type HelpTopicId } from "./lib/help-content";
-import { compactDialogBackdropClass, compactDialogSurfaceClass, compactDialogTextClass, floatingSurfaceStyle } from "./ui/appearance";
-import { Action, Notice } from "./ui/controls";
+import { continuousCornerStyle } from "./ui/appearance";
+import { Action, CompactDialog, Notice } from "./ui/controls";
 import { AppIcon, appIconAsset, deviceIcon } from "./ui/AppIcon";
 import { createWorkspace } from "./workspace";
 
@@ -27,9 +27,14 @@ import { createWorkspace } from "./workspace";
 export function SmartLinkDesktop() {
   const preferences = createPreferences();
   const { t, locale } = preferences;
-  const client = createRuntime();
+  const { client, initialized, shutdown } = createRuntime();
   const checkpoints = createCheckpoints();
-  const ready = Promise.allSettled([client.initialize(), checkpoints.initialize(), preferences.initialize()])
+  const migration = migrateLegacyStorage().catch(error => logError("startup.legacy-storage.failed", error));
+  const ready = Promise.allSettled([
+    initialized,
+    migration.then(() => checkpoints.initialize()),
+    migration.then(() => preferences.initialize()),
+  ])
     .then(results => {
       for (const result of results) {
         if (result.status === "rejected") logError("startup.failed", result.reason);
@@ -42,9 +47,10 @@ export function SmartLinkDesktop() {
   const online = computed(() => workspace.visibleSessions().filter(session => session.connectionState === "connected").length);
   const adding = signal(false);
   const quitRequested = signal(false);
+  const confirmQuitOpen = signal(false);
   const macSettingsOpen = signal(false);
   const updates = createUpdates(preferences, online, () => macSettingsOpen() || workspace.activePage() === "settings",
-    () => quitRequested() || adding() || workspace.isConnecting() || workspace.disconnectingSessionId() !== null);
+    () => quitRequested() || confirmQuitOpen() || adding() || workspace.isConnecting() || workspace.disconnectingSessionId() !== null);
   const initialPairing = signal<PairingTarget | null>(null);
   const aboutOpen = signal(false);
   const help = signal<HelpTopicId | null>(null);
@@ -55,13 +61,20 @@ export function SmartLinkDesktop() {
   const forgetError = signal("");
   const exports = signal<DeviceExport[]>([]);
   const deviceHeaderBottom = signal(0);
-  let shutdown: Promise<void> | undefined;
   let capabilityRequest = 0;
+  let primaryMenuOpen = false;
 
   const win = currentWindow();
   const mac = platform.os === "macos";
+  const windows = platform.os === "windows";
+  const linux = platform.os === "linux";
+  // 三大桌面端统一为单层整合标题栏：系统窗口控制键居中嵌入顶部工具栏。
   if (mac) {
     win.set({ titleBar: { style: "hidden", height: 56, controlsOffset: { x: 16, y: 22 } } });
+  } else if (windows) {
+    win.set({ titleBar: { style: "hidden", height: 48 } });
+  } else if (linux) {
+    win.set({ titleBar: { style: "hidden", height: 46 } });
   }
   effect(() => win.set({ title: t("app.title") }));
   void ready.then(() => { if (capabilityRequest === 0) return refreshCapabilities(); });
@@ -75,7 +88,7 @@ export function SmartLinkDesktop() {
   }
 
   function openAdd(initial?: PairingTarget) {
-    if (quitRequested() || updates.installing()) return;
+    if (quitRequested() || confirmQuitOpen() || updates.installing()) return;
     capabilities.set(null);
     workspace.resetConnectionFeedback();
     if (initial) workspace.changeConnectionKind(initial.transport === "bluetooth" ? "bluetooth" : "wifi");
@@ -130,9 +143,19 @@ export function SmartLinkDesktop() {
 
   function close() {
     // 等启动清理和日志初始化完成，再保存诊断并恢复配网前的网络。
-    shutdown ??= ready.then(() => flushRuntimeLogs()).catch(error => logError("diagnostics.flush.failed", error))
-      .then(() => client.shutdown()).catch(error => logError("shutdown.failed", error));
-    return shutdown;
+    return ready.then(shutdown);
+  }
+
+  function confirmQuit() {
+    if (quitRequested()) return;
+    confirmQuitOpen.set(false);
+    quitRequested.set(true);
+    void close().then(() => Application.quit());
+  }
+
+  function cancelQuit() {
+    confirmQuitOpen.set(false);
+    Application.cancelQuitRequest();
   }
 
   function quit() {
@@ -141,8 +164,12 @@ export function SmartLinkDesktop() {
       return;
     }
     if (quitRequested()) return;
-    quitRequested.set(true);
-    void close().then(() => Application.quit());
+    // 有设备在线监护时先弹窗确认，防止误关闭中断实时监护。
+    if (online() > 0) {
+      confirmQuitOpen.set(true);
+      return;
+    }
+    confirmQuit();
   }
   // 截获主窗关闭、原生退出菜单和系统退出，避免网络恢复受默认退出回调的时限约束。
   cleanup(win.on("closePress", quit));
@@ -170,49 +197,89 @@ export function SmartLinkDesktop() {
     help.set(topic);
     helpRequest.update(value => value + 1);
   }
-  const shortcutsBlocked = () => adding() || forget() !== null || aboutOpen() || updates.dialog();
+  const shortcutsBlocked = () => adding() || forget() !== null || aboutOpen() || confirmQuitOpen() || updates.dialog();
   const runWithoutDialog = (action: () => void) => () => {
     if (!shortcutsBlocked()) action();
   };
-  if (!mac) cleanup(keymap.bind("mod+b", runWithoutDialog(toggleSidebar)));
 
-  effect(() => {
+  if (mac) {
+    // macOS 遵循 HIG 保留系统顶部菜单栏：⌘B 沿用原有习惯，⌃⌘S 为系统侧栏快捷键。
+    // 系统项显式使用应用内语言的词条，切换语言后菜单与界面保持一致。
+    cleanup(keymap.bind("ctrl+cmd+s", runWithoutDialog(toggleSidebar)));
+    effect(() => {
+      const copy = helpContent[locale()];
+      const name = t("app.name");
+      const updateBusy = updates.version === "--" || updates.checking() || updates.downloading();
+      Menu.setApplicationMenu([
+        { label: t("app.shortName"), submenu: [
+          { role: "about", label: t("menu.about", { name }) },
+          { label: t("menu.checkUpdates"), disabled: updateBusy, onSelect: runWithoutDialog(() => void updates.check(true)) },
+          { type: "separator" },
+          { label: t("menu.settings"), shortcut: "mod+,", onSelect: runWithoutDialog(showSettings) },
+          { type: "separator" },
+          { role: "hide", label: t("menu.hide", { name }) },
+          { role: "hideOthers", label: t("menu.hideOthers") },
+          { role: "showAll", label: t("menu.showAll") },
+          { type: "separator" },
+          { role: "quit", label: t("menu.quitApp", { name }), disabled: updates.installing() },
+        ] },
+        { label: t("menu.edit"), submenu: [
+          { role: "undo", label: t("menu.undo") }, { role: "redo", label: t("menu.redo") }, { type: "separator" },
+          { role: "cut", label: t("menu.cut") }, { role: "copy", label: t("menu.copy") },
+          { role: "paste", label: t("menu.paste") }, { role: "selectAll", label: t("menu.selectAll") },
+        ] },
+        { label: t("menu.view"), submenu: [
+          { label: t(workspace.sidebarCollapsed() ? "menu.showSidebar" : "menu.hideSidebar"),
+            shortcut: "mod+b",
+            onSelect: runWithoutDialog(toggleSidebar) },
+          { role: "toggleFullScreen", label: t("menu.toggleFullScreen") },
+        ] },
+        { label: t("menu.window"), submenu: [
+          { role: "minimize", label: t("menu.minimize") }, { role: "zoom", label: t("menu.zoom") },
+          { role: "close", label: t("menu.closeWindow") },
+        ] },
+        { label: t("menu.help"), submenu: [
+          ...(["start", "troubleshooting", "support"] as const).map(topic => ({
+            label: topic === "start" ? copy.title : copy.topics[topic].title,
+            onSelect: () => openHelp(topic),
+          })),
+        ] },
+      ]);
+    });
+  } else {
+    // Windows 与 Linux 不套用 macOS 菜单栏，只保留标准桌面快捷键。
+    // Ctrl+Q 与 Alt+F4 由平台保留（绑定会抛错），它们经 quitRequest / closePress 进入 quit() 的确认流程。
+    cleanup(keymap.bind("mod+b", runWithoutDialog(toggleSidebar)));
+    cleanup(keymap.bind("mod+,", runWithoutDialog(showSettings)));
+    cleanup(keymap.bind("f1", runWithoutDialog(() => openHelp("start"))));
+  }
+
+  /** Windows / Linux 隐藏系统标题栏后没有菜单栏：工具栏末端的主菜单承载关于、检查更新、帮助与退出。 */
+  async function openPrimaryMenu(at: { x: number; y: number }) {
+    if (shortcutsBlocked() || primaryMenuOpen) return;
     const copy = helpContent[locale()];
-    Menu.setApplicationMenu([
-      { label: t("app.shortName"), submenu: [
-        mac
-          ? { role: "about" }
-          : { label: t("toolbar.about"), onSelect: runWithoutDialog(() => aboutOpen.set(true)) },
-        { label: t("toolbar.checkUpdates"), onSelect: runWithoutDialog(() => void updates.check(true)) },
-        { label: t("settings.title"), shortcut: "mod+,", onSelect: runWithoutDialog(showSettings) },
+    const updateBusy = updates.version === "--" || updates.checking() || updates.downloading();
+    primaryMenuOpen = true;
+    try {
+      await Menu.popup([
+        { label: t("settings.title"), shortcut: "mod+,", onSelect: showSettings },
+        { label: t("menu.checkUpdates"), disabled: updateBusy, onSelect: () => void updates.check(true) },
         { type: "separator" },
-        mac && { role: "hide" },
-        mac && { role: "hideOthers" },
-        mac && { role: "showAll" },
-        mac && { type: "separator" },
-        { role: "quit", label: t("menu.quit"), shortcut: "mod+q", disabled: updates.installing() },
-      ] },
-      { label: t("menu.edit"), submenu: [
-        { role: "undo" }, { role: "redo" }, { type: "separator" },
-        { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" },
-      ] },
-      { label: t("menu.view"), submenu: [
-        { label: t(workspace.sidebarCollapsed() ? "device.expandSidebar" : "device.collapseSidebar"),
-          shortcut: mac ? "mod+b" : undefined,
-          onSelect: runWithoutDialog(toggleSidebar) },
-        { role: "toggleFullScreen" },
-      ] },
-      { label: t("menu.window"), submenu: [
-        { role: "minimize" }, { role: "zoom" }, { role: "close" },
-      ] },
-      { label: t("menu.help"), submenu: [
         ...(["start", "troubleshooting", "support"] as const).map(topic => ({
           label: topic === "start" ? copy.title : copy.topics[topic].title,
+          shortcut: topic === "start" ? "f1" : undefined,
           onSelect: () => openHelp(topic),
         })),
-      ] },
-    ]);
-  });
+        { type: "separator" },
+        { label: t("menu.aboutApp", { name: t("app.name") }), onSelect: () => aboutOpen.set(true) },
+        { label: t("menu.quit"), disabled: updates.installing(), onSelect: quit },
+      ], at);
+    } catch (error) {
+      logError("menu.open.failed", error);
+    } finally {
+      primaryMenuOpen = false;
+    }
+  }
 
   const collapsed = workspace.sidebarCollapsed;
   const alarmCount = computed(() => workspace.visibleSessions().reduce((count, session) => count + session.summary.alarmCount, 0));
@@ -237,8 +304,8 @@ export function SmartLinkDesktop() {
       alarmsLabel={t("status.activeAlarms", { count: alarmCount() })}
       historyLabel={historyLabel()} historyOpen={alarms.open()}
       skipLabel={t("app.skipToMain")} sessionNotice={workspace.sessionNotice()}
-      renderHistoryPanel={showDeviceName => <AlarmHistory state={alarms} preferences={preferences} sourceId={alarmSource()}
-        showDeviceName={showDeviceName} />}
+      renderHistoryPanel={() => <AlarmHistory state={alarms} preferences={preferences} sourceId={alarmSource()}
+        showDeviceName={workspace.activePage() === "overview"} />}
       warningLabel={`${t("realtime.warning")} ${alarmHistoryCounts().warning}`} faultLabel={`${t("realtime.faultLabel")} ${alarmHistoryCounts().error}`}
       navigationLabel={t("device.switcher")} overviewLabel={t("nav.connectShort")}
       settingsLabel={t("settings.title")} resizeLabel={t("device.resizeSidebar")}
@@ -246,6 +313,7 @@ export function SmartLinkDesktop() {
       overviewIcon={appIconAsset("devices")} settingsIcon={appIconAsset("settings")}
       onToggleSidebar={toggleSidebar} onOverview={showOverview} onSettings={showSettings}
       onAlarmHistoryOpen={({ open }) => alarms.open.set(open)}
+      menuLabel={mac ? null : t("menu.primary")} menuIcon={appIconAsset("menu")} onMenu={at => void openPrimaryMenu(at)}
       deviceItems={
         <Each of={workspace.visibleSessions()} key={session => session.profile.sessionId}>{session =>
           <SidebarDevice name={session().profile.alias}
@@ -306,27 +374,32 @@ export function SmartLinkDesktop() {
         initial={initialPairing()} onClose={closeAdd} forget={chooseForget} />
     </If>
     <If when={forget()}>{target => (
-      <Dialog open accessibilityLabel={t("device.forgetTitle")}
-        class={`m-auto max-h-[90%] max-w-[95%] shrink-1 rounded-(--radius-dialog) border border-border ${compactDialogSurfaceClass ?? "bg-surface"} p-6`}
-        style={{ ...floatingSurfaceStyle, width: 448 }} backdropClass={compactDialogBackdropClass} animation={reduceMotion() ? "none" : "fade"}
-        closeOnEscape={!forgetting()} closeOnBackdropPress={!forgetting()}
-        onOpenChange={({ open }) => { if (!open) closeForget(target().reopenDevices); }}>
-        <View class="size-12 items-center justify-center rounded-2xl bg-destructive/10">
-          <AppIcon name="trash" size={24} tone="destructive" />
+      <CompactDialog open role="alertdialog" width={420} locked={forgetting()}
+        title={t("device.forgetTitle")} description={t("device.forgetDescription")}
+        onClose={() => closeForget(target().reopenDevices)}>
+        <View class="flex-row items-center gap-3 rounded-(--radius-card) border border-border bg-card/80 px-3 py-2.5" style={continuousCornerStyle}>
+          <View class="size-9 shrink-0 items-center justify-center rounded-(--radius) bg-destructive/10" style={continuousCornerStyle}>
+            <AppIcon name="trash" size={18} tone="destructive" />
+          </View>
+          <Text class="min-w-0 flex-1 text-sm font-semibold text-foreground" style={{ numberOfLines: 1 }}>{target().name}</Text>
         </View>
-        <Text class="mt-4 text-xl font-semibold text-foreground" role="header">{t("device.forgetTitle")}</Text>
-        <Text class="mt-2 text-sm font-semibold text-foreground">{target().name}</Text>
-        <Text class={`mt-2 text-sm leading-6 ${compactDialogTextClass}`}>{t("device.forgetDescription")}</Text>
-        <If when={forgetError()}>{message => (
-          <View class="mt-4"><Notice message={message()} tone="destructive" /></View>
-        )}</If>
-        <View class="mt-4 flex-row justify-end gap-2">
+        <If when={forgetError()}>{message => <Notice message={message()} tone="destructive" />}</If>
+        <View class="flex-row justify-end gap-2">
           <Action label={t("connection.cancel")} variant="quiet" disabled={forgetting()} onPress={() => closeForget(target().reopenDevices)} />
           <Action label={t(forgetting() ? "device.forgetting" : "device.forgetConfirm")} variant="danger" busy={forgetting()}
             onPress={() => void confirmForget()} />
         </View>
-      </Dialog>
+      </CompactDialog>
     )}</If>
+    <CompactDialog open={confirmQuitOpen()} role="alertdialog" width={400}
+      title={t("quit.confirmTitle")}
+      description={t("quit.confirmDescription", { count: online() })}
+      onClose={cancelQuit}>
+      <View class="flex-row justify-end gap-2">
+        <Action label={t("connection.cancel")} variant="quiet" onPress={cancelQuit} />
+        <Action label={t("quit.confirmAction")} variant="danger" onPress={confirmQuit} />
+      </View>
+    </CompactDialog>
     <If when={!macSettingsOpen()}><UpdateDialog updates={updates} preferences={preferences} /></If>
     {mac && <Window id="settings" open={macSettingsOpen()} title={t("settings.title")}
       defaultSize={{ width: 680, height: 640 }} minSize={{ width: 540, height: 440 }} defaultPosition="center"

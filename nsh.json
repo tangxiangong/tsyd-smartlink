@@ -17,11 +17,11 @@
     "backdrop": "window",
     "defaultSize": {
       "width": 1200,
-      "height": 900
+      "height": 840
     },
     "minSize": {
       "width": 1024,
-      "height": 800
+      "height": 620
     },
     "closeOnPress": false
   },

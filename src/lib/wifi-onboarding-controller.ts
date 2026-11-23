@@ -110,6 +110,18 @@ export class WifiOnboardingController {
     return () => this.listeners.delete(listener);
   }
 
+  async forgetSavedPassword(ssid: string): Promise<void> {
+    await this.client.forgetSavedPassword(ssid);
+    this.clearSavedPasswordStatus(ssid);
+  }
+
+  private clearSavedPasswordStatus(ssid: string) {
+    const capabilities = this.state.capabilities;
+    if (capabilities?.currentWifiSsid === ssid && capabilities.currentWifiPasswordSaved) {
+      this.update({ ...this.state, capabilities: { ...capabilities, currentWifiPasswordSaved: false } });
+    }
+  }
+
   async prepare(): Promise<boolean> {
     if (this.state.phase !== "idle") return false;
     const generation = this.allocateGeneration();
@@ -350,11 +362,18 @@ export class WifiOnboardingController {
   ): Promise<WifiOnboardingStartResult | null> {
     const { generation, method } = commandRequest;
     let result: WifiOnboardingStartResult;
+    const capabilities = this.state.capabilities;
+    const input = mobileInput ?? (capabilities?.currentWifiPasswordSaved && capabilities.currentWifiSsid
+      ? { kind: "savedPassword" as const, expectedSsid: capabilities.currentWifiSsid }
+      : undefined);
     try {
-      result = await this.client.start(commandRequest, mobileInput);
+      result = await this.client.start(commandRequest, input);
     } catch (error) {
       if (this.canComplete(generation)) {
         const normalized = controllerError(error);
+        if (input?.kind === "savedPassword" && ["wifiAuthenticationFailed", "wifiCredentialsRejected", "hostWifiCredentialsUnavailable"].includes(normalized.code)) {
+          this.clearSavedPasswordStatus(input.expectedSsid);
+        }
         if (normalized.code === "networkRestoreFailed") {
           this.clearSessionTimeout();
           this.update({
@@ -375,6 +394,11 @@ export class WifiOnboardingController {
         this.fail({ code: "internal", retryable: true });
       }
       return null;
+    }
+    const current = this.state.capabilities;
+    if (input?.kind === "password" && input.password.length > 0 && result.wifiPasswordSaved
+      && current?.currentWifiSsid === input.expectedSsid) {
+      this.update({ ...this.state, capabilities: { ...current, currentWifiPasswordSaved: true } });
     }
     if (result.networkRecovery === "manualRequired") {
       this.update({

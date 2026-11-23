@@ -1,4 +1,4 @@
-import { Scroll, Text, View, cleanup, computed, signal, type Accessor } from "nsh";
+import { Scroll, Text, View, cleanup, computed, effect, signal, type Accessor, type Signal } from "nsh";
 import type { JSX } from "nsh/types";
 import { DeviceBatteryDetails, DeviceHeader, DeviceUsageDetails, DeviceVersion } from "tsyd-smartlink/native";
 import deviceIcon from "../shared/assets/icons/device.svg";
@@ -29,9 +29,41 @@ type Tab = "monitor" | "device" | "logs";
 
 export type DeviceExport = { id: string; controller: LogController; session: Accessor<DeviceSession> };
 
+/** 与设备会话同寿命的日志控制器：`active` 由当前显示该设备日志的页面置位。 */
+export type DeviceLogs = { controller: LogController; active: Signal<boolean> };
+
+function logStorageOf(session: DeviceSession) {
+  const state = session.moduleState;
+  const cpr = isCprState(state) ? state as ReturnType<typeof import("./lib/device-modules/cpr-state").initialCprState> : null;
+  const infusion = isInfusionPumpState(state) ? state as ReturnType<typeof import("./lib/device-modules/infusion-pump-state").initialInfusionPumpState> : null;
+  return {
+    status: (cpr?.logStorageStatus ?? infusion?.logStorageStatus ?? "loading") as LogStorageStatus,
+    storage: (cpr?.logStorage ?? infusion?.logStorage ?? null) as LogStorageInfo | null,
+  };
+}
+
+/**
+ * 创建与会话同寿命的日志控制器。手机外壳按会话持有它：iOS 的设备页压入/弹出导航栈（含侧滑返回）
+ * 会卸载页面，但已开始的导出、检查点与筛选状态不随页面卸载，也只注册一次。
+ */
+export function createDeviceLogs(session: Accessor<DeviceSession>, checkpoints: Checkpoints, locale: Preferences["locale"]): DeviceLogs {
+  const active = signal(false);
+  const controller = createLogController({
+    profile: () => session().profile, active: () => active(),
+    connected: () => session().connectionState === "connected",
+    locale, checkpoints,
+    initialStorage: () => logStorageOf(session()).storage,
+    initialStorageStatus: () => logStorageOf(session()).status,
+  });
+  return { controller, active };
+}
+
 export function DeviceScreen(props: {
   session: DeviceSession; workspace: Workspace; checkpoints: Checkpoints; preferences: Preferences;
-  registerExport: (session: DeviceExport) => () => void;
+  /** 页面自己创建日志控制器时登记导出（桌面）。传入 `logs` 时由持有者登记，这里不再重复。 */
+  registerExport?: (session: DeviceExport) => () => void;
+  /** 外壳按会话持有的日志控制器（手机）；不传则随页面创建。 */
+  logs?: DeviceLogs;
   /** 设备头部底边在页面内容中的位置，供浮动报警提示避开头部操作。 */
   onHeaderBottom?: (bottom: number) => void;
   /** 手机端底部设备栏和浮层占用的高度，内容滚动到底时留出这段空间。 */
@@ -70,12 +102,20 @@ export function DeviceScreen(props: {
   const logsActive = () => isActive() && showLogs() && module() !== null;
   const status = (): LogStorageStatus => cpr()?.logStorageStatus ?? infusion()?.logStorageStatus ?? "loading";
   const storage = (): LogStorageInfo | null => cpr()?.logStorage ?? infusion()?.logStorage ?? null;
-  // 日志控制器和连接同寿命，切换页面后导出仍可继续。
-  const logs = createLogController({
-    profile, active: logsActive, connected,
-    locale, checkpoints: props.checkpoints, initialStorage: storage, initialStorageStatus: status,
-  });
-  cleanup(props.registerExport({ id, controller: logs, session: () => props.session }));
+  // 日志控制器和连接同寿命，切换页面后导出仍可继续。外壳传入时页面只负责置位 active。
+  const owned = props.logs;
+  let logs: LogController;
+  if (owned) {
+    logs = owned.controller;
+    effect(() => owned.active.set(logsActive()));
+    cleanup(() => owned.active.set(false));
+  } else {
+    logs = createLogController({
+      profile, active: logsActive, connected,
+      locale, checkpoints: props.checkpoints, initialStorage: storage, initialStorageStatus: status,
+    });
+    if (props.registerExport) cleanup(props.registerExport({ id, controller: logs, session: () => props.session }));
+  }
 
   const chargeState = (): BatteryChargeState | null => cpr()?.status?.chargeState ?? infusion()?.telemetry.chargeState ??
     (["notCharging", "charging", "complete"] as const)[injection()?.status?.chargeState ?? -1] ?? null;
