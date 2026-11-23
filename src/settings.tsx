@@ -15,7 +15,7 @@ import { invoke } from "./lib/runtime-host";
 import type { ThemeMode } from "./lib/types";
 import type { Preferences, Translate } from "./preferences";
 import { macosLiquidGlass } from "./ui/appearance";
-import { Action, Badge, Choice, Copy, Modal, NavigationRow, Toggle } from "./ui/controls";
+import { Action, Badge, Choice, Copy, Modal, NavigationRow, RadioChoices, Toggle } from "./ui/controls";
 import { AppIcon } from "./ui/AppIcon";
 
 const startupCheckDelay = 8000;
@@ -393,21 +393,25 @@ export function createDiagnosticsSettings() {
 }
 
 export function Settings(props: {
-  preferences: Preferences; updates: Updates; onHelp: (topic: HelpTopicId) => void;
+  preferences: Preferences; updates: Updates; onHelp: (topic: HelpTopicId) => void; windowContent?: boolean;
 }) {
   const { t, locale } = props.preferences;
   const { health, size, notice, opening, clearing, debugBusy, clear, debug, openFolder } = createDiagnosticsSettings();
   const notificationsOpen = signal(false);
   const help = () => helpContent[locale()];
+  const languages = Object.entries(localeLabels).map(([value, title]) => ({ value, title }));
 
   return <View class="w-full max-w-[704px] self-center gap-4">
-    <Text class="text-xl font-semibold text-foreground" role="header" focusable
-      ref={heading => heading.focus()}>{t("settings.title")}</Text>
+    <If when={!props.windowContent}>
+      <Text class="text-xl font-semibold text-foreground" role="header" focusable
+        ref={heading => heading.focus()}>{t("settings.title")}</Text>
+    </If>
     <SettingsGroup label={t("settings.general")}>
       <SettingsRow label={t("toolbar.language")}>
-        <View class="w-36"><Choice hideLabel label={t("toolbar.language")} value={locale()}
-          items={Object.entries(localeLabels).map(([value, title]) => ({ value, title }))}
-          onChange={props.preferences.selectLocale} /></View>
+        {platform.os === "linux"
+          ? <RadioChoices label={t("toolbar.language")} value={locale()} items={languages} onChange={props.preferences.selectLocale} />
+          : <View class="w-36"><Choice hideLabel label={t("toolbar.language")} value={locale()}
+            items={languages} onChange={props.preferences.selectLocale} /></View>}
       </SettingsRow>
       <SettingsRow separated label={t("toolbar.theme")}>
         <View class="w-36"><Choice hideLabel label={t("toolbar.theme")} value={props.preferences.theme()}

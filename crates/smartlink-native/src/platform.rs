@@ -1,5 +1,9 @@
 //! 将诊断日志关联到实际参与编译的 NSH 视图后端，并准备移动平台的运行环境。
 
+use nsh_core::{
+    platform::Os,
+    prelude::{Points, os, px},
+};
 #[cfg(target_os = "linux")]
 use nsh_platform_linux::AppView;
 #[cfg(target_os = "macos")]
@@ -9,6 +13,15 @@ use nsh_platform_windows::AppView;
 // iOS 宿主由 nsh 生成并链接 UIKit 后端；依赖在这里固定与桌面后端一致的版本。
 #[cfg(target_os = "ios")]
 use nsh_platform_ios as _;
+
+pub(crate) fn control_target_size(desktop_size: f32) -> Points {
+    px(match os() {
+        Os::Ios => 44.0,
+        Os::Android => 48.0,
+        Os::MacOs => desktop_size.max(28.0),
+        _ => desktop_size,
+    })
+}
 
 pub(crate) fn view_type() -> &'static str {
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]

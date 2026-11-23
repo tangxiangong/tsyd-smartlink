@@ -155,7 +155,7 @@ export function LogView(props: {
               value={logs.filters().endDate} before={logs.filters().startDate || undefined}
               previousMonthLabel={t("datePicker.previousMonth")} nextMonthLabel={t("datePicker.nextMonth")}
               onChange={value => updateFilters({ endDate: value })} disabled={locked()} /></View>
-            <View class="shrink-0 pr-3" style={{ width: filterWidth() }}><Choice label={t("logs.level")} value={logs.filters().level} disabled={locked()}
+            <View class="shrink-0 pr-3" style={{ width: filterWidth() }}><Choice compact label={t("logs.level")} value={logs.filters().level} disabled={locked()}
               items={[{ value: "all", title: t("logs.allLevels") }, ...levels.map(entry => ({ value: entry.level, title: t(entry.label) }))]}
               onChange={level => updateFilters({ level })} /></View>
             <View class="shrink-0 pr-3" style={{ width: filterWidth() }}><Choice label={t("logs.module")} value={String(logs.filters().moduleId ?? "")} disabled={locked()}

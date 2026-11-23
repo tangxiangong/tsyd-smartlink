@@ -298,5 +298,6 @@ pub struct WifiOnboardingCapabilitiesDto {
     pub bluetooth_adapter_available: bool,
     pub wifi_adapter_available: bool,
     pub current_wifi_ssid: Option<String>,
+    pub system_provisioning_protocols: Vec<MobileWifiSystemProtocol>,
     pub methods: WifiOnboardingMethodsDto,
 }

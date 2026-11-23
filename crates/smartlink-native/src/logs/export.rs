@@ -4,6 +4,7 @@ use nsh_base::{theme, tooltip};
 use nsh_core::{element::ImageSrc, prelude::*};
 
 use super::{action, action_label, ghost_action, muted, panel, progress_track};
+use crate::platform::control_target_size;
 
 /// 导出面板中当前阶段的可用操作。
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
@@ -91,6 +92,7 @@ fn minimized_export(
     action()
         .app_class("shadow-xl transition-colors duration-150 motion-reduce:transition-none")
         .w_72()
+        .max_w(relative(1.0))
         .min_h(px(48.0))
         .rounded_full()
         .accessibility_label(move || Some(props.actions.with(|actions| actions.expand.clone())))
@@ -141,9 +143,11 @@ fn expanded_export(
     cx: Scope<NativeLogExportStatusEvent>,
 ) -> impl IntoElement {
     let close_label = move || props.actions.with(|actions| actions.close.clone());
+    let close_target = control_target_size(24.0);
     panel()
         .app_class("shrink-0 rounded-(--radius-card) border border-border bg-card shadow-xl")
         .w(px(336.0))
+        .max_w(relative(1.0))
         .gap_2()
         .p(px(14.0))
         .border_l(px(4.0))
@@ -197,8 +201,8 @@ fn expanded_export(
                         )
                         .child(
                             ghost_action()
-                                .h_6()
-                                .w_6()
+                                .h(close_target)
+                                .w(close_target)
                                 .px_0()
                                 .rounded_full()
                                 .accessibility_label(move || Some(close_label()))
@@ -313,13 +317,14 @@ fn export_actions(
     actions: Prop<DeviceLogExportActions>,
     cx: Scope<NativeLogExportStatusEvent>,
 ) -> View {
+    let target_height = control_target_size(28.0);
     view()
         .app_class("mt-0.5 flex-row flex-wrap justify-end gap-2 border-t border-border pt-2")
         .child(when(
             move || actions.with(|item| item.pause.is_some()),
             move || {
                 ghost_action()
-                    .h_7()
+                    .h(target_height)
                     .disabled(move || actions.with(|item| item.pause_disabled))
                     .on_press(move |_: &()| cx.emit(NativeLogExportStatusEvent::Pause))
                     .child(
@@ -335,7 +340,7 @@ fn export_actions(
             move || actions.with(|item| item.resume.is_some()),
             move || {
                 action()
-                    .h_7()
+                    .h(target_height)
                     .bg(move || theme().primary)
                     .hover(|style| style.opacity(0.85))
                     .disabled(move || actions.with(|item| item.resume_disabled))
@@ -351,7 +356,7 @@ fn export_actions(
         ))
         .child(
             ghost_action()
-                .h_7()
+                .h(target_height)
                 .disabled(move || actions.with(|item| item.cancel_disabled))
                 .on_press(move |_: &()| cx.emit(NativeLogExportStatusEvent::Cancel))
                 .child(

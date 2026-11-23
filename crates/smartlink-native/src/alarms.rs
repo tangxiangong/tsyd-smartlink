@@ -3,6 +3,8 @@
 use nsh_base::{button, theme};
 use nsh_core::{PointerEvents, prelude::*};
 
+use crate::platform::control_target_size;
+
 /// 一条报警历史的显示内容。
 #[derive(Clone, Debug, PartialEq, JsObject)]
 pub struct AlarmHistoryRow {
@@ -61,6 +63,7 @@ pub fn AlarmHistoryContent(
     } else {
         64.0
     };
+    let target_size = control_target_size(24.0);
     view()
         .label(props.title)
         .role(AccessibilityRole::Region)
@@ -81,6 +84,7 @@ pub fn AlarmHistoryContent(
                 .child(
                     button()
                         .app_class(ACTION_CLASS)
+                        .min_h(target_size)
                         .px_2()
                         .disabled(move || props.rows.with(Vec::is_empty))
                         .on_press(move || cx.emit(AlarmHistoryContentEvent::ClearAll))
@@ -205,6 +209,7 @@ pub fn AlarmHistoryContent(
                                         .child(
                                             button()
                                                 .app_class(ACTION_CLASS)
+                                                .min_h(target_size)
                                                 .px_2()
                                                 .disabled(move || row.with(Option::is_none))
                                                 .accessibility_label(move || {
@@ -288,10 +293,12 @@ pub fn AlarmNoticeList(
     props: AlarmNoticeListProps,
     cx: Scope<AlarmNoticeListEvent>,
 ) -> impl IntoElement {
-    let stack_height = signal(64.0_f32);
+    let dismiss_target = control_target_size(24.0);
     view()
+        .grid()
+        .grid_cols(1_u16)
         .w_full()
-        .min_h(move || px(stack_height.get()))
+        .flex_shrink(0.0)
         .pointer_events(PointerEvents::BoxNone)
         .child(each(
             props.rows,
@@ -299,17 +306,11 @@ pub fn AlarmNoticeList(
             move |row, index| {
                 let error = move || row.with(|value| value.error);
                 view()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(move || px(index.get() as f32 * 7.2))
-                    .on_layout(move |bounds: &Bounds<Points>| {
-                        // 给重叠提醒的关闭按钮保留命中区域，透明处仍不拦截点击。
-                        let height = bounds.size.height.0 + index.get_untracked() as f32 * 7.2;
-                        if height > stack_height.get_untracked() {
-                            stack_height.set(height);
-                        }
-                    })
+                    // 提醒共用网格单元，当前可见卡片的高度随布局自动更新。
+                    .col_start(1_i16)
+                    .row_start(1_i16)
+                    .self_start()
+                    .mt(move || px(index.get() as f32 * 7.2))
                     .z_index(move || 3 - index.get() as i32)
                     .scale(move || 1.0_f32 - index.get() as f32 * 0.035)
                     .opacity(move || 1.0_f32 - index.get() as f32 * 0.08)
@@ -384,7 +385,8 @@ pub fn AlarmNoticeList(
                         move || {
                             button()
                                 .app_class(ACTION_CLASS)
-                                .w_6()
+                                .w(dismiss_target)
+                                .min_h(dismiss_target)
                                 .rounded_full()
                                 .accessibility_label(move || {
                                     row.with(|value| value.dismiss_label.clone())

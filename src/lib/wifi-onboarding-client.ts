@@ -68,6 +68,7 @@ export type WifiOnboardingCapabilities = {
   bluetoothAdapterAvailable: boolean;
   wifiAdapterAvailable: boolean;
   currentWifiSsid: string | null;
+  systemProvisioningProtocols: MobileWifiSystemProtocol[];
   methods: Record<WifiOnboardingMethod, WifiOnboardingMethodCapability>;
 };
 
@@ -118,9 +119,11 @@ export type WifiOnboardingStartInput =
   | Omit<WifiOnboardingBleStartRequest, "generation">
   | Omit<WifiOnboardingSoftApStartRequest, "generation">;
 
+export type MobileWifiSystemProtocol = "dpp" | "matter";
+
 export type MobileWifiProvisioning =
   | { kind: "credentials" }
-  | { kind: "system"; protocol: "dpp" | "matter" };
+  | { kind: "system"; protocol: MobileWifiSystemProtocol };
 
 export type MobileWifiOnboardingInput =
   | { kind: "password"; expectedSsid: string; password: string }

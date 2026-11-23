@@ -1,6 +1,7 @@
 import { Text, View, platform, type JSX } from "nsh";
 import { Button, Input } from "nsh/base";
 import { Switch } from "nsh/mobile";
+import { touchTargetHeight } from "./controls";
 import { AppIcon, type AppIconName } from "./AppIcon";
 
 const ios = platform.os === "ios";
@@ -48,12 +49,14 @@ export function FormInput(props: {
   label: string; value: string; onChange: (value: string) => void; separated?: boolean;
   placeholder?: string; masked?: boolean; numeric?: boolean; maxLength?: number; disabled?: boolean; autoFocus?: boolean;
   autoComplete?: "off" | "one-time-code"; returnKeyType?: "next" | "done" | "go"; onSubmit?: () => void;
+  inputAccessoryViewID?: string;
   ref?: (ref: { focus(): void }) => void;
 }) {
   const input = (inputClass: string) => <Input ref={props.ref} class={inputClass}
     accessibilityLabel={props.label} value={props.value} placeholder={props.placeholder} disabled={props.disabled} readonly={props.disabled}
     masked={props.masked} keyboardType={props.numeric ? "number-pad" : "default"} autoComplete={props.autoComplete ?? "off"}
     autoCapitalize="none" autoCorrect={false} maxLength={props.maxLength} autoFocus={props.autoFocus}
+    ios={{ inputAccessoryViewID: props.inputAccessoryViewID }}
     returnKeyType={props.returnKeyType} onChange={({ value }) => props.onChange(value)} onSubmit={() => props.onSubmit?.()} />;
   if (ios) {
     return <View class="min-h-11 flex-row items-center gap-3 px-4">
@@ -73,7 +76,7 @@ export function FormSwitch(props: { label: string; checked: boolean; disabled?: 
   return <View class={`flex-row items-center justify-between gap-4 px-4 ${ios ? "min-h-11 py-1.5" : "min-h-14 py-2"}`}>
     <If when={props.separated}><Separator inset={16} /></If>
     <Text class="min-w-0 flex-1 text-base text-foreground">{props.label}</Text>
-    <Switch accessibilityLabel={props.label} checked={props.checked} disabled={props.disabled}
+    <Switch class={touchTargetHeight} accessibilityLabel={props.label} checked={props.checked} disabled={props.disabled}
       onChange={({ checked }) => props.onChange(checked)} />
   </View>;
 }

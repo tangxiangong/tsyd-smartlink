@@ -1,14 +1,16 @@
-import { Text, View, effect, platform, reduceMotion, safeArea, signal, type JSX } from "nsh";
-import { Button, Checkbox, DatePicker, Dialog, Input, Progress, Select, Sheet, Switch, Tab, Tabs, Tooltip, type SelectEntry, type SelectItem } from "nsh/base";
+import { Scroll, Text, View, effect, platform, reduceMotion, safeArea, signal, type JSX } from "nsh";
+import { Button, Checkbox, DatePicker, Dialog, Input, MenuButton, MenuItem, Popover, Progress, Radio, RadioGroup, Select, Sheet, Switch, Tab, Tabs, Tooltip, type SelectEntry, type SelectItem } from "nsh/base";
 import { SegmentedControl } from "nsh/mobile";
 import { AppIcon, type AppIconName, type Tone } from "./AppIcon";
 import { floatingSurfaceClass, floatingSurfaceStyle, macosLiquidGlass } from "./appearance";
 
 /** 手机端按 iOS 44pt / Android 48dp 的触控尺寸放大控件，桌面端保持紧凑。 */
 export const mobile = !platform.desktop;
+export const touchTargetHeight = platform.os === "android" ? "min-h-12" : "min-h-11";
 const press = "active:opacity-75 focus-visible:border-ring disabled:opacity-45 transition-colors duration-150 motion-reduce:transition-none";
-const button = `flex-row shrink-0 items-center justify-center gap-2 rounded-(--radius) border border-transparent ${mobile ? "h-11 px-4" : "h-8 px-3"}`;
-const controlHeight = mobile ? "h-11" : "h-8";
+const controlHeight = platform.os === "android" ? "h-12" : mobile ? "h-11" : "h-8";
+const iconControlWidth = platform.os === "android" ? "w-12" : mobile ? "w-11" : "w-8";
+const button = `flex-row shrink-0 items-center justify-center gap-2 rounded-(--radius) border border-transparent ${mobile ? `${touchTargetHeight} px-4` : "h-8 px-3"}`;
 const controlText = mobile ? "text-[15px]" : "text-sm";
 const macos = platform.os === "macos";
 const popupBackground = floatingSurfaceClass ?? "bg-popover";
@@ -16,6 +18,7 @@ const choicePopupFrame = macosLiquidGlass ? "rounded-(--radius-dialog) shadow-md
 const choiceItemHeight = macos ? "min-h-8 py-1" : controlHeight;
 const choiceSelection = macos ? "group selected:font-semibold"
   : platform.os === "windows" ? "selected:font-semibold" : "selected:text-primary";
+const choiceTrigger = `w-full flex-row ${controlHeight} items-center justify-between gap-2 rounded-(--radius-field) border border-input bg-action-surface px-2 hover:bg-muted ${press}`;
 const variants = {
   primary: { surface: "bg-primary hover:opacity-85", text: "text-primary-foreground", icon: "primary-foreground" },
   quiet: { surface: "bg-transparent hover:bg-muted selected:bg-muted", text: "text-foreground", icon: "foreground" },
@@ -60,7 +63,7 @@ export function Action(props: {
   const appearance = () => variants[props.variant ?? "outline"];
   const iconTone = () => iconDanger() ? "destructive" : appearance().icon;
   return (
-    <Button class={`${button} ${press} ${iconDanger() ? "bg-transparent hover:bg-destructive/10" : appearance().surface} ${props.iconOnly ? mobile ? "w-11 px-0" : "w-8 px-0" : ""} ${props.class ?? ""}`}
+    <Button class={`${button} ${press} ${iconDanger() ? "bg-transparent hover:bg-destructive/10" : appearance().surface} ${props.iconOnly ? `${iconControlWidth} px-0` : ""} ${props.class ?? ""}`}
       accessibilityLabel={props.accessibilityLabel ?? props.label} disabled={props.disabled || props.busy}
       selected={props.selected} onPress={props.onPress}
       tooltip={props.iconOnly ? <Tooltip class="rounded-(--radius) border border-border bg-popover px-2 py-1">
@@ -144,7 +147,7 @@ function renderMacChoice(item: SelectEntry) {
   </View>;
 }
 
-export function Choice(props: {
+type ChoiceProps = {
   label: string;
   value: string | null;
   items: SelectItem[];
@@ -153,22 +156,81 @@ export function Choice(props: {
   onOpen?: () => void;
   hideLabel?: boolean;
   placeholder?: string;
-}) {
+  /** 选项少且固定的选择器可在手机端用贴近字段的菜单。 */
+  compact?: boolean;
+};
+
+export function Choice(props: ChoiceProps) {
   const selected = () => props.items.find(item => "value" in item && item.value === props.value)?.title;
   const title = () => selected() ?? props.placeholder ?? props.label;
+  const triggerContent = () => <>
+    <Text class={`min-w-0 shrink ${controlText} ${selected() === undefined && props.placeholder ? "text-muted-foreground" : "text-foreground"}`} style={{ numberOfLines: 1 }}>{title()}</Text>
+    <View class="shrink-0 -rotate-90"><AppIcon name="chevron-left" size={14} tone="muted" /></View>
+  </>;
+  const anchored = () => mobile && props.compact && !props.onOpen && props.items.every(item => !item.group);
+  const accessibilityLabel = () => title() === props.label ? props.label : `${props.label}, ${title()}`;
+  function choose(value: string) {
+    if (!props.disabled && value !== props.value && props.items.some(item => item.value === value && !item.disabled)) {
+      props.onChange(value);
+    }
+  }
+
   return <View class="min-w-0 gap-1">
     <If when={!props.hideLabel}><Text class="text-xs font-semibold text-muted-foreground">{props.label}</Text></If>
-    <Select accessibilityLabel={props.label} value={props.value} items={props.items}
-      class="w-full disabled:opacity-45" disabled={props.disabled} onOpen={props.onOpen}
+    {anchored() && platform.os === "ios" ? <MenuButton class={choiceTrigger}
+      accessibilityLabel={accessibilityLabel()} disabled={props.disabled}
+      items={props.items.map(item => ({ id: item.value, label: item.title, checked: item.value === props.value, disabled: item.disabled }))}
+      onSelect={({ id }) => choose(id)}>{triggerContent()}</MenuButton>
+    : anchored() && platform.os === "android" ? <AndroidChoiceMenu items={props.items} value={props.value}
+      disabled={props.disabled} accessibilityLabel={accessibilityLabel()} onSelect={choose}>{triggerContent()}</AndroidChoiceMenu>
+    : <Select accessibilityLabel={props.label} value={props.value} items={props.items}
+      class="w-full" disabled={props.disabled} onOpen={props.onOpen}
       popupClass={`${choicePopupFrame} ${popupBackground} p-1`} popupStyle={floatingSurfaceStyle}
+      backdropClass={mobile ? "bg-overlay" : undefined}
       itemClass={`${choiceItemHeight} rounded-(--radius) px-2 ${controlText} text-foreground focus:bg-muted ${choiceSelection} disabled:opacity-45`}
       renderItem={macos ? renderMacChoice : undefined}
       onChange={event => { if (event.value !== null) props.onChange(event.value); }}
-      trigger={<View class={`flex-row ${controlHeight} items-center justify-between gap-2 rounded-(--radius-field) border border-input bg-action-surface px-2 hover:bg-muted transition-colors duration-150 motion-reduce:transition-none`}>
-        <Text class={`min-w-0 shrink ${controlText} ${selected() === undefined && props.placeholder ? "text-muted-foreground" : "text-foreground"}`} style={{ numberOfLines: 1 }}>{title()}</Text>
-        <View class="shrink-0 -rotate-90"><AppIcon name="chevron-left" size={14} tone="muted" /></View>
-      </View>} />
+      trigger={<View class={choiceTrigger}>{triggerContent()}</View>} />}
   </View>;
+}
+
+function AndroidChoiceMenu(props: Pick<ChoiceProps, "items" | "value" | "disabled"> & {
+  accessibilityLabel: string;
+  onSelect: (value: string) => void;
+  children?: JSX.Element;
+}) {
+  const open = signal(false);
+  effect(() => { if (props.disabled) open.set(false); });
+
+  return <Popover open={open()} onOpenChange={event => open.set(event.open)} align="end" offset={4}
+    popupClass="w-56 rounded-(--radius-card) bg-popover p-1 shadow-md transition-opacity duration-150 motion-reduce:transition-none"
+    popupStartingClass="opacity-0" popupEndingClass="opacity-0"
+    trigger={<Button class={choiceTrigger} disabled={props.disabled} accessibilityLabel={props.accessibilityLabel}>{props.children}</Button>}>
+    <Scroll class="max-h-60 shrink" role="menu" accessibilityLabel={props.accessibilityLabel}>
+      <Each of={props.items} key={item => item.value}>{item => <MenuItem role="menuitemradio"
+        class="group min-h-12 flex-row items-center gap-2 rounded-(--radius) border border-transparent px-2 checked:bg-muted active:bg-muted focus-visible:border-ring disabled:opacity-45"
+        checked={item().value === props.value} disabled={item().disabled} accessibilityLabel={item().title}
+        indicator={<Text class="w-4 text-center text-primary opacity-0 group-checked:opacity-100" accessible={false}>✓</Text>}
+        onSelect={() => { open.set(false); props.onSelect(item().value); }}>
+        <Text class="min-w-0 flex-1 text-[15px] text-popover-foreground">{item().title}</Text>
+      </MenuItem>}</Each>
+    </Scroll>
+  </Popover>;
+}
+
+export function RadioChoices(props: Pick<ChoiceProps, "label" | "items" | "value" | "onChange">) {
+  return <RadioGroup class="flex-row flex-wrap gap-x-3" accessibilityLabel={props.label}>
+    <Each of={props.items} key={item => item.value}>{item =>
+      <Radio class={`group h-8 flex-row items-center gap-1.5 rounded-(--radius) border border-transparent px-1 ${press}`}
+        accessibilityLabel={item().title} checked={item().value === props.value} disabled={item().disabled}
+        onChange={() => props.onChange(item().value)}>
+        <View class="size-4 items-center justify-center rounded-full border border-muted-foreground group-checked:border-primary" accessible={false}>
+          <View class="size-2 rounded-full bg-primary opacity-0 group-checked:opacity-100" />
+        </View>
+        <Text class="text-sm text-foreground">{item().title}</Text>
+      </Radio>
+    }</Each>
+  </RadioGroup>;
 }
 
 export function Toggle(props: { label: string; checked: boolean; disabled?: boolean; hideLabel?: boolean; onChange: (value: boolean) => void }) {
@@ -345,6 +407,7 @@ export function DateChoice(props: {
       dateFormat="%Y-%m-%d" align="start" offset={6}
       disabledMatcher={{ before: props.before, after: props.after }}
       previousAccessibilityLabel={props.previousMonthLabel} nextAccessibilityLabel={props.nextMonthLabel}
+      backdropClass={mobile ? "bg-overlay" : undefined}
       popupClass={`rounded-(--radius-card) border border-border ${popupBackground} p-3 shadow-md`} popupStyle={floatingSurfaceStyle}
       headerClass="flex-row items-center gap-2 justify-between" rowClass="flex-row gap-1"
       monthClass="gap-1" itemClass={`${mobile ? "h-10 min-w-10" : "h-8 min-w-8"} rounded-(--radius) border border-transparent text-xs text-foreground tabular-nums hover:bg-muted selected:bg-primary selected:text-primary-foreground disabled:opacity-45 focus-visible:border-ring`}

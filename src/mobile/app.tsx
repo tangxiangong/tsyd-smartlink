@@ -186,12 +186,18 @@ export function SmartLinkMobile() {
         </If>
         <Each of={workspace.sessions()} key={session => session.profile.sessionId}>{session => (
           <DeviceScreen session={session()} workspace={workspace} preferences={preferences} checkpoints={checkpoints}
-            registerExport={registerExport} bottomInset={bottomInset()} />
+            registerExport={registerExport} bottomInset={bottomInset()} alarmNotice={
+              <If when={alarmSource() === session().profile.sessionId && alarms.active().length > 0}>
+                <View class="px-4 pb-3">
+                  <AlarmNotices state={alarms} preferences={preferences} showDeviceName={false} />
+                </View>
+              </If>
+            } />
         )}</Each>
 
-        <If when={alarms.active().length > 0}>
-          <View class="absolute inset-x-4" style={{ top: safeArea().top + (workspace.activePage() === "device" ? 56 : 64), pointerEvents: "box-none" }}>
-            <AlarmNotices state={alarms} preferences={preferences} showDeviceName={workspace.activePage() !== "device"} />
+        <If when={workspace.activePage() !== "device" && alarms.active().length > 0}>
+          <View class="absolute inset-x-4" style={{ top: safeArea().top + 64, pointerEvents: "box-none" }}>
+            <AlarmNotices state={alarms} preferences={preferences} showDeviceName />
           </View>
         </If>
         <View class="absolute inset-x-4 items-end gap-2" style={{ bottom: bottomInset() - 8, pointerEvents: "box-none" }}>
@@ -208,7 +214,7 @@ export function SmartLinkMobile() {
             </View>
           </If>
           <If when={hasHistory()}>
-            <Button class="h-11 flex-row items-center gap-2 rounded-full border border-border bg-card px-4 shadow-md active:opacity-75"
+            <Button class={`${ios ? "min-h-11" : "min-h-12"} flex-row items-center gap-2 rounded-full border border-border bg-card px-4 shadow-md active:opacity-75`}
               accessibilityLabel={t("realtime.showAlarmInfo", historyCounts())} onPress={() => historyOpen.set(true)}>
               <AppIcon name="alert-triangle" size={16} tone={historyCounts().error > 0 ? "destructive" : "warning"} />
               <Text class="text-sm font-semibold text-warning">{`${t("realtime.warning")} ${historyCounts().warning}`}</Text>
@@ -307,12 +313,12 @@ function DeviceRail(props: {
   return <View class={`absolute ${ios ? "inset-x-4 rounded-2xl border border-border shadow-md" : "inset-x-0 border-t border-border"} flex-row items-center gap-2 bg-card px-2`}
     style={{ bottom: ios ? safeArea().bottom + 8 : 0, height: ios ? 56 : 64 + safeArea().bottom, paddingBottom: ios ? 0 : safeArea().bottom }}
     role="toolbar" accessibilityLabel={props.t("device.switcher")}>
-    <Button class={`size-11 items-center justify-center rounded-(--radius) border border-transparent active:opacity-60 ${props.overview ? "bg-primary/10" : ""}`}
+    <Button class={`${ios ? "size-11" : "size-12"} items-center justify-center rounded-(--radius) border border-transparent active:opacity-60 ${props.overview ? "bg-primary/10" : ""}`}
       accessibilityLabel={props.t("nav.connectShort")} selected={props.overview} onPress={props.onOverview}>
       <AppIcon name="devices" size={22} tone={props.overview ? "primary" : "muted"} />
     </Button>
     <View class="h-7 w-px bg-border" />
-    <Button class={`h-11 min-w-0 flex-1 flex-row items-center gap-2 border border-transparent px-2 active:opacity-60 ${ios ? "rounded-(--radius)" : "rounded-full"} ${props.overview ? "" : "bg-primary/10"}`}
+    <Button class={`min-w-0 flex-1 flex-row items-center gap-2 border border-transparent px-2 active:opacity-60 ${ios ? "h-11 rounded-(--radius)" : "h-12 rounded-full"} ${props.overview ? "" : "bg-primary/10"}`}
       accessibilityLabel={`${props.t("mobile.deviceList")} · ${shown()?.profile.alias ?? ""}`} onPress={props.onList}>
       <AppIcon name={deviceIcons[type()]} size={20} tone={props.overview ? "muted" : "primary"} />
       <Text class="min-w-0 flex-1 text-[13px] font-medium text-foreground" style={{ numberOfLines: 1 }}>{shown()?.profile.alias ?? ""}</Text>

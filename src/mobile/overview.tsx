@@ -9,7 +9,7 @@ import type { ConnectionKind } from "../lib/types";
 import type { PairingTarget } from "../connection";
 import { createTrustedDevices, deviceIcons, runTones, signalBars, signalLabels } from "../overview";
 import type { Preferences } from "../preferences";
-import { Action, Badge, Notice } from "../ui/controls";
+import { Action, Badge, Notice, touchTargetHeight } from "../ui/controls";
 import { AppIcon, type AppIconName, type Tone } from "../ui/AppIcon";
 import type { Workspace } from "../workspace";
 
@@ -44,10 +44,10 @@ export function MobileOverview(props: {
 
   return <View class="gap-6">
     <View class="min-h-14 flex-row items-center justify-between gap-3">
-      <Text class={ios ? "text-[30px] font-bold text-foreground" : "text-2xl font-medium text-foreground"} role="header">
+      <Text class={`min-w-0 flex-1 text-foreground ${ios ? "text-[30px] font-bold" : "text-2xl font-medium"}`} role="header">
         {t("nav.connectShort")}
       </Text>
-      <View class="flex-row items-center gap-1">
+      <View class="shrink-0 flex-row items-center gap-1">
         <Action label={t("overview.add")} icon="plus" variant="outline" disabled={props.busy || workspace.isConnecting()}
           onPress={() => props.openAdd()} />
         <Action label={t("settings.title")} icon="settings" iconOnly variant="quiet" onPress={props.onSettings} />
@@ -75,7 +75,7 @@ export function MobileOverview(props: {
           <MethodRow icon="wifi" title="Wi-Fi" description={t("overview.method.wifi")}
             disabled={props.busy} onPress={() => addWith("wifi")} />
         </View>
-        <Button class="min-h-11 flex-row items-center gap-1 self-start rounded-(--radius) border border-transparent active:opacity-60"
+        <Button class={`${touchTargetHeight} flex-row items-center gap-1 self-start rounded-(--radius) border border-transparent active:opacity-60`}
           accessibilityLabel={t("overview.guide")} onPress={props.onGuide}>
           <Text class="text-[15px] font-semibold text-primary">{t("overview.guide")}</Text>
           <AppIcon name="arrow" size={16} tone="primary" />

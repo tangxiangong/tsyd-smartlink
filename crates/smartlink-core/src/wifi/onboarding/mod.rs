@@ -131,6 +131,7 @@ pub async fn wifi_onboarding_capabilities(
                 bluetooth_adapter_available,
                 wifi_adapter_available,
                 current_wifi_ssid,
+                system_provisioning_protocols: Vec::new(),
                 methods: WifiOnboardingMethodsDto {
                     ble: WifiOnboardingMethodCapabilityDto {
                         available: bluetooth_adapter_available,

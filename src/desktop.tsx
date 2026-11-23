@@ -42,7 +42,8 @@ export function SmartLinkDesktop() {
   const online = computed(() => workspace.visibleSessions().filter(session => session.connectionState === "connected").length);
   const adding = signal(false);
   const quitRequested = signal(false);
-  const updates = createUpdates(preferences, online, () => workspace.activePage() === "settings",
+  const macSettingsOpen = signal(false);
+  const updates = createUpdates(preferences, online, () => macSettingsOpen() || workspace.activePage() === "settings",
     () => quitRequested() || adding() || workspace.isConnecting() || workspace.disconnectingSessionId() !== null);
   const initialPairing = signal<PairingTarget | null>(null);
   const aboutOpen = signal(false);
@@ -149,7 +150,19 @@ export function SmartLinkDesktop() {
   if (mac) Application.setQuitRequestOptions({ system: true });
   cleanup(Application.on("quit", close));
   function showOverview() { workspace.activePage.set("overview"); }
-  function showSettings() { workspace.activePage.set("settings"); }
+  function showSettings() {
+    if (!mac) {
+      workspace.activePage.set("settings");
+      return;
+    }
+    const existing = Window.get("settings");
+    if (existing) {
+      existing.show();
+      existing.focus();
+    } else {
+      macSettingsOpen.set(true);
+    }
+  }
   function openHelp(topic: HelpTopicId) {
     const existing = Window.get("help");
     existing?.show();
@@ -314,7 +327,18 @@ export function SmartLinkDesktop() {
         </View>
       </Dialog>
     )}</If>
-    <UpdateDialog updates={updates} preferences={preferences} />
+    <If when={!macSettingsOpen()}><UpdateDialog updates={updates} preferences={preferences} /></If>
+    {mac && <Window id="settings" open={macSettingsOpen()} title={t("settings.title")}
+      defaultSize={{ width: 680, height: 640 }} minSize={{ width: 540, height: 440 }} defaultPosition="center"
+      minimizable={false} maximizable={false} backdrop="window"
+      onOpenChange={event => macSettingsOpen.set(event.open)}>
+      <View class="flex-1">
+        <Scroll class="flex-1" contentClass="p-5">
+          <Settings preferences={preferences} updates={updates} onHelp={openHelp} windowContent />
+        </Scroll>
+        <UpdateDialog updates={updates} preferences={preferences} />
+      </View>
+    </Window>}
     <About open={aboutOpen()} onClose={() => aboutOpen.set(false)} preferences={preferences} />
     <HelpWindow topic={help()} setTopic={help.set} openRequest={helpRequest()} preferences={preferences} />
   </View>;

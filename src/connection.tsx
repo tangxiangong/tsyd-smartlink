@@ -1,5 +1,6 @@
-import { Scroll, Text, View, cleanup, computed, effect, signal, type JSX } from "nsh";
+import { Keyboard, Scroll, Text, View, cleanup, computed, effect, platform, signal, type JSX } from "nsh";
 import { Button, Tooltip } from "nsh/base";
+import { InputAccessoryView } from "nsh/mobile";
 import { disconnectBleDevice } from "./lib/ble-client";
 import { defaultDeviceAlias, identifyDevice, type DeviceType } from "./lib/device-identification";
 import { autoScannedList, pairingDialogRequiresAlias, requiresPairingDialog } from "./lib/device-selection";
@@ -13,7 +14,7 @@ import type { BleDevice, ConnectionKind, LanWifiDevice, TrustedWifiDevice } from
 import { userFacingErrorText } from "./lib/user-facing-error";
 import { scanLanWifiDevices } from "./lib/wifi-client";
 import {
-  wifiOnboardingClient, type MobileWifiOnboardingInput, type WifiOnboardingErrorCode, type WifiOnboardingMethod,
+  wifiOnboardingClient, type MobileWifiOnboardingInput, type MobileWifiSystemProtocol, type WifiOnboardingErrorCode, type WifiOnboardingMethod,
   type WifiOnboardingSoftApDevice, type WifiOnboardingUnavailableReasonCode,
 } from "./lib/wifi-onboarding-client";
 import {
@@ -131,8 +132,10 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
     return code ? t(unavailable[code]) : "";
   };
   const interfaceNotice = () => {
-    const code = onboarding().error?.code;
-    if (code === "methodUnavailable" && mobileProvisioning()?.kind === "system") {
+    const { error, capabilities } = onboarding();
+    const code = error?.code;
+    const method = mobileProvisioning();
+    if (method?.kind === "system" && (code === "methodUnavailable" || (capabilities && !systemProvisioningAvailable(method.protocol)))) {
       return t("connection.wifiOnboardingSystemUnavailable");
     }
     if (code === "interfaceUnavailable" || code === "methodUnavailable") return t(errors[code]);
@@ -164,6 +167,8 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
     if (!mobile || !wifi() || !target || target.transport === "lan") return null;
     return target.device.mobileWifiProvisioning ?? null;
   };
+  const systemProvisioningAvailable = (protocol: MobileWifiSystemProtocol) =>
+    onboarding().capabilities?.systemProvisioningProtocols?.includes(protocol) ?? false;
   const pairingWifiNetwork = () => {
     const target = pending();
     const network = workspace.currentWifiNetwork();
@@ -187,7 +192,8 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
   const canSubmit = () => {
     if (wifiOwnsWork() || (aliasRequired() && !alias().trim())) return false;
     if (mobile && provisioning()) {
-      if (mobileProvisioning()?.kind === "system") return true;
+      const method = mobileProvisioning();
+      if (method?.kind === "system") return systemProvisioningAvailable(method.protocol);
       return !workspace.isWifiNetworkLoading() &&
         (!!pairingWifiNetwork()?.canShareCredentials || !!mobileInput());
     }
@@ -416,10 +422,12 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
   const submitLabel = (target: PairingTarget) => t(softAp() && target.transport === "softap" ? "connection.wifiSoftApConnect" :
     wifi() ? "connection.wifiPairConnect" : "connection.bluetoothPairConnect");
   const scanAction = () => <Action label={t(scanBusy() ? "connection.scanning" : "connection.scan")} icon="search" busy={scanBusy()}
+    accessibilityLabel={t(softAp() ? "connection.scanDeviceHotspots" : "connection.scanBluetoothDevices")}
     variant={mobile ? "quiet" : "outline"}
     disabled={wifiOwnsWork() || (wifi() && methodAvailability()?.available === false) || (!softAp() && !btAvailable())}
     onPress={() => void (softAp() ? controller.scanSoftAp() : workspace.refresh())} />;
   const lanScanAction = () => <Action label={t(lanBusy() ? "connection.scanning" : "connection.scan")} icon="search" busy={lanBusy()}
+    accessibilityLabel={t("connection.scanLanDevices")}
     variant={mobile ? "quiet" : "outline"} disabled={wifiOwnsWork()} onPress={() => void scanLan()} />;
 
   /** 连接方式切换：桌面为分段控件，iOS 为系统分段控件，Android 为下划线页签。 */
@@ -562,6 +570,7 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
   function PairPage(props: { target: () => PairingTarget }) {
     let pinInput: { focus(): void } | undefined;
     let wifiPasswordInput: { focus(): void } | undefined;
+    const pinAccessory = platform.os === "ios" ? "pairing-pin-actions" : undefined;
     const presentation = () => {
       const target = props.target();
       const name = target.transport === "softap" ? target.device.ssid : target.device.advertisedName;
@@ -595,9 +604,13 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
         </If>
         <FormInput ref={ref => { pinInput = ref; }} separated={aliasRequired()} label={t("connection.bluetoothPairingPin")}
           value={pin()} onChange={updatePin} placeholder={t("connection.pinPlaceholder")} masked numeric maxLength={6}
-          autoComplete="one-time-code" autoFocus={!aliasRequired()} returnKeyType={passwordSsid() ? "next" : "go"}
+          inputAccessoryViewID={pinAccessory} autoComplete="one-time-code" autoFocus={!aliasRequired()} returnKeyType={passwordSsid() ? "next" : "go"}
           onSubmit={() => { if (passwordSsid()) wifiPasswordInput?.focus(); else void submit(); }} disabled={wifiOwnsWork()} />
       </FormSection>
+      {pinAccessory && <InputAccessoryView nativeID={pinAccessory} class="flex-row justify-end border-t border-border bg-surface px-2">
+        <Action label={t(passwordSsid() ? "mobile.keyboardNext" : "mobile.keyboardDone")} variant="quiet"
+          onPress={() => { if (passwordSsid()) wifiPasswordInput?.focus(); else Keyboard.dismiss(); }} />
+      </InputAccessoryView>}
       <If when={passwordSsid()}>{ssid =>
         <FormSection fields>
           <ValueRow label={t("connection.currentWifi")} value={ssid()} />

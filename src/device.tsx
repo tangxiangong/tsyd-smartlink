@@ -36,6 +36,8 @@ export function DeviceScreen(props: {
   onHeaderBottom?: (bottom: number) => void;
   /** 手机端底部设备栏和浮层占用的高度，内容滚动到底时留出这段空间。 */
   bottomInset?: number;
+  /** 手机端固定在设备头部与滚动内容之间的活动报警。 */
+  alarmNotice?: JSX.Element;
 }) {
   const { t, locale } = props.preferences;
   const profile = () => props.session.profile;
@@ -130,6 +132,7 @@ export function DeviceScreen(props: {
           disconnectBusy={disconnectBusy()} disconnectDisabled={props.workspace.disconnectingSessionId() !== null}
           onDisconnect={() => void props.workspace.disconnectSession(id)} />
       </View>
+      {props.alarmNotice}
       <Scroll class="flex-1" contentClass="gap-4 px-4" contentStyle={{ paddingBottom: props.bottomInset ?? 24 }}>
         <Notice message={props.workspace.connectionError()} tone="destructive" />
         {panels()}

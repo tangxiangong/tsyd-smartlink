@@ -10,7 +10,7 @@ import { frontendLogUnavailable } from "../lib/runtime-log";
 import type { ThemeMode } from "../lib/types";
 import type { Preferences } from "../preferences";
 import { HelpArticle, SettingsGroup, SettingsNotice, SettingsRow, createDiagnosticsSettings } from "../settings";
-import { Action, Choice, NavigationRow } from "../ui/controls";
+import { Action, Choice, NavigationRow, touchTargetHeight } from "../ui/controls";
 
 /** 系统导航栏跟随应用的浅色/深色主题，否则 Android 深色模式下仍是浅色顶栏。 */
 export const pageHeader = "bg-background text-foreground tint-primary";
@@ -25,15 +25,15 @@ export function MobileSettings(props: { preferences: Preferences; onHelp: (topic
   const help = () => helpContent[locale()];
   const version = appInfo().version ?? "--";
 
-  return <View class="gap-6">
+  return <View class="w-full max-w-[640px] self-center gap-6">
     <Group title={t("settings.general")}>
       <SettingsRow label={t("toolbar.language")}>
-        <View class="w-36"><Choice hideLabel label={t("toolbar.language")} value={locale()}
+        <View class="w-36"><Choice compact hideLabel label={t("toolbar.language")} value={locale()}
           items={Object.entries(localeLabels).map(([value, title]) => ({ value, title }))}
           onChange={props.preferences.selectLocale} /></View>
       </SettingsRow>
       <SettingsRow separated label={t("toolbar.theme")}>
-        <View class="w-36"><Choice hideLabel label={t("toolbar.theme")} value={props.preferences.theme()}
+        <View class="w-36"><Choice compact hideLabel label={t("toolbar.theme")} value={props.preferences.theme()}
           items={[
             { value: "system", title: t("toolbar.themeSystem") }, { value: "light", title: t("toolbar.themeLight") },
             { value: "dark", title: t("toolbar.themeDark") },
@@ -44,12 +44,12 @@ export function MobileSettings(props: { preferences: Preferences; onHelp: (topic
     <Each of={notificationDeviceTypes}>{device => (
       <Group title={`${t("settings.notifications")} · ${t(`settings.notifications.${device()}`)}`}>
         <SettingsRow label={t("realtime.warning")}>
-          <Switch accessibilityLabel={`${t(`settings.notifications.${device()}`)} · ${t("realtime.warning")}`}
+          <Switch class={touchTargetHeight} accessibilityLabel={`${t(`settings.notifications.${device()}`)} · ${t("realtime.warning")}`}
             checked={props.preferences.notifications()[device()].warning}
             onChange={({ checked }) => void props.preferences.changeNotification(device(), "warning", checked)} />
         </SettingsRow>
         <SettingsRow separated label={t("realtime.faultLabel")}>
-          <Switch accessibilityLabel={`${t(`settings.notifications.${device()}`)} · ${t("realtime.faultLabel")}`}
+          <Switch class={touchTargetHeight} accessibilityLabel={`${t(`settings.notifications.${device()}`)} · ${t("realtime.faultLabel")}`}
             checked={props.preferences.notifications()[device()].fault}
             onChange={({ checked }) => void props.preferences.changeNotification(device(), "fault", checked)} />
         </SettingsRow>
@@ -65,7 +65,7 @@ export function MobileSettings(props: { preferences: Preferences; onHelp: (topic
           busy={diagnostics.clearing()} disabled={diagnostics.clearing() || !diagnostics.size()} onPress={() => void diagnostics.clear()} />
       </SettingsRow>
       <SettingsRow separated label={t("settings.debugLogs")} hint={t("settings.debugLogsHint")}>
-        <Switch accessibilityLabel={t("settings.debugLogs")} checked={diagnostics.health()?.debugEnabled ?? false}
+        <Switch class={touchTargetHeight} accessibilityLabel={t("settings.debugLogs")} checked={diagnostics.health()?.debugEnabled ?? false}
           disabled={diagnostics.debugBusy() || !diagnostics.health()} onChange={({ checked }) => void diagnostics.debug(checked)} />
       </SettingsRow>
     </Group>
