@@ -7,10 +7,15 @@ use serde::Serialize;
 use tokio::time::timeout;
 
 use crate::desktop::host::EventSink;
-use smartlink_protocol::cpr::{
-    AlarmLifecycle, BatteryPayload, CPR_PROFILE_ID, CprFrame, CprMode, DeviceRunState, FrameType,
-    INFUSION_PROFILE_ID, INJECTION_PROFILE_ID, LogEventPayload, LogLevel, SessionCloseReason,
-    StatusPayload, StreamSamplePayload, TargetsPayload, UsageTimeDetails, UsageTimePage,
+use smartlink_protocol::{
+    common::{
+        AlarmLifecycle, BatteryPayload, CPR_PROFILE_ID, FrameType, INFUSION_PROFILE_ID,
+        INJECTION_PROFILE_ID, LogLevel, ProductFrame, SessionCloseReason,
+    },
+    devices::cpr::{
+        CprMode, DeviceRunState, LogEventPayload, StatusPayload, StreamSamplePayload,
+        TargetsPayload, UsageTimeDetails, UsageTimePage,
+    },
 };
 
 use super::session::{DesktopWifiSession, WifiWriter, write_encoded_frame};
@@ -142,7 +147,7 @@ pub(super) async fn emit_decoded_frame(
     app: &EventSink,
     endpoint: &str,
     writer: &Arc<WifiWriter>,
-    frame: &CprFrame,
+    frame: &ProductFrame,
     pulse_ox_trace: &mut PulseOxSampleTrace,
 ) {
     if matches!(
@@ -151,7 +156,7 @@ pub(super) async fn emit_decoded_frame(
     ) {
         match frame.frame_type() {
             FrameType::LogEvent => {
-                if let Ok(ack) = CprFrame::new_for_profile(
+                if let Ok(ack) = ProductFrame::new_for_profile(
                     frame.profile_id(),
                     FrameType::LogAck,
                     frame.seq(),
@@ -162,7 +167,7 @@ pub(super) async fn emit_decoded_frame(
             }
             FrameType::SessionClosing => match SessionCloseReason::decode(frame.payload()) {
                 Ok(reason) => {
-                    if let Ok(ack) = CprFrame::new_for_profile(
+                    if let Ok(ack) = ProductFrame::new_for_profile(
                         frame.profile_id(),
                         FrameType::Ack,
                         frame.seq(),
@@ -274,7 +279,12 @@ pub(super) async fn emit_decoded_frame(
         FrameType::LogEvent => match LogEventPayload::decode(frame.payload()) {
             Ok(log) => {
                 let _ = app.emit("wifi-log-event", log_event(endpoint, log));
-                if let Ok(ack) = CprFrame::new(FrameType::LogAck, frame.seq(), &[]) {
+                if let Ok(ack) = ProductFrame::new_for_profile(
+                    frame.profile_id(),
+                    FrameType::LogAck,
+                    frame.seq(),
+                    &[],
+                ) {
                     let _ = write_encoded_frame(writer, ack.to_device_frame()).await;
                 }
             }
@@ -289,7 +299,12 @@ pub(super) async fn emit_decoded_frame(
         },
         FrameType::SessionClosing => match SessionCloseReason::decode(frame.payload()) {
             Ok(reason) => {
-                if let Ok(ack) = CprFrame::new(FrameType::Ack, frame.seq(), &[]) {
+                if let Ok(ack) = ProductFrame::new_for_profile(
+                    frame.profile_id(),
+                    FrameType::Ack,
+                    frame.seq(),
+                    &[],
+                ) {
                     let _ = timeout(
                         Duration::from_millis(250),
                         write_encoded_frame(writer, ack.to_device_frame()),
@@ -373,7 +388,7 @@ fn status_event(endpoint: &str, status: StatusPayload) -> TelemetryStatusEvent {
 
 fn decode_status_snapshot(
     endpoint: &str,
-    response: &CprFrame,
+    response: &ProductFrame,
 ) -> Result<Option<TelemetryStatusEvent>, String> {
     // 输液泵 STATUS 由输液泵模块通过 device-frame 解码，避免套用 CPR 的状态字段。
     if matches!(
@@ -524,7 +539,7 @@ mod tests {
 
     #[test]
     fn profile_two_status_is_routed_through_device_frame() {
-        let frame = CprFrame::new_for_profile(
+        let frame = ProductFrame::new_for_profile(
             INFUSION_PROFILE_ID,
             FrameType::Status,
             4,

@@ -2,10 +2,10 @@
 
 use serde::Serialize;
 
-use crate::cpr::{ProtocolError, read_u32_le};
+use crate::common::{ProtocolError, read_u32_le};
 
 /// 注射泵 STORED_LOG 的 16 字节事件头后依次存放速度、待入量、累计量和剂量。
-pub(super) const INJECTION_STORED_LOG_PAYLOAD_LEN: usize = 32;
+use super::archive::PAYLOAD_LEN as INJECTION_STORED_LOG_PAYLOAD_LEN;
 /// 注射泵 STORED_LOG_DETAIL 存放注射器规格、压力、剂量单位、阶段和品牌。
 const INJECTION_STORED_LOG_DETAIL_PAYLOAD_LEN: usize = 32;
 const INJECTION_BRAND_CAPACITY: usize = INJECTION_STORED_LOG_DETAIL_PAYLOAD_LEN - 6;
@@ -223,7 +223,7 @@ impl From<InjectionLogDetail> for InjectionLogDetailDto {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cpr::{INJECTION_PROFILE_ID, StoredLogPayload};
+    use crate::common::{INJECTION_PROFILE_ID, StoredLogPayload};
 
     #[test]
     fn injection_history_summary_includes_record_details() {

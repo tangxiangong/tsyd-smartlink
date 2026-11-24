@@ -294,28 +294,29 @@ mod tests {
 
     async fn read_test_frame(
         stream: &mut tokio::net::TcpStream,
-    ) -> smartlink_protocol::cpr::CprFrame {
+    ) -> smartlink_protocol::common::ProductFrame {
         use tokio::io::AsyncReadExt as _;
 
-        let mut parser = smartlink_protocol::wifi::envelope::WifiEnvelopeParser::new();
+        let mut parser = smartlink_protocol::common::wifi::envelope::WifiEnvelopeParser::new();
         let mut bytes = [0u8; 256];
         loop {
             let length = stream.read(&mut bytes).await.unwrap();
             assert_ne!(length, 0, "test peer closed before a complete request");
             if let Some(decoded) = parser.push_bytes(&bytes[..length]).into_iter().next() {
                 let frame = decoded.unwrap();
-                return smartlink_protocol::cpr::CprFrame::try_from(&frame).unwrap();
+                return smartlink_protocol::common::ProductFrame::try_from(&frame).unwrap();
             }
         }
     }
 
     async fn write_test_frame(
         stream: &mut tokio::net::TcpStream,
-        frame: smartlink_protocol::cpr::CprFrame,
+        frame: smartlink_protocol::common::ProductFrame,
     ) {
         use tokio::io::AsyncWriteExt as _;
 
-        let encoded = smartlink_protocol::wifi::envelope::encode_wifi_envelope(&frame.encode());
+        let encoded =
+            smartlink_protocol::common::wifi::envelope::encode_wifi_envelope(&frame.encode());
         stream.write_all(&encoded).await.unwrap();
     }
 
@@ -342,7 +343,7 @@ mod tests {
     fn softap_session_reconnects_after_first_tcp_peer_returns_eof() {
         for profile_id in [1, 2, 3] {
             crate::desktop::host::async_runtime::block_on(async {
-                use smartlink_protocol::cpr::{CprFrame, FrameType};
+                use smartlink_protocol::common::{FrameType, ProductFrame};
 
                 let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
                     .await
@@ -358,7 +359,7 @@ mod tests {
                     assert_eq!(auth.frame_type(), FrameType::AuthRequest);
                     write_test_frame(
                         &mut second,
-                        CprFrame::new_for_profile(
+                        ProductFrame::new_for_profile(
                             profile_id,
                             FrameType::AuthResult,
                             auth.seq(),
@@ -377,7 +378,7 @@ mod tests {
                     challenge[20..26].copy_from_slice(&[0x02, 0x11, 0x22, 0x33, 0x44, 0x55]);
                     write_test_frame(
                         &mut second,
-                        CprFrame::new_for_profile(
+                        ProductFrame::new_for_profile(
                             profile_id,
                             FrameType::SetupAuthChallenge,
                             begin.seq(),
@@ -415,7 +416,7 @@ mod tests {
     fn softap_transaction_reconnects_and_replays_credentials_after_upload_timeout() {
         for profile_id in [1, 2, 3] {
             crate::desktop::host::async_runtime::block_on(async {
-                use smartlink_protocol::cpr::{CprFrame, FrameType};
+                use smartlink_protocol::common::{FrameType, ProductFrame};
 
                 let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
                     .await
@@ -438,7 +439,7 @@ mod tests {
                     assert_eq!(begin.frame_type(), FrameType::WifiProvisionBegin);
                     write_test_frame(
                         &mut second,
-                        CprFrame::new_for_profile(profile_id, FrameType::Ack, begin.seq(), &[])
+                        ProductFrame::new_for_profile(profile_id, FrameType::Ack, begin.seq(), &[])
                             .unwrap(),
                     )
                     .await;
@@ -449,7 +450,7 @@ mod tests {
                     assert_eq!(chunk.payload(), b"\0iPhonepassword");
                     write_test_frame(
                         &mut second,
-                        CprFrame::new_for_profile(profile_id, FrameType::Ack, chunk.seq(), &[])
+                        ProductFrame::new_for_profile(profile_id, FrameType::Ack, chunk.seq(), &[])
                             .unwrap(),
                     )
                     .await;
@@ -458,8 +459,13 @@ mod tests {
                     assert_eq!(commit.frame_type(), FrameType::WifiProvisionCommit);
                     write_test_frame(
                         &mut second,
-                        CprFrame::new_for_profile(profile_id, FrameType::Ack, commit.seq(), &[])
-                            .unwrap(),
+                        ProductFrame::new_for_profile(
+                            profile_id,
+                            FrameType::Ack,
+                            commit.seq(),
+                            &[],
+                        )
+                        .unwrap(),
                     )
                     .await;
                 });
@@ -495,14 +501,15 @@ mod tests {
         session_id: u32,
         profile_id: u16,
     ) {
-        use smartlink_protocol::cpr::{CprFrame, FrameType};
+        use smartlink_protocol::common::{FrameType, ProductFrame};
 
         let auth = read_test_frame(stream).await;
         assert_eq!(auth.profile_id(), profile_id);
         assert_eq!(auth.frame_type(), FrameType::AuthRequest);
         write_test_frame(
             stream,
-            CprFrame::new_for_profile(profile_id, FrameType::AuthResult, auth.seq(), &[0]).unwrap(),
+            ProductFrame::new_for_profile(profile_id, FrameType::AuthResult, auth.seq(), &[0])
+                .unwrap(),
         )
         .await;
         let begin = read_test_frame(stream).await;
@@ -512,7 +519,7 @@ mod tests {
         challenge[..4].copy_from_slice(&session_id.to_le_bytes());
         write_test_frame(
             stream,
-            CprFrame::new_for_profile(
+            ProductFrame::new_for_profile(
                 profile_id,
                 FrameType::SetupAuthChallenge,
                 begin.seq(),

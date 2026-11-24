@@ -3,8 +3,8 @@
 use std::{io, net::SocketAddr, time::Duration};
 
 use smartlink_protocol::{
-    cpr::{CPR_PROFILE_ID, CprFrame, FrameType, INFUSION_PROFILE_ID, INJECTION_PROFILE_ID},
-    wifi::envelope::{WifiEnvelopeParser, encode_wifi_envelope},
+    common::wifi::envelope::{WifiEnvelopeParser, encode_wifi_envelope},
+    common::{CPR_PROFILE_ID, FrameType, INFUSION_PROFILE_ID, INJECTION_PROFILE_ID, ProductFrame},
 };
 use smartlink_storage::{diagnostics, trust};
 use tokio::{
@@ -205,7 +205,7 @@ async fn write_probe_frame(
     seq: u8,
     payload: &[u8],
 ) -> Result<(), String> {
-    let mut frame = CprFrame::new_for_profile(profile_id, frame_type, seq, payload)
+    let mut frame = ProductFrame::new_for_profile(profile_id, frame_type, seq, payload)
         .map_err(|_| "无法创建局域网设备请求".to_string())?;
     let raw = Zeroizing::new(frame.encode());
     let encoded = Zeroizing::new(encode_wifi_envelope(raw.as_slice()));
@@ -222,7 +222,7 @@ async fn read_probe_response(
     seq: u8,
     frame_type: FrameType,
     read_error: &str,
-) -> Result<CprFrame, String> {
+) -> Result<ProductFrame, String> {
     let mut parser = WifiEnvelopeParser::new();
     let mut buf = [0u8; 256];
     loop {
@@ -235,7 +235,7 @@ async fn read_probe_response(
         }
         for decoded in parser.push_bytes(&buf[..read_len]) {
             let Ok(frame) = decoded else { continue };
-            let Ok(frame) = CprFrame::try_from(&frame) else {
+            let Ok(frame) = ProductFrame::try_from(&frame) else {
                 continue;
             };
             if frame.profile_id() == profile_id
@@ -264,7 +264,7 @@ async fn read_probe_hello_ack(
         }
         for decoded in parser.push_bytes(&buf[..read_len]) {
             let Ok(frame) = decoded else { continue };
-            let Ok(frame) = CprFrame::try_from(&frame) else {
+            let Ok(frame) = ProductFrame::try_from(&frame) else {
                 continue;
             };
             if frame.seq() == REQUEST_SEQ_MIN && frame.frame_type() == FrameType::HelloAck {
@@ -306,12 +306,13 @@ mod tests {
                     let mut probes = [0u8; 90];
                     socket.read_exact(&mut probes).await.unwrap();
 
-                    let mut parser = smartlink_protocol::wifi::envelope::WifiEnvelopeParser::new();
+                    let mut parser =
+                        smartlink_protocol::common::wifi::envelope::WifiEnvelopeParser::new();
                     let profiles = parser
                         .push_bytes(&probes)
                         .into_iter()
                         .map(|decoded| {
-                            let frame = CprFrame::try_from(&decoded.unwrap()).unwrap();
+                            let frame = ProductFrame::try_from(&decoded.unwrap()).unwrap();
                             assert_eq!(frame.frame_type(), FrameType::Hello);
                             frame.profile_id()
                         })
@@ -321,7 +322,7 @@ mod tests {
                     let mut payload = vec![0, 1, 0, model.len() as u8, 8];
                     payload.extend_from_slice(model.as_bytes());
                     payload.extend_from_slice(b"20260001");
-                    let response = CprFrame::new_for_profile(
+                    let response = ProductFrame::new_for_profile(
                         profile_id,
                         FrameType::HelloAck,
                         REQUEST_SEQ_MIN,
@@ -329,9 +330,11 @@ mod tests {
                     )
                     .unwrap();
                     socket
-                        .write_all(&smartlink_protocol::wifi::envelope::encode_wifi_envelope(
-                            &response.encode(),
-                        ))
+                        .write_all(
+                            &smartlink_protocol::common::wifi::envelope::encode_wifi_envelope(
+                                &response.encode(),
+                            ),
+                        )
                         .await
                         .unwrap();
                 });
@@ -361,7 +364,7 @@ mod tests {
                 // 每轮包含三个 profile 的 Hello（各 30 字节），应答前必须完整读完。
                 let mut probes = [0u8; 90];
                 socket.read_exact(&mut probes).await.unwrap();
-                let response = CprFrame::new_for_profile(
+                let response = ProductFrame::new_for_profile(
                     INFUSION_PROFILE_ID,
                     FrameType::HelloAck,
                     REQUEST_SEQ_MIN,
@@ -371,9 +374,11 @@ mod tests {
                 )
                 .unwrap();
                 socket
-                    .write_all(&smartlink_protocol::wifi::envelope::encode_wifi_envelope(
-                        &response.encode(),
-                    ))
+                    .write_all(
+                        &smartlink_protocol::common::wifi::envelope::encode_wifi_envelope(
+                            &response.encode(),
+                        ),
+                    )
                     .await
                     .unwrap();
             });
@@ -394,7 +399,7 @@ mod tests {
                 // 每轮包含三个 profile 的 Hello（各 30 字节），应答前必须完整读完。
                 let mut probes = [0u8; 90];
                 socket.read_exact(&mut probes).await.unwrap();
-                let response = CprFrame::new_for_profile(
+                let response = ProductFrame::new_for_profile(
                     INFUSION_PROFILE_ID,
                     FrameType::HelloAck,
                     REQUEST_SEQ_MIN,
@@ -404,9 +409,11 @@ mod tests {
                 )
                 .unwrap();
                 socket
-                    .write_all(&smartlink_protocol::wifi::envelope::encode_wifi_envelope(
-                        &response.encode(),
-                    ))
+                    .write_all(
+                        &smartlink_protocol::common::wifi::envelope::encode_wifi_envelope(
+                            &response.encode(),
+                        ),
+                    )
                     .await
                     .unwrap();
             });
@@ -439,7 +446,7 @@ mod tests {
                 // 模拟模组已接受 TCP，但固件尚未登记 seed，首轮 Hello 丢失。
                 socket.read_exact(&mut probes).await.unwrap();
                 socket.read_exact(&mut probes).await.unwrap();
-                let response = CprFrame::new_for_profile(
+                let response = ProductFrame::new_for_profile(
                     INFUSION_PROFILE_ID,
                     FrameType::HelloAck,
                     REQUEST_SEQ_MIN,
@@ -448,8 +455,9 @@ mod tests {
                     ],
                 )
                 .unwrap();
-                let encoded =
-                    smartlink_protocol::wifi::envelope::encode_wifi_envelope(&response.encode());
+                let encoded = smartlink_protocol::common::wifi::envelope::encode_wifi_envelope(
+                    &response.encode(),
+                );
                 socket.write_all(&encoded[..8]).await.unwrap();
                 // 半帧跨越下一轮重试边界，必须继续使用同一个解码器。
                 socket.read_exact(&mut probes).await.unwrap();
@@ -469,7 +477,7 @@ mod tests {
         crate::desktop::host::async_runtime::block_on(async {
             for profile_id in [
                 INFUSION_PROFILE_ID,
-                smartlink_protocol::cpr::INJECTION_PROFILE_ID,
+                smartlink_protocol::common::INJECTION_PROFILE_ID,
             ] {
                 let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
                 let addr = listener.local_addr().unwrap();
@@ -487,7 +495,7 @@ mod tests {
                     };
                     let mut payload = vec![1, 0, 0, 9, 0];
                     payload.extend_from_slice(model);
-                    let response = CprFrame::new_for_profile(
+                    let response = ProductFrame::new_for_profile(
                         profile_id,
                         FrameType::HelloAck,
                         REQUEST_SEQ_MIN,
@@ -528,7 +536,7 @@ mod tests {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut hello = [0u8; 30];
                 socket.read_exact(&mut hello).await.unwrap();
-                let response = CprFrame::new_for_profile(
+                let response = ProductFrame::new_for_profile(
                     INFUSION_PROFILE_ID,
                     FrameType::HelloAck,
                     REQUEST_SEQ_MIN,
@@ -584,7 +592,7 @@ mod tests {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 for (profile, payload) in [(1, [1]), (3, [0])] {
                     let frame =
-                        CprFrame::new_for_profile(profile, FrameType::AuthResult, 2, &payload)
+                        ProductFrame::new_for_profile(profile, FrameType::AuthResult, 2, &payload)
                             .unwrap();
                     socket
                         .write_all(&encode_wifi_envelope(&frame.encode()))
@@ -619,16 +627,17 @@ mod tests {
             let server = tokio::spawn(async move {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut buf = [0u8; 256];
-                let mut parser = smartlink_protocol::wifi::envelope::WifiEnvelopeParser::new();
+                let mut parser =
+                    smartlink_protocol::common::wifi::envelope::WifiEnvelopeParser::new();
                 loop {
                     let n = socket.read(&mut buf).await.unwrap();
                     assert!(n > 0);
                     if let Some(decoded) = parser.push_bytes(&buf[..n]).into_iter().next() {
-                        let request = CprFrame::try_from(&decoded.unwrap()).unwrap();
+                        let request = ProductFrame::try_from(&decoded.unwrap()).unwrap();
                         assert_eq!(request.profile_id(), 1);
                         let mut payload = vec![1, 0, 0, 9, 0];
                         payload.extend_from_slice(b"TS-1002CH");
-                        let frame = CprFrame::new_for_profile(
+                        let frame = ProductFrame::new_for_profile(
                             3,
                             FrameType::HelloAck,
                             request.seq(),
@@ -700,7 +709,8 @@ mod tests {
                 let addr = listener.local_addr().unwrap();
                 let server = tokio::spawn(async move {
                     let (mut socket, _) = listener.accept().await.unwrap();
-                    let mut parser = smartlink_protocol::wifi::envelope::WifiEnvelopeParser::new();
+                    let mut parser =
+                        smartlink_protocol::common::wifi::envelope::WifiEnvelopeParser::new();
                     let mut buf = [0u8; 256];
                     loop {
                         let n = socket.read(&mut buf).await.unwrap();
@@ -708,7 +718,7 @@ mod tests {
                             break;
                         }
                         for decoded in parser.push_bytes(&buf[..n]) {
-                            let frame = CprFrame::try_from(&decoded.unwrap()).unwrap();
+                            let frame = ProductFrame::try_from(&decoded.unwrap()).unwrap();
                             if frame.profile_id() != profile_id {
                                 continue;
                             }
@@ -716,7 +726,7 @@ mod tests {
                                 FrameType::Hello => {
                                     let mut payload = vec![1, 0, 0, model.len() as u8, 0];
                                     payload.extend_from_slice(model.as_bytes());
-                                    CprFrame::new_for_profile(
+                                    ProductFrame::new_for_profile(
                                         profile_id,
                                         FrameType::HelloAck,
                                         frame.seq(),
@@ -726,7 +736,7 @@ mod tests {
                                 }
                                 FrameType::AuthRequest => {
                                     assert_eq!(frame.payload(), b"123456");
-                                    CprFrame::new_for_profile(
+                                    ProductFrame::new_for_profile(
                                         profile_id,
                                         FrameType::AuthResult,
                                         frame.seq(),

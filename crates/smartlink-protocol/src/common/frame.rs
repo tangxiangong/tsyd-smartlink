@@ -2,7 +2,7 @@
 
 use super::{CPR_PROFILE_ID, INFUSION_PROFILE_ID, INJECTION_PROFILE_ID, MAX_PAYLOAD_LEN};
 
-use crate::device::{self, DeviceFrame, DeviceFrameStreamDecoder};
+use crate::common::device::{self, DeviceFrame, DeviceFrameStreamDecoder};
 use zeroize::Zeroize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,18 +131,14 @@ impl From<device::ProtocolError> for ProtocolError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CprFrame {
+pub struct ProductFrame {
     profile_id: u16,
     frame_type: FrameType,
     seq: u8,
     payload: Vec<u8>,
 }
 
-impl CprFrame {
-    pub fn new(frame_type: FrameType, seq: u8, payload: &[u8]) -> Result<Self, ProtocolError> {
-        Self::new_for_profile(CPR_PROFILE_ID, frame_type, seq, payload)
-    }
-
+impl ProductFrame {
     pub fn new_for_profile(
         profile_id: u16,
         frame_type: FrameType,
@@ -201,11 +197,11 @@ impl CprFrame {
             self.seq,
             &self.payload,
         )
-        .expect("CprFrame payload was validated at construction")
+        .expect("ProductFrame payload was validated at construction")
     }
 }
 
-impl TryFrom<&DeviceFrame> for CprFrame {
+impl TryFrom<&DeviceFrame> for ProductFrame {
     type Error = ProtocolError;
 
     fn try_from(frame: &DeviceFrame) -> Result<Self, Self::Error> {
@@ -224,24 +220,24 @@ impl TryFrom<&DeviceFrame> for CprFrame {
     }
 }
 
-pub fn decode_frame(frame: &[u8]) -> Result<CprFrame, ProtocolError> {
+pub fn decode_frame(frame: &[u8]) -> Result<ProductFrame, ProtocolError> {
     let generic = device::decode_frame(frame)?;
-    CprFrame::try_from(&generic)
+    ProductFrame::try_from(&generic)
 }
 
 #[derive(Debug, Default)]
-pub struct CprFrameStreamDecoder {
+pub struct ProductFrameStreamDecoder {
     generic: DeviceFrameStreamDecoder,
 }
 
-impl CprFrameStreamDecoder {
-    pub fn push(&mut self, chunk: &[u8]) -> Vec<Result<CprFrame, ProtocolError>> {
+impl ProductFrameStreamDecoder {
+    pub fn push(&mut self, chunk: &[u8]) -> Vec<Result<ProductFrame, ProtocolError>> {
         self.generic
             .push(chunk)
             .into_iter()
             .map(|result| {
                 let generic = result.map_err(ProtocolError::from)?;
-                CprFrame::try_from(&generic)
+                ProductFrame::try_from(&generic)
             })
             .collect()
     }
@@ -250,22 +246,28 @@ impl CprFrameStreamDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cpr::telemetry::STATUS_PAYLOAD_LEN;
-    use crate::cpr::{MAGIC, MIN_FRAME_LEN, crc16_modbus};
+    use crate::common::{MAGIC, MIN_FRAME_LEN, crc16_modbus};
+    use crate::devices::cpr::telemetry::STATUS_PAYLOAD_LEN;
 
     #[test]
     fn injection_profile_round_trips_three_channel_sample() {
         let mut payload = [0u8; 32];
         payload[..4].copy_from_slice(&[1, 0, 2, 7]);
-        let frame =
-            CprFrame::new_for_profile(INJECTION_PROFILE_ID, FrameType::StreamSample, 9, &payload)
-                .unwrap();
+        let frame = ProductFrame::new_for_profile(
+            INJECTION_PROFILE_ID,
+            FrameType::StreamSample,
+            9,
+            &payload,
+        )
+        .unwrap();
         assert_eq!(decode_frame(&frame.encode()).unwrap(), frame);
     }
 
     #[test]
     fn hello_frame_is_valid_and_short() {
-        let frame = CprFrame::new(FrameType::Hello, 7, &[]).unwrap();
+        let frame =
+            ProductFrame::new_for_profile(crate::common::CPR_PROFILE_ID, FrameType::Hello, 7, &[])
+                .unwrap();
         let encoded = frame.encode();
         assert_eq!(&encoded[..2], &MAGIC);
         assert_eq!(encoded.len(), MIN_FRAME_LEN);
@@ -275,7 +277,13 @@ mod tests {
     #[test]
     fn frame_accessors_expose_validated_contents() {
         let payload = [0x10, 0x20, 0x30];
-        let frame = CprFrame::new(FrameType::Ack, 9, &payload).unwrap();
+        let frame = ProductFrame::new_for_profile(
+            crate::common::CPR_PROFILE_ID,
+            FrameType::Ack,
+            9,
+            &payload,
+        )
+        .unwrap();
 
         assert_eq!(frame.frame_type(), FrameType::Ack);
         assert_eq!(frame.seq(), 9);
@@ -289,7 +297,9 @@ mod tests {
 
     #[test]
     fn hello_frame_matches_expected_wire_bytes() {
-        let frame = CprFrame::new(FrameType::Hello, 7, &[]).unwrap();
+        let frame =
+            ProductFrame::new_for_profile(crate::common::CPR_PROFILE_ID, FrameType::Hello, 7, &[])
+                .unwrap();
         let encoded = frame.encode();
 
         assert_eq!(
@@ -301,7 +311,13 @@ mod tests {
 
     #[test]
     fn auth_request_round_trips_six_digit_pairing_pin() {
-        let frame = CprFrame::new(FrameType::AuthRequest, 8, b"123456").unwrap();
+        let frame = ProductFrame::new_for_profile(
+            crate::common::CPR_PROFILE_ID,
+            FrameType::AuthRequest,
+            8,
+            b"123456",
+        )
+        .unwrap();
         let encoded = frame.encode();
 
         assert_eq!(decode_frame(&encoded).unwrap(), frame);
@@ -310,13 +326,25 @@ mod tests {
 
     #[test]
     fn rejects_payload_longer_than_transport_maximum() {
-        let err = CprFrame::new(FrameType::StreamSample, 1, &[0; MAX_PAYLOAD_LEN + 1]).unwrap_err();
+        let err = ProductFrame::new_for_profile(
+            crate::common::CPR_PROFILE_ID,
+            FrameType::StreamSample,
+            1,
+            &[0; MAX_PAYLOAD_LEN + 1],
+        )
+        .unwrap_err();
         assert_eq!(err, ProtocolError::PayloadTooLong);
     }
 
     #[test]
     fn detects_crc_mismatch() {
-        let frame = CprFrame::new(FrameType::GetStatus, 3, &[]).unwrap();
+        let frame = ProductFrame::new_for_profile(
+            crate::common::CPR_PROFILE_ID,
+            FrameType::GetStatus,
+            3,
+            &[],
+        )
+        .unwrap();
         let mut encoded = frame.encode();
         let last = encoded.len() - 1;
         encoded[last] ^= 0x80;
@@ -325,10 +353,15 @@ mod tests {
 
     #[test]
     fn stream_decoder_reassembles_split_frame() {
-        let encoded = CprFrame::new(FrameType::Status, 7, &[0; STATUS_PAYLOAD_LEN])
-            .unwrap()
-            .encode();
-        let mut decoder = CprFrameStreamDecoder::default();
+        let encoded = ProductFrame::new_for_profile(
+            crate::common::CPR_PROFILE_ID,
+            FrameType::Status,
+            7,
+            &[0; STATUS_PAYLOAD_LEN],
+        )
+        .unwrap()
+        .encode();
+        let mut decoder = ProductFrameStreamDecoder::default();
 
         assert!(decoder.push(&encoded[..5]).is_empty());
         assert_eq!(decoder.push(&encoded[5..]), vec![decode_frame(&encoded)]);
@@ -336,15 +369,25 @@ mod tests {
 
     #[test]
     fn stream_decoder_separates_concatenated_frames() {
-        let hello_ack = CprFrame::new(FrameType::HelloAck, 1, &[1, 1, 0, 0, 1])
-            .unwrap()
-            .encode();
-        let status = CprFrame::new(FrameType::Status, 2, &[0; STATUS_PAYLOAD_LEN])
-            .unwrap()
-            .encode();
+        let hello_ack = ProductFrame::new_for_profile(
+            crate::common::CPR_PROFILE_ID,
+            FrameType::HelloAck,
+            1,
+            &[1, 1, 0, 0, 1],
+        )
+        .unwrap()
+        .encode();
+        let status = ProductFrame::new_for_profile(
+            crate::common::CPR_PROFILE_ID,
+            FrameType::Status,
+            2,
+            &[0; STATUS_PAYLOAD_LEN],
+        )
+        .unwrap()
+        .encode();
         let mut combined = hello_ack.clone();
         combined.extend_from_slice(&status);
-        let mut decoder = CprFrameStreamDecoder::default();
+        let mut decoder = ProductFrameStreamDecoder::default();
 
         assert_eq!(
             decoder.push(&combined),

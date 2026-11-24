@@ -79,20 +79,20 @@ export type InfusionProgramStage = {
 };
 
 export type InfusionPumpTelemetry = {
-  runState: InfusionRunState;
-  mode: InfusionMode;
+  runState: InfusionRunState | null;
+  mode: InfusionMode | null;
   specialState: InfusionSpecialState | null;
-  runtimeSeconds: number;
+  runtimeSeconds: number | null;
   batteryPercent: number | null;
-  faultCode: number;
-  chargeState: "notCharging" | "charging" | "complete";
-  flowRateMlPerHour: number;
-  dropFactorDropsPerMl: number;
-  presetVolumeMl: number;
-  accumulatedVolumeMl: number;
+  faultCode: number | null;
+  chargeState: "notCharging" | "charging" | "complete" | null;
+  flowRateMlPerHour: number | null;
+  dropFactorDropsPerMl: number | null;
+  presetVolumeMl: number | null;
+  accumulatedVolumeMl: number | null;
   remainingTime: string;
   pressureKpa: number | null;
-  pressureScaleMaxKpa: number;
+  pressureScaleMaxKpa: number | null;
   infusionSetBrand: string;
   heaterSetTemperatureC: number | null;
   heaterCurrentTemperatureC: number | null;
@@ -109,17 +109,17 @@ export type InfusionPumpTelemetry = {
 };
 
 type InfusionVisualizationInput = {
-  flowRateMlPerHour: number;
-  dropFactorDropsPerMl: number;
-  presetVolumeMl: number;
-  accumulatedVolumeMl: number;
+  flowRateMlPerHour: number | null;
+  dropFactorDropsPerMl: number | null;
+  presetVolumeMl: number | null;
+  accumulatedVolumeMl: number | null;
 };
 
 export type InfusionVisualizationMetrics = {
-  dropsPerMinute: number;
-  dropIntervalSeconds: number;
-  completionPercentage: number;
-  remainingVolumeMl: number;
+  dropsPerMinute: number | null;
+  dropIntervalSeconds: number | null;
+  completionPercentage: number | null;
+  remainingVolumeMl: number | null;
 };
 
 type InfusionMockProgressInput = {
@@ -194,22 +194,17 @@ export const INFUSION_SPECIAL_STATE_MOCKS: Record<
 export function calculateInfusionVisualization(
   input: InfusionVisualizationInput,
 ): InfusionVisualizationMetrics {
-  const safeFlowRate = Math.max(0, input.flowRateMlPerHour);
-  const safeDropFactor = Math.max(0, input.dropFactorDropsPerMl);
-  const safePresetVolume = Math.max(0, input.presetVolumeMl);
-  const safeAccumulatedVolume = Math.min(
-    safePresetVolume,
-    Math.max(0, input.accumulatedVolumeMl),
-  );
-  const dropsPerMinute = (safeFlowRate * safeDropFactor) / 60;
-
+  const { flowRateMlPerHour, dropFactorDropsPerMl, presetVolumeMl, accumulatedVolumeMl } = input;
+  const dropsPerMinute = flowRateMlPerHour === null || dropFactorDropsPerMl === null
+    ? null : Math.max(0, flowRateMlPerHour) * Math.max(0, dropFactorDropsPerMl) / 60;
+  const preset = presetVolumeMl === null ? null : Math.max(0, presetVolumeMl);
+  const accumulated = preset === null || accumulatedVolumeMl === null
+    ? null : Math.min(preset, Math.max(0, accumulatedVolumeMl));
   return {
     dropsPerMinute,
-    dropIntervalSeconds: dropsPerMinute > 0 ? 60 / dropsPerMinute : 0,
-    completionPercentage: safePresetVolume > 0
-      ? (safeAccumulatedVolume / safePresetVolume) * 100
-      : 0,
-    remainingVolumeMl: safePresetVolume - safeAccumulatedVolume,
+    dropIntervalSeconds: dropsPerMinute === null ? null : dropsPerMinute > 0 ? 60 / dropsPerMinute : 0,
+    completionPercentage: preset === null || accumulated === null ? null : preset > 0 ? accumulated / preset * 100 : 0,
+    remainingVolumeMl: preset === null || accumulated === null ? null : preset - accumulated,
   };
 }
 
@@ -273,6 +268,7 @@ export function calculateInfusionRemainingSeconds({
   InfusionPumpTelemetry,
   "flowRateMlPerHour" | "presetVolumeMl" | "accumulatedVolumeMl"
 >): number | null {
+  if (presetVolumeMl === null || accumulatedVolumeMl === null || flowRateMlPerHour === null) return null;
   const remainingVolumeMl = Math.max(0, presetVolumeMl - accumulatedVolumeMl);
   if (remainingVolumeMl === 0) return 0;
   if (flowRateMlPerHour <= 0) return null;
@@ -347,13 +343,13 @@ export function parameterDefinitions(
   visualization: InfusionVisualizationMetrics,
 ): Record<InfusionParameterId, ParameterDefinition> {
   return {
-    dropRate: { id: "dropRate", labelKey: "infusion.parameter.dropRate", value: visualization.dropsPerMinute.toFixed(0), unit: "滴/分" },
-    flowRate: { id: "flowRate", labelKey: "infusion.parameter.flowRate", value: telemetry.flowRateMlPerHour.toFixed(1), unit: "mL/h" },
-    presetVolume: { id: "presetVolume", labelKey: "infusion.parameter.presetVolume", value: telemetry.presetVolumeMl.toFixed(0), unit: "mL" },
+    dropRate: { id: "dropRate", labelKey: "infusion.parameter.dropRate", value: fixedOrUnknown(visualization.dropsPerMinute, 0), unit: "滴/分" },
+    flowRate: { id: "flowRate", labelKey: "infusion.parameter.flowRate", value: fixedOrUnknown(telemetry.flowRateMlPerHour, 1), unit: "mL/h" },
+    presetVolume: { id: "presetVolume", labelKey: "infusion.parameter.presetVolume", value: fixedOrUnknown(telemetry.presetVolumeMl, 0), unit: "mL" },
     remainingTime: { id: "remainingTime", labelKey: "infusion.parameter.remainingTime", value: resolveInfusionRemainingTime(telemetry) },
     pressure: { id: "pressure", labelKey: "infusion.parameter.pressure", value: fixedOrUnknown(telemetry.pressureKpa, 0), unit: "kPa" },
-    infusionSetBrand: { id: "infusionSetBrand", labelKey: "infusion.parameter.infusionSetBrand", value: `${telemetry.infusionSetBrand} ${telemetry.dropFactorDropsPerMl}`, unit: "滴/mL" },
-    accumulatedVolume: { id: "accumulatedVolume", labelKey: "infusion.parameter.accumulatedVolume", value: telemetry.accumulatedVolumeMl.toFixed(1), unit: "mL" },
+    infusionSetBrand: { id: "infusionSetBrand", labelKey: "infusion.parameter.infusionSetBrand", value: `${telemetry.infusionSetBrand} ${telemetry.dropFactorDropsPerMl ?? "--"}`, unit: "滴/mL" },
+    accumulatedVolume: { id: "accumulatedVolume", labelKey: "infusion.parameter.accumulatedVolume", value: fixedOrUnknown(telemetry.accumulatedVolumeMl, 1), unit: "mL" },
     heaterSetTemperature: { id: "heaterSetTemperature", labelKey: "infusion.parameter.heaterSetTemperature", value: fixedOrUnknown(telemetry.heaterSetTemperatureC, 1), unit: "℃" },
     heaterCurrentTemperature: { id: "heaterCurrentTemperature", labelKey: "infusion.parameter.heaterCurrentTemperature", value: fixedOrUnknown(telemetry.heaterCurrentTemperatureC, 1), unit: "℃" },
     drugConcentration: { id: "drugConcentration", labelKey: "infusion.parameter.drugConcentration", value: fixedOrUnknown(telemetry.drugConcentrationMgPerMl, 1), unit: "mg/mL" },
@@ -415,8 +411,8 @@ export function initialLogs(locale: Locale): MachineLog[] {
 
 export function initialInfusionPumpState(): InfusionPumpState {
   return {
-    telemetry: MOCK_INFUSION_TELEMETRY,
-    logs: initialLogs("zh-CN"),
+    telemetry: emptyLiveTelemetry(),
+    logs: [],
     live: false,
     generation: null,
     lastSync: "--",
@@ -428,21 +424,20 @@ export function initialInfusionPumpState(): InfusionPumpState {
 
 function emptyLiveTelemetry(): InfusionPumpTelemetry {
   return {
-    ...MOCK_INFUSION_TELEMETRY,
-    runState: "idle",
-    mode: "volume",
+    runState: null,
+    mode: null,
     specialState: null,
-    runtimeSeconds: 0,
+    runtimeSeconds: null,
     batteryPercent: null,
-    faultCode: 0,
-    chargeState: "notCharging",
-    flowRateMlPerHour: 0,
-    dropFactorDropsPerMl: 0,
-    presetVolumeMl: 0,
-    accumulatedVolumeMl: 0,
+    faultCode: null,
+    chargeState: null,
+    flowRateMlPerHour: null,
+    dropFactorDropsPerMl: null,
+    presetVolumeMl: null,
+    accumulatedVolumeMl: null,
     remainingTime: "",
     pressureKpa: null,
-    pressureScaleMaxKpa: 0,
+    pressureScaleMaxKpa: null,
     infusionSetBrand: "",
     heaterSetTemperatureC: null,
     heaterCurrentTemperatureC: null,
@@ -470,19 +465,19 @@ export function isInfusionPumpState(value: unknown): value is InfusionPumpState 
 
 function summary(state: InfusionPumpState): DeviceSummary {
   return {
-    runState: state.telemetry.runState,
+    runState: state.telemetry.runState ?? "unknown",
     batteryPercent: state.telemetry.batteryPercent,
-    alarmCount: state.telemetry.faultCode !== 0 || state.telemetry.runState === "fault" ? 1 : 0,
+    alarmCount: (state.telemetry.faultCode ?? 0) !== 0 || state.telemetry.runState === "fault" ? 1 : 0,
     lastSync: state.lastSync,
   };
 }
 
 export function createInfusionCurrentAlarm(
-  faultCode: number,
+  faultCode: number | null,
   lastSync: string,
   receivedAt = new Date(),
 ): MachineLog | null {
-  if (!Number.isInteger(faultCode) || faultCode <= 0 || faultCode > 20) return null;
+  if (faultCode === null || !Number.isInteger(faultCode) || faultCode <= 0 || faultCode > 20) return null;
   const event = infusionAlarmName(faultCode);
   return {
     id: `infusion-current-alarm-${faultCode}`,
@@ -632,18 +627,12 @@ export function reduceInfusionPumpState(
 
 function resetGenerationTelemetry(current: InfusionPumpTelemetry): InfusionPumpTelemetry {
   return {
-    ...current,
-    infusionSetBrand: "",
-    drugConcentrationMgPerMl: null,
-    doseRateMicrogramsPerKgMinute: null,
-    weightKg: null,
-    drug: "",
-    stageDelay: "",
-    currentStage: 0,
-    configuredStages: 0,
-    totalInfusionTime: "",
-    infusedTime: "",
-    programStages: [],
+    ...emptyLiveTelemetry(),
+    runState: current.runState,
+    runtimeSeconds: current.runtimeSeconds,
+    batteryPercent: current.batteryPercent,
+    faultCode: current.faultCode,
+    chargeState: current.chargeState,
   };
 }
 

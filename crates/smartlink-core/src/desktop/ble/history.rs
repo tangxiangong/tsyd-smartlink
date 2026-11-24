@@ -4,10 +4,12 @@ use std::sync::atomic::Ordering;
 
 use serde::{Deserialize, Serialize};
 
-use smartlink_protocol::cpr::{
-    CPR_PROFILE_ID, FrameType, INFUSION_PROFILE_ID, INJECTION_PROFILE_ID, InjectionLogDetail,
-    InjectionLogDetailDto, LogDayPayload, LogModuleUsagePayload, LogStoragePayload,
-    SUPPORTED_LOG_EVENT_CODES, StoredLogPayload,
+use smartlink_protocol::{
+    common::{
+        CPR_PROFILE_ID, FrameType, INJECTION_PROFILE_ID, LogDayPayload, LogModuleUsagePayload,
+        LogStoragePayload, StoredLogPayload, supports_history_event, supports_history_module,
+    },
+    devices::injection::{InjectionLogDetail, InjectionLogDetailDto},
 };
 
 use super::DesktopBleSession;
@@ -119,31 +121,16 @@ fn validate_history_filters(profile_id: u16, filters: &HistoryFiltersDto) -> Res
     ) {
         return Err("日志级别筛选值无效".to_string());
     }
-    let valid_module = |module: u8| {
-        if profile_id == smartlink_protocol::cpr::INJECTION_PROFILE_ID {
-            (1..=4).contains(&module)
-        } else if profile_id == INFUSION_PROFILE_ID {
-            (1..=2).contains(&module)
-        } else {
-            (1..=7).contains(&module)
-        }
-    };
     if filters
         .module_id
-        .is_some_and(|module| !valid_module(module))
+        .is_some_and(|module| !supports_history_module(profile_id, module))
     {
         return Err("日志模块筛选值无效".to_string());
     }
-    let valid_event = |code: u16| {
-        if profile_id == smartlink_protocol::cpr::INJECTION_PROFILE_ID {
-            (1..=4).contains(&(code >> 8)) && (1..=16).contains(&(code & 255))
-        } else if profile_id == INFUSION_PROFILE_ID {
-            matches!(code, 0x0101..=0x0102 | 0x0105..=0x0107 | 0x0109..=0x010A | 0x0201..=0x0214)
-        } else {
-            SUPPORTED_LOG_EVENT_CODES.contains(&code)
-        }
-    };
-    if filters.event_code.is_some_and(|code| !valid_event(code)) {
+    if filters
+        .event_code
+        .is_some_and(|code| !supports_history_event(profile_id, code))
+    {
         return Err("日志事件筛选值无效".to_string());
     }
     if let (Some(module), Some(code)) = (filters.module_id, filters.event_code)
@@ -164,7 +151,7 @@ fn validate_history_filters(profile_id: u16, filters: &HistoryFiltersDto) -> Res
 }
 
 fn valid_history_date(value: &str) -> bool {
-    smartlink_protocol::history::valid(value)
+    smartlink_protocol::common::history::valid(value)
 }
 
 impl DesktopBleSession {
@@ -204,7 +191,7 @@ impl DesktopBleSession {
 
             for offset in 0..day.record_count {
                 let record_index =
-                    smartlink_protocol::cpr::stored_log_index(day.record_count, offset);
+                    smartlink_protocol::common::stored_log_index(day.record_count, offset);
                 if logs.len() >= limit {
                     break;
                 }
@@ -236,7 +223,7 @@ impl DesktopBleSession {
             return Err("日志查询已被新的请求取消".to_string());
         }
         if (request.count_only || request.skip_records > 0)
-            && (!smartlink_protocol::history::has_date_buckets(profile_id)
+            && (!smartlink_protocol::common::history::has_date_buckets(profile_id)
                 || !matches!(request.filters.level.as_str(), "" | "all")
                 || request.filters.module_id.is_some()
                 || request.filters.event_code.is_some()
@@ -309,16 +296,16 @@ impl DesktopBleSession {
                 break;
             }
             // 日目录已包含日期，先按范围筛选，减少设备端逐条读取。
-            if smartlink_protocol::history::has_date_buckets(profile_id)
-                && smartlink_protocol::history::past_start(
+            if smartlink_protocol::common::history::has_date_buckets(profile_id)
+                && smartlink_protocol::common::history::past_start(
                     day.date_yyyymmdd,
                     &request.filters.start_date,
                 )
             {
                 break;
             }
-            if smartlink_protocol::history::has_date_buckets(profile_id)
-                && !smartlink_protocol::history::matches(
+            if smartlink_protocol::common::history::has_date_buckets(profile_id)
+                && !smartlink_protocol::common::history::matches(
                     day.date_yyyymmdd,
                     &request.filters.start_date,
                     &request.filters.end_date,
@@ -354,7 +341,7 @@ impl DesktopBleSession {
                 if !self.history_request_is_current(request.request_id) {
                     return Err("日志查询已被新的请求取消".to_string());
                 }
-                let record_index = smartlink_protocol::cpr::stored_log_index(
+                let record_index = smartlink_protocol::common::stored_log_index(
                     snapshot_record_count,
                     cursor.record_offset,
                 );
@@ -480,7 +467,7 @@ impl DesktopBleSession {
             .await?;
         let storage = LogStoragePayload::decode(response.payload())
             .map_err(|error| format!("无法解码日志存储响应：{error:?}"))?;
-        if profile_id == smartlink_protocol::cpr::INJECTION_PROFILE_ID {
+        if profile_id == INJECTION_PROFILE_ID {
             return Ok(log_storage_dto(
                 storage,
                 LogModuleUsagePayload {
@@ -509,6 +496,7 @@ fn historical_log(
     record_index: u32,
     log: StoredLogPayload,
 ) -> HistoricalLogDto {
+    let summary = log.summary_for_profile(profile_id);
     HistoricalLogDto {
         date_yyyymmdd: log.date_yyyymmdd.unwrap_or(date_yyyymmdd),
         record_index,
@@ -516,7 +504,7 @@ fn historical_log(
         level: log.level.as_str(),
         module: log.module_label_for_profile(profile_id).to_string(),
         event_name: if profile_id == CPR_PROFILE_ID {
-            log.summary()
+            summary
                 .split_whitespace()
                 .next()
                 .unwrap_or("记录损坏")
@@ -527,13 +515,13 @@ fn historical_log(
         code: log.code,
         arg0: log.arg0,
         arg1: log.arg1,
-        summary: log.summary_for_profile(profile_id),
+        summary,
         injection: log.injection.map(Into::into),
     }
 }
 
 fn history_matches(record: &HistoricalLogDto, filters: &HistoryFiltersDto) -> bool {
-    smartlink_protocol::history::matches(
+    smartlink_protocol::common::history::matches(
         record.date_yyyymmdd,
         &filters.start_date,
         &filters.end_date,
@@ -549,6 +537,7 @@ mod tests {
     //! 验证日志筛选的固件协议边界和过期请求失效规则。
 
     use super::*;
+    use smartlink_protocol::common::INFUSION_PROFILE_ID;
 
     #[test]
     fn history_filters_apply_to_the_full_device_record_shape() {

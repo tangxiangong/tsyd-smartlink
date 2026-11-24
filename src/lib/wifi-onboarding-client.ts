@@ -70,6 +70,7 @@ export type WifiOnboardingCapabilities = {
   currentWifiPasswordSaved: boolean;
   currentWifiSsid: string | null;
   systemProvisioningProtocols: MobileWifiSystemProtocol[];
+  prefixSoftApJoinAvailable?: boolean;
   methods: Record<WifiOnboardingMethod, WifiOnboardingMethodCapability>;
 };
 
@@ -109,7 +110,7 @@ export type WifiOnboardingBleStartRequest = {
 export type WifiOnboardingSoftApStartRequest = {
   generation: number;
   method: "softap";
-  softApSsid: string;
+  softApSsid?: string;
   pairingPin: string;
 };
 

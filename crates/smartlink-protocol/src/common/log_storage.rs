@@ -1,6 +1,6 @@
 //! 解析日志日期目录、Flash 分区占用及分模块记录统计。
 
-use crate::cpr::{CPR_PROFILE_ID, INFUSION_PROFILE_ID, ProtocolError, read_u16_le, read_u32_le};
+use crate::common::{CPR_PROFILE_ID, INFUSION_PROFILE_ID, ProtocolError, read_u16_le, read_u32_le};
 
 const LOG_DAY_PAYLOAD_LEN: usize = 11;
 const LOG_DAY_TOTAL_DAYS_OFFSET: usize = 0;
@@ -9,7 +9,7 @@ const LOG_DAY_DATE_OFFSET: usize = 3;
 const LOG_DAY_RECORD_COUNT_OFFSET: usize = 7;
 
 /// 规范日志模块目录的条目数，与固件 `LOG_LFS_MODULE_COUNT` 一致。
-pub const LOG_MODULE_COUNT: usize = 7;
+use crate::devices::{cpr::LOG_MODULE_COUNT, infusion};
 const LOG_STORAGE_PAYLOAD_LEN: usize = 13;
 const LOG_STORAGE_FLAGS_OFFSET: usize = 0;
 const LOG_STORAGE_CAPACITY_OFFSET: usize = 1;
@@ -86,26 +86,20 @@ pub struct LogModuleUsagePayload {
 }
 
 impl LogModuleUsagePayload {
-    pub fn decode(payload: &[u8]) -> Result<Self, ProtocolError> {
-        Self::decode_for_profile(CPR_PROFILE_ID, payload)
-    }
-
     pub fn decode_for_profile(profile_id: u16, payload: &[u8]) -> Result<Self, ProtocolError> {
-        let module_count = if profile_id == INFUSION_PROFILE_ID {
-            2
-        } else {
-            LOG_MODULE_COUNT
-        };
-        let expected_len = if profile_id == INFUSION_PROFILE_ID {
-            module_count * 4
-        } else {
-            LOG_MODULE_USAGE_PAYLOAD_LEN
+        let expected_len = match profile_id {
+            INFUSION_PROFILE_ID => infusion::LOG_MODULE_COUNT * 4,
+            CPR_PROFILE_ID => LOG_MODULE_USAGE_PAYLOAD_LEN,
+            _ => return Err(ProtocolError::BadProfile),
         };
         if payload.len() != expected_len {
             return Err(ProtocolError::InvalidPayload);
         }
-        let module_records = (0..module_count)
-            .map(|index| read_u32_le(payload, index * 4))
+        let module_records = payload
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|record| read_u32_le(record, 0))
             .collect();
         Ok(Self { module_records })
     }
@@ -114,7 +108,7 @@ impl LogModuleUsagePayload {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cpr::{FrameType, MAX_PAYLOAD_LEN};
+    use crate::common::{FrameType, MAX_PAYLOAD_LEN};
 
     #[test]
     fn decodes_log_day_payload() {
@@ -167,10 +161,18 @@ mod tests {
             payload[index * 4..index * 4 + 4].copy_from_slice(&records.to_le_bytes());
         }
 
-        let usage = LogModuleUsagePayload::decode(&payload).unwrap();
+        let usage =
+            LogModuleUsagePayload::decode_for_profile(crate::common::CPR_PROFILE_ID, &payload)
+                .unwrap();
 
         assert_eq!(usage.module_records, vec![700, 0, 34, 0, 0, 500, 0]);
-        assert!(LogModuleUsagePayload::decode(&payload[..24]).is_err());
+        assert!(
+            LogModuleUsagePayload::decode_for_profile(
+                crate::common::CPR_PROFILE_ID,
+                &payload[..24]
+            )
+            .is_err()
+        );
 
         let infusion = &payload[..8];
         assert_eq!(
@@ -180,6 +182,12 @@ mod tests {
             vec![700, 0]
         );
         assert!(LogModuleUsagePayload::decode_for_profile(INFUSION_PROFILE_ID, &payload).is_err());
+        for unsupported in [crate::common::INJECTION_PROFILE_ID, 0xffff] {
+            assert_eq!(
+                LogModuleUsagePayload::decode_for_profile(unsupported, &payload),
+                Err(ProtocolError::BadProfile)
+            );
+        }
     }
 
     #[test]

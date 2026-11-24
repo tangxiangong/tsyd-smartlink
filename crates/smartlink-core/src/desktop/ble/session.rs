@@ -1,5 +1,6 @@
 //! 管理单台设备的物理链路、认证、通知恢复和断开确认。
 
+use smartlink_protocol::devices::profile_id_for_device_name;
 use smartlink_storage::{diagnostics, trust};
 use std::{
     sync::{Arc, atomic::AtomicU64},
@@ -12,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, broadcast};
 use tokio::time::{Instant, sleep, timeout};
 
-use smartlink_protocol::cpr::{CPR_PROFILE_ID, CprFrame, FrameType, HelloAckPayload};
-use smartlink_protocol::device::{DeviceFrameEvent, DeviceFrameStreamDecoder};
+use smartlink_protocol::common::device::{DeviceFrameEvent, DeviceFrameStreamDecoder};
+use smartlink_protocol::common::{CPR_PROFILE_ID, FrameType, HelloAckPayload, ProductFrame};
 
 use super::discovery::discover_transparent_characteristics;
 use super::pairing::{
@@ -279,6 +280,7 @@ impl DesktopBleSession {
             ONBOARDING_NOTIFICATION_IDLE_TIMEOUT
         };
 
+        let profile_id = profile_id_for_device_name(&request.advertised_name);
         let generation = {
             let mut inner = self.inner.lock().await;
             inner.generation = next_generation(inner.generation);
@@ -287,7 +289,7 @@ impl DesktopBleSession {
             inner.notify_characteristic = Some(tx_characteristic);
             inner.rx_characteristic = Some(rx_characteristic);
             inner.rx_write_type = Some(rx_write_type);
-            inner.profile_id = profile_id_for_advertised_name(&request.advertised_name);
+            inner.profile_id = profile_id;
             inner.notify_task = None;
             inner.app = Some(app.clone());
             inner.generation
@@ -307,6 +309,9 @@ impl DesktopBleSession {
                     .await
                     {
                         Ok(Some(notification)) => {
+                            if notification.uuid != notify_tx_characteristic.uuid {
+                                continue;
+                            }
                             silent_intervals = 0;
                             notification
                         }
@@ -422,6 +427,7 @@ impl DesktopBleSession {
                     };
                     for decoded in frame_decoder.push(&notification.value) {
                         match decoded {
+                            Ok(frame) if frame.profile_id() != profile_id => continue,
                             Ok(frame) => {
                                 let session_id = format!("ble:{}", notify_peripheral.id());
                                 let _ = notify_app.emit(
@@ -429,18 +435,18 @@ impl DesktopBleSession {
                                     DeviceFrameEvent::new(session_id, &frame),
                                 );
                                 let _ = response_sender.send(frame.clone());
-                                match CprFrame::try_from(&frame) {
-                                    Ok(cpr_frame) => {
+                                match ProductFrame::try_from(&frame) {
+                                    Ok(product_frame) => {
                                         emit_decoded_frame(
                                             &notify_app,
                                             &notify_peripheral,
                                             &notify_rx_characteristic,
                                             rx_write_type,
-                                            &cpr_frame,
+                                            &product_frame,
                                         )
                                         .await;
                                     }
-                                    Err(smartlink_protocol::cpr::ProtocolError::BadProfile) => {}
+                                    Err(smartlink_protocol::common::ProtocolError::BadProfile) => {}
                                     Err(error) => {
                                         let _ = emit_connection_state(
                                             &notify_app,
@@ -503,8 +509,11 @@ impl DesktopBleSession {
                 if pairing_pin_source == PairingPinSource::EncryptedStore
                     && error.invalidates_stored_pin() =>
             {
-                let _ =
-                    trust::credentials::bluetooth::delete_pairing_pin(&request.peripheral_id).await;
+                let _ = trust::credentials::bluetooth::invalidate_pairing_pin(
+                    &request.peripheral_id,
+                    pairing_pin.as_str(),
+                )
+                .await;
                 Err(pairing_pin_required(format!(
                     "保存的加密凭据已失效，请重新输入 PIN：{error}"
                 )))
@@ -534,20 +543,13 @@ impl DesktopBleSession {
             trusted: true,
         };
         if request.remember_trust
-            && pairing_pin_source == PairingPinSource::Provided
-            && let Err(error) = trust::credentials::bluetooth::store_pairing_pin(
-                &request.peripheral_id,
-                pairing_pin.as_str(),
-            )
-            .await
-        {
-            let _ = self.disconnect_inner().await;
-            let _ =
-                emit_connection_state(&app, "error", Some(&request.peripheral_id), Some(&error));
-            return Err(error);
-        }
-        if request.remember_trust
-            && let Err(error) = trusted_store.upsert(trusted_record)
+            && let Err(error) = trusted_store
+                .remember(
+                    trusted_record,
+                    pairing_pin.as_str(),
+                    pairing_pin_source == PairingPinSource::Provided,
+                )
+                .await
         {
             let _ = self.disconnect_inner().await;
             let _ =
@@ -683,7 +685,7 @@ impl DesktopBleSession {
 
 fn connected_dto_from_hello_ack(
     request: &BleConnectRequest,
-    frame: &CprFrame,
+    frame: &ProductFrame,
 ) -> Result<BleConnectedDto, String> {
     if frame.frame_type() != FrameType::HelloAck {
         return Err(format!("蓝牙握手收到意外响应：{:?}", frame.frame_type()));
@@ -696,7 +698,7 @@ fn connected_dto_from_hello_ack(
         peripheral_id: request.peripheral_id.clone(),
         alias: request.alias.clone(),
         advertised_name: request.advertised_name.clone(),
-        protocol_version: smartlink_protocol::device::protocol_version_string(),
+        protocol_version: smartlink_protocol::common::device::protocol_version_string(),
         profile_id: info.profile_id,
         firmware: info.firmware(),
         product_number: info.product_number(),
@@ -835,10 +837,6 @@ fn disconnect_confirmation_decision(
 fn next_generation(current: u64) -> u64 {
     let next = current.wrapping_add(1);
     if next == 0 { 1 } else { next }
-}
-
-fn profile_id_for_advertised_name(advertised_name: &str) -> u16 {
-    smartlink_protocol::device::profile_id_for_device_name(advertised_name)
 }
 
 #[cfg(test)]

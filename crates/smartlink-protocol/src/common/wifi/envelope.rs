@@ -1,6 +1,6 @@
 //! 编码和解码 Wi-Fi TCP 的 TSL1 封装，并在遇到无效帧后重新同步。
 
-use crate::device::{self, DeviceFrame, ProtocolError};
+use crate::common::device::{self, DeviceFrame, ProtocolError};
 
 pub const WIFI_ENVELOPE_PREFIX: &[u8; 4] = b"TSL1";
 const MAX_FRAME_LEN: usize = device::MAX_FRAME_LEN;
@@ -149,11 +149,13 @@ fn hex_value(byte: u8) -> Result<u8, WifiEnvelopeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cpr::{CprFrame, FrameType};
+    use crate::common::{FrameType, ProductFrame};
 
     #[test]
     fn encodes_frame_for_wifi_tcp() {
-        let frame = CprFrame::new(FrameType::Hello, 0, &[]).unwrap();
+        let frame =
+            ProductFrame::new_for_profile(crate::common::CPR_PROFILE_ID, FrameType::Hello, 0, &[])
+                .unwrap();
         let encoded = encode_wifi_envelope(&frame.encode());
 
         assert_eq!(&encoded[..6], b"TSL10C");
@@ -162,14 +164,17 @@ mod tests {
     #[test]
     fn parser_decodes_split_envelope() {
         let mut parser = WifiEnvelopeParser::new();
-        let envelope =
-            encode_wifi_envelope(&CprFrame::new(FrameType::Hello, 0, &[]).unwrap().encode());
+        let envelope = encode_wifi_envelope(
+            &ProductFrame::new_for_profile(crate::common::CPR_PROFILE_ID, FrameType::Hello, 0, &[])
+                .unwrap()
+                .encode(),
+        );
 
         assert!(parser.push_bytes(&envelope[..10]).is_empty());
         let frames = parser.push_bytes(&envelope[10..]);
 
         assert_eq!(frames.len(), 1);
-        let cpr = CprFrame::try_from(frames[0].as_ref().unwrap()).unwrap();
+        let cpr = ProductFrame::try_from(frames[0].as_ref().unwrap()).unwrap();
         assert_eq!(cpr.frame_type(), FrameType::Hello);
     }
 
@@ -178,7 +183,9 @@ mod tests {
         let mut parser = WifiEnvelopeParser::new();
         let mut bytes = b"noise".to_vec();
         bytes.extend_from_slice(&encode_wifi_envelope(
-            &CprFrame::new(FrameType::Hello, 0, &[]).unwrap().encode(),
+            &ProductFrame::new_for_profile(crate::common::CPR_PROFILE_ID, FrameType::Hello, 0, &[])
+                .unwrap()
+                .encode(),
         ));
         let frames = parser.push_bytes(&bytes);
 
@@ -191,7 +198,9 @@ mod tests {
         let mut parser = WifiEnvelopeParser::new();
         let mut bytes = b"TSL1FF".to_vec();
         bytes.extend_from_slice(&encode_wifi_envelope(
-            &CprFrame::new(FrameType::Hello, 0, &[]).unwrap().encode(),
+            &ProductFrame::new_for_profile(crate::common::CPR_PROFILE_ID, FrameType::Hello, 0, &[])
+                .unwrap()
+                .encode(),
         ));
         let frames = parser.push_bytes(&bytes);
 
@@ -212,8 +221,11 @@ mod tests {
     #[test]
     fn parser_recovers_after_invalid_hex() {
         let mut parser = WifiEnvelopeParser::new();
-        let valid =
-            encode_wifi_envelope(&CprFrame::new(FrameType::Hello, 0, &[]).unwrap().encode());
+        let valid = encode_wifi_envelope(
+            &ProductFrame::new_for_profile(crate::common::CPR_PROFILE_ID, FrameType::Hello, 0, &[])
+                .unwrap()
+                .encode(),
+        );
         let mut invalid = valid.clone();
         *invalid.last_mut().unwrap() = b'Z';
 
@@ -230,8 +242,11 @@ mod tests {
     #[test]
     fn parser_continues_after_invalid_envelope_in_same_tcp_chunk() {
         let mut parser = WifiEnvelopeParser::new();
-        let valid =
-            encode_wifi_envelope(&CprFrame::new(FrameType::Hello, 0, &[]).unwrap().encode());
+        let valid = encode_wifi_envelope(
+            &ProductFrame::new_for_profile(crate::common::CPR_PROFILE_ID, FrameType::Hello, 0, &[])
+                .unwrap()
+                .encode(),
+        );
         let mut bytes = valid.clone();
         *bytes.last_mut().unwrap() = b'Z';
         bytes.extend_from_slice(&valid);

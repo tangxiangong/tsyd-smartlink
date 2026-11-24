@@ -849,8 +849,8 @@ fn platform_wifi_password(ssid: &str) -> Result<Zeroizing<String>, String> {
 }
 
 #[cfg(target_os = "linux")]
-fn platform_current_wifi_is_24ghz(_expected_ssid: &str) -> Result<bool, String> {
-    Err("当前平台无法读取 WiFi 频段".to_string())
+fn platform_current_wifi_is_24ghz(expected_ssid: &str) -> Result<bool, String> {
+    crate::host::network_manager::current_wifi_is_24ghz(expected_ssid)
 }
 
 #[cfg(not(any(

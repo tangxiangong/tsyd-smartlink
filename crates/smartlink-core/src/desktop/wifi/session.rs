@@ -22,9 +22,9 @@ use zeroize::Zeroizing;
 
 use crate::desktop::host::{EventSink, async_runtime::JoinHandle};
 use smartlink_protocol::{
-    cpr::{CPR_PROFILE_ID, CprFrame, FrameType, HelloAckPayload},
-    device::{DeviceFrame, DeviceFrameEvent},
-    wifi::envelope::{WifiEnvelopeParser, encode_wifi_envelope},
+    common::device::{DeviceFrame, DeviceFrameEvent},
+    common::wifi::envelope::{WifiEnvelopeParser, encode_wifi_envelope},
+    common::{CPR_PROFILE_ID, FrameType, HelloAckPayload, ProductFrame},
 };
 
 use super::{
@@ -244,6 +244,7 @@ impl DesktopWifiSession {
         let reader_task = spawn_reader(
             app.clone(),
             endpoint.clone(),
+            profile_id,
             reader,
             writer.clone(),
             self.responses.clone(),
@@ -302,6 +303,7 @@ impl DesktopWifiSession {
         let reader_task = spawn_reader(
             app.clone(),
             endpoint.clone(),
+            profile_id,
             reader,
             writer.clone(),
             self.responses.clone(),
@@ -397,7 +399,11 @@ impl DesktopWifiSession {
         Ok(())
     }
 
-    async fn write_frame(&self, frame_type: FrameType, payload: &[u8]) -> Result<CprFrame, String> {
+    async fn write_frame(
+        &self,
+        frame_type: FrameType,
+        payload: &[u8],
+    ) -> Result<ProductFrame, String> {
         let (writer, seq, profile_id) = {
             let mut inner = self.inner.lock().await;
             let writer = inner
@@ -409,7 +415,7 @@ impl DesktopWifiSession {
             (writer, seq, inner.profile_id)
         };
 
-        let mut frame = CprFrame::new_for_profile(profile_id, frame_type, seq, payload)
+        let mut frame = ProductFrame::new_for_profile(profile_id, frame_type, seq, payload)
             .map_err(|_| "无法创建 WiFi 请求".to_string())?;
         if let Err(error) = write_encoded_frame(&writer, frame.to_device_frame()).await {
             frame.zeroize_payload();
@@ -423,7 +429,7 @@ impl DesktopWifiSession {
         frame_type: FrameType,
         payload: &[u8],
         expected: &[FrameType],
-    ) -> Result<CprFrame, String> {
+    ) -> Result<ProductFrame, String> {
         self.request_with_timeout(frame_type, payload, expected, RESPONSE_TIMEOUT_MS)
             .await
     }
@@ -434,7 +440,7 @@ impl DesktopWifiSession {
         payload: &[u8],
         expected: &[FrameType],
         timeout_ms: u64,
-    ) -> Result<CprFrame, String> {
+    ) -> Result<ProductFrame, String> {
         let mut responses = self.responses.subscribe();
         let mut frame = self.write_frame(frame_type, payload).await?;
         let seq = frame.seq();
@@ -486,6 +492,7 @@ fn wifi_connect_error(error: &io::Error) -> String {
 fn spawn_reader(
     app: EventSink,
     endpoint: String,
+    profile_id: u16,
     mut reader: tokio::net::tcp::OwnedReadHalf,
     writer: Arc<WifiWriter>,
     responses: broadcast::Sender<DeviceFrame>,
@@ -519,24 +526,25 @@ fn spawn_reader(
                     silent_intervals = 0;
                     for decoded in parser.push_bytes(&buf[..read_len]) {
                         match decoded {
+                            Ok(frame) if frame.profile_id() != profile_id => continue,
                             Ok(frame) => {
                                 let _ = app.emit(
                                     "device-frame",
                                     DeviceFrameEvent::new(format!("wifi:{endpoint}"), &frame),
                                 );
                                 let _ = responses.send(frame.clone());
-                                match CprFrame::try_from(&frame) {
-                                    Ok(cpr_frame) => {
+                                match ProductFrame::try_from(&frame) {
+                                    Ok(product_frame) => {
                                         emit_decoded_frame(
                                             &app,
                                             &endpoint,
                                             &writer,
-                                            &cpr_frame,
+                                            &product_frame,
                                             &mut pulse_ox_trace,
                                         )
                                         .await;
                                     }
-                                    Err(smartlink_protocol::cpr::ProtocolError::BadProfile) => {}
+                                    Err(smartlink_protocol::common::ProtocolError::BadProfile) => {}
                                     Err(_) => {
                                         let _ = emit_connection_state(
                                             &app,
@@ -620,7 +628,7 @@ async fn wait_for_response(
     profile_id: u16,
     seq: u8,
     expected: &[FrameType],
-) -> Result<CprFrame, String> {
+) -> Result<ProductFrame, String> {
     wait_for_response_with_timeout(responses, profile_id, seq, expected, RESPONSE_TIMEOUT_MS).await
 }
 
@@ -630,7 +638,7 @@ async fn wait_for_response_with_timeout(
     seq: u8,
     expected: &[FrameType],
     timeout_ms: u64,
-) -> Result<CprFrame, String> {
+) -> Result<ProductFrame, String> {
     timeout(Duration::from_millis(timeout_ms), async {
         loop {
             match responses.recv().await {
@@ -661,7 +669,7 @@ async fn wait_for_response_with_timeout(
                     if !profile_matches || !sequence_matches {
                         continue;
                     }
-                    let frame = CprFrame::try_from(&device_frame).map_err(|error| {
+                    let frame = ProductFrame::try_from(&device_frame).map_err(|error| {
                         diagnostics::event(
                             "ERROR",
                             "telemetry.wifi.protocol.decode_error",
@@ -722,7 +730,7 @@ fn is_log_response_opcode(opcode: u8) -> bool {
     matches!(opcode, 0x33 | 0x35 | 0x37 | 0x39 | 0x3B | 0x7F)
 }
 
-fn device_error_message(transport: &str, frame: &CprFrame) -> String {
+fn device_error_message(transport: &str, frame: &ProductFrame) -> String {
     frame.payload().first().map_or_else(
         || format!("设备返回{transport}错误帧"),
         |opcode| format!("设备返回{transport}错误帧：request_opcode=0x{opcode:02X}"),
@@ -740,7 +748,7 @@ async fn clear_wifi_connection(inner: &Arc<Mutex<DesktopWifiInner>>, endpoint: &
 
 pub(super) fn connected_dto_from_hello_ack(
     endpoint: &str,
-    frame: &CprFrame,
+    frame: &ProductFrame,
 ) -> Result<WifiConnectedDto, String> {
     if frame.frame_type() != FrameType::HelloAck {
         return Err("WiFi 握手收到无法识别的设备响应".to_string());
@@ -751,7 +759,7 @@ pub(super) fn connected_dto_from_hello_ack(
 
     Ok(WifiConnectedDto {
         endpoint: endpoint.to_string(),
-        protocol_version: smartlink_protocol::device::protocol_version_string(),
+        protocol_version: smartlink_protocol::common::device::protocol_version_string(),
         profile_id: info.profile_id,
         firmware: info.firmware(),
         product_number: info.product_number(),
@@ -765,7 +773,7 @@ mod tests {
 
     use tokio::{io::duplex, net::TcpListener};
 
-    use smartlink_protocol::cpr::INFUSION_PROFILE_ID;
+    use smartlink_protocol::common::INFUSION_PROFILE_ID;
 
     use super::{super::history::LOG_QUERY_TIMEOUT_MS, *};
 
@@ -780,7 +788,8 @@ mod tests {
             let (_reader, stream) = client.into_split();
             let writer = std::sync::Arc::new(super::WifiWriter::new(stream));
             writer.stream.lock().await.shutdown().await.unwrap();
-            let frame = CprFrame::new(FrameType::GetStatus, 1, &[]).unwrap();
+            let frame = ProductFrame::new_for_profile(CPR_PROFILE_ID, FrameType::GetStatus, 1, &[])
+                .unwrap();
             assert!(
                 super::write_encoded_frame(&writer, frame.to_device_frame())
                     .await
@@ -862,18 +871,24 @@ mod tests {
         crate::desktop::host::async_runtime::block_on(async {
             let (responses, _) = broadcast::channel(4);
             let mut receiver = responses.subscribe();
-            let async_status = CprFrame::new(FrameType::Status, 0x80, &[0x80])
-                .unwrap()
-                .to_device_frame();
-            let direct_status = CprFrame::new(FrameType::Status, REQUEST_SEQ_MIN, &[0x01])
-                .unwrap()
-                .to_device_frame();
+            let async_status =
+                ProductFrame::new_for_profile(CPR_PROFILE_ID, FrameType::Status, 0x80, &[0x80])
+                    .unwrap()
+                    .to_device_frame();
+            let direct_status = ProductFrame::new_for_profile(
+                CPR_PROFILE_ID,
+                FrameType::Status,
+                REQUEST_SEQ_MIN,
+                &[0x01],
+            )
+            .unwrap()
+            .to_device_frame();
             responses.send(async_status).unwrap();
             responses.send(direct_status).unwrap();
 
             let response = wait_for_response(
                 &mut receiver,
-                smartlink_protocol::cpr::CPR_PROFILE_ID,
+                smartlink_protocol::common::CPR_PROFILE_ID,
                 REQUEST_SEQ_MIN,
                 &[FrameType::Status],
             )
@@ -892,7 +907,7 @@ mod tests {
                 let mut receiver = responses.subscribe();
                 responses
                     .send(
-                        CprFrame::new_for_profile(
+                        ProductFrame::new_for_profile(
                             INFUSION_PROFILE_ID,
                             FrameType::Error,
                             7,

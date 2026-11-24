@@ -154,6 +154,7 @@ export class WifiOnboardingController {
     const { generation } = this.state;
     if (
       this.state.method !== "softap" ||
+      this.state.capabilities?.prefixSoftApJoinAvailable ||
       this.state.isScanningSoftAp ||
       !this.methodAvailable("softap") ||
       !this.canAcceptUserAction()

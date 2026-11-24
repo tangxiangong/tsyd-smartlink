@@ -28,6 +28,13 @@ export function rawErrorText(error: unknown): string {
   }
 }
 
+export function preservedLogExportPath(error: unknown): string | null {
+  const text = rawErrorText(error);
+  const marker = "Log export file preserved at ";
+  const position = text.indexOf(marker);
+  return position < 0 ? null : text.slice(position + marker.length);
+}
+
 function isTimeout(error: unknown): boolean {
   return /(?:超时|timed?\s*out|timeout)/i.test(rawErrorText(error));
 }
@@ -60,6 +67,9 @@ function knownActionableErrorKey(
   }
   if (context === "logExport" && raw.includes("Log export destination already exists")) {
     return "error.exportDestinationExists";
+  }
+  if (context === "logExport" && raw.includes("Log export file ownership changed")) {
+    return "error.exportOwnershipChanged";
   }
   if (context === "logExport" && raw.includes("Another SmartLink process is using this log export")) {
     return "error.exportInUse";
@@ -104,6 +114,8 @@ export function userFacingErrorText(
   error: unknown,
   context: UserFacingErrorContext,
 ): string {
+  const preservedFile = context === "logExport" && preservedLogExportPath(error);
+  if (preservedFile) return `${translate(locale, "error.exportFilePreserved")}\n${preservedFile}`;
   const actionableKey = knownActionableErrorKey(error, context);
   if (actionableKey) return translate(locale, actionableKey);
   const timeout = isTimeout(error);

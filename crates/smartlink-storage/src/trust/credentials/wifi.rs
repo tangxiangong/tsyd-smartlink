@@ -1,52 +1,39 @@
 //! 使用 Wi-Fi 专用系统凭据条目读写设备的配对 PIN。
 
-use super::store::{self, Entry, Error as KeyringError};
+use crate::trust::wifi::Store;
 use zeroize::Zeroizing;
 
-const SERVICE_NAME: &str = "com.tsydmed.smartlink.wifi-pairing";
+pub(in crate::trust) const SERVICE_NAME: &str = "com.tsydmed.smartlink.wifi-pairing";
 
-fn entry(device_id: &str) -> Result<Entry, String> {
-    store::open(SERVICE_NAME, device_id)
-        .map_err(|error| format!("无法访问 WiFi 系统加密凭据库：{error}"))
+pub async fn load_pairing_pin(id: &str) -> Result<Option<Zeroizing<String>>, String> {
+    Store::in_app_data()?
+        .with_pin(id, |_, pin| pin.load())
+        .await
 }
 
-pub async fn load_pairing_pin(device_id: &str) -> Result<Option<Zeroizing<String>>, String> {
-    let device_id = device_id.to_owned();
-    tokio::task::spawn_blocking(move || {
-        let entry = entry(&device_id)?;
-        match entry.get_password() {
-            Ok(pin) => Ok(Some(Zeroizing::new(pin))),
-            Err(KeyringError::NoEntry) => Ok(None),
-            Err(error) => Err(format!("无法读取 WiFi 系统加密凭据：{error}")),
-        }
-    })
-    .await
-    .map_err(|error| format!("读取 WiFi 系统加密凭据任务失败：{error}"))?
+pub async fn store_pairing_pin(id: &str, pairing_pin: &str) -> Result<(), String> {
+    let value = Zeroizing::new(pairing_pin.to_owned());
+    Store::in_app_data()?
+        .with_pin(id, move |_, pin| pin.set(Some(value.as_str())))
+        .await
 }
 
-pub async fn store_pairing_pin(device_id: &str, pairing_pin: &str) -> Result<(), String> {
-    let device_id = device_id.to_owned();
-    let pairing_pin = Zeroizing::new(pairing_pin.to_owned());
-    tokio::task::spawn_blocking(move || {
-        entry(&device_id)?
-            .set_password(pairing_pin.as_str())
-            .map_err(|error| format!("无法写入 WiFi 系统加密凭据：{error}"))
-    })
-    .await
-    .map_err(|error| format!("写入 WiFi 系统加密凭据任务失败：{error}"))?
+pub async fn delete_pairing_pin(id: &str) -> Result<(), String> {
+    Store::in_app_data()?
+        .with_pin(id, |_, pin| pin.set(None))
+        .await
 }
 
-pub async fn delete_pairing_pin(device_id: &str) -> Result<(), String> {
-    let device_id = device_id.to_owned();
-    tokio::task::spawn_blocking(move || {
-        let entry = entry(&device_id)?;
-        match entry.delete_credential() {
-            Ok(()) | Err(KeyringError::NoEntry) => Ok(()),
-            Err(error) => Err(format!("无法删除 WiFi 系统加密凭据：{error}")),
-        }
-    })
-    .await
-    .map_err(|error| format!("删除 WiFi 系统加密凭据任务失败：{error}"))?
+pub async fn invalidate_pairing_pin(id: &str, rejected: &str) -> Result<(), String> {
+    let rejected = Zeroizing::new(rejected.to_owned());
+    Store::in_app_data()?
+        .with_pin(id, move |_, pin| {
+            if pin.load()?.as_deref() == Some(&rejected) {
+                pin.set(None)?;
+            }
+            Ok(())
+        })
+        .await
 }
 
 #[cfg(test)]

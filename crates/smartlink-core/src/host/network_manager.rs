@@ -129,10 +129,10 @@ async fn active_connection_for_device(
     .map_err(|_| "NetworkManager 无法读取当前 WiFi 连接".to_string())
 }
 
-async fn active_ssid(
-    connection: &Connection,
+async fn active_access_point<'a>(
+    connection: &'a Connection,
     device_path: &OwnedObjectPath,
-) -> Result<String, String> {
+) -> Result<Proxy<'a>, String> {
     let wireless = Proxy::new(
         connection,
         NM_DESTINATION,
@@ -145,14 +145,17 @@ async fn active_ssid(
         .get_property("ActiveAccessPoint")
         .await
         .map_err(|_| "NetworkManager 无法读取当前 WiFi 热点".to_string())?;
-    let access_point = Proxy::new(
+    Proxy::new(
         connection,
         NM_DESTINATION,
-        access_point.as_str(),
+        access_point,
         NM_ACCESS_POINT_INTERFACE,
     )
     .await
-    .map_err(|_| "NetworkManager 当前 WiFi 热点不可用".to_string())?;
+    .map_err(|_| "NetworkManager 当前 WiFi 热点不可用".to_string())
+}
+
+async fn access_point_ssid(access_point: &Proxy<'_>) -> Result<String, String> {
     let ssid: Vec<u8> = access_point
         .get_property("Ssid")
         .await
@@ -201,10 +204,32 @@ async fn current_wifi_with_connection(
         .get_property("Connection")
         .await
         .map_err(|_| "NetworkManager 无法读取当前 WiFi 恢复配置".to_string())?;
+    let access_point = active_access_point(connection, &device_path).await?;
     Ok(Some(ActiveWifi {
-        ssid: active_ssid(connection, &device_path).await?,
+        ssid: access_point_ssid(&access_point).await?,
         profile_path: profile_path.to_string(),
     }))
+}
+
+pub(crate) fn current_wifi_is_24ghz(expected_ssid: &str) -> Result<bool, String> {
+    block_on(async {
+        let connection = connection().await?;
+        let device = connected_wifi_device(&connection)
+            .await?
+            .ok_or_else(|| "NetworkManager 未找到当前 WiFi".to_string())?;
+        let access_point = active_access_point(&connection, &device).await?;
+        if access_point_ssid(&access_point).await? != expected_ssid {
+            return Err("NetworkManager 当前 WiFi 已发生变化".to_string());
+        }
+        let frequency_mhz: u32 = access_point
+            .get_property("Frequency")
+            .await
+            .map_err(|_| "NetworkManager 无法读取当前 WiFi 频率".to_string())?;
+        if frequency_mhz == 0 {
+            return Err("NetworkManager 未提供当前 WiFi 频率".to_string());
+        }
+        Ok((2400..=2500).contains(&frequency_mhz))
+    })
 }
 
 pub(crate) fn current_password(expected_ssid: &str) -> Result<Zeroizing<String>, String> {

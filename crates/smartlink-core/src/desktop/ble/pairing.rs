@@ -1,6 +1,6 @@
 //! 管理会话认证、短期配对码和系统凭据的复用规则。
 
-use smartlink_protocol::cpr::FrameType;
+use smartlink_protocol::common::FrameType;
 use smartlink_storage::trust;
 
 use super::DesktopBleSession;
@@ -114,7 +114,8 @@ pub(super) async fn resolve_pairing_pin(
         return Err(pairing_pin_required("首次连接需要输入设备 PIN"));
     }
 
-    let pairing_pin = trust::credentials::bluetooth::load_pairing_pin(&request.peripheral_id)
+    let pairing_pin = trust::bluetooth::Store::in_app_data()?
+        .trusted_pin(&request.peripheral_id)
         .await
         .map_err(|error| {
             pairing_pin_required(format!("无法读取加密凭据，请重新输入 PIN：{error}"))

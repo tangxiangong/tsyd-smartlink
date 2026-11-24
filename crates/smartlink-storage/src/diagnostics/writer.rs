@@ -16,7 +16,7 @@ use std::{
 use chrono::Local;
 use serde_json::{Value, json};
 
-use super::redaction::sanitize_text;
+use super::redaction::{sanitize_text, sanitize_value};
 use super::{Command, Context, Health, MAX_TOTAL_BYTES, RETENTION_DAYS, Record};
 
 const LOG_FILE_PREFIX: &str = "smartlink-diagnostic";
@@ -262,9 +262,9 @@ impl Store {
             pid: std::process::id(),
             uptime_ms: 0,
             level: level.into(),
-            event: name.into(),
+            event: sanitize_text(name),
             context: Context::default(),
-            fields,
+            fields: sanitize_value(fields),
         })?;
         Ok(0)
     }

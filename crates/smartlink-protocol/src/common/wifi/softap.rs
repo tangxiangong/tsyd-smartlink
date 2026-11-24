@@ -21,12 +21,19 @@ pub struct SoftApIdentity {
 }
 
 impl SoftApIdentity {
+    pub const SSID_PREFIX: &'static str = "TS-";
+
+    /// Derives the device hotspot passphrase from its pairing PIN.
+    pub fn psk_from_pin(pin: &str) -> Zeroizing<String> {
+        Zeroizing::new(format!("TSYD{pin}"))
+    }
+
     /// 从设备配网热点名称解析产品标识。
     pub fn from_ssid(ssid: &str) -> Result<Self, InvalidSoftApSsid> {
         let ssid = ssid.trim();
         let identity = ssid.strip_suffix("-SETUP").ok_or(InvalidSoftApSsid)?;
         if ssid.len() > 32
-            || !identity.starts_with("TS-")
+            || !identity.starts_with(Self::SSID_PREFIX)
             || identity.len() <= 3
             || !identity
                 .bytes()
@@ -57,7 +64,7 @@ impl SoftApIdentity {
         Ok(Self {
             product_suffix: product_suffix.to_owned(),
             ssid: ssid.to_owned(),
-            psk: Zeroizing::new(format!("TSYD{pin}")),
+            psk: Self::psk_from_pin(pin),
         })
     }
 

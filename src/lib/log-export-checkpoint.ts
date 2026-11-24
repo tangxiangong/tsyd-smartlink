@@ -1,5 +1,5 @@
 import type { Locale } from "./i18n";
-import type { LogExportContext, LogExportFormat } from "./commands";
+import type { LogExportContext, LogExportFileOwnership, LogExportFormat } from "./commands";
 import type { HistoryCursor, HistoryFilters } from "./types";
 
 export type LogExportCheckpointStatus = "running" | "paused" | "interrupted";
@@ -11,6 +11,7 @@ export type LogExportCheckpoint = {
   deviceKey: string;
   path: string;
   format: LogExportFormat;
+  fileOwnership?: LogExportFileOwnership;
   cursor: HistoryCursor | null;
   committedBytes: number;
   readComplete: boolean;
@@ -149,6 +150,7 @@ function isCheckpoint(value: unknown): value is LogExportCheckpoint {
     typeof checkpoint.deviceKey === "string" &&
     typeof checkpoint.path === "string" && checkpoint.path.length > 0 &&
     ["csv", "txt", "xlsx"].includes(checkpoint.format ?? "") &&
+    (checkpoint.fileOwnership === undefined || isFileOwnership(checkpoint.fileOwnership)) &&
     isCursor(checkpoint.cursor) &&
     isNonNegativeInteger(checkpoint.committedBytes) &&
     typeof checkpoint.readComplete === "boolean" &&
@@ -163,6 +165,14 @@ function isCheckpoint(value: unknown): value is LogExportCheckpoint {
     (checkpoint.context.profileId !== 3 || checkpoint.recordOrder === "newest-first") &&
     ["running", "paused", "interrupted"].includes(checkpoint.status ?? "")
   );
+}
+
+function isFileOwnership(value: unknown): value is LogExportFileOwnership {
+  if (!value || typeof value !== "object") return false;
+  const { stream, workbook, workbookToken } = value as Partial<LogExportFileOwnership>;
+  return typeof stream === "string" && stream.length > 0 && stream.length <= 256 &&
+    (workbook === null || (typeof workbook === "string" && workbook.length > 0 && workbook.length <= 256)) &&
+    (workbookToken === null || (typeof workbookToken === "string" && workbookToken.length === 36));
 }
 
 export function estimateLogExportRemainingSeconds(

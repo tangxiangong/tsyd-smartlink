@@ -60,6 +60,20 @@ fn softap_platform_service_available() -> bool {
     true
 }
 
+#[cfg(target_os = "ios")]
+fn prefix_softap_join_supported() -> bool {
+    unsafe extern "C" {
+        fn smartlink_supports_prefix_hotspot_join() -> bool;
+    }
+    // SAFETY: this native function only checks the compile target and OS version.
+    unsafe { smartlink_supports_prefix_hotspot_join() }
+}
+
+#[cfg(not(target_os = "ios"))]
+fn prefix_softap_join_supported() -> bool {
+    false
+}
+
 pub async fn wifi_onboarding_capabilities(
     request: WifiOnboardingGenerationRequest,
     diagnostic_context: Option<diagnostics::Context>,
@@ -88,8 +102,9 @@ pub async fn wifi_onboarding_capabilities(
                     .ok()
                     .and_then(Result::ok)
                     .unwrap_or(false);
-            let softap_platform_service_available =
-                tokio::task::spawn_blocking(softap_platform_service_available)
+            let prefix_softap_join_available = prefix_softap_join_supported();
+            let softap_platform_service_available = prefix_softap_join_available
+                || tokio::task::spawn_blocking(softap_platform_service_available)
                     .await
                     .unwrap_or(false);
             let interfaces = tokio::task::spawn_blocking(interfaces::enumerate_ipv4_interfaces)
@@ -132,6 +147,8 @@ pub async fn wifi_onboarding_capabilities(
                 generation: request.generation,
                 bluetooth_adapter_available,
                 wifi_adapter_available,
+                prefix_soft_ap_join_available: prefix_softap_join_available
+                    && softap_reason.is_none(),
                 current_wifi_password_saved: match current_wifi_ssid.as_deref() {
                     Some(ssid) if cfg!(any(target_os = "ios", target_os = "android")) => {
                         passwords::load(ssid).await.ok().flatten().is_some()
@@ -248,6 +265,16 @@ pub async fn wifi_onboarding_start(
         onboarding_state.prepare(generation, request.method())?;
         onboarding_state.set_phase(generation, WifiOnboardingPhase::Provisioning)?;
         let operation = async {
+            let prefix_join_requested = matches!(
+                &request,
+                WifiOnboardingStartRequest::Softap {
+                    soft_ap_ssid: None,
+                    ..
+                }
+            );
+            if prefix_join_requested && !prefix_softap_join_supported() {
+                return Err(mobile_method_unavailable());
+            }
             if let WifiOnboardingStartRequest::Softap { pairing_pin, .. } = &request {
                 crate::desktop::wifi::validate_pairing_pin(pairing_pin).map_err(|_| {
                     WifiOnboardingErrorDto::new(
@@ -264,22 +291,26 @@ pub async fn wifi_onboarding_start(
                     MobileWifiOnboardingInput::Password { expected_ssid, .. }
                     | MobileWifiOnboardingInput::SavedPassword { expected_ssid },
                 ) => {
-                    let name = match &request {
+                    let device_name = match &request {
                         WifiOnboardingStartRequest::Ble {
                             advertised_name, ..
-                        } => advertised_name,
-                        WifiOnboardingStartRequest::Softap { soft_ap_ssid, .. } => soft_ap_ssid,
+                        } => Some(advertised_name.as_str()),
+                        WifiOnboardingStartRequest::Softap { soft_ap_ssid, .. } => {
+                            soft_ap_ssid.as_deref()
+                        }
                     };
-                    if mobile_wifi_provisioning(name, None)
-                        != Some(MobileWifiProvisioning::Credentials)
-                    {
+                    // Prefix association discovers the device model before the credential transaction.
+                    if device_name.is_some_and(|name| {
+                        mobile_wifi_provisioning(name, None)
+                            != Some(MobileWifiProvisioning::Credentials)
+                    }) {
                         return Err(mobile_method_unavailable());
                     }
                     let current = host::wifi::current_wifi_network()
                         .await
                         .map_err(|_| mobile_network_changed())?;
                     if matches!(&request, WifiOnboardingStartRequest::Softap { soft_ap_ssid, .. }
-                        if soft_ap_ssid == &current.ssid)
+                        if soft_ap_ssid.as_deref() == Some(current.ssid.as_str()))
                     {
                         return Err(mobile_network_changed());
                     }
@@ -342,6 +373,12 @@ pub async fn wifi_onboarding_start(
                 )
             })?;
             onboarding_state.ensure_current(generation)?;
+            if prefix_join_requested
+                && softap::onboarding::parse_softap_product_suffix(&target_credentials.ssid)
+                    .is_some()
+            {
+                return Err(mobile_network_changed());
+            }
             softap::transport::validate_credentials(
                 target_credentials.ssid.as_bytes(),
                 target_credentials.password.as_bytes(),
@@ -428,7 +465,7 @@ pub async fn wifi_onboarding_start(
                         platform_state,
                         softap::onboarding::SoftApOnboardingRequest {
                             generation,
-                            soft_ap_ssid,
+                            soft_ap_ssid: soft_ap_ssid.as_deref(),
                             pairing_pin,
                             target_ssid: target_credentials.ssid.as_str(),
                             target_password: target_credentials.password.as_str(),

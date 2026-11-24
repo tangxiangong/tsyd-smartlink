@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::diagnostics;
 
 use self::files::{
-    abort_export_file, append_export_records, create_export_file, export_file_length,
-    finish_export_file, truncate_export_file,
+    abort_export_file, append_export_records, create_export_file, finish_export_file,
+    truncate_export_file,
 };
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -84,6 +84,21 @@ pub struct ExportStartRequest {
     format: ExportFormat,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportFileOwnership {
+    stream: String,
+    workbook: Option<String>,
+    workbook_token: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportStartResult {
+    committed_bytes: u64,
+    file_ownership: ExportFileOwnership,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportAppendRequest {
@@ -92,6 +107,7 @@ pub struct ExportAppendRequest {
     locale: String,
     format: ExportFormat,
     context: ExportContext,
+    file_ownership: ExportFileOwnership,
 }
 
 #[derive(Debug, Deserialize)]
@@ -100,6 +116,7 @@ pub struct ExportFinishRequest {
     path: String,
     record_count: usize,
     format: ExportFormat,
+    file_ownership: ExportFileOwnership,
 }
 
 #[derive(Debug, Deserialize)]
@@ -107,6 +124,7 @@ pub struct ExportFinishRequest {
 pub struct ExportAbortRequest {
     path: String,
     format: ExportFormat,
+    file_ownership: Option<ExportFileOwnership>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -115,6 +133,7 @@ pub struct ExportTruncateRequest {
     path: String,
     format: ExportFormat,
     committed_bytes: u64,
+    file_ownership: ExportFileOwnership,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -156,17 +175,18 @@ pub fn export_machine_logs(
             total,
             &request.path,
         )?;
-        create_export_file(&request.path, &request.locale, request.format)?;
+        let opened = create_export_file(&request.path, &request.locale, request.format)?;
         if let Err(error) = append_export_records(
             &request.path,
             &request.logs,
             &request.locale,
             request.format,
             &request.context,
+            &opened.file_ownership,
         )
-        .and_then(|()| finish_export_file(&request.path, request.format))
+        .and_then(|_| finish_export_file(&request.path, request.format, &opened.file_ownership))
         {
-            return match abort_export_file(&request.path, request.format) {
+            return match abort_export_file(&request.path, request.format, &opened.file_ownership) {
                 Ok(()) => Err(error),
                 Err(cleanup) => Err(format!("{error}；{cleanup}")),
             };
@@ -197,15 +217,12 @@ pub fn export_machine_logs(
 pub fn start_machine_log_export(
     request: ExportStartRequest,
     diagnostic_context: Option<diagnostics::Context>,
-) -> Result<u64, String> {
+) -> Result<ExportStartResult, String> {
     diagnostics::operation_sync(
         "start_machine_log_export",
         diagnostic_context,
         false,
-        || {
-            create_export_file(&request.path, &request.locale, request.format)?;
-            export_file_length(&request.path, request.format)
-        },
+        || create_export_file(&request.path, &request.locale, request.format),
     )
 }
 
@@ -224,8 +241,8 @@ pub fn append_machine_log_export(
                 &request.locale,
                 request.format,
                 &request.context,
-            )?;
-            export_file_length(&request.path, request.format)
+                &request.file_ownership,
+            )
         },
     )
 }
@@ -239,7 +256,7 @@ pub fn finish_machine_log_export(
         diagnostic_context,
         false,
         || {
-            finish_export_file(&request.path, request.format)?;
+            finish_export_file(&request.path, request.format, &request.file_ownership)?;
             Ok(ExportLogsResult {
                 path: request.path,
                 record_count: request.record_count,
@@ -256,7 +273,12 @@ pub fn abort_machine_log_export(
         "abort_machine_log_export",
         diagnostic_context,
         false,
-        || abort_export_file(&request.path, request.format),
+        || {
+            if let Some(ownership) = request.file_ownership.as_ref() {
+                abort_export_file(&request.path, request.format, ownership)?;
+            }
+            Ok(())
+        },
     )
 }
 
@@ -268,7 +290,14 @@ pub fn truncate_machine_log_export(
         "truncate_machine_log_export",
         diagnostic_context,
         true,
-        || truncate_export_file(&request.path, request.format, request.committed_bytes),
+        || {
+            truncate_export_file(
+                &request.path,
+                request.format,
+                request.committed_bytes,
+                &request.file_ownership,
+            )
+        },
     )
 }
 
@@ -345,13 +374,14 @@ mod tests {
             }),
         };
 
-        create_export_file(&path_text, "zh-CN", ExportFormat::Csv).unwrap();
+        let started = create_export_file(&path_text, "zh-CN", ExportFormat::Csv).unwrap();
         append_export_records(
             &path_text,
             std::slice::from_ref(&log),
             "zh-CN",
             ExportFormat::Csv,
             &test_export_context(),
+            &started.file_ownership,
         )
         .unwrap();
         append_export_records(
@@ -360,6 +390,7 @@ mod tests {
             "zh-CN",
             ExportFormat::Csv,
             &test_export_context(),
+            &started.file_ownership,
         )
         .unwrap();
         let exported = std::fs::read_to_string(&path).unwrap();
@@ -403,24 +434,28 @@ mod tests {
             }),
         };
 
-        create_export_file(&path_text, "zh-CN", ExportFormat::Csv).unwrap();
-        let committed_bytes = export_file_length(&path_text, ExportFormat::Csv).unwrap();
+        let started = create_export_file(&path_text, "zh-CN", ExportFormat::Csv).unwrap();
+        let committed_bytes = started.committed_bytes;
         append_export_records(
             &path_text,
             &[log],
             "zh-CN",
             ExportFormat::Csv,
             &test_export_context(),
+            &started.file_ownership,
         )
         .unwrap();
-        assert!(export_file_length(&path_text, ExportFormat::Csv).unwrap() > committed_bytes);
+        assert!(path.metadata().unwrap().len() > committed_bytes);
 
-        truncate_export_file(&path_text, ExportFormat::Csv, committed_bytes).unwrap();
+        truncate_export_file(
+            &path_text,
+            ExportFormat::Csv,
+            committed_bytes,
+            &started.file_ownership,
+        )
+        .unwrap();
 
-        assert_eq!(
-            export_file_length(&path_text, ExportFormat::Csv).unwrap(),
-            committed_bytes
-        );
+        assert_eq!(path.metadata().unwrap().len(), committed_bytes);
         assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 1);
         std::fs::remove_file(path).unwrap();
     }
@@ -454,13 +489,14 @@ mod tests {
             }),
         };
 
-        create_export_file(&path_text, "zh-CN", ExportFormat::Txt).unwrap();
+        let started = create_export_file(&path_text, "zh-CN", ExportFormat::Txt).unwrap();
         append_export_records(
             &path_text,
             &[log],
             "zh-CN",
             ExportFormat::Txt,
             &test_export_context(),
+            &started.file_ownership,
         )
         .unwrap();
         let exported = std::fs::read_to_string(&path).unwrap();
@@ -499,17 +535,18 @@ mod tests {
             }),
         };
 
-        create_export_file(&path_text, "zh-CN", ExportFormat::Xlsx).unwrap();
+        let started = create_export_file(&path_text, "zh-CN", ExportFormat::Xlsx).unwrap();
         append_export_records(
             &path_text,
             &[log],
             "zh-CN",
             ExportFormat::Xlsx,
             &test_export_context(),
+            &started.file_ownership,
         )
         .unwrap();
-        finish_export_file(&path_text, ExportFormat::Xlsx).unwrap();
-        finish_export_file(&path_text, ExportFormat::Xlsx).unwrap();
+        finish_export_file(&path_text, ExportFormat::Xlsx, &started.file_ownership).unwrap();
+        finish_export_file(&path_text, ExportFormat::Xlsx, &started.file_ownership).unwrap();
 
         let mut workbook = open_workbook_auto(&path).unwrap();
         let worksheet = workbook.worksheet_range("设备日志").unwrap();
@@ -531,9 +568,9 @@ mod tests {
         ));
         let path_text = path.to_string_lossy();
         std::fs::write(&path, b"existing workbook").unwrap();
-        create_export_file(&path_text, "zh-CN", ExportFormat::Xlsx).unwrap();
+        let started = create_export_file(&path_text, "zh-CN", ExportFormat::Xlsx).unwrap();
 
-        abort_export_file(&path_text, ExportFormat::Xlsx).unwrap();
+        abort_export_file(&path_text, ExportFormat::Xlsx, &started.file_ownership).unwrap();
 
         assert_eq!(std::fs::read(&path).unwrap(), b"existing workbook");
         assert!(!export_write_path(&path_text, ExportFormat::Xlsx).exists());
@@ -549,15 +586,18 @@ mod tests {
         let path_text = path.to_string_lossy();
         let rows_path = export_write_path(&path_text, ExportFormat::Xlsx);
         std::fs::write(&path, b"existing workbook").unwrap();
+        let started = create_export_file(&path_text, "zh-CN", ExportFormat::Xlsx).unwrap();
         let invalid_rows = b"header\tsecond column\nmissing column\n";
         std::fs::write(&rows_path, invalid_rows).unwrap();
 
-        assert!(finish_export_file(&path_text, ExportFormat::Xlsx).is_err());
+        assert!(
+            finish_export_file(&path_text, ExportFormat::Xlsx, &started.file_ownership).is_err()
+        );
         assert_eq!(std::fs::read(&path).unwrap(), b"existing workbook");
         assert_eq!(std::fs::read(&rows_path).unwrap(), invalid_rows);
 
         std::fs::write(&rows_path, b"header\tsecond column\ndata\tmore data\n").unwrap();
-        finish_export_file(&path_text, ExportFormat::Xlsx).unwrap();
+        finish_export_file(&path_text, ExportFormat::Xlsx, &started.file_ownership).unwrap();
         assert!(!rows_path.exists());
         assert!(std::fs::read(&path).unwrap().starts_with(b"PK\x03\x04"));
         std::fs::remove_file(path).unwrap();

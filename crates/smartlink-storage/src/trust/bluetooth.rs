@@ -24,6 +24,79 @@ pub struct Store {
 }
 
 impl Store {
+    pub(super) async fn with_pin<T: Send + 'static>(
+        self,
+        id: &str,
+        operation: impl FnOnce(&Self, &super::credentials::PairingPin) -> Result<T, String>
+        + Send
+        + 'static,
+    ) -> Result<T, String> {
+        let id = id.to_owned();
+        tokio::task::spawn_blocking(move || {
+            super::with_ledger_lock(&self.path, || {
+                let pin = super::credentials::PairingPin::open(
+                    super::credentials::bluetooth::SERVICE_NAME,
+                    &id,
+                )?;
+                operation(&self, &pin)
+            })
+        })
+        .await
+        .map_err(|e| format!("设备信任记录操作失败：{e}"))?
+    }
+
+    pub async fn remember(
+        self,
+        record: Record,
+        pairing_pin: &str,
+        provided: bool,
+    ) -> Result<(), String> {
+        let value = zeroize::Zeroizing::new(pairing_pin.to_owned());
+        let id = record.peripheral_id.clone();
+        self.with_pin(&id, move |store, pin| {
+            if provided {
+                pin.update_with(Some(value.as_str()), || store.upsert_locked(record))?;
+            } else {
+                if !store.load()?.devices.iter().any(|existing| {
+                    existing.trusted && existing.peripheral_id == record.peripheral_id
+                }) || pin.load()?.as_deref() != Some(&value)
+                {
+                    return Err(
+                        "PAIRING_PIN_REQUIRED:已保存的蓝牙信任记录已变化，请重新配对".to_string(),
+                    );
+                }
+                store.upsert_locked(record)?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn forget(self, id: &str) -> Result<(), String> {
+        let peripheral_id = id.to_owned();
+        self.with_pin(id, move |store, pin| {
+            pin.update_with(None, || store.remove_locked(&peripheral_id).map(|_| ()))
+        })
+        .await
+    }
+
+    pub async fn trusted_pin(self, id: &str) -> Result<Option<zeroize::Zeroizing<String>>, String> {
+        let peripheral_id = id.to_owned();
+        self.with_pin(id, move |store, pin| {
+            if store
+                .load()?
+                .devices
+                .iter()
+                .any(|record| record.trusted && record.peripheral_id == peripheral_id)
+            {
+                pin.load()
+            } else {
+                Ok(None)
+            }
+        })
+        .await
+    }
+
     /// 定位应用数据目录下的蓝牙信任台账。
     pub fn in_app_data() -> Result<Self, String> {
         let path = super::data_dir()
@@ -62,6 +135,10 @@ impl Store {
     }
 
     pub fn upsert(&self, record: Record) -> Result<Snapshot, String> {
+        super::with_ledger_lock(&self.path, || self.upsert_locked(record))
+    }
+
+    fn upsert_locked(&self, record: Record) -> Result<Snapshot, String> {
         let mut file = self.load()?;
         if let Some(existing) = file
             .devices
@@ -80,6 +157,10 @@ impl Store {
     }
 
     pub fn remove(&self, peripheral_id: &str) -> Result<bool, String> {
+        super::with_ledger_lock(&self.path, || self.remove_locked(peripheral_id))
+    }
+
+    fn remove_locked(&self, peripheral_id: &str) -> Result<bool, String> {
         let mut file = self.load()?;
         let original_len = file.devices.len();
         file.devices

@@ -1,12 +1,13 @@
 //! 校验实时报警事件、级别和日志目录，提供设备事件摘要。
+//!
 
-use serde::Serialize;
+use crate::common::LogLevel;
 
-use crate::cpr::alarms::{
+use crate::common::{ProtocolError, read_u16_le};
+use crate::devices::cpr::alarms::{
     active_alarm_live_details_valid, log_event_label, log_event_summary, log_module_label,
 };
-use crate::cpr::optical_alarm::optical_alarm_live_valid;
-use crate::cpr::{ProtocolError, read_u16_le};
+use crate::devices::cpr::optical_alarm::optical_alarm_live_valid;
 
 const LOG_EVENT_PAYLOAD_LEN: usize = 8;
 const LOG_EVENT_LEVEL_OFFSET: usize = 0;
@@ -22,31 +23,6 @@ pub const SUPPORTED_LOG_EVENT_CODES: &[u16] = &[
     0x0604, 0x0605, 0x0606, 0x0607, 0x0608, 0x0609, 0x060a, 0x060b, 0x0701, 0x0702, 0x0703, 0x0704,
     0x0705, 0x0706, 0x0707, 0x0708, 0x0709, 0x070a,
 ];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum AlarmLifecycle {
-    Active,
-    Transient,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LogLevel {
-    Warn,
-    Error,
-}
-
-impl TryFrom<u8> for LogLevel {
-    type Error = ProtocolError;
-
-    fn try_from(value: u8) -> Result<Self, ProtocolError> {
-        match value {
-            1 => Ok(Self::Warn),
-            2 => Ok(Self::Error),
-            _ => Err(ProtocolError::InvalidPayload),
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LogEventPayload {
@@ -106,7 +82,8 @@ impl LogEventPayload {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cpr::{FrameType, StatusPayload, StoredLogPayload};
+    use crate::common::{AlarmLifecycle, FrameType, StoredLogPayload};
+    use crate::devices::cpr::StatusPayload;
 
     #[test]
     fn alarm_lifecycle_serializes_with_protocol_names() {
@@ -187,7 +164,7 @@ mod tests {
             Err(ProtocolError::InvalidPayload)
         );
         assert_eq!(
-            StoredLogPayload::decode(&stored),
+            StoredLogPayload::decode_for_profile(crate::common::CPR_PROFILE_ID, &stored),
             Err(ProtocolError::InvalidPayload)
         );
     }
@@ -202,7 +179,7 @@ mod tests {
             Err(ProtocolError::InvalidPayload)
         );
         assert_eq!(
-            StoredLogPayload::decode(&stored),
+            StoredLogPayload::decode_for_profile(crate::common::CPR_PROFILE_ID, &stored),
             Err(ProtocolError::InvalidPayload)
         );
     }

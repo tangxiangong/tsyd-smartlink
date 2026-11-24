@@ -212,20 +212,13 @@ describe("infusion visualization", () => {
     }, 60)).toBe(37);
   });
 
-  test("provides eight mock programming stages", () => {
-    const state = createInfusionPumpModuleState().state as {
-      telemetry: {
-        currentStage: number;
-        flowRateMlPerHour: number;
-        programStages: Array<{ id: number; flowRate: string }>;
-      };
-    };
-
-    expect(state.telemetry.programStages).toHaveLength(8);
-    const currentStage = state.telemetry.programStages.find(
-      (stage) => stage.id === state.telemetry.currentStage,
-    );
-    expect(currentStage?.flowRate).toBe(`${state.telemetry.flowRateMlPerHour} mL/h`);
+  test("starts a device session with unknown measurements and no synthetic records", () => {
+    const { state, summary } = createInfusionPumpModuleState();
+    expect(summary.runState).toBe("unknown");
+    expect(state).toMatchObject({
+      logs: [],
+      telemetry: { flowRateMlPerHour: null, presetVolumeMl: null, accumulatedVolumeMl: null, programStages: [] },
+    });
   });
 });
 

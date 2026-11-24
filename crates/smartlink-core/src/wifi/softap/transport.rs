@@ -22,9 +22,9 @@ use crate::wifi::onboarding::{
     WifiOnboardingErrorField, WifiOnboardingState, valid_device_ipv4,
 };
 use smartlink_protocol::{
-    cpr::{CprFrame, FrameType, SetupAuthChallengePayload, wifi_provision_ack_frame},
-    device::{DeviceFrame, MAX_PAYLOAD_LEN},
-    wifi::envelope::{WifiEnvelopeParser, encode_wifi_envelope},
+    common::device::{DeviceFrame, MAX_PAYLOAD_LEN},
+    common::wifi::envelope::{WifiEnvelopeParser, encode_wifi_envelope},
+    common::{FrameType, ProductFrame, SetupAuthChallengePayload, wifi_provision_ack_frame},
 };
 
 const TCP_CONNECT_ATTEMPT: Duration = Duration::from_secs(2);
@@ -42,7 +42,7 @@ const REQUEST_SEQ_MAX: u8 = 0x7F;
 pub(crate) struct SoftApTcpSession {
     stream: TcpStream,
     parser: WifiEnvelopeParser,
-    pending: VecDeque<CprFrame>,
+    pending: VecDeque<ProductFrame>,
     next_seq: u8,
     profile_id: u16,
 }
@@ -312,9 +312,13 @@ impl SoftApTcpSession {
         generation: u64,
     ) -> Result<(), WifiOnboardingErrorDto> {
         let seq = self.take_seq();
-        let frame =
-            CprFrame::new_for_profile(self.profile_id, FrameType::WifiProvisionCommit, seq, &[])
-                .map_err(|_| WifiOnboardingErrorDto::internal())?;
+        let frame = ProductFrame::new_for_profile(
+            self.profile_id,
+            FrameType::WifiProvisionCommit,
+            seq,
+            &[],
+        )
+        .map_err(|_| WifiOnboardingErrorDto::internal())?;
         self.write_frame(state, generation, &frame).await
     }
 
@@ -329,13 +333,11 @@ impl SoftApTcpSession {
             "softap.protocol.cancel",
             &format!("device_session_id={session_id} reason={reason} seq={seq}"),
         );
-        let base = smartlink_protocol::cpr::wifi_onboarding_cancel_frame(seq, session_id, reason)
-            .map_err(|_| WifiOnboardingErrorDto::internal())?;
-        let frame = CprFrame::new_for_profile(
+        let frame = smartlink_protocol::common::wifi_onboarding_cancel_frame(
             self.profile_id,
-            base.frame_type(),
-            base.seq(),
-            base.payload(),
+            seq,
+            session_id,
+            reason,
         )
         .map_err(|_| WifiOnboardingErrorDto::internal())?;
         let raw = Zeroizing::new(frame.encode());
@@ -354,7 +356,7 @@ impl SoftApTcpSession {
         payload: &[u8],
         expected: &[FrameType],
         wait_duration: Duration,
-    ) -> Result<CprFrame, WifiOnboardingErrorDto> {
+    ) -> Result<ProductFrame, WifiOnboardingErrorDto> {
         let seq = self.take_seq();
         diagnostics::event(
             "DEBUG",
@@ -364,7 +366,7 @@ impl SoftApTcpSession {
                 wait_duration.as_millis()
             ),
         );
-        let mut frame = CprFrame::new_for_profile(self.profile_id, frame_type, seq, payload)
+        let mut frame = ProductFrame::new_for_profile(self.profile_id, frame_type, seq, payload)
             .map_err(|_| WifiOnboardingErrorDto::internal())?;
         let write_result = self.write_frame(state, generation, &frame).await;
         frame.zeroize_payload();
@@ -377,7 +379,7 @@ impl SoftApTcpSession {
         &mut self,
         state: &WifiOnboardingState,
         generation: u64,
-        frame: &CprFrame,
+        frame: &ProductFrame,
     ) -> Result<(), WifiOnboardingErrorDto> {
         state.ensure_current(generation)?;
         let raw = Zeroizing::new(frame.encode());
@@ -406,7 +408,7 @@ impl SoftApTcpSession {
         seq: u8,
         expected: &[FrameType],
         wait_duration: Duration,
-    ) -> Result<CprFrame, WifiOnboardingErrorDto> {
+    ) -> Result<ProductFrame, WifiOnboardingErrorDto> {
         let deadline = Instant::now() + wait_duration;
         loop {
             state.ensure_current(generation)?;
@@ -457,7 +459,7 @@ impl SoftApTcpSession {
                         let frame = decoded
                             .map_err(|_| WifiOnboardingErrorDto::internal())
                             .and_then(|frame: DeviceFrame| {
-                                CprFrame::try_from(&frame)
+                                ProductFrame::try_from(&frame)
                                     .map_err(|_| WifiOnboardingErrorDto::internal())
                             })?;
                         if frame.profile_id() == self.profile_id {
@@ -627,16 +629,10 @@ impl SoftApUdpSession {
         );
         let parsed = parse_provision_result(result.payload())
             .map_err(SoftApProvisionResultError::Definitive)?;
-        let base_ack = wifi_provision_ack_frame(result.seq(), session_id).map_err(|_| {
-            SoftApProvisionResultError::Definitive(WifiOnboardingErrorDto::internal())
-        })?;
-        let ack = CprFrame::new_for_profile(
-            self.profile_id,
-            base_ack.frame_type(),
-            base_ack.seq(),
-            base_ack.payload(),
-        )
-        .map_err(|_| SoftApProvisionResultError::Definitive(WifiOnboardingErrorDto::internal()))?;
+        let ack =
+            wifi_provision_ack_frame(self.profile_id, result.seq(), session_id).map_err(|_| {
+                SoftApProvisionResultError::Definitive(WifiOnboardingErrorDto::internal())
+            })?;
         for attempt in 0..3 {
             self.send_frame(state, generation, &ack)
                 .await
@@ -656,9 +652,9 @@ impl SoftApUdpSession {
         payload: &[u8],
         expected: &[FrameType],
         deadline: Instant,
-    ) -> Result<CprFrame, WifiOnboardingErrorDto> {
+    ) -> Result<ProductFrame, WifiOnboardingErrorDto> {
         let seq = self.take_seq();
-        let frame = CprFrame::new_for_profile(self.profile_id, frame_type, seq, payload)
+        let frame = ProductFrame::new_for_profile(self.profile_id, frame_type, seq, payload)
             .map_err(|_| WifiOnboardingErrorDto::internal())?;
         let raw = Zeroizing::new(frame.encode());
         let encoded = Zeroizing::new(encode_wifi_envelope(raw.as_slice()));
@@ -717,8 +713,8 @@ impl SoftApUdpSession {
             for decoded in parser.push_bytes(&bytes[..length]) {
                 let decoded: DeviceFrame =
                     decoded.map_err(|_| WifiOnboardingErrorDto::internal())?;
-                let response =
-                    CprFrame::try_from(&decoded).map_err(|_| WifiOnboardingErrorDto::internal())?;
+                let response = ProductFrame::try_from(&decoded)
+                    .map_err(|_| WifiOnboardingErrorDto::internal())?;
                 if response.profile_id() != self.profile_id {
                     continue;
                 }
@@ -737,7 +733,7 @@ impl SoftApUdpSession {
         &self,
         state: &WifiOnboardingState,
         generation: u64,
-        frame: &CprFrame,
+        frame: &ProductFrame,
     ) -> Result<(), WifiOnboardingErrorDto> {
         state.ensure_current(generation)?;
         let target = self.peer.ok_or_else(network_unreachable)?;
@@ -820,7 +816,7 @@ fn parse_provision_result(
 mod tests {
     use super::*;
 
-    async fn decode_udp_frame(bytes: &[u8]) -> CprFrame {
+    async fn decode_udp_frame(bytes: &[u8]) -> ProductFrame {
         let mut parser = WifiEnvelopeParser::new();
         let decoded = parser
             .push_bytes(bytes)
@@ -828,10 +824,10 @@ mod tests {
             .next()
             .unwrap()
             .unwrap();
-        CprFrame::try_from(&decoded).unwrap()
+        ProductFrame::try_from(&decoded).unwrap()
     }
 
-    async fn send_udp_frame(socket: &UdpSocket, target: std::net::SocketAddr, frame: CprFrame) {
+    async fn send_udp_frame(socket: &UdpSocket, target: std::net::SocketAddr, frame: ProductFrame) {
         let encoded = encode_wifi_envelope(&frame.encode());
         socket.send_to(&encoded, target).await.unwrap();
     }
@@ -882,7 +878,7 @@ mod tests {
                     send_udp_frame(
                         &server,
                         peer,
-                        CprFrame::new_for_profile(
+                        ProductFrame::new_for_profile(
                             profile_id,
                             FrameType::AuthResult,
                             auth.seq(),
@@ -901,7 +897,7 @@ mod tests {
                     send_udp_frame(
                         &server,
                         peer,
-                        CprFrame::new_for_profile(
+                        ProductFrame::new_for_profile(
                             profile_id,
                             FrameType::SetupAuthChallenge,
                             begin.seq(),
@@ -918,7 +914,7 @@ mod tests {
                     send_udp_frame(
                         &server,
                         peer,
-                        CprFrame::new_for_profile(
+                        ProductFrame::new_for_profile(
                             profile_id,
                             FrameType::WifiProvisionResult,
                             commit.seq(),

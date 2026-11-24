@@ -1,37 +1,54 @@
 //! 日志文件编码、分批写入、断点恢复及 XLSX 封装。
 
 use std::{
-    fs::{File, OpenOptions},
-    io::{self, BufWriter, Write},
+    fs::{self, File, Metadata, OpenOptions},
+    io::{self, BufWriter, Read, Write},
     path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
-use rust_xlsxwriter::{Format, Workbook};
-use tempfile::NamedTempFile;
+use rust_xlsxwriter::{DocProperties, Format, Workbook};
+use tempfile::{NamedTempFile, TempPath};
+use uuid::Uuid;
 
-use super::{ExportContext, ExportFormat, ExportLogRecord};
+use super::{ExportContext, ExportFileOwnership, ExportFormat, ExportLogRecord, ExportStartResult};
+
+const OWNERSHIP_CHANGED: &str = "Log export file ownership changed";
+const WORKBOOK_EXPORT_PROPERTY: &str = "SmartLinkExportId";
 
 pub(super) fn create_export_file(
     path: &str,
     locale: &str,
     format: ExportFormat,
-) -> Result<(), String> {
+) -> Result<ExportStartResult, String> {
     let output_path = export_write_path(path, format);
-    if format != ExportFormat::Xlsx {
-        let mut file =
-            File::create(output_path).map_err(|error| format!("无法创建导出文件：{error}"))?;
-        return write_export_header(&mut file, locale, format);
-    }
+    let workbook = if format == ExportFormat::Xlsx {
+        workbook_snapshot(Path::new(path))?
+    } else {
+        None
+    };
     let mut staged = NamedTempFile::new_in(export_parent(&output_path))
         .map_err(|error| format!("无法创建导出文件：{error}"))?;
     write_export_header(staged.as_file_mut(), locale, format)?;
-    staged
-        .persist_noclobber(&output_path)
-        .map_err(|error| match error.error.kind() {
-            io::ErrorKind::AlreadyExists => "Log export destination already exists".into(),
-            _ => format!("无法创建导出文件：{}", error.error),
-        })?;
-    Ok(())
+    let committed_bytes = file_metadata(staged.as_file())?.len();
+    let file = if format == ExportFormat::Xlsx {
+        staged.persist_noclobber(&output_path)
+    } else {
+        // A fresh export always gets a new file identity, even when replace was selected.
+        staged.persist(&output_path)
+    }
+    .map_err(|error| match error.error.kind() {
+        io::ErrorKind::AlreadyExists => "Log export destination already exists".into(),
+        _ => format!("无法创建导出文件：{}", error.error),
+    })?;
+    Ok(ExportStartResult {
+        committed_bytes,
+        file_ownership: ExportFileOwnership {
+            stream: file_identity(&file)?,
+            workbook,
+            workbook_token: (format == ExportFormat::Xlsx).then(|| Uuid::new_v4().to_string()),
+        },
+    })
 }
 
 fn export_parent(path: &Path) -> &Path {
@@ -70,16 +87,15 @@ pub(super) fn append_export_records(
     locale: &str,
     format: ExportFormat,
     context: &ExportContext,
-) -> Result<(), String> {
-    if logs.is_empty() {
-        return Ok(());
-    }
-    let file = OpenOptions::new()
-        .append(true)
-        .open(export_write_path(path, format))
-        .map_err(|error| format!("无法打开导出文件：{error}"))?;
+    ownership: &ExportFileOwnership,
+) -> Result<u64, String> {
+    let mut file = open_owned_export_file(
+        &export_write_path(path, format),
+        &ownership.stream,
+        OpenOptions::new().read(true).append(true),
+    )?;
     if format == ExportFormat::Txt {
-        let mut writer = BufWriter::new(file);
+        let mut writer = BufWriter::new(&mut file);
         for log in logs {
             let line = txt_record_line(log, locale, context)?;
             writer
@@ -91,9 +107,9 @@ pub(super) fn append_export_records(
         writer
             .flush()
             .and_then(|_| writer.get_ref().sync_data())
-            .map_err(|error| format!("无法完成导出文件写入：{error}"))
+            .map_err(|error| format!("无法完成导出文件写入：{error}"))?;
     } else {
-        let mut writer = export_csv_writer(file, format);
+        let mut writer = export_csv_writer(&mut file, format);
         for log in logs {
             let mut cells = localized_export_cells(log, locale, context)?;
             if format == ExportFormat::Csv {
@@ -109,8 +125,9 @@ pub(super) fn append_export_records(
         writer
             .flush()
             .and_then(|_| writer.get_ref().sync_data())
-            .map_err(|error| format!("无法完成导出文件写入：{error}"))
+            .map_err(|error| format!("无法完成导出文件写入：{error}"))?;
     }
+    Ok(file_metadata(&file)?.len())
 }
 
 fn export_csv_writer<W: Write>(writer: W, format: ExportFormat) -> csv::Writer<W> {
@@ -137,26 +154,136 @@ pub(super) fn export_write_path(path: &str, format: ExportFormat) -> PathBuf {
     }
 }
 
-pub(super) fn export_file_length(path: &str, format: ExportFormat) -> Result<u64, String> {
-    std::fs::metadata(export_write_path(path, format))
-        .map(|metadata| metadata.len())
-        .map_err(|error| format!("无法读取导出断点：{error}"))
+fn file_metadata(file: &File) -> Result<Metadata, String> {
+    let metadata = file
+        .metadata()
+        .map_err(|error| format!("无法读取导出文件：{error}"))?;
+    if !metadata.is_file() {
+        return Err(OWNERSHIP_CHANGED.into());
+    }
+    Ok(metadata)
+}
+
+fn timestamp(time: io::Result<SystemTime>) -> Option<u128> {
+    time.ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|age| age.as_nanos())
+}
+
+#[cfg(unix)]
+fn file_identity(file: &File) -> Result<String, String> {
+    use std::os::unix::fs::MetadataExt;
+
+    let metadata = file_metadata(file)?;
+    Ok(format!(
+        "unix:{}:{}:{:?}",
+        metadata.dev(),
+        metadata.ino(),
+        timestamp(metadata.created())
+    ))
+}
+
+#[cfg(windows)]
+fn file_identity(file: &File) -> Result<String, String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+
+    let metadata = file_metadata(file)?;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the handle belongs to the open File and the output struct is writable.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(format!(
+            "无法读取导出文件标识：{}",
+            io::Error::last_os_error()
+        ));
+    }
+    Ok(format!(
+        "windows:{}:{}:{}:{:?}",
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+        timestamp(metadata.created())
+    ))
+}
+
+fn open_owned_export_file(
+    path: &Path,
+    expected: &str,
+    options: &OpenOptions,
+) -> Result<File, String> {
+    let entry = fs::symlink_metadata(path).map_err(export_open_error)?;
+    if !entry.file_type().is_file() {
+        return Err(OWNERSHIP_CHANGED.into());
+    }
+    let file = options.open(path).map_err(export_open_error)?;
+    if file_identity(&file)? != expected {
+        return Err(OWNERSHIP_CHANGED.into());
+    }
+    Ok(file)
+}
+
+fn export_open_error(error: io::Error) -> String {
+    if error.kind() == io::ErrorKind::NotFound {
+        OWNERSHIP_CHANGED.into()
+    } else {
+        format!("无法打开导出文件：{error}")
+    }
+}
+
+fn workbook_snapshot(path: &Path) -> Result<Option<String>, String> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(export_open_error(error)),
+    };
+    if !metadata.file_type().is_file() {
+        return Err(OWNERSHIP_CHANGED.into());
+    }
+    let file = File::open(path).map_err(export_open_error)?;
+    let metadata = file_metadata(&file)?;
+    Ok(Some(format!(
+        "{}:{}:{:?}",
+        file_identity(&file)?,
+        metadata.len(),
+        timestamp(metadata.modified())
+    )))
+}
+
+fn published_workbook_matches(path: &Path, token: &str) -> bool {
+    let Ok(token) = Uuid::parse_str(token) else {
+        return false;
+    };
+    let Ok(file) = File::open(path) else {
+        return false;
+    };
+    let Ok(mut archive) = zip::ZipArchive::new(file) else {
+        return false;
+    };
+    let Ok(properties) = archive.by_name("docProps/custom.xml") else {
+        return false;
+    };
+    let mut xml = String::new();
+    let marker =
+        format!(r#"name="{WORKBOOK_EXPORT_PROPERTY}"><vt:lpwstr>{token}</vt:lpwstr></property>"#);
+    properties.take(16 * 1024).read_to_string(&mut xml).is_ok() && xml.contains(&marker)
 }
 
 pub(super) fn truncate_export_file(
     path: &str,
     format: ExportFormat,
     committed_bytes: u64,
+    ownership: &ExportFileOwnership,
 ) -> Result<(), String> {
     let write_path = export_write_path(path, format);
-    let file = OpenOptions::new()
-        .write(true)
-        .open(&write_path)
-        .map_err(|error| format!("无法打开导出断点文件：{error}"))?;
-    let current_bytes = file
-        .metadata()
-        .map_err(|error| format!("无法读取导出断点：{error}"))?
-        .len();
+    let file = open_owned_export_file(
+        &write_path,
+        &ownership.stream,
+        OpenOptions::new().read(true).write(true),
+    )?;
+    let current_bytes = file_metadata(&file)?.len();
     if current_bytes < committed_bytes {
         return Err(format!(
             "导出文件短于已确认断点：当前 {current_bytes} 字节，断点 {committed_bytes} 字节"
@@ -167,52 +294,186 @@ pub(super) fn truncate_export_file(
         .map_err(|error| format!("无法恢复导出断点：{error}"))
 }
 
-pub(super) fn finish_export_file(path: &str, format: ExportFormat) -> Result<(), String> {
-    if format != ExportFormat::Xlsx {
-        return File::open(path)
-            .map(|_| ())
-            .map_err(|error| format!("无法打开已导出的文件：{error}"));
-    }
+pub(super) fn finish_export_file(
+    path: &str,
+    format: ExportFormat,
+    ownership: &ExportFileOwnership,
+) -> Result<(), String> {
     let rows_path = export_write_path(path, format);
-    if !rows_path.exists() && Path::new(path).is_file() {
+    if format != ExportFormat::Xlsx {
+        open_owned_export_file(&rows_path, &ownership.stream, OpenOptions::new().read(true))?;
         return Ok(());
     }
+    let output_path = Path::new(path);
+    let workbook_token = ownership
+        .workbook_token
+        .as_deref()
+        .ok_or(OWNERSHIP_CHANGED)?;
+    let current_workbook = workbook_snapshot(output_path)?;
+    if current_workbook != ownership.workbook {
+        // A retry can acknowledge only a workbook that contains this checkpoint's export token.
+        if current_workbook.is_some() && published_workbook_matches(output_path, workbook_token) {
+            return remove_owned_export_file(&rows_path, &ownership.stream);
+        }
+        return Err(OWNERSHIP_CHANGED.into());
+    }
+    let rows =
+        open_owned_export_file(&rows_path, &ownership.stream, OpenOptions::new().read(true))?;
     // 同目录先封装再替换目标。封装失败时保留已有工作簿和可重试的 TSV。
     let mut package = tempfile::Builder::new()
         .prefix(".smartlink-log-")
         .suffix(".xlsx.tmp")
         .tempfile_in(export_parent(&rows_path))
         .map_err(|error| format!("无法创建 XLSX 临时文件：{error}"))?;
-    build_xlsx_from_rows(&rows_path, package.as_file_mut())?;
+    build_xlsx_from_rows(rows, package.as_file_mut(), workbook_token)?;
     package
         .as_file()
         .sync_all()
         .map_err(|error| format!("无法保存 XLSX 文件：{error}"))?;
-    package
-        .persist(path)
-        .map_err(|error| format!("无法替换 XLSX 文件：{}", error.error))?;
-    remove_export_file(&rows_path)
+    publish_workbook(package, output_path, ownership.workbook.as_deref())?;
+    remove_owned_export_file(&rows_path, &ownership.stream)
 }
 
-pub(super) fn abort_export_file(path: &str, format: ExportFormat) -> Result<(), String> {
-    remove_export_file(&export_write_path(path, format))
-}
+fn publish_workbook(
+    package: NamedTempFile,
+    path: &Path,
+    previous: Option<&str>,
+) -> Result<(), String> {
+    let backup = if let Some(expected) = previous {
+        if workbook_snapshot(path)?.as_deref() != Some(expected) {
+            return Err(OWNERSHIP_CHANGED.into());
+        }
+        let backup = quarantine_file(path)?.ok_or(OWNERSHIP_CHANGED)?;
+        match workbook_snapshot(&backup.file) {
+            Ok(Some(ref observed)) if observed == expected => Some(backup),
+            result => {
+                backup.restore(path)?;
+                result?;
+                return Err(OWNERSHIP_CHANGED.into());
+            }
+        }
+    } else {
+        None
+    };
 
-fn remove_export_file(path: &Path) -> Result<(), String> {
-    match std::fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!("无法清理导出文件 {}：{error}", path.display())),
+    // Exclusive publish protects files created at the destination during finalization.
+    match package.persist_noclobber(path) {
+        Ok(_) => {
+            if let Some(backup) = backup {
+                backup.remove()?;
+            }
+            Ok(())
+        }
+        Err(error) => {
+            if let Some(backup) = backup {
+                backup.restore(path)?;
+            }
+            Err(match error.error.kind() {
+                io::ErrorKind::AlreadyExists => OWNERSHIP_CHANGED.into(),
+                _ => format!("无法保存 XLSX 文件：{}", error.error),
+            })
+        }
     }
 }
 
-fn build_xlsx_from_rows(rows_path: &Path, package: &mut File) -> Result<(), String> {
+pub(super) fn abort_export_file(
+    path: &str,
+    format: ExportFormat,
+    ownership: &ExportFileOwnership,
+) -> Result<(), String> {
+    remove_owned_export_file(&export_write_path(path, format), &ownership.stream)
+}
+
+fn remove_owned_export_file(path: &Path, expected: &str) -> Result<(), String> {
+    let _file = match open_owned_export_file(path, expected, OpenOptions::new().read(true)) {
+        Ok(file) => file,
+        Err(error) if error == OWNERSHIP_CHANGED => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let Some(backup) = quarantine_file(path)? else {
+        return Ok(());
+    };
+    // A pathname can change after validation. Verify the entry that was actually moved.
+    match open_owned_export_file(&backup.file, expected, OpenOptions::new().read(true)) {
+        Ok(file) => {
+            drop(file);
+            backup.remove()
+        }
+        Err(error) => {
+            backup.restore(path)?;
+            if error == OWNERSHIP_CHANGED {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        }
+    }
+}
+
+struct QuarantinedFile {
+    directory: PathBuf,
+    file: PathBuf,
+}
+
+fn quarantine_file(path: &Path) -> Result<Option<QuarantinedFile>, String> {
+    let file_name = path.file_name().ok_or(OWNERSHIP_CHANGED)?;
+    // Keep the holding directory on disk if interrupted. A moved file may be unrelated.
+    let directory = tempfile::Builder::new()
+        .prefix(".smartlink-export-hold-")
+        .tempdir_in(export_parent(path))
+        .map_err(|error| format!("无法暂存导出文件：{error}"))?
+        .keep();
+    let held = directory.join(file_name);
+    match fs::rename(path, &held) {
+        Ok(()) => Ok(Some(QuarantinedFile {
+            directory,
+            file: held,
+        })),
+        Err(error) => {
+            let _ = fs::remove_dir(directory);
+            if error.kind() == io::ErrorKind::NotFound {
+                Ok(None)
+            } else {
+                Err(format!("无法暂存导出文件：{error}"))
+            }
+        }
+    }
+}
+
+impl QuarantinedFile {
+    fn preserved_error(&self) -> String {
+        format!("Log export file preserved at {}", self.file.display())
+    }
+
+    fn restore(self, original: &Path) -> Result<(), String> {
+        let mut held = TempPath::try_from_path(&self.file).map_err(|_| self.preserved_error())?;
+        held.disable_cleanup(true);
+        held.persist_noclobber(original)
+            .map_err(|_| self.preserved_error())?;
+        let _ = fs::remove_dir(self.directory);
+        Ok(())
+    }
+
+    fn remove(self) -> Result<(), String> {
+        fs::remove_file(&self.file).map_err(|_| self.preserved_error())?;
+        let _ = fs::remove_dir(self.directory);
+        Ok(())
+    }
+}
+
+fn build_xlsx_from_rows(
+    rows: File,
+    package: &mut File,
+    workbook_token: &str,
+) -> Result<(), String> {
     let mut reader = csv::ReaderBuilder::new()
         .has_headers(false)
         .delimiter(b'\t')
-        .from_path(rows_path)
-        .map_err(|error| format!("无法读取 XLSX 临时数据：{error}"))?;
+        .from_reader(rows);
     let mut workbook = Workbook::new();
+    workbook.set_properties(
+        &DocProperties::new().set_custom_property(WORKBOOK_EXPORT_PROPERTY, workbook_token),
+    );
     let header_format = Format::new().set_bold();
     let worksheet = workbook
         .add_worksheet_with_constant_memory()

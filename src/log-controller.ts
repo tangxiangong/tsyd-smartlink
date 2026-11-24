@@ -16,10 +16,10 @@ import { logError, logRuntime } from "./lib/runtime-log";
 import { loadSerialHistoryPage, loadSerialLogStorage } from "./lib/serial-client";
 import {
   abortMachineLogExport, appendMachineLogExport, finishMachineLogExport, recordUiErrorDiagnosticEvent,
-  startMachineLogExport, truncateMachineLogExport, type ExportPhase, type LogExportFormat,
+  startMachineLogExport, truncateMachineLogExport, type ExportPhase, type LogExportFileOwnership, type LogExportFormat,
 } from "./lib/commands";
 import type { HistoryCursor, HistoryFilters, LogStorageInfo, MachineLog } from "./lib/types";
-import { rawErrorText, userFacingErrorText } from "./lib/user-facing-error";
+import { preservedLogExportPath, rawErrorText, userFacingErrorText } from "./lib/user-facing-error";
 import { loadWifiHistoryPage, loadWifiLogStorage } from "./lib/wifi-client";
 import { exportContext, type Checkpoints } from "./checkpoints";
 
@@ -294,8 +294,8 @@ function createExport(
 
   async function abort(value: LogExportCheckpoint) {
     // CSV/TXT 的完整内容已在目标文件内；XLSX 的取消只移除暂存数据。
-    if (value.format === "xlsx" || !value.readComplete || value.matched === 0) {
-      await abortMachineLogExport(value.path, value.format, context(value));
+    if (value.fileOwnership && (value.format === "xlsx" || !value.readComplete || value.matched === 0)) {
+      await abortMachineLogExport(value.path, value.format, value.fileOwnership, context(value));
     }
     await clear(value);
     phase.set(null);
@@ -313,17 +313,21 @@ function createExport(
     logRuntime(initial.status === "running" ? "export.started" : "export.resumed", { format: value.format }, context(value));
 
     try {
+      const fileOwnership = value.fileOwnership;
+      if (!fileOwnership) throw new Error("Log export file ownership changed");
       if (!fresh) {
         // 上次退出可能发生在写入之后、断点保存之前。续读前回退至已提交的字节数。
         await persist(value);
-        if (!value.readComplete) await truncateMachineLogExport(value.path, value.format, value.committedBytes, context(value));
+        if (!value.readComplete) {
+          await truncateMachineLogExport(value.path, value.format, value.committedBytes, fileOwnership, context(value));
+        }
       }
       while (!value.readComplete && control === "run") {
         const page = await read(value.filters, value.cursor, value.locale);
         // 暂停或取消到达时保留上一个已写入并保存的游标。
         if (control !== "run") break;
         const committedBytes = page.logs.length === 0 ? value.committedBytes
-          : await appendMachineLogExport(value.path, page.logs, value.locale, value.format, value.context, context(value));
+          : await appendMachineLogExport(value.path, page.logs, value.locale, value.format, fileOwnership, value.context, context(value));
         value = {
           ...value, committedBytes, cursor: page.nextCursor, readComplete: page.nextCursor === null,
           matched: value.matched + page.logs.length, scanned: value.scanned + page.scannedRecords, activeElapsedMs: elapsed(),
@@ -343,7 +347,7 @@ function createExport(
         error.set({ key: "logs.exportNoRecords" });
       } else {
         phase.set("finishing");
-        await finishMachineLogExport(value.path, value.matched, value.format, context(value));
+        await finishMachineLogExport(value.path, value.matched, value.format, fileOwnership, context(value));
         // 文件已经完成。断点清理失败时保留文件，用户可再次清理断点。
         try {
           await clear(value);
@@ -359,19 +363,23 @@ function createExport(
       logError("export.failed", cause, context(value));
       const expired = /日志分页位置已被设备保留策略移除|日志日期内容已变化/i.test(rawErrorText(cause));
       const canceled = requestedControl() === "cancel";
-      if (expired || canceled) {
+      let failure = cause;
+      if ((expired || canceled) && !preservedLogExportPath(cause)) {
         try {
           await abort(value);
           if (canceled) return;
         } catch (cleanupError) {
           logError("export.cleanup.failed", cleanupError, context(value));
+          if (preservedLogExportPath(cleanupError)) failure = cleanupError;
         }
       }
       // 失败可能发生在一批数据写入之后、断点保存之前。保留已确认的游标和字节数。
       const committed = checkpoint();
       if (committed) checkpoint.set({ ...committed, status: "interrupted" });
       phase.set(committed ? "interrupted" : null);
-      error.set(expired ? { key: "logs.exportHistoryChanged" } : userFacingErrorText(options.locale(), cause, "logExport"));
+      error.set(expired && !preservedLogExportPath(failure)
+        ? { key: "logs.exportHistoryChanged" }
+        : userFacingErrorText(options.locale(), failure, "logExport"));
     }
   }
 
@@ -390,7 +398,7 @@ function createExport(
     const locale = options.locale();
     const selected = { ...filters() };
     let lease: ExportLease | undefined;
-    let createdPath: string | null = null;
+    let createdFile: { path: string; ownership: LogExportFileOwnership } | null = null;
     try {
       lease = await options.checkpoints.reserve(deviceKey);
       const current = options.checkpoints.readKey(deviceKey);
@@ -405,23 +413,29 @@ function createExport(
       if (!options.connected()) throw new Error("Device disconnected");
       path.set(destination);
       phase.set("preparing");
-      const committedBytes = await startMachineLogExport(destination, locale, format, diagnostics);
-      createdPath = destination;
+      const { committedBytes, fileOwnership } = await startMachineLogExport(destination, locale, format, diagnostics);
+      createdFile = { path: destination, ownership: fileOwnership };
       const value: LogExportCheckpoint = {
-        version: 1, deviceKey, operationId, path: destination, format, cursor: null, committedBytes,
+        version: 1, deviceKey, operationId, path: destination, format, fileOwnership, cursor: null, committedBytes,
         readComplete: false, scanned: 0, matched: 0, total: storage()?.totalRecords ?? 0,
         activeElapsedMs: 0, filters: selected, locale, context: device, status: "running",
       };
       await persist(value);
-      createdPath = null;
+      createdFile = null;
       await run(value, true);
     } catch (cause) {
-      if (createdPath) await abortMachineLogExport(createdPath, format, diagnostics).catch(
-        cleanupError => logError("export.cleanup.failed", cleanupError, diagnostics),
-      );
+      let failure = cause;
+      if (createdFile) {
+        try {
+          await abortMachineLogExport(createdFile.path, format, createdFile.ownership, diagnostics);
+        } catch (cleanupError) {
+          logError("export.cleanup.failed", cleanupError, diagnostics);
+          if (preservedLogExportPath(cleanupError)) failure = cleanupError;
+        }
+      }
       logError("export.failed", cause, diagnostics);
       phase.set(null);
-      error.set(userFacingErrorText(locale, cause, "logExport"));
+      error.set(userFacingErrorText(locale, failure, "logExport"));
     } finally {
       lease?.release();
       busy.set(false);
@@ -465,7 +479,7 @@ function createExport(
         showCheckpoint(current);
         return;
       }
-      await lease.claimPath(current.path, current.format);
+      if (current.fileOwnership) await lease.claimPath(current.path, current.format);
       if (action === "resume") await run({ ...current, status: snapshot.status });
       else {
         await abort(current);

@@ -44,10 +44,10 @@ pub async fn wifi_scan_lan(
         tokio::task::spawn_blocking(crate::host::interfaces::enumerate_ipv4_interfaces)
             .await
             .map_err(|_| "无法枚举当前局域网".to_string())??;
-    let active_endpoints = state.session_endpoints().await;
+    let active_endpoints = state.active_devices().await;
     let candidates: Vec<_> = lan_discovery_candidates(&interfaces, DEVICE_TCP_PORT, None)
         .into_iter()
-        .filter(|candidate| !active_endpoints.contains(&candidate.to_string()))
+        .filter(|candidate| !active_endpoints.contains_key(&candidate.to_string()))
         .collect();
     let trusted = trust::wifi::Store::in_app_data()?.list_trusted()?;
     diagnostics::event(
@@ -114,68 +114,68 @@ pub async fn wifi_trusted_presence(
         let _lifecycle = state.lifecycle.lock().await;
         let trusted = trust::wifi::Store::in_app_data()?.list_trusted()?;
         let total = trusted.len();
-        let active_endpoints = state.session_endpoints().await;
-        // 保存的地址探测失败时，只有有编号的设备可以通过网段扫描重新定位。
-        let numbered: Vec<(String, String)> = trusted
-            .iter()
-            .filter_map(|record| {
-                let product_number = record.product_number.as_deref()?.trim();
-                (!product_number.is_empty())
-                    .then(|| (product_number.to_string(), record.device_id.clone()))
-            })
-            .collect();
+        let active_endpoints = state.active_devices().await;
         // 保存地址的探测预算与可信重连相同。全网扫描使用更短的预算以快速跳过空地址。
         let mut reachable: Vec<String> = trusted
             .iter()
-            .filter(|record| active_endpoints.contains(&record.endpoint))
+            .filter(|record| {
+                record.product_number.is_some()
+                    && active_endpoints
+                        .values()
+                        .any(|device| trusted_identity_matches(record, device))
+            })
             .map(|record| record.device_id.clone())
             .collect();
-        let mut probes = stream::iter(
-            trusted
-                .into_iter()
-                .filter(|record| !active_endpoints.contains(&record.endpoint)),
-        )
-        .map(|record| async move {
-            let Some(addr) = trusted_presence_saved_endpoint(&record) else {
-                diagnostics::event(
-                    "INFO",
-                    "telemetry.trusted.presence.unreachable",
-                    &format!(
-                        "device_id={} endpoint={} reason=invalid saved endpoint",
-                        record.device_id, record.endpoint
-                    ),
-                );
-                return None;
-            };
-            match probe_presence_device(addr).await {
-                Ok(connected) if trusted_identity_matches(&record, &connected) => {
-                    Some(record.device_id)
-                }
-                Ok(_) => {
-                    diagnostics::event(
-                        "WARN",
-                        "telemetry.trusted.presence.identity_mismatch",
-                        &format!(
-                            "device_id={} endpoint={}",
-                            record.device_id, record.endpoint
-                        ),
-                    );
-                    None
-                }
-                Err(error) => {
+        let pending: Vec<_> = trusted
+            .iter()
+            .filter(|record| {
+                !active_endpoints.contains_key(&record.endpoint)
+                    && !reachable.contains(&record.device_id)
+            })
+            .cloned()
+            .collect();
+        let mut probes = stream::iter(pending)
+            .map(|record| async move {
+                let Some(addr) = trusted_presence_saved_endpoint(&record) else {
                     diagnostics::event(
                         "INFO",
                         "telemetry.trusted.presence.unreachable",
                         &format!(
-                            "device_id={} endpoint={} reason={error}",
+                            "device_id={} endpoint={} reason=invalid saved endpoint",
                             record.device_id, record.endpoint
                         ),
                     );
-                    None
+                    return None;
+                };
+                match probe_presence_device(addr).await {
+                    Ok(connected) if trusted_identity_matches(&record, &connected) => {
+                        Some(record.device_id)
+                    }
+                    Ok(_) => {
+                        diagnostics::event(
+                            "WARN",
+                            "telemetry.trusted.presence.identity_mismatch",
+                            &format!(
+                                "device_id={} endpoint={}",
+                                record.device_id, record.endpoint
+                            ),
+                        );
+                        None
+                    }
+                    Err(error) => {
+                        diagnostics::event(
+                            "INFO",
+                            "telemetry.trusted.presence.unreachable",
+                            &format!(
+                                "device_id={} endpoint={} reason={error}",
+                                record.device_id, record.endpoint
+                            ),
+                        );
+                        None
+                    }
                 }
-            }
-        })
-        .buffer_unordered(TRUSTED_PROBE_CONCURRENCY);
+            })
+            .buffer_unordered(TRUSTED_PROBE_CONCURRENCY);
         while let Some(result) = probes.next().await {
             if let Some(device_id) = result {
                 reachable.push(device_id);
@@ -183,9 +183,15 @@ pub async fn wifi_trusted_presence(
         }
 
         // 与可信重连保持一致，先按保存地址探测，再扫描网段中有编号的设备。
-        let missing_numbered: Vec<_> = numbered
-            .into_iter()
-            .filter(|(_, device_id)| !reachable.contains(device_id))
+        let missing_numbered: Vec<_> = trusted
+            .iter()
+            .filter(|record| {
+                record
+                    .product_number
+                    .as_deref()
+                    .is_some_and(|number| !number.is_empty())
+                    && !reachable.contains(&record.device_id)
+            })
             .collect();
         if !missing_numbered.is_empty() {
             let interfaces =
@@ -194,8 +200,7 @@ pub async fn wifi_trusted_presence(
                     .map_err(|_| "无法枚举当前局域网".to_string())??;
             let candidates = lan_discovery_candidates(&interfaces, DEVICE_TCP_PORT, None)
                 .into_iter()
-                .filter(|candidate| !active_endpoints.contains(&candidate.to_string()));
-            let wanted: HashMap<_, _> = missing_numbered.into_iter().collect();
+                .filter(|candidate| !active_endpoints.contains_key(&candidate.to_string()));
             let mut sweep = stream::iter(candidates)
                 .map(|candidate| async move {
                     probe_lan_device(
@@ -208,18 +213,12 @@ pub async fn wifi_trusted_presence(
                 .buffer_unordered(TRUSTED_PROBE_CONCURRENCY);
             while let Some(result) = sweep.next().await {
                 let Some(connected) = result else { continue };
-                let Some(product_number) = connected
-                    .product_number
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                else {
-                    continue;
-                };
-                if let Some(device_id) = wanted.get(product_number)
-                    && !reachable.contains(device_id)
-                {
-                    reachable.push(device_id.clone());
+                for record in &missing_numbered {
+                    if trusted_identity_matches(record, &connected)
+                        && !reachable.contains(&record.device_id)
+                    {
+                        reachable.push(record.device_id.clone());
+                    }
                 }
             }
         }
@@ -238,23 +237,26 @@ pub async fn wifi_trusted_presence(
 pub(super) async fn discover_trusted_device(
     record: &trust::wifi::Record,
     pairing_pin: &str,
+    active: &HashMap<String, WifiConnectedDto>,
 ) -> Result<(String, TcpStream, WifiConnectedDto), String> {
     require_wifi_profile(record.profile_id)?;
     let saved_addr: SocketAddr = record
         .endpoint
         .parse()
         .map_err(|_| "已配网设备保存的网络地址无效".to_string())?;
-    match probe_trusted_device(
-        saved_addr,
-        record,
-        pairing_pin,
-        Duration::from_millis(TCP_CONNECT_TIMEOUT_MS),
-    )
-    .await
-    {
-        Ok(discovered) => return Ok(discovered),
-        Err(error) if error.starts_with("WIFI_PAIRING_") => return Err(error),
-        Err(_) => {}
+    if !active.contains_key(&record.endpoint) {
+        match probe_trusted_device(
+            saved_addr,
+            record,
+            pairing_pin,
+            Duration::from_millis(TCP_CONNECT_TIMEOUT_MS),
+        )
+        .await
+        {
+            Ok(discovered) => return Ok(discovered),
+            Err(error) if error.starts_with("WIFI_PAIRING_") => return Err(error),
+            Err(_) => {}
+        }
     }
 
     if record.product_number.is_none() {
@@ -279,20 +281,24 @@ pub(super) async fn discover_trusted_device(
         ),
     );
     let record = Arc::new(record.clone());
-    let mut probes = stream::iter(candidates)
-        .map(|candidate| {
-            let record = Arc::clone(&record);
-            async move {
-                probe_trusted_device(
-                    candidate,
-                    &record,
-                    pairing_pin,
-                    Duration::from_millis(TRUSTED_PROBE_CONNECT_TIMEOUT_MS),
-                )
-                .await
-            }
-        })
-        .buffer_unordered(TRUSTED_PROBE_CONCURRENCY);
+    let mut probes = stream::iter(
+        candidates
+            .into_iter()
+            .filter(|addr| !active.contains_key(&addr.to_string())),
+    )
+    .map(|candidate| {
+        let record = Arc::clone(&record);
+        async move {
+            probe_trusted_device(
+                candidate,
+                &record,
+                pairing_pin,
+                Duration::from_millis(TRUSTED_PROBE_CONNECT_TIMEOUT_MS),
+            )
+            .await
+        }
+    })
+    .buffer_unordered(TRUSTED_PROBE_CONCURRENCY);
     let mut pairing_error = None;
     while let Some(result) = probes.next().await {
         match result {
@@ -309,13 +315,16 @@ pub(super) async fn discover_trusted_device(
     Err("找不到已配网设备；请确认电脑和设备位于同一局域网".to_string())
 }
 
-fn trusted_identity_matches(record: &trust::wifi::Record, connected: &WifiConnectedDto) -> bool {
+pub(super) fn trusted_identity_matches(
+    record: &trust::wifi::Record,
+    connected: &WifiConnectedDto,
+) -> bool {
     if require_wifi_profile(record.profile_id).ok() != Some(connected.profile_id) {
         return false;
     }
     match record.product_number.as_deref() {
         Some(expected) => connected.product_number.as_deref() == Some(expected),
-        None => connected.product_number.is_none(),
+        None => connected.product_number.is_none() && connected.endpoint == record.endpoint,
     }
 }
 
@@ -330,8 +339,11 @@ fn lan_device_from_probe(
         .filter(|value| !value.is_empty());
     let trusted_record = match product_number {
         Some(product_number) => trusted.iter().find(|record| {
-            record.product_number.as_deref() == Some(product_number)
-                || record.device_id == product_number
+            record
+                .profile_id
+                .is_none_or(|profile| profile == connected.profile_id)
+                && (record.product_number.as_deref() == Some(product_number)
+                    || (record.product_number.is_none() && record.device_id == product_number))
         }),
         /* DHCP endpoint 不是设备身份；无编号设备必须重新 PIN 鉴权。 */
         None => None,

@@ -194,7 +194,8 @@ pub(super) fn optical_alarm_snapshot_summary(p: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::cpr::{LogEventPayload, StoredLogPayload};
+    use crate::common::StoredLogPayload;
+    use crate::devices::cpr::LogEventPayload;
 
     fn history(data: &[u8]) -> [u8; 31] {
         let mut p = [0; 31];
@@ -274,8 +275,16 @@ mod tests {
             ),
         ];
         for &(data, expected) in cases {
-            let stored = StoredLogPayload::decode(&history(data)).unwrap();
-            assert!(stored.summary().contains(expected), "{}", stored.summary());
+            let stored =
+                StoredLogPayload::decode_for_profile(crate::common::CPR_PROFILE_ID, &history(data))
+                    .unwrap();
+            assert!(
+                stored
+                    .summary_for_profile(crate::common::CPR_PROFILE_ID)
+                    .contains(expected),
+                "{}",
+                stored.summary_for_profile(crate::common::CPR_PROFILE_ID)
+            );
             let frame = [1, 6, 0x0b, 6, data[0], data[1], data[2], data[3]];
             let live = LogEventPayload::decode(&frame).unwrap();
             assert!(live.summary().contains(expected));
@@ -296,10 +305,16 @@ mod tests {
         for (offset, value) in [(1, 8), (4, 4), (8, 2), (17, 1), (18, 3), (6, 73)] {
             let mut bad = original.to_vec();
             bad[offset] = value;
-            assert!(StoredLogPayload::decode(&history(&bad)).is_err());
+            assert!(
+                StoredLogPayload::decode_for_profile(crate::common::CPR_PROFILE_ID, &history(&bad))
+                    .is_err()
+            );
         }
         for data in [&[1][..], &[2][..], &[3][..], &original[..19]] {
-            assert!(StoredLogPayload::decode(&history(data)).is_err());
+            assert!(
+                StoredLogPayload::decode_for_profile(crate::common::CPR_PROFILE_ID, &history(data))
+                    .is_err()
+            );
         }
         assert!(LogEventPayload::decode(&[1, 6, 11, 6, 1, 2, 20, 21]).is_err());
         assert!(LogEventPayload::decode(&[1, 6, 11, 6, 2, 3, 21, 0]).is_err());

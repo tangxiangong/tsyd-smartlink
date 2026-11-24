@@ -20,26 +20,6 @@ const PAYLOAD_LEN_INDEX: usize = 8;
 const PAYLOAD_INDEX: usize = 10;
 const CRC_LEN: usize = 2;
 
-/// Mirrors desktop injectionModel: model, optional H, optional eight ASCII
-/// digits, and optional -SETUP. BLE and SoftAP must choose the same profile.
-pub fn profile_id_for_device_name(name: &str) -> u16 {
-    let normalized = name.trim().to_ascii_uppercase();
-    let identity = normalized.strip_suffix("-SETUP").unwrap_or(&normalized);
-    let injection = ["TS-1002A", "TS-1002B", "TS-1002C"].iter().any(|prefix| {
-        identity.strip_prefix(prefix).is_some_and(|suffix| {
-            let suffix = suffix.strip_prefix('H').unwrap_or(suffix);
-            suffix.is_empty() || (suffix.len() == 8 && suffix.bytes().all(|b| b.is_ascii_digit()))
-        })
-    });
-    if injection {
-        crate::cpr::INJECTION_PROFILE_ID
-    } else if identity.starts_with("TS-1003A") || identity.starts_with("TS-1003B") {
-        crate::cpr::INFUSION_PROFILE_ID
-    } else {
-        crate::cpr::CPR_PROFILE_ID
-    }
-}
-
 /// Formats the same major/minor bytes carried by every frame for user-facing APIs.
 pub fn protocol_version_string() -> String {
     format!("{VERSION_MAJOR}.{VERSION_MINOR}")
@@ -302,35 +282,5 @@ mod tests {
     #[test]
     fn crc16_modbus_matches_standard_golden_vector() {
         assert_eq!(crc16_modbus(b"123456789"), 0x4B37);
-    }
-}
-
-#[cfg(test)]
-mod identity_tests {
-    #[test]
-    fn injection_names_match_frontend_model_boundaries() {
-        for base in ["TS-1002A", "TS-1002B", "TS-1002C"] {
-            for heated in ["", "H"] {
-                for suffix in ["", "12345678"] {
-                    for setup in ["", "-SETUP"] {
-                        let name = format!("  {base}{heated}{suffix}{setup}  ");
-                        assert_eq!(super::profile_id_for_device_name(&name.to_lowercase()), 3);
-                    }
-                }
-            }
-        }
-        for invalid in [
-            "TS-1002CHjunk",
-            "TS-1002C123",
-            "TS-1002AH123456789",
-            "TS-1002D",
-        ] {
-            assert_eq!(super::profile_id_for_device_name(invalid), 1);
-        }
-        assert_eq!(super::profile_id_for_device_name("TS-3003E12345678"), 1);
-        assert_eq!(
-            super::profile_id_for_device_name("TS-1003AH12345678-SETUP"),
-            2
-        );
     }
 }

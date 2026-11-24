@@ -43,6 +43,27 @@ pub(in super::super) fn platform_join_softap(
             )
         }
     };
+    apply_configuration(configuration)
+}
+
+pub(in super::super) fn platform_join_softap_prefix(
+    prefix: &str,
+    password: &str,
+) -> Result<Option<String>, String> {
+    let configuration = unsafe {
+        NEHotspotConfiguration::initWithSSIDPrefix_passphrase_isWEP(
+            NEHotspotConfiguration::alloc(),
+            &NSString::from_str(prefix),
+            &NSString::from_str(password),
+            false,
+        )
+    };
+    apply_configuration(configuration)
+}
+
+fn apply_configuration(
+    configuration: objc2::rc::Retained<NEHotspotConfiguration>,
+) -> Result<Option<String>, String> {
     unsafe { configuration.setJoinOnce(true) };
 
     let manager = unsafe { NEHotspotConfigurationManager::sharedManager() };
@@ -76,6 +97,9 @@ pub(in super::super) fn platform_restore_network(restore: &RestoreNetwork) -> Re
 
 pub(in super::super) fn platform_forget_softap(restore: &RestoreNetwork) -> Result<(), String> {
     let manager = unsafe { NEHotspotConfigurationManager::sharedManager() };
+    if let Some(prefix) = &restore.temporary_profile_id {
+        unsafe { manager.removeConfigurationForSSID(&NSString::from_str(prefix)) };
+    }
     let ssid = NSString::from_str(&restore.softap_ssid);
     unsafe { manager.removeConfigurationForSSID(&ssid) };
     Ok(())

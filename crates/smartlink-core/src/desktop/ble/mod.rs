@@ -15,7 +15,7 @@ mod tests {
 
     use std::time::Duration;
 
-    use smartlink_protocol::cpr::{CprFrame, FrameType};
+    use smartlink_protocol::common::{FrameType, ProductFrame};
 
     use super::provisioning::WIFI_CREDENTIAL_CHUNK_LEN;
     use super::session::DEVICE_FRAME_HEALTH_CHECK_INTERVAL;
@@ -40,7 +40,13 @@ mod tests {
     #[test]
     fn wifi_credential_chunk_fits_one_ble_transparent_write() {
         let payload = [0; WIFI_CREDENTIAL_CHUNK_LEN + 1];
-        let frame = CprFrame::new(FrameType::WifiProvisionChunk, 1, &payload).unwrap();
+        let frame = ProductFrame::new_for_profile(
+            smartlink_protocol::common::CPR_PROFILE_ID,
+            FrameType::WifiProvisionChunk,
+            1,
+            &payload,
+        )
+        .unwrap();
 
         let encoded = encode_ble_write(&frame.to_device_frame()).unwrap();
 
@@ -61,8 +67,8 @@ use serde::Deserialize;
 use tokio::sync::{Mutex, broadcast};
 
 use crate::desktop::host::EventSink;
-use smartlink_protocol::cpr::{FrameType, UsageTimeDetails};
-use smartlink_protocol::device::DeviceFrame;
+use smartlink_protocol::common::device::DeviceFrame;
+use smartlink_protocol::{common::FrameType, devices::cpr::UsageTimeDetails};
 
 use self::{
     discovery::BleDeviceDto,
@@ -115,6 +121,7 @@ pub struct BleSessionRequest {
 pub struct DesktopBleState {
     scanner: DesktopBleSession,
     sessions: Mutex<HashMap<String, Arc<DesktopBleSession>>>,
+    device_operations: Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>,
 }
 
 impl Default for DesktopBleState {
@@ -122,11 +129,26 @@ impl Default for DesktopBleState {
         Self {
             scanner: DesktopBleSession::default(),
             sessions: Mutex::new(HashMap::new()),
+            device_operations: Mutex::new(HashMap::new()),
         }
     }
 }
 
 impl DesktopBleState {
+    async fn lock_device(&self, peripheral_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let operation = {
+            let mut operations = self.device_operations.lock().await;
+            operations.retain(|_, lock| lock.strong_count() != 0);
+            let entry = operations.entry(peripheral_id.to_owned()).or_default();
+            entry.upgrade().unwrap_or_else(|| {
+                let lock = Arc::new(Mutex::new(()));
+                *entry = Arc::downgrade(&lock);
+                lock
+            })
+        };
+        operation.lock_owned().await
+    }
+
     async fn scan(&self, app: EventSink) -> Result<Vec<BleDeviceDto>, String> {
         self.scanner.scan(app).await
     }
@@ -137,18 +159,8 @@ impl DesktopBleState {
         request: BleConnectRequest,
     ) -> Result<BleConnectedDto, String> {
         let peripheral_id = request.peripheral_id.clone();
-        let previous = self.sessions.lock().await.get(&peripheral_id).cloned();
-        if let Some(previous) = previous {
-            previous.disconnect().await?;
-            let mut sessions = self.sessions.lock().await;
-            if sessions
-                .get(&peripheral_id)
-                .is_some_and(|current| Arc::ptr_eq(current, &previous))
-            {
-                sessions.remove(&peripheral_id);
-            }
-        }
-
+        let _operation = self.lock_device(&peripheral_id).await;
+        self.disconnect_locked(&peripheral_id).await?;
         let session = Arc::new(DesktopBleSession::default());
         let connected = session.connect(app, request).await?;
         self.sessions.lock().await.insert(peripheral_id, session);
@@ -156,6 +168,11 @@ impl DesktopBleState {
     }
 
     pub(crate) async fn disconnect(&self, peripheral_id: &str) -> Result<(), String> {
+        let _operation = self.lock_device(peripheral_id).await;
+        self.disconnect_locked(peripheral_id).await
+    }
+
+    async fn disconnect_locked(&self, peripheral_id: &str) -> Result<(), String> {
         let session = self.sessions.lock().await.get(peripheral_id).cloned();
         if let Some(session) = session {
             session.disconnect().await?;
@@ -308,25 +325,20 @@ pub async fn ble_forget(
     diagnostic_context: Option<diagnostics::Context>,
 ) -> Result<(), String> {
     diagnostics::operation("ble_forget", diagnostic_context, false, async {
+        let _operation = state.lock_device(&request.peripheral_id).await;
         let mut errors = Vec::new();
 
-        if let Err(error) = state.disconnect(&request.peripheral_id).await {
+        if let Err(error) = state.disconnect_locked(&request.peripheral_id).await {
             errors.push(error);
         }
         match trust::bluetooth::Store::in_app_data() {
             Ok(store) => {
-                if let Err(error) = store.remove(&request.peripheral_id) {
+                if let Err(error) = store.forget(&request.peripheral_id).await {
                     errors.push(error);
                 }
             }
             Err(error) => errors.push(error),
         }
-        if let Err(error) =
-            trust::credentials::bluetooth::delete_pairing_pin(&request.peripheral_id).await
-        {
-            errors.push(error);
-        }
-
         if errors.is_empty() {
             Ok(())
         } else {
@@ -356,7 +368,7 @@ pub async fn ble_start_stream(
         state
             .write_command(
                 &request.peripheral_id,
-                smartlink_protocol::cpr::FrameType::StartStream,
+                smartlink_protocol::common::FrameType::StartStream,
             )
             .await
     })
@@ -440,7 +452,7 @@ pub async fn ble_stop_stream(
         state
             .write_command(
                 &request.peripheral_id,
-                smartlink_protocol::cpr::FrameType::StopStream,
+                smartlink_protocol::common::FrameType::StopStream,
             )
             .await
     })

@@ -22,7 +22,7 @@ const signalColors: Record<SignalLevel, string> = {
   unknown: "bg-muted-foreground", weak: "bg-warning", medium: "bg-primary", strong: "bg-success",
 };
 
-/** 手机总览：标题行、状态统计、已信任设备、当前连接自上而下排列；iOS 为无外描边分组卡片，Android 为 Material 3 卡片。 */
+/** 手机总览：标题行、已信任设备、当前连接自上而下排列；iOS 为无外描边分组卡片，Android 为 Material 3 卡片。 */
 export function MobileOverview(props: {
   workspace: Workspace; preferences: Preferences; capabilities: HostLinkCapabilities | null;
   openAdd: (initial?: PairingTarget) => void; forget: (id: string, name: string) => void; busy: boolean;
@@ -34,8 +34,6 @@ export function MobileOverview(props: {
   const { t, locale } = props.preferences;
   const trusted = createTrustedDevices(props);
   const sessions = workspace.visibleSessions;
-  const running = () => trusted.online().filter(session => session.summary.runState === "running").length;
-  const alarmed = () => trusted.online().filter(session => session.summary.alarmCount > 0).length;
   const trustedCount = () => trusted.bluetooth().length + trusted.wifi().length;
   const firstRun = () => sessions().length === 0 && trustedCount() === 0;
   const bluetoothBlocked = () => !bluetoothKindAvailable(props.capabilities);
@@ -57,15 +55,6 @@ export function MobileOverview(props: {
       </View>
     </View></If>
     <Notice message={!props.busy ? workspace.connectionError() : ""} tone="destructive" />
-
-    <View class={`flex-row rounded-(--radius-card) ${cardBorder} bg-card py-4`} style={continuousCornerStyle}
-      role="group" accessibilityLabel={t("overview.stats")}>
-      <Stat label={t("overview.online")} value={trusted.online().length} tone="primary" />
-      <View class="w-px bg-border" />
-      <Stat label={t("overview.running")} value={running()} tone={running() > 0 ? "success" : undefined} />
-      <View class="w-px bg-border" />
-      <Stat label={t("overview.alarms")} value={alarmed()} tone={alarmed() > 0 ? "destructive" : undefined} />
-    </View>
 
     <If when={firstRun()}>
       <View class="gap-3">
@@ -157,15 +146,6 @@ export function MobileOverview(props: {
         </If>
       </View>
     </If>
-  </View>;
-}
-
-function Stat(props: { label: string; value: number; tone?: Tone }) {
-  const color = () => props.tone === "primary" ? "text-primary" : props.tone === "success" ? "text-success"
-    : props.tone === "destructive" ? "text-destructive" : "text-foreground";
-  return <View class="min-w-0 flex-1 items-center gap-1 px-2" accessible accessibilityLabel={`${props.label} ${props.value}`}>
-    <Text class={`text-2xl font-semibold tabular-nums ${color()}`}>{String(props.value)}</Text>
-    <Text class="text-xs font-medium text-muted-foreground" style={{ numberOfLines: 1 }}>{props.label}</Text>
   </View>;
 }
 

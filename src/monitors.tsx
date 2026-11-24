@@ -84,7 +84,7 @@ export function CprMonitor(props: { state: CprModuleState; transport: Connection
     return {
       headline: { label: state.headline, tone: cprTones[state.headlineStatus] },
       running: state.running ? { label: props.t("realtime.cprOn"), tone: "success" as const } : null,
-      runtime: state.runState === "idle"
+      runtime: state.runtimeSeconds === null || state.runState === "idle"
         ? null
         : row("runtime", props.t("realtime.runtime"), formatRuntime(state.runtimeSeconds)),
       fault: state.fault
@@ -108,7 +108,7 @@ export function CprMonitor(props: { state: CprModuleState; transport: Connection
         ? row("target", props.t("realtime.targetLabel"), metric.target.replace(/^(目标|设定|Target)\s*/, ""))
         : null,
     }));
-    if (state.runState !== "idle") {
+    if (state.runState !== null && state.runState !== "idle") {
       readings.unshift({ reading: reading("mode", props.t("realtime.mode"), state.mode), tone: "primary" });
     }
     return readings;
@@ -157,14 +157,14 @@ function pressureReading(t: Translate, observed: number | null | undefined, obse
 function infusionReading(state: InfusionPumpState, preferences: Preferences): PumpReading {
   const { t, locale } = preferences;
   const observed = state.telemetry;
-  const telemetry = observed.mode === "program" && observed.specialState === null
+  const telemetry = observed.mode === "program" && observed.specialState === null && observed.configuredStages > 0 && observed.programStages.length === observed.configuredStages
     ? { ...observed, presetVolumeMl: calculateProgramPresetVolume(observed.programStages) }
     : observed;
-  const show = state.live && telemetry.runState !== "idle";
+  const show = state.live && telemetry.runState !== null && telemetry.runState !== "idle";
   const running = show && telemetry.runState === "running";
   const visualization = calculateInfusionVisualization(telemetry);
   const definitions = parameterDefinitions(telemetry, visualization);
-  const parameters = infusionVisibleParameterIds(telemetry.mode).map(id => localizedParameter(definitions[id], locale()));
+  const parameters = infusionVisibleParameterIds(telemetry.mode ?? "volume").map(id => localizedParameter(definitions[id], locale()));
   const get = (id: keyof ReturnType<typeof parameterDefinitions>) => {
     const value = parameters.find(parameter => parameter.id === id);
     return show && value?.value.trim() ? value : undefined;
@@ -177,21 +177,21 @@ function infusionReading(state: InfusionPumpState, preferences: Preferences): Pu
   const special = telemetry.specialState;
   const remaining = value("remainingTime");
   const remainingSeconds = parseInfusionDuration(remaining);
-  const completion = show && telemetry.presetVolumeMl > 0 ? finite(visualization.completionPercentage) : null;
+  const completion = show && telemetry.presetVolumeMl !== null && telemetry.presetVolumeMl > 0 ? finite(visualization.completionPercentage) : null;
   const hasTemperature = parameters.some(parameter => parameter.id === "heaterSetTemperature" || parameter.id === "heaterCurrentTemperature");
   const stage = telemetry.currentStage;
   const stageCount = telemetry.configuredStages;
   const brand = telemetry.infusionSetBrand.trim();
   // 品牌由长文本报文更新，滴系数由实时遥测独立更新。
   const dropFactor = telemetry.dropFactorDropsPerMl;
-  const factor = Number.isFinite(dropFactor) && dropFactor > 0
+  const factor = dropFactor !== null && Number.isFinite(dropFactor) && dropFactor > 0
     ? `${dropFactor} ${locale() === "zh-CN" ? "滴/mL" : "drops/mL"}` : "";
   const setBrand = show ? [brand, factor].filter(Boolean).join(" · ") || unknown : unknown;
 
   return {
     id: 0,
-    title: t(show ? modeLabelKeys[telemetry.mode] : "infusion.status.idle"),
-    state: telemetry.runState !== "idle" && !(special && telemetry.runState === "running")
+    title: telemetry.runState === "idle" ? t("infusion.status.idle") : telemetry.mode ? t(modeLabelKeys[telemetry.mode]) : unknown,
+    state: telemetry.runState !== null && telemetry.runState !== "idle" && !(special && telemetry.runState === "running")
       ? { label: t(runStateLabelKeys[telemetry.runState]), tone: infusionTones[telemetry.runState] } : null,
     special: special ? { label: t(specialStateDefinitions[special].labelKey), tone: specialStateDefinitions[special].tone } : null,
     active: show,
@@ -210,18 +210,18 @@ function infusionReading(state: InfusionPumpState, preferences: Preferences): Pu
     brand: row("brand", t("infusion.parameter.infusionSetBrand"), setBrand),
     drug: show && telemetry.mode === "drugLibrary" ? value("drug") : null,
     diagramLabel: show ? t("infusion.animationLabel", {
-      flowRate: telemetry.flowRateMlPerHour.toFixed(1), dropRate: visualization.dropsPerMinute.toFixed(0),
-      accumulated: telemetry.accumulatedVolumeMl.toFixed(2), preset: telemetry.presetVolumeMl.toFixed(0),
-    }) : t("infusion.status.idle"),
-    flowMs: running && telemetry.flowRateMlPerHour > 0 && visualization.dropIntervalSeconds > 0
+      flowRate: (telemetry.flowRateMlPerHour?.toFixed(1) ?? unknown), dropRate: (visualization.dropsPerMinute?.toFixed(0) ?? unknown),
+      accumulated: (telemetry.accumulatedVolumeMl?.toFixed(2) ?? unknown), preset: (telemetry.presetVolumeMl?.toFixed(0) ?? unknown),
+    }) : telemetry.runState === "idle" ? t("infusion.status.idle") : unknown,
+    flowMs: running && visualization.dropIntervalSeconds !== null && visualization.dropIntervalSeconds > 0
       ? finite(visualization.dropIntervalSeconds * 1000) : null,
     fillFraction: completion === null ? null : 1 - completion / 100,
     pressure: pressureReading(t, show ? telemetry.pressureKpa : null, show ? telemetry.pressureScaleMaxKpa : null),
     volumes: [
-      reading("accumulated", t("infusion.parameter.accumulatedVolume"), show ? telemetry.accumulatedVolumeMl.toFixed(2) : unknown, "mL"),
-      reading("preset", t("infusion.parameter.presetVolume"), show ? telemetry.presetVolumeMl.toFixed(0) : unknown, "mL"),
+      reading("accumulated", t("infusion.parameter.accumulatedVolume"), show ? (telemetry.accumulatedVolumeMl?.toFixed(2) ?? unknown) : unknown, "mL"),
+      reading("preset", t("infusion.parameter.presetVolume"), show ? (telemetry.presetVolumeMl?.toFixed(0) ?? unknown) : unknown, "mL"),
     ],
-    volumeRemaining: completion === null ? unknown : t("infusion.remainingVolume", { value: visualization.remainingVolumeMl.toFixed(2) }),
+    volumeRemaining: completion === null ? unknown : t("infusion.remainingVolume", { value: (visualization.remainingVolumeMl?.toFixed(2) ?? unknown) }),
     completion,
     completionLabel: completion === null ? unknown : `${completion.toFixed(2)}%`,
     details: show ? parameters.filter(parameter => !primaryInfusionParameters.has(parameter.id)).map(parameter =>

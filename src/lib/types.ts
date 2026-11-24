@@ -262,10 +262,10 @@ export interface RealtimeFault {
 }
 
 export interface RealtimeState {
-  runState: 'idle' | 'running' | 'paused' | 'fault';
+  runState: 'idle' | 'running' | 'paused' | 'fault' | null;
   running: boolean;
   mode: string;
-  runtimeSeconds: number;
+  runtimeSeconds: number | null;
   headline: string;
   headlineStatus: 'ok' | 'warn' | 'error' | 'idle';
   fault: RealtimeFault | null;

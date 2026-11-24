@@ -1,8 +1,17 @@
 #import <AccessorySetupKit/AccessorySetupKit.h>
+#import <TargetConditionals.h>
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
 
-// Older systems can still run the app and use CoreBluetooth and LAN discovery.
+bool smartlink_supports_prefix_hotspot_join(void) {
+#if TARGET_OS_IOS && !TARGET_OS_SIMULATOR && !TARGET_OS_MACCATALYST
+    if (@available(iOS 18, *)) return false;
+    if (@available(iOS 15, *)) return true;
+#endif
+    return false;
+}
+
+// The system accessory picker requires iOS 18 or later.
 bool smartlink_has_hotspot_picker(void) {
     if (@available(iOS 18, *)) {
         static dispatch_once_t once;

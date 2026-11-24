@@ -16,19 +16,16 @@ pub(crate) use history::{
 };
 pub use telemetry::{TelemetryBatteryDetails, TelemetryStatusEvent};
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::{collections::HashMap, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use zeroize::Zeroize;
 
 use crate::desktop::host::EventSink;
-use smartlink_protocol::cpr::{FrameType, UsageTimeDetails};
+use smartlink_protocol::{common::FrameType, devices::cpr::UsageTimeDetails};
 
-use discovery::discover_trusted_device;
+use discovery::{discover_trusted_device, trusted_identity_matches};
 use session::{DesktopWifiSession, REQUEST_SEQ_MIN};
 use telemetry::emit_connection_state;
 
@@ -91,7 +88,7 @@ pub struct WifiTrustedConnectRequest {
 }
 
 pub struct DesktopWifiState {
-    sessions: Mutex<HashMap<String, Arc<DesktopWifiSession>>>,
+    sessions: Mutex<HashMap<String, (WifiConnectedDto, Arc<DesktopWifiSession>)>>,
     lifecycle: Mutex<()>,
 }
 
@@ -105,7 +102,7 @@ impl Default for DesktopWifiState {
 }
 
 impl DesktopWifiState {
-    async fn session_endpoints(&self) -> HashSet<String> {
+    async fn active_devices(&self) -> HashMap<String, WifiConnectedDto> {
         let sessions: Vec<_> = self
             .sessions
             .lock()
@@ -113,11 +110,11 @@ impl DesktopWifiState {
             .iter()
             .map(|(endpoint, session)| (endpoint.clone(), session.clone()))
             .collect();
-        let mut active = HashSet::new();
+        let mut active = HashMap::new();
         let mut stale = Vec::new();
-        for (endpoint, session) in sessions {
+        for (endpoint, (device, session)) in sessions {
             if session.is_connected().await {
-                active.insert(endpoint);
+                active.insert(endpoint, device);
             } else {
                 stale.push((endpoint, session));
             }
@@ -127,7 +124,7 @@ impl DesktopWifiState {
             for (endpoint, stale_session) in stale {
                 if sessions
                     .get(&endpoint)
-                    .is_some_and(|current| Arc::ptr_eq(current, &stale_session))
+                    .is_some_and(|(_, current)| Arc::ptr_eq(current, &stale_session))
                 {
                     sessions.remove(&endpoint);
                 }
@@ -149,13 +146,18 @@ impl DesktopWifiState {
             .filter(|pin| !pin.is_empty())
             .ok_or_else(|| pairing_pin_required("首次连接需要输入设备 PIN"))?;
         validate_pairing_pin(pairing_pin)?;
-        let previous = self.sessions.lock().await.get(&endpoint).cloned();
+        let previous = self
+            .sessions
+            .lock()
+            .await
+            .get(&endpoint)
+            .map(|(_, session)| session.clone());
         if let Some(previous) = previous {
             previous.disconnect(app.clone()).await?;
             let mut sessions = self.sessions.lock().await;
             if sessions
                 .get(&endpoint)
-                .is_some_and(|current| Arc::ptr_eq(current, &previous))
+                .is_some_and(|(_, current)| Arc::ptr_eq(current, &previous))
             {
                 sessions.remove(&endpoint);
             }
@@ -170,7 +172,10 @@ impl DesktopWifiState {
                 return Err(error);
             }
         };
-        self.sessions.lock().await.insert(endpoint, session);
+        self.sessions
+            .lock()
+            .await
+            .insert(endpoint, (connected.clone(), session));
         Ok(connected)
     }
 
@@ -180,13 +185,24 @@ impl DesktopWifiState {
         request: WifiTrustedConnectRequest,
     ) -> Result<WifiConnectedDto, String> {
         let _lifecycle = self.lifecycle.lock().await;
-        let record = trust::wifi::Store::in_app_data()?.find_trusted(request.device_id.trim())?;
-        let pairing_pin = trust::credentials::wifi::load_pairing_pin(&record.device_id)
-            .await
-            .map_err(|error| pairing_pin_required(format!("无法读取加密凭据：{error}")))?
-            .ok_or_else(|| pairing_pin_required("此 App 尚未保存该设备的 WiFi PIN"))?;
+        let (record, pairing_pin) =
+            trust::wifi::trusted_record_and_pin(request.device_id.trim()).await?;
         validate_pairing_pin(pairing_pin.as_str()).map_err(pairing_pin_required)?;
-        emit_connection_state(&app, "connecting", Some(&record.endpoint), None)?;
+        let active = self.active_devices().await;
+        if record.product_number.is_some()
+            && let Some(device) = active
+                .values()
+                .find(|device| trusted_identity_matches(&record, device))
+        {
+            return Ok(device.clone());
+        }
+        let saved_endpoint_is_free = !active.contains_key(&record.endpoint);
+        if !saved_endpoint_is_free && record.product_number.is_none() {
+            return Err("无编号设备的地址已有活动连接，无法确认设备身份".into());
+        }
+        if saved_endpoint_is_free {
+            emit_connection_state(&app, "connecting", Some(&record.endpoint), None)?;
+        }
         diagnostics::event(
             "INFO",
             "telemetry.trusted.reconnect.started",
@@ -196,20 +212,8 @@ impl DesktopWifiState {
             ),
         );
 
-        let previous = self.sessions.lock().await.get(&record.endpoint).cloned();
-        if let Some(previous) = previous {
-            previous.disconnect(app.clone()).await?;
-            let mut sessions = self.sessions.lock().await;
-            if sessions
-                .get(&record.endpoint)
-                .is_some_and(|current| Arc::ptr_eq(current, &previous))
-            {
-                sessions.remove(&record.endpoint);
-            }
-        }
-
         let (endpoint, stream, connected) =
-            match discover_trusted_device(&record, pairing_pin.as_str()).await {
+            match discover_trusted_device(&record, pairing_pin.as_str(), &active).await {
                 Ok(discovered) => discovered,
                 Err(error) => {
                     diagnostics::event(
@@ -218,16 +222,25 @@ impl DesktopWifiState {
                         &format!("device_id={} reason={error:?}", record.device_id),
                     );
                     let error = if error.starts_with("WIFI_PAIRING_INVALID:") {
-                        let _ =
-                            trust::credentials::wifi::delete_pairing_pin(&record.device_id).await;
+                        let _ = trust::credentials::wifi::invalidate_pairing_pin(
+                            &record.device_id,
+                            pairing_pin.as_str(),
+                        )
+                        .await;
                         pairing_pin_required("保存的 WiFi PIN 已失效，请重新输入")
                     } else if error.starts_with("WIFI_PAIRING_LOCKED:") {
                         "WiFi 配对失败次数过多，请 30 秒后重试".to_string()
                     } else {
                         error
                     };
-                    let _ =
-                        emit_connection_state(&app, "error", Some(&record.endpoint), Some(&error));
+                    if saved_endpoint_is_free {
+                        let _ = emit_connection_state(
+                            &app,
+                            "error",
+                            Some(&record.endpoint),
+                            Some(&error),
+                        );
+                    }
                     return Err(error);
                 }
             };
@@ -246,7 +259,10 @@ impl DesktopWifiState {
             let _ = session.disconnect_inner().await;
             return Err(error);
         }
-        self.sessions.lock().await.insert(endpoint.clone(), session);
+        self.sessions
+            .lock()
+            .await
+            .insert(endpoint.clone(), (connected.clone(), session));
         diagnostics::event(
             "INFO",
             "telemetry.trusted.reconnect.succeeded",
@@ -257,13 +273,18 @@ impl DesktopWifiState {
 
     pub(crate) async fn disconnect(&self, app: EventSink, endpoint: &str) -> Result<(), String> {
         let _lifecycle = self.lifecycle.lock().await;
-        let session = self.sessions.lock().await.get(endpoint).cloned();
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(endpoint)
+            .map(|(_, session)| session.clone());
         if let Some(session) = session {
             let result = session.disconnect(app).await;
             let mut sessions = self.sessions.lock().await;
             if sessions
                 .get(endpoint)
-                .is_some_and(|current| Arc::ptr_eq(current, &session))
+                .is_some_and(|(_, current)| Arc::ptr_eq(current, &session))
             {
                 sessions.remove(endpoint);
             }
@@ -278,7 +299,7 @@ impl DesktopWifiState {
             .lock()
             .await
             .get(endpoint)
-            .cloned()
+            .map(|(_, session)| session.clone())
             .ok_or_else(|| "WiFi 设备会话不存在".to_string())?;
         session.write_command(frame_type).await
     }
@@ -289,7 +310,7 @@ impl DesktopWifiState {
             .lock()
             .await
             .get(endpoint)
-            .cloned()
+            .map(|(_, session)| session.clone())
             .ok_or_else(|| "WiFi 设备会话不存在".to_string())?;
         session.get_status(endpoint).await
     }
@@ -300,7 +321,7 @@ impl DesktopWifiState {
             .lock()
             .await
             .get(endpoint)
-            .cloned()
+            .map(|(_, session)| session.clone())
             .ok_or_else(|| "WiFi 设备会话不存在".to_string())?;
         session.get_battery().await
     }
@@ -311,7 +332,7 @@ impl DesktopWifiState {
             .lock()
             .await
             .get(endpoint)
-            .cloned()
+            .map(|(_, session)| session.clone())
             .ok_or_else(|| "设备会话不存在".to_string())?;
         session.get_usage_time().await
     }
@@ -326,7 +347,7 @@ impl DesktopWifiState {
             .lock()
             .await
             .get(endpoint)
-            .cloned()
+            .map(|(_, session)| session.clone())
             .ok_or_else(|| "WiFi 设备会话不存在".to_string())?;
         session.load_history(limit).await
     }
@@ -340,7 +361,7 @@ impl DesktopWifiState {
             .lock()
             .await
             .get(&request.endpoint)
-            .cloned()
+            .map(|(_, session)| session.clone())
             .ok_or_else(|| "WiFi 设备未连接".to_string())?;
         session.begin_history_request(request.request_id);
         session.load_history_page(request).await
@@ -352,7 +373,7 @@ impl DesktopWifiState {
             .lock()
             .await
             .get(endpoint)
-            .cloned()
+            .map(|(_, session)| session.clone())
             .ok_or_else(|| "WiFi 设备会话不存在".to_string())?;
         session.load_log_storage().await
     }

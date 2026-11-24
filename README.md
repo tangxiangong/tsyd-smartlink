@@ -12,7 +12,7 @@
 | --- | --- |
 | [App.tsx](App.tsx)、[nsh.json](nsh.json) | NSH 应用入口、窗口和原生 crate 的声明 |
 | [crates/smartlink-core](crates/smartlink-core/) | 设备会话、BLE / TCP / 串口适配和 Wi-Fi 配网 |
-| [crates/smartlink-protocol](crates/smartlink-protocol/) | 设备帧、CRC、设备记录和 Wi-Fi 封装 |
+| [crates/smartlink-protocol](crates/smartlink-protocol/) | `common/` 定义通用帧、会话、Wi-Fi 和串口封装。设备专用协议分别位于 `devices/cpr/`、`devices/infusion/` 和 `devices/injection/` |
 | [crates/smartlink-storage](crates/smartlink-storage/) | 系统凭据库、信任记录、诊断日志、日志文件导出 |
 | [crates/smartlink-native](crates/smartlink-native/) | Rust 主窗口、侧栏、总览、监护、报警、日志与 NSH 导出 |
 | [src](src/) | TSX 入口接线、连接向导、设置、帮助和更新说明 |

@@ -354,7 +354,7 @@ export function cprRealtimeState(state: CprModuleState, t: (key: Parameters<type
     status: value == null ? "invalid" : "ok",
     helper: helper(value),
   });
-  const runState = status?.state ?? "idle";
+  const runState = status?.state ?? null;
   const reportedMode = (() => {
     switch (status?.mode) {
       case "continuousCompression": return t("mode.continuousCompression");
@@ -372,8 +372,8 @@ export function cprRealtimeState(state: CprModuleState, t: (key: Parameters<type
     runState,
     running: runState === "running",
     mode,
-    runtimeSeconds: status?.runtimeSeconds ?? 0,
-    headline: runState === "fault" ? t(cprAlarmLevel(status?.faultCode ?? 0) === "WARN" ? "realtime.warning" : "realtime.headlineFault") : runState === "paused" ? t("realtime.headlinePaused") : runState === "running" ? t("realtime.headlineRunning") : t("realtime.headlineIdle"),
+    runtimeSeconds: status?.runtimeSeconds ?? null,
+    headline: runState === null ? t("realtime.waitingData") : runState === "fault" ? t(cprAlarmLevel(status?.faultCode ?? 0) === "WARN" ? "realtime.warning" : "realtime.headlineFault") : runState === "paused" ? t("realtime.headlinePaused") : runState === "running" ? t("realtime.headlineRunning") : t("realtime.headlineIdle"),
     headlineStatus: runState === "fault" ? (cprAlarmLevel(status?.faultCode ?? 0) === "WARN" ? "warn" : "error") : runState === "paused" ? "warn" : runState === "running" ? "ok" : "idle",
     fault,
     metrics: [

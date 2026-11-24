@@ -1,5 +1,6 @@
 //! 协调加入设备热点、下发配网凭据、恢复原网络和确认设备入网结果。
 
+use smartlink_protocol::devices::profile_id_for_device_name;
 use smartlink_storage::diagnostics;
 use std::{
     sync::atomic::{AtomicBool, Ordering},
@@ -20,7 +21,7 @@ use crate::{
     wifi::provisioning,
     wifi::softap::transport::{SoftApProvisionResultError, SoftApUdpSession},
 };
-use smartlink_protocol::wifi::softap::SoftApIdentity;
+use smartlink_protocol::common::wifi::softap::SoftApIdentity;
 
 mod scan;
 mod transaction;
@@ -50,7 +51,7 @@ pub struct SoftApCandidateDto {
 
 pub(crate) struct SoftApOnboardingRequest<'a> {
     pub generation: u64,
-    pub soft_ap_ssid: &'a str,
+    pub soft_ap_ssid: Option<&'a str>,
     pub pairing_pin: &'a str,
     pub target_ssid: &'a str,
     pub target_password: &'a str,
@@ -123,16 +124,16 @@ pub async fn run_softap_onboarding(
             false,
         ));
     }
-    let identity = SoftApIdentity::from_ssid(soft_ap_ssid).map_err(|_| {
-        WifiOnboardingErrorDto::new(
-            WifiOnboardingErrorCode::DeviceNotReceived,
-            Some(WifiOnboardingErrorField::SoftApDevice),
-            true,
-        )
-    })?;
-    let softap_ssid = identity.ssid.clone();
-    let device_display_name = identity.display_name();
-    let profile_id = profile_id_for_device_name(&device_display_name);
+    let parse_identity = |ssid: &str| {
+        SoftApIdentity::from_ssid(ssid).map_err(|_| {
+            WifiOnboardingErrorDto::new(
+                WifiOnboardingErrorCode::DeviceNotReceived,
+                Some(WifiOnboardingErrorField::SoftApDevice),
+                true,
+            )
+        })
+    };
+    let selected_identity = soft_ap_ssid.map(parse_identity).transpose()?;
     host::wifi::ensure_wifi_info_access()
         .await
         .map_err(|raw_error| {
@@ -147,22 +148,19 @@ pub async fn run_softap_onboarding(
                 true,
             )
         })?;
-    ensure_no_softap_route_conflict(&softap_ssid).await?;
+    let selected_ssid = selected_identity
+        .as_ref()
+        .map(|identity| identity.ssid.as_str());
+    ensure_no_softap_route_conflict(selected_ssid).await?;
     onboarding_state.ensure_current(generation)?;
 
-    provisioning::join_softap_with_password(
-        platform_state,
-        softap_ssid.clone(),
-        identity.psk,
-        target_ssid.to_owned(),
-        Zeroizing::new(target_password.to_owned()),
-    )
-    .await
-    .map_err(|raw_error| {
+    let join_error = |raw_error: String| {
         diagnostics::event(
             "ERROR",
             "softap.join.failed",
-            &format!("generation={generation} softap_ssid={softap_ssid:?} raw_error={raw_error:?}"),
+            &format!(
+                "generation={generation} softap_ssid={soft_ap_ssid:?} raw_error={raw_error:?}"
+            ),
         );
         if provisioning::network_restore_pending(platform_state) {
             WifiOnboardingErrorDto::new(WifiOnboardingErrorCode::NetworkRestoreFailed, None, true)
@@ -173,7 +171,63 @@ pub async fn run_softap_onboarding(
                 true,
             )
         }
-    })?;
+    };
+    let device_display_name = match selected_identity {
+        Some(identity) => {
+            let name = identity.display_name();
+            provisioning::join_softap_with_password(
+                platform_state,
+                identity.ssid,
+                identity.psk,
+                target_ssid.to_owned(),
+                Zeroizing::new(target_password.to_owned()),
+            )
+            .await
+            .map_err(join_error)?;
+            name
+        }
+        #[cfg(target_os = "ios")]
+        None => {
+            let associated_ssid = provisioning::join_softap_by_prefix(
+                platform_state,
+                pairing_pin,
+                target_ssid.to_owned(),
+                Zeroizing::new(target_password.to_owned()),
+            )
+            .await
+            .map_err(join_error)?;
+            let identity = parse_identity(&associated_ssid)?;
+            if identity.ssid != associated_ssid
+                || identity.psk != SoftApIdentity::psk_from_pin(pairing_pin)
+            {
+                return Err(WifiOnboardingErrorDto::new(
+                    WifiOnboardingErrorCode::PairingPinInvalid,
+                    Some(WifiOnboardingErrorField::SoftApDevice),
+                    true,
+                ));
+            }
+            use crate::wifi::onboarding::{MobileWifiProvisioning, mobile_wifi_provisioning};
+            if mobile_wifi_provisioning(&identity.ssid, None)
+                != Some(MobileWifiProvisioning::Credentials)
+            {
+                return Err(WifiOnboardingErrorDto::new(
+                    WifiOnboardingErrorCode::MethodUnavailable,
+                    Some(WifiOnboardingErrorField::Method),
+                    false,
+                ));
+            }
+            identity.display_name()
+        }
+        #[cfg(not(target_os = "ios"))]
+        None => {
+            return Err(WifiOnboardingErrorDto::new(
+                WifiOnboardingErrorCode::MethodUnavailable,
+                Some(WifiOnboardingErrorField::Method),
+                false,
+            ));
+        }
+    };
+    let profile_id = profile_id_for_device_name(&device_display_name);
     onboarding_state.ensure_current(generation)?;
 
     // Wi-Fi 关联完成后，DHCP 可能还要数秒才能更新地址。等待新地址，确保鉴权走设备热点路由。
@@ -500,13 +554,16 @@ fn result_interface_poll(
     ))
 }
 
-async fn ensure_no_softap_route_conflict(softap_ssid: &str) -> Result<(), WifiOnboardingErrorDto> {
-    if host::wifi::current_wifi_ssid_optional()
-        .await
-        .ok()
-        .flatten()
-        .as_deref()
-        == Some(softap_ssid)
+async fn ensure_no_softap_route_conflict(
+    softap_ssid: Option<&str>,
+) -> Result<(), WifiOnboardingErrorDto> {
+    if let Some(softap_ssid) = softap_ssid
+        && host::wifi::current_wifi_ssid_optional()
+            .await
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some(softap_ssid)
     {
         return Ok(());
     }
@@ -537,10 +594,6 @@ async fn ensure_no_softap_route_conflict(softap_ssid: &str) -> Result<(), WifiOn
         ));
     }
     Ok(())
-}
-
-fn profile_id_for_device_name(name: &str) -> u16 {
-    smartlink_protocol::device::profile_id_for_device_name(name)
 }
 
 #[cfg(test)]
@@ -653,7 +706,7 @@ mod injection_profile_tests {
         ] {
             assert_eq!(
                 super::profile_id_for_device_name(name),
-                smartlink_protocol::cpr::INJECTION_PROFILE_ID
+                smartlink_protocol::common::INJECTION_PROFILE_ID
             );
         }
     }

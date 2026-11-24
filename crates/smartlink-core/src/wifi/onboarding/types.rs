@@ -211,7 +211,7 @@ pub enum WifiOnboardingStartRequest {
     },
     Softap {
         generation: u64,
-        soft_ap_ssid: String,
+        soft_ap_ssid: Option<String>,
         pairing_pin: String,
     },
 }
@@ -304,6 +304,7 @@ pub struct WifiOnboardingCapabilitiesDto {
     pub generation: u64,
     pub bluetooth_adapter_available: bool,
     pub wifi_adapter_available: bool,
+    pub prefix_soft_ap_join_available: bool,
     pub current_wifi_password_saved: bool,
     pub current_wifi_ssid: Option<String>,
     pub system_provisioning_protocols: Vec<MobileWifiSystemProtocol>,

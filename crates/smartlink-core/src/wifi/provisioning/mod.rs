@@ -1,5 +1,7 @@
 //! 串行切换主机 Wi-Fi，管理临时热点配置和原网络恢复。
 
+#[cfg(target_os = "ios")]
+use smartlink_protocol::common::wifi::softap::SoftApIdentity;
 use smartlink_storage::diagnostics;
 use std::{
     sync::{
@@ -64,6 +66,8 @@ struct RestoreNetwork {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NetworkExpectation<'a> {
     ExactSsid(&'a str),
+    #[cfg(target_os = "ios")]
+    ProductHotspotOutsideOriginal(&'a str),
     ConnectedOutsideSoftap(&'a str),
 }
 
@@ -132,6 +136,51 @@ pub(crate) async fn join_softap_with_password(
     original_ssid: String,
     original_password: Zeroizing<String>,
 ) -> Result<(), String> {
+    join_softap(
+        state,
+        ssid,
+        password,
+        original_ssid,
+        original_password,
+        SoftApJoin::Exact,
+    )
+    .await
+    .map(|_| ())
+}
+
+#[cfg(target_os = "ios")]
+pub(crate) async fn join_softap_by_prefix(
+    state: &WifiProvisioningState,
+    pairing_pin: &str,
+    original_ssid: String,
+    original_password: Zeroizing<String>,
+) -> Result<String, String> {
+    join_softap(
+        state,
+        SoftApIdentity::SSID_PREFIX.to_owned(),
+        SoftApIdentity::psk_from_pin(pairing_pin),
+        original_ssid,
+        original_password,
+        SoftApJoin::Prefix,
+    )
+    .await
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SoftApJoin {
+    Exact,
+    #[cfg(target_os = "ios")]
+    Prefix,
+}
+
+async fn join_softap(
+    state: &WifiProvisioningState,
+    ssid: String,
+    password: Zeroizing<String>,
+    original_ssid: String,
+    original_password: Zeroizing<String>,
+    selection: SoftApJoin,
+) -> Result<String, String> {
     if state.exit_cleanup_started.load(Ordering::Acquire) {
         return Err(PROVISIONING_CANCELLED.into());
     }
@@ -175,22 +224,25 @@ pub(crate) async fn join_softap_with_password(
     ensure_current(state, generation)?;
 
     if let Some(restore) = state.restore_network()? {
-        if restore.softap_ssid == ssid
+        if selection == SoftApJoin::Exact
+            && restore.softap_ssid == ssid
             && current.as_ref().is_some_and(|network| network.ssid == ssid)
         {
-            return Ok(());
+            return Ok(ssid);
         }
         return Err("请先断开当前设备热点并恢复原网络".to_string());
     }
 
-    if current.as_ref().is_some_and(|network| network.ssid == ssid) {
+    if selection == SoftApJoin::Exact
+        && current.as_ref().is_some_and(|network| network.ssid == ssid)
+    {
         state.set_restore_network(Some(RestoreNetwork {
             original: None,
             original_password: None,
             softap_ssid: ssid.clone(),
             temporary_profile_id: None,
         }))?;
-        return Ok(());
+        return Ok(ssid);
     }
 
     let restore = RestoreNetwork {
@@ -236,7 +288,13 @@ pub(crate) async fn join_softap_with_password(
             if exit_cleanup.load(Ordering::Acquire) {
                 return Err(PROVISIONING_CANCELLED.into());
             }
-            platform_join_softap(&join_ssid, &join_password)
+            match selection {
+                SoftApJoin::Exact => platform_join_softap(&join_ssid, &join_password),
+                #[cfg(target_os = "ios")]
+                SoftApJoin::Prefix => {
+                    platform::platform_join_softap_prefix(&join_ssid, &join_password)
+                }
+            }
         })
         .await
         .map_err(|_| "加入设备热点的任务异常结束".to_string())
@@ -279,22 +337,34 @@ pub(crate) async fn join_softap_with_password(
         let restore = state.restore_network()?.unwrap_or(restore);
         return Err(restore_after_failure(state, &restore, error).await);
     }
-    if let Err(error) = wait_for_network(
-        NetworkExpectation::ExactSsid(&ssid),
-        Some((state, generation)),
-    )
-    .await
-    {
-        diagnostics::event(
-            "ERROR",
-            "softap.platform_join.confirm_failed",
-            &format!(
-                "softap_ssid={ssid:?} elapsed_ms={} raw_error={error:?}",
-                started_at.elapsed().as_millis()
-            ),
-        );
-        let restore = state.restore_network()?.unwrap_or(restore);
-        return Err(restore_after_failure(state, &restore, error).await);
+    let expectation = match selection {
+        SoftApJoin::Exact => NetworkExpectation::ExactSsid(&ssid),
+        #[cfg(target_os = "ios")]
+        SoftApJoin::Prefix => NetworkExpectation::ProductHotspotOutsideOriginal(&original_ssid),
+    };
+    let associated_ssid = match wait_for_network(expectation, Some((state, generation))).await {
+        Ok(associated_ssid) => associated_ssid,
+        Err(error) => {
+            diagnostics::event(
+                "ERROR",
+                "softap.platform_join.confirm_failed",
+                &format!(
+                    "softap_ssid={ssid:?} elapsed_ms={} raw_error={error:?}",
+                    started_at.elapsed().as_millis()
+                ),
+            );
+            let restore = state.restore_network()?.unwrap_or(restore);
+            return Err(restore_after_failure(state, &restore, error).await);
+        }
+    };
+    #[cfg(target_os = "ios")]
+    if selection == SoftApJoin::Prefix {
+        // Keep both the applied configuration key and the verified network for disassociation.
+        state.set_restore_network(Some(RestoreNetwork {
+            softap_ssid: associated_ssid.clone(),
+            temporary_profile_id: Some(ssid.clone()),
+            ..restore.clone()
+        }))?;
     }
     diagnostics::event(
         "INFO",
@@ -309,7 +379,7 @@ pub(crate) async fn join_softap_with_password(
         return Err(restore_after_failure(state, &restore, error).await);
     }
 
-    Ok(())
+    Ok(associated_ssid)
 }
 
 pub(crate) fn cancel_platform_operation(state: &WifiProvisioningState) {
@@ -378,20 +448,26 @@ async fn current_network_snapshot() -> Result<Option<NetworkSnapshot>, String> {
 async fn wait_for_network(
     expectation: NetworkExpectation<'_>,
     cancellation: Option<(&WifiProvisioningState, u64)>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let deadline = tokio::time::Instant::now() + network_change_timeout();
     loop {
         if let Some((state, generation)) = cancellation {
             ensure_current(state, generation)?;
         }
         let current = current_network_snapshot().await?;
-        if network_matches_expectation(current.as_ref(), expectation) {
-            return Ok(());
+        if let Some(current) =
+            current.filter(|network| network_matches_expectation(Some(network), expectation))
+        {
+            return Ok(current.ssid);
         }
         if tokio::time::Instant::now() >= deadline {
             return Err(match expectation {
                 NetworkExpectation::ExactSsid(expected) => {
                     format!("电脑未能切换到 WiFi 网络“{expected}”")
+                }
+                #[cfg(target_os = "ios")]
+                NetworkExpectation::ProductHotspotOutsideOriginal(_) => {
+                    "手机未能加入设备热点".to_string()
                 }
                 NetworkExpectation::ConnectedOutsideSoftap(_) => {
                     "电脑未能恢复到可用 WiFi 网络".to_string()
@@ -409,6 +485,12 @@ fn network_matches_expectation(
     match expectation {
         NetworkExpectation::ExactSsid(expected) => {
             current.is_some_and(|network| network.ssid == expected)
+        }
+        #[cfg(target_os = "ios")]
+        NetworkExpectation::ProductHotspotOutsideOriginal(original) => {
+            current.is_some_and(|network| {
+                network.ssid != original && SoftApIdentity::from_ssid(&network.ssid).is_ok()
+            })
         }
         NetworkExpectation::ConnectedOutsideSoftap(softap_ssid) => {
             current.is_some_and(|network| network.ssid != softap_ssid)

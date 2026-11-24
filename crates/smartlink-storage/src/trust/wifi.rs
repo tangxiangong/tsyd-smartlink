@@ -6,11 +6,9 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::diagnostics;
-
-use super::credentials::wifi as credentials;
 
 const STORE_VERSION: u8 = 1;
 
@@ -40,6 +38,27 @@ pub struct Store {
 }
 
 impl Store {
+    pub(super) async fn with_pin<T: Send + 'static>(
+        self,
+        id: &str,
+        operation: impl FnOnce(&Self, &super::credentials::PairingPin) -> Result<T, String>
+        + Send
+        + 'static,
+    ) -> Result<T, String> {
+        let id = id.to_owned();
+        tokio::task::spawn_blocking(move || {
+            super::with_ledger_lock(&self.path, || {
+                let pin = super::credentials::PairingPin::open(
+                    super::credentials::wifi::SERVICE_NAME,
+                    &id,
+                )?;
+                operation(&self, &pin)
+            })
+        })
+        .await
+        .map_err(|e| format!("设备信任记录操作失败：{e}"))?
+    }
+
     /// 定位应用数据目录下的 Wi-Fi 信任台账。
     pub fn in_app_data() -> Result<Self, String> {
         let path = super::data_dir()
@@ -71,7 +90,11 @@ impl Store {
             .ok_or_else(|| "已配网 WiFi 设备不存在或已被忘记".to_string())
     }
 
-    pub fn upsert(&self, mut record: Record) -> Result<Record, String> {
+    pub fn upsert(&self, record: Record) -> Result<Record, String> {
+        super::with_ledger_lock(&self.path, || self.upsert_locked(record))
+    }
+
+    fn upsert_locked(&self, mut record: Record) -> Result<Record, String> {
         validate_record(&record)?;
         record.trusted = true;
         let mut file = self.load()?;
@@ -96,6 +119,10 @@ impl Store {
     }
 
     pub fn remove(&self, device_id: &str) -> Result<bool, String> {
+        super::with_ledger_lock(&self.path, || self.remove_locked(device_id))
+    }
+
+    fn remove_locked(&self, device_id: &str) -> Result<bool, String> {
         let mut file = self.load()?;
         let previous_len = file.devices.len();
         file.devices.retain(|device| device.device_id != device_id);
@@ -213,31 +240,43 @@ pub async fn remember(
         };
         validate_record(&record)?;
 
-        let provided_pin = request.pairing_pin.as_deref().filter(|pin| !pin.is_empty());
-        let previous_pin = credentials::load_pairing_pin(&device_id).await?;
-        if let Some(pin) = provided_pin {
+        let provided_pin = request
+            .pairing_pin
+            .take()
+            .map(Zeroizing::new)
+            .filter(|pin| !pin.is_empty());
+        if let Some(pin) = &provided_pin {
             validate_pairing_pin(pin)?;
-            credentials::store_pairing_pin(&device_id, pin).await?;
-        } else if previous_pin.is_none() {
-            return Err("PAIRING_PIN_REQUIRED:此 App 尚未保存该设备的 WiFi PIN".to_string());
         }
-
-        match Store::in_app_data()?.upsert(record) {
-            Ok(record) => Ok(record),
-            Err(error) => {
-                if provided_pin.is_some() {
-                    if let Some(previous_pin) = previous_pin {
-                        let _ =
-                            credentials::store_pairing_pin(&device_id, previous_pin.as_str()).await;
-                    } else {
-                        let _ = credentials::delete_pairing_pin(&device_id).await;
-                    }
+        Store::in_app_data()?
+            .with_pin(&device_id, move |store, pin| {
+                if let Some(value) = provided_pin {
+                    pin.update_with(Some(value.as_str()), || store.upsert_locked(record))
+                } else if pin.load()?.is_some() {
+                    store.upsert_locked(record)
+                } else {
+                    Err("PAIRING_PIN_REQUIRED:此 App 尚未保存该设备的 WiFi PIN".to_string())
                 }
-                Err(error)
-            }
-        }
+            })
+            .await
     })
     .await
+}
+
+pub async fn trusted_record_and_pin(id: &str) -> Result<(Record, Zeroizing<String>), String> {
+    let device_id = id.to_owned();
+    Store::in_app_data()?
+        .with_pin(id, move |store, pin| {
+            let record = store.find_trusted(&device_id)?;
+            let value = pin
+                .load()
+                .map_err(|error| format!("PAIRING_PIN_REQUIRED:无法读取加密凭据：{error}"))?
+                .ok_or_else(|| {
+                    "PAIRING_PIN_REQUIRED:此 App 尚未保存该设备的 WiFi PIN".to_string()
+                })?;
+            Ok((record, value))
+        })
+        .await
 }
 
 pub async fn forget(
@@ -249,17 +288,14 @@ pub async fn forget(
         diagnostic_context,
         false,
         async {
-            let device_id = request.device_id.trim();
-            let store = Store::in_app_data()?;
-            let record = store.find_trusted(device_id)?;
-            store.remove(device_id)?;
-            match credentials::delete_pairing_pin(device_id).await {
-                Ok(()) => Ok(()),
-                Err(credential) => match store.upsert(record) {
-                    Ok(_) => Err(credential),
-                    Err(metadata) => Err(format!("{credential}；恢复设备信任记录失败：{metadata}")),
-                },
-            }
+            let id = request.device_id.trim();
+            let device_id = id.to_owned();
+            Store::in_app_data()?
+                .with_pin(id, move |store, pin| {
+                    store.find_trusted(&device_id)?;
+                    pin.update_with(None, || store.remove_locked(&device_id).map(|_| ()))
+                })
+                .await
         },
     )
     .await

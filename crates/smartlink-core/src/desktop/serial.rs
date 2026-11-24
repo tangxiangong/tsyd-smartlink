@@ -7,8 +7,8 @@ use crate::desktop::wifi::{
 };
 use serde::{Deserialize, Serialize};
 use smartlink_protocol::{
-    cpr::{LogDayPayload, LogModuleUsagePayload, LogStoragePayload},
-    serial::{self, Decoder},
+    common::serial::{self, Decoder},
+    common::{LogDayPayload, LogModuleUsagePayload, LogStoragePayload},
 };
 use smartlink_storage::diagnostics;
 use std::{
@@ -182,7 +182,7 @@ impl Session {
             return Err("日志查询已被新的请求取消".to_string());
         }
         if (request.count_only || request.skip_records > 0)
-            && (!smartlink_protocol::history::has_date_buckets(profile_id)
+            && (!smartlink_protocol::common::history::has_date_buckets(profile_id)
                 || !matches!(request.filters.level.as_str(), "" | "all")
                 || request.filters.module_id.is_some()
                 || request.filters.event_code.is_some()
@@ -255,16 +255,16 @@ impl Session {
             }
             // The day directory already supplies the date: do not fetch records
             // that cannot match the requested range.
-            if smartlink_protocol::history::has_date_buckets(profile_id)
-                && smartlink_protocol::history::past_start(
+            if smartlink_protocol::common::history::has_date_buckets(profile_id)
+                && smartlink_protocol::common::history::past_start(
                     day.date_yyyymmdd,
                     &request.filters.start_date,
                 )
             {
                 break;
             }
-            if smartlink_protocol::history::has_date_buckets(profile_id)
-                && !smartlink_protocol::history::matches(
+            if smartlink_protocol::common::history::has_date_buckets(profile_id)
+                && !smartlink_protocol::common::history::matches(
                     day.date_yyyymmdd,
                     &request.filters.start_date,
                     &request.filters.end_date,
@@ -300,7 +300,7 @@ impl Session {
                 if !self.history_request_is_current(request.request_id) {
                     return Err("日志查询已被新的请求取消".to_string());
                 }
-                let record_index = smartlink_protocol::cpr::stored_log_index(
+                let record_index = smartlink_protocol::common::stored_log_index(
                     snapshot_record_count,
                     cursor.record_offset,
                 );

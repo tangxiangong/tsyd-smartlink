@@ -2,14 +2,22 @@ import type { DeviceModule, DeviceModuleUpdate } from "../device-kernel/types";
 import { AlarmLifecycle, type MachineLog } from "../types";
 import { injectionBatteryPercent, emptyInjectionState, reduceInjection, injectionAlarmName, type InjectionState } from "../injection-protocol";
 
+function activeChannelAlarm(state: InjectionState, index: number): number {
+  const live = state.channels[index]?.live;
+  if (live) return live.connected ? live.alarm : 0;
+  // STATUS reports a channel and its current alarm before individual live pages arrive.
+  const code = state.status?.faultCode ?? 0;
+  return (code >>> 8) === index + 1 ? code & 0xff : 0;
+}
+
 function update(state: InjectionState): DeviceModuleUpdate {
   const run = state.status?.state;
-  return { state, summary: { runState: run === 1 ? "running" : run === 2 ? "paused" : run === 0 ? "idle" : "unknown", batteryPercent: injectionBatteryPercent(state), alarmCount: state.channels.filter((channel) => channel.live?.connected && (channel.live.alarm ?? 0) !== 0).length, lastSync: state.lastSync } };
+  return { state, summary: { runState: run === 1 ? "running" : run === 2 ? "paused" : run === 0 ? "idle" : "unknown", batteryPercent: injectionBatteryPercent(state), alarmCount: state.channels.filter((_, index) => activeChannelAlarm(state, index) !== 0).length, lastSync: state.lastSync } };
 }
 function alarms(state: InjectionState, english: boolean): MachineLog[] {
-  return state.channels.flatMap((channel, index) => {
-    const id = channel.live?.alarm ?? 0;
-    if (!channel.live?.connected || !id) return [];
+  return state.channels.flatMap((_, index) => {
+    const id = activeChannelAlarm(state, index);
+    if (!id) return [];
     const event = `${String.fromCharCode(65 + index)} · ${injectionAlarmName(id, english)}`;
     return [{ id: `injection-${index}-${id}`, date: new Date().toLocaleDateString(), time: state.lastSync, level: id >= 9 ? "ERROR" as const : "WARN" as const, module: english ? "Syringe pump" : "注射泵", event, summary: event, integrity: "需复核" as const, source: "realtime" as const, alarmLifecycle: AlarmLifecycle.Active, deviceEvent: { code: 0x0300 + index * 32 + id, arg0: 0, arg1: 0 } }];
   });

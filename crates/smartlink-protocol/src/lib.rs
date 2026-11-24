@@ -1,7 +1,4 @@
-//! 定义设备帧、Wi-Fi 封装及各产品的同步和历史记录编解码。
+//! SmartLink 共享协议及产品专用的载荷编解码。
 
-pub mod cpr;
-pub mod device;
-pub mod history;
-pub mod serial;
-pub mod wifi;
+pub mod common;
+pub mod devices;

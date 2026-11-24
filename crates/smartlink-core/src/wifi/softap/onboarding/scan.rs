@@ -11,7 +11,7 @@ use crate::{
         WifiOnboardingState,
     },
 };
-use smartlink_protocol::wifi::softap::SoftApIdentity;
+use smartlink_protocol::common::wifi::softap::SoftApIdentity;
 
 use super::{PLATFORM_SCAN_ACTIVE, SoftApCandidateDto};
 
@@ -167,6 +167,7 @@ fn softap_scan_interface_error(raw_error: &str) -> WifiOnboardingErrorDto {
 }
 
 pub fn parse_softap_product_suffix(ssid: &str) -> Option<&str> {
+    let ssid = ssid.trim();
     let identity = SoftApIdentity::from_ssid(ssid).ok()?;
     let suffix_len = identity.product_suffix.len();
     Some(&ssid[ssid.len() - 6 - suffix_len..ssid.len() - 6])

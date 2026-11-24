@@ -4,9 +4,9 @@ use super::optical_alarm::{
     optical_alarm_live_summary, optical_alarm_live_valid, optical_alarm_snapshot_summary,
     optical_alarm_snapshot_valid,
 };
-use super::{read_u16_le, read_u32_le};
+use crate::common::{read_u16_le, read_u32_le};
 
-pub(super) fn active_alarm_name(id: u8) -> &'static str {
+pub(crate) fn active_alarm_name(id: u8) -> &'static str {
     match id {
         1 => "位置传感器异常",
         2 => "位置传感器 A 异常",
@@ -24,7 +24,7 @@ pub(super) fn active_alarm_name(id: u8) -> &'static str {
     }
 }
 
-pub(super) fn mcc_history_details_valid(code: u16, flags: u16, p: &[u8]) -> bool {
+pub(crate) fn mcc_history_details_valid(code: u16, flags: u16, p: &[u8]) -> bool {
     if flags & 0x8000 != 0 {
         return p.len() == 12 && matches!(code, 0x0101 | 0x0105..=0x0107);
     }
@@ -48,7 +48,7 @@ pub(super) fn mcc_history_details_valid(code: u16, flags: u16, p: &[u8]) -> bool
     }
 }
 
-pub(super) fn mcc_history_summary(code: u16, flags: u16, p: &[u8]) -> String {
+pub(crate) fn mcc_history_summary(code: u16, flags: u16, p: &[u8]) -> String {
     let modes = [
         "15:2",
         "30:2",
@@ -292,11 +292,11 @@ pub(super) fn mcc_history_summary(code: u16, flags: u16, p: &[u8]) -> String {
     }
 }
 
-pub(super) fn active_alarm_live_details_valid(arg0: u16, detail: u16) -> bool {
+pub(crate) fn active_alarm_live_details_valid(arg0: u16, detail: u16) -> bool {
     optical_alarm_live_valid(arg0, detail) || ((4..=12).contains(&arg0) && detail == 0)
 }
 
-pub(super) fn log_event_summary(code: u16, arg0: u16, arg1: u16) -> String {
+pub(crate) fn log_event_summary(code: u16, arg0: u16, arg1: u16) -> String {
     let first = (arg0 & 0x00FF) as u8;
     let second = (arg0 >> 8) as u8;
     let third = (arg1 & 0x00FF) as u8;
@@ -536,7 +536,7 @@ fn log_storage_fault_summary(arg0: u16, arg1: u16) -> String {
     }
 }
 
-pub(super) fn log_module_label(module: u8) -> &'static str {
+pub(crate) fn log_module_label(module: u8) -> &'static str {
     match module {
         1 => "按压控制",
         2 => "通气控制",
@@ -549,7 +549,7 @@ pub(super) fn log_module_label(module: u8) -> &'static str {
     }
 }
 
-pub(super) fn log_event_label(code: u16, arg0: u16, arg1: u16) -> &'static str {
+pub(crate) fn log_event_label(code: u16, arg0: u16, arg1: u16) -> &'static str {
     match code {
         0x0110 => "按压异常",
         0x0306 => "电池通信异常",
@@ -680,7 +680,7 @@ fn watchdog_timeout_summary(task_mask: u16) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cpr::SUPPORTED_LOG_EVENT_CODES;
+    use crate::devices::cpr::SUPPORTED_LOG_EVENT_CODES;
 
     #[test]
     fn optical_start_reject_and_co2_silence_are_readable() {

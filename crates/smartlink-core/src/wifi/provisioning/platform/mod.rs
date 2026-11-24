@@ -16,7 +16,7 @@ mod windows;
 #[cfg(target_os = "ios")]
 pub(super) use ios::{
     platform_cleanup_stale_profiles, platform_current_network_snapshot, platform_forget_softap,
-    platform_join_softap, platform_restore_network,
+    platform_join_softap, platform_join_softap_prefix, platform_restore_network,
 };
 #[cfg(target_os = "linux")]
 pub(super) use linux::{

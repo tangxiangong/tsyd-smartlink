@@ -9,8 +9,8 @@ use crate::wifi::onboarding::{
     WifiOnboardingErrorCode, WifiOnboardingErrorDto, WifiOnboardingErrorField,
     device_wifi_provision_error, valid_device_ipv4,
 };
-use smartlink_protocol::cpr::{CprFrame, FrameType};
-use smartlink_protocol::device::MIN_FRAME_LEN;
+use smartlink_protocol::common::device::MIN_FRAME_LEN;
+use smartlink_protocol::common::{FrameType, ProductFrame};
 
 use super::transport::{BLE_TRANSPARENT_WRITE_MAX_LEN, RESPONSE_RETRIES, wait_for_response};
 use super::{DesktopBleSession, DesktopBleState};
@@ -118,7 +118,7 @@ impl DesktopBleSession {
         let _lifecycle = self.lifecycle.lock().await;
         let seq = self.next_seq().await;
         let profile_id = self.inner.lock().await.profile_id;
-        let frame = CprFrame::new_for_profile(profile_id, FrameType::WifiScanRequest, seq, &[])
+        let frame = ProductFrame::new_for_profile(profile_id, FrameType::WifiScanRequest, seq, &[])
             .map_err(|_| "无法创建 WiFi 扫描请求".to_string())?;
         let mut responses = self.responses.subscribe();
         self.write_frame(&frame).await?;
@@ -202,8 +202,9 @@ impl DesktopBleSession {
 
         let seq = self.next_seq().await;
         let profile_id = self.inner.lock().await.profile_id;
-        let frame = CprFrame::new_for_profile(profile_id, FrameType::WifiProvisionCommit, seq, &[])
-            .map_err(|_| "无法创建 WiFi 配网提交请求".to_string())?;
+        let frame =
+            ProductFrame::new_for_profile(profile_id, FrameType::WifiProvisionCommit, seq, &[])
+                .map_err(|_| "无法创建 WiFi 配网提交请求".to_string())?;
         let mut responses = self.responses.subscribe();
         self.write_frame(&frame).await?;
         let response = timeout(

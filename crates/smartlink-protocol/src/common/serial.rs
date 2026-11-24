@@ -1,7 +1,8 @@
 //! TSH1 v1 串口历史记录帧和泵设备原始记录的编解码。
 use crate::{
-    cpr::{InjectionLogDetail, StoredLogPayload},
-    device::crc16_modbus,
+    common::device::crc16_modbus,
+    common::{INFUSION_PROFILE_ID, INJECTION_PROFILE_ID, StoredLogPayload},
+    devices::{infusion, injection},
 };
 pub const MAX_PAYLOAD: usize = 96;
 pub fn encode(profile: u16, seq: u16, op: u8, payload: &[u8]) -> Result<Vec<u8>, String> {
@@ -67,99 +68,13 @@ impl Decoder {
         }
     }
 }
-fn u32le(b: &[u8]) -> u32 {
-    u32::from_le_bytes([b[0], b[1], b[2], b[3]])
-}
-fn crc_ccitt(bytes: &[u8]) -> u16 {
-    let mut crc = 0xffffu16;
-    for &byte in bytes {
-        crc ^= u16::from(byte) << 8;
-        for _ in 0..8 {
-            crc = if crc & 0x8000 != 0 {
-                (crc << 1) ^ 0x1021
-            } else {
-                crc << 1
-            };
-        }
-    }
-    crc
-}
 pub fn decode_record(profile: u16, date: u32, raw: &[u8]) -> Result<StoredLogPayload, String> {
-    let bad = || "设备原始历史记录损坏或格式不支持".to_string();
-    let mut payload = vec![0; if profile == 3 { 32 } else { 12 }];
     match profile {
-        2 if raw.len() == 32 => {
-            if raw[..3] != [0x4c, 0x49, 1]
-                || u32le(&raw[4..]) != date
-                || u32le(&raw[20..]) == 0
-                || crc_ccitt(&raw[..30]) != u16::from_le_bytes([raw[30], raw[31]])
-            {
-                return Err(bad());
-            }
-            payload[..4].copy_from_slice(&raw[8..12]);
-            payload[4] = raw[3];
-            payload[5] = raw[12];
-            payload[6..12].copy_from_slice(&raw[14..20]);
-        }
-        3 if raw.len() == 50 => {
-            if raw[..2] == [255, 255] || raw[2] > 15 || raw[3] > 7 || raw[4] > 2 || raw[49] > 3 {
-                return Err(bad());
-            }
-            let time = if raw[8] > 23 || raw[9] > 59 || raw[10] > 59 {
-                u32::MAX
-            } else {
-                u32::from(raw[8]) * 3600 + u32::from(raw[9]) * 60 + u32::from(raw[10])
-            };
-            payload[..4].copy_from_slice(&time.to_le_bytes());
-            payload[4] = match raw[2] {
-                6 => 2,
-                5 => 1,
-                _ => 0,
-            };
-            payload[5] = raw[49] + 1;
-            payload[6] = raw[2] + 1;
-            payload[7] = payload[5];
-            payload[8] = raw[4];
-            payload[10] = raw[3];
-            let year = 2000 + u32::from(raw[5]);
-            let valid = raw[5] <= 99
-                && chrono::NaiveDate::from_ymd_opt(
-                    year as i32,
-                    u32::from(raw[6]),
-                    u32::from(raw[7]),
-                )
-                .is_some();
-            let date = if valid {
-                year * 10000 + u32::from(raw[6]) * 100 + u32::from(raw[7])
-            } else {
-                0
-            };
-            payload[12..16].copy_from_slice(&date.to_le_bytes());
-            // rate, vtbd, total and dose, in the wireless STORED_LOG order.
-            payload[16..].copy_from_slice(&raw[26..42]);
-        }
-        _ => return Err(bad()),
+        INFUSION_PROFILE_ID => infusion::serial::decode(date, raw),
+        INJECTION_PROFILE_ID => injection::serial::decode(raw),
+        _ => Err(super::ProtocolError::BadProfile),
     }
-    let mut log = StoredLogPayload::decode_for_profile(profile, &payload).map_err(|_| bad())?;
-    if profile == 3 {
-        // drugConc, drugUnit and presLevel1 are never written by the firmware.
-        log.injection = Some(InjectionLogDetail::new(
-            [26, 30, 34, 38].map(|offset| u32le(&raw[offset..])),
-            [raw[25], raw[47], raw[42], raw[46], raw[45]],
-            &gbk_brand(&raw[11..25]),
-        ));
-    }
-    Ok(log)
-}
-/// Brand bytes up to NUL as GBK. Invalid text is dropped, like the wireless
-/// firmware conversion, instead of rejecting the record.
-fn gbk_brand(bytes: &[u8]) -> String {
-    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-    encoding_rs::GBK
-        .decode_without_bom_handling_and_without_replacement(&bytes[..end])
-        .filter(|text| !text.chars().any(char::is_control))
-        .map(|text| text.into_owned())
-        .unwrap_or_default()
+    .map_err(|_| "设备原始历史记录损坏或格式不支持".to_string())
 }
 #[cfg(test)]
 mod tests {
@@ -253,7 +168,7 @@ mod tests {
         raw[12] = 1;
         raw[14..16].copy_from_slice(&0x0102u16.to_le_bytes());
         raw[20] = 1;
-        let crc = crc_ccitt(&raw[..30]);
+        let crc = infusion::serial::crc_ccitt(&raw[..30]);
         raw[30..].copy_from_slice(&crc.to_le_bytes());
         assert!(decode_record(2, 0, &raw).is_ok());
         assert!(decode_record(2, 20260924, &raw).is_err());

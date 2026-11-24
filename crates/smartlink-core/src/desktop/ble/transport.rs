@@ -7,8 +7,8 @@ use btleplug::api::Peripheral as _;
 use tokio::sync::broadcast;
 use tokio::time::timeout;
 
-use smartlink_protocol::cpr::{CprFrame, FrameType};
-use smartlink_protocol::device::DeviceFrame;
+use smartlink_protocol::common::device::DeviceFrame;
+use smartlink_protocol::common::{FrameType, ProductFrame};
 
 use super::DesktopBleSession;
 
@@ -38,7 +38,7 @@ impl DesktopBleSession {
         &self,
         frame_type: FrameType,
         expected: &[FrameType],
-    ) -> Result<CprFrame, String> {
+    ) -> Result<ProductFrame, String> {
         self.send_frame_with_payload_and_wait(frame_type, &[], expected, RESPONSE_RETRIES)
             .await
     }
@@ -49,7 +49,7 @@ impl DesktopBleSession {
         payload: &[u8],
         expected: &[FrameType],
         response_retries: usize,
-    ) -> Result<CprFrame, String> {
+    ) -> Result<ProductFrame, String> {
         self.send_frame_with_payload_timeout_and_wait(
             frame_type,
             payload,
@@ -67,10 +67,10 @@ impl DesktopBleSession {
         expected: &[FrameType],
         response_retries: usize,
         response_timeout: Duration,
-    ) -> Result<CprFrame, String> {
+    ) -> Result<ProductFrame, String> {
         let seq = self.next_seq().await;
         let profile_id = self.inner.lock().await.profile_id;
-        let frame = CprFrame::new_for_profile(profile_id, frame_type, seq, payload)
+        let frame = ProductFrame::new_for_profile(profile_id, frame_type, seq, payload)
             .map_err(|error| format!("无法创建蓝牙命令帧：{error:?}"))?;
 
         for attempt in 0..=response_retries {
@@ -134,7 +134,7 @@ impl DesktopBleSession {
         ))
     }
 
-    pub(super) async fn write_frame(&self, frame: &CprFrame) -> Result<(), String> {
+    pub(super) async fn write_frame(&self, frame: &ProductFrame) -> Result<(), String> {
         self.write_device_frame(&frame.to_device_frame()).await
     }
 
@@ -191,7 +191,7 @@ pub(super) async fn wait_for_response(
     profile_id: u16,
     seq: u8,
     expected: &[FrameType],
-) -> Result<CprFrame, String> {
+) -> Result<ProductFrame, String> {
     loop {
         match responses.recv().await {
             Ok(device_frame) => {
@@ -221,7 +221,7 @@ pub(super) async fn wait_for_response(
                 if !profile_matches || !sequence_matches {
                     continue;
                 }
-                let frame = CprFrame::try_from(&device_frame).map_err(|error| {
+                let frame = ProductFrame::try_from(&device_frame).map_err(|error| {
                     diagnostics::event(
                         "ERROR",
                         "telemetry.ble.protocol.decode_error",
@@ -283,7 +283,7 @@ fn is_log_response_opcode(opcode: u8) -> bool {
     matches!(opcode, 0x33 | 0x35 | 0x37 | 0x39 | 0x3B | 0x7F)
 }
 
-fn device_error_message(transport: &str, frame: &CprFrame) -> String {
+fn device_error_message(transport: &str, frame: &ProductFrame) -> String {
     frame.payload().first().map_or_else(
         || format!("设备返回{transport}错误帧"),
         |opcode| format!("设备返回{transport}错误帧：request_opcode=0x{opcode:02X}"),
@@ -296,8 +296,8 @@ mod tests {
 
     use futures::executor::block_on;
 
-    use smartlink_protocol::cpr::INFUSION_PROFILE_ID;
-    use smartlink_protocol::device::MIN_FRAME_LEN;
+    use smartlink_protocol::common::INFUSION_PROFILE_ID;
+    use smartlink_protocol::common::device::MIN_FRAME_LEN;
 
     use super::*;
 
@@ -309,7 +309,7 @@ mod tests {
                 let mut receiver = responses.subscribe();
                 responses
                     .send(
-                        CprFrame::new_for_profile(
+                        ProductFrame::new_for_profile(
                             INFUSION_PROFILE_ID,
                             FrameType::Error,
                             7,
@@ -340,14 +340,14 @@ mod tests {
             let mut receiver = responses.subscribe();
             responses
                 .send(
-                    CprFrame::new_for_profile(INFUSION_PROFILE_ID, FrameType::LogDay, 9, &[])
+                    ProductFrame::new_for_profile(INFUSION_PROFILE_ID, FrameType::LogDay, 9, &[])
                         .unwrap()
                         .to_device_frame(),
                 )
                 .unwrap();
             responses
                 .send(
-                    CprFrame::new_for_profile(
+                    ProductFrame::new_for_profile(
                         INFUSION_PROFILE_ID,
                         FrameType::LogStorage,
                         9,
@@ -374,7 +374,13 @@ mod tests {
     #[test]
     fn encode_ble_write_rejects_frame_requiring_transport_fragmentation() {
         let payload = [0; BLE_TRANSPARENT_WRITE_MAX_LEN - MIN_FRAME_LEN + 1];
-        let frame = CprFrame::new(FrameType::WifiProvisionChunk, 1, &payload).unwrap();
+        let frame = ProductFrame::new_for_profile(
+            smartlink_protocol::common::CPR_PROFILE_ID,
+            FrameType::WifiProvisionChunk,
+            1,
+            &payload,
+        )
+        .unwrap();
 
         let error = encode_ble_write(&frame.to_device_frame()).unwrap_err();
 

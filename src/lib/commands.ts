@@ -32,6 +32,17 @@ export type ExportLogsResult = {
 
 export type LogExportFormat = "csv" | "txt" | "xlsx";
 
+export type LogExportFileOwnership = {
+  stream: string;
+  workbook: string | null;
+  workbookToken: string | null;
+};
+
+type ExportStartResult = {
+  committedBytes: number;
+  fileOwnership: LogExportFileOwnership;
+};
+
 export type LogExportContext = {
   deviceAlias: string;
   productNumber: string | null;
@@ -105,8 +116,8 @@ export async function startMachineLogExport(
   locale: Locale,
   format: LogExportFormat,
   diagnosticContext?: DiagnosticContext,
-): Promise<number> {
-  return await diagnosticInvoke<number>("start_machine_log_export", { request: { path, locale, format } }, diagnosticContext);
+): Promise<ExportStartResult> {
+  return await diagnosticInvoke<ExportStartResult>("start_machine_log_export", { request: { path, locale, format } }, diagnosticContext);
 }
 
 export async function appendMachineLogExport(
@@ -114,11 +125,12 @@ export async function appendMachineLogExport(
   logs: MachineLog[],
   locale: Locale,
   format: LogExportFormat,
+  fileOwnership: LogExportFileOwnership,
   context: LogExportContext = emptyLogExportContext,
   diagnosticContext?: DiagnosticContext,
 ): Promise<number> {
   return await diagnosticInvoke<number>("append_machine_log_export", {
-    request: { path, logs, locale, format, context },
+    request: { path, logs, locale, format, context, fileOwnership },
   }, diagnosticContext);
 }
 
@@ -126,28 +138,31 @@ export async function truncateMachineLogExport(
   path: string,
   format: LogExportFormat,
   committedBytes: number,
+  fileOwnership: LogExportFileOwnership,
   diagnosticContext?: DiagnosticContext,
 ): Promise<void> {
-  await diagnosticInvoke("truncate_machine_log_export", { request: { path, format, committedBytes } }, diagnosticContext);
+  await diagnosticInvoke("truncate_machine_log_export", { request: { path, format, committedBytes, fileOwnership } }, diagnosticContext);
 }
 
 export async function finishMachineLogExport(
   path: string,
   recordCount: number,
   format: LogExportFormat,
+  fileOwnership: LogExportFileOwnership,
   diagnosticContext?: DiagnosticContext,
 ): Promise<ExportLogsResult> {
   return await diagnosticInvoke<ExportLogsResult>("finish_machine_log_export", {
-    request: { path, recordCount, format },
+    request: { path, recordCount, format, fileOwnership },
   }, diagnosticContext);
 }
 
 export async function abortMachineLogExport(
   path: string,
   format: LogExportFormat,
+  fileOwnership: LogExportFileOwnership,
   diagnosticContext?: DiagnosticContext,
 ): Promise<void> {
   await diagnosticInvoke("abort_machine_log_export", {
-    request: { path, format },
+    request: { path, format, fileOwnership },
   }, diagnosticContext);
 }

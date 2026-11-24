@@ -9,10 +9,15 @@ use btleplug::{
 use serde::Serialize;
 use tokio::time::timeout;
 
-use smartlink_protocol::cpr::{
-    AlarmLifecycle, BatteryPayload, CPR_PROFILE_ID, CprFrame, CprMode, DeviceRunState, FrameType,
-    INFUSION_PROFILE_ID, LogEventPayload, LogLevel, SessionCloseReason, StatusPayload,
-    StreamSamplePayload, TargetsPayload, UsageTimeDetails, UsageTimePage,
+use smartlink_protocol::{
+    common::{
+        AlarmLifecycle, BatteryPayload, CPR_PROFILE_ID, FrameType, INFUSION_PROFILE_ID, LogLevel,
+        ProductFrame, SessionCloseReason,
+    },
+    devices::cpr::{
+        CprMode, DeviceRunState, LogEventPayload, StatusPayload, StreamSamplePayload,
+        TargetsPayload, UsageTimeDetails, UsageTimePage,
+    },
 };
 
 use super::session::{emit_connection_state, emit_remote_closing};
@@ -148,17 +153,17 @@ pub(super) async fn emit_decoded_frame(
     peripheral: &Peripheral,
     rx_characteristic: &Characteristic,
     write_type: WriteType,
-    frame: &CprFrame,
+    frame: &ProductFrame,
 ) {
     let session_id = format!("ble:{}", peripheral.id());
     if matches!(
         frame.profile_id(),
-        smartlink_protocol::cpr::INFUSION_PROFILE_ID
-            | smartlink_protocol::cpr::INJECTION_PROFILE_ID
+        smartlink_protocol::common::INFUSION_PROFILE_ID
+            | smartlink_protocol::common::INJECTION_PROFILE_ID
     ) {
         match frame.frame_type() {
             FrameType::LogEvent => {
-                if let Ok(ack) = CprFrame::new_for_profile(
+                if let Ok(ack) = ProductFrame::new_for_profile(
                     frame.profile_id(),
                     FrameType::LogAck,
                     frame.seq(),
@@ -171,7 +176,7 @@ pub(super) async fn emit_decoded_frame(
             }
             FrameType::SessionClosing => match SessionCloseReason::decode(frame.payload()) {
                 Ok(reason) => {
-                    if let Ok(ack) = CprFrame::new_for_profile(
+                    if let Ok(ack) = ProductFrame::new_for_profile(
                         frame.profile_id(),
                         FrameType::Ack,
                         frame.seq(),
@@ -251,7 +256,12 @@ pub(super) async fn emit_decoded_frame(
         FrameType::LogEvent => match LogEventPayload::decode(frame.payload()) {
             Ok(log) => {
                 let _ = app.emit("ble-log-event", log_event(&session_id, log));
-                if let Ok(ack) = CprFrame::new(FrameType::LogAck, frame.seq(), &[]) {
+                if let Ok(ack) = ProductFrame::new_for_profile(
+                    frame.profile_id(),
+                    FrameType::LogAck,
+                    frame.seq(),
+                    &[],
+                ) {
                     let _ = peripheral
                         .write(rx_characteristic, &ack.encode(), write_type)
                         .await;
@@ -268,7 +278,12 @@ pub(super) async fn emit_decoded_frame(
         },
         FrameType::SessionClosing => match SessionCloseReason::decode(frame.payload()) {
             Ok(reason) => {
-                if let Ok(ack) = CprFrame::new(FrameType::Ack, frame.seq(), &[]) {
+                if let Ok(ack) = ProductFrame::new_for_profile(
+                    frame.profile_id(),
+                    FrameType::Ack,
+                    frame.seq(),
+                    &[],
+                ) {
                     let encoded = ack.encode();
                     let _ = timeout(
                         Duration::from_millis(250),
@@ -311,12 +326,12 @@ fn status_event(session_id: &str, status: StatusPayload) -> BleStatusEvent {
 
 fn decode_status_snapshot(
     session_id: &str,
-    response: &CprFrame,
+    response: &ProductFrame,
 ) -> Result<Option<BleStatusEvent>, String> {
     // 输液泵从通用 device-frame 事件解码状态帧，按 CPR 解析会导致可信设备重连在握手阶段失败。
     if matches!(
         response.profile_id(),
-        INFUSION_PROFILE_ID | smartlink_protocol::cpr::INJECTION_PROFILE_ID
+        INFUSION_PROFILE_ID | smartlink_protocol::common::INJECTION_PROFILE_ID
     ) {
         return Ok(None);
     }
@@ -406,7 +421,7 @@ mod tests {
 
     #[test]
     fn profile_two_status_is_routed_through_device_frame() {
-        let frame = CprFrame::new_for_profile(
+        let frame = ProductFrame::new_for_profile(
             INFUSION_PROFILE_ID,
             FrameType::Status,
             4,
