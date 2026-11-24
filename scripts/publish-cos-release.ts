@@ -1,7 +1,7 @@
 import { createReadStream } from "node:fs";
 import COS from "cos-nodejs-sdk-v5";
 import {
-  readProject, releaseLocation, releaseVersion, requireEnv, signedManifest, verifyRelease,
+  decodeKey, readProject, releaseLocation, releaseVersion, requireEnv, signedManifest, verifyRelease,
 } from "./release";
 import { prepareTauriUpdate, tauriUpdateEndpoint, tauriUpgradeTag } from "./tauri-upgrade";
 
@@ -71,50 +71,99 @@ function statusOf(error: unknown) {
 }
 
 const signatureKey = location.manifestKey + ".sig";
-async function snapshot(key: string): Promise<Buffer | null> {
+const nativeSignatureHeader = "x-cos-meta-nsh-signature";
+const signatureBytesPrefix = "base64:";
+const signatureBytes = Buffer.from(release.signature);
+async function snapshot(key: string) {
   try {
-    return (await cos.getObject({ ...bucket, Key: key })).Body;
+    return await cos.getObject({ ...bucket, Key: key });
   } catch (error) {
     if (statusOf(error) === 404) return null;
     throw new Error(`读取 COS 频道状态失败 ${key}`);
   }
 }
 
-// 通过存储桶读取当前对象，避免公网入口缓存旧版本或把缺失的对象报告为权限错误。
-const previousManifest = await snapshot(location.manifestKey);
-const previousSignature = await snapshot(signatureKey);
-let publishNativeStable = true;
-if (previousManifest || previousSignature) {
-  let published;
+type PublishedNativeManifest = {
+  manifest: ReturnType<typeof signedManifest>;
+  bytes: Buffer;
+  signature: Buffer;
+  signatureSource: "metadata" | "detached" | "release";
+};
+
+function verifyNativePair(bytes: Buffer, signature: Buffer) {
   try {
-    if (!previousManifest || !previousSignature) throw new Error("稳定频道文件不完整");
-    published = signedManifest(publicKey, previousManifest, previousSignature.toString("utf8"));
-  } catch (error) {
-    if (!reset) throw error;
-    // 手动重发可修复半写的发布状态，旧清单上的版本仍参与回退检查。
-    published = previousManifest ? JSON.parse(previousManifest.toString("utf8")) : null;
+    return signedManifest(publicKey, bytes, signature.toString("utf8"));
+  } catch {
+    return null;
   }
-  if (published && published.id !== config.id) {
+}
+
+function hasValidSignatureEncoding(signature: Buffer) {
+  try {
+    decodeKey(signature.toString("utf8"), 64);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function readPublishedNativeManifest(): Promise<PublishedNativeManifest | null> {
+  // 通过存储桶读取当前对象，避免公网入口缓存旧版本或把缺失的对象报告为权限错误。
+  const previousManifest = await snapshot(location.manifestKey);
+  const recordedSignature: unknown = previousManifest?.headers?.[nativeSignatureHeader];
+  if (previousManifest && typeof recordedSignature === "string") {
+    const signature = recordedSignature.startsWith(signatureBytesPrefix)
+      ? Buffer.from(recordedSignature.slice(signatureBytesPrefix.length), "base64")
+      : Buffer.from(recordedSignature);
+    const manifest = verifyNativePair(previousManifest.Body, signature);
+    if (manifest) return { manifest, bytes: previousManifest.Body, signature, signatureSource: "metadata" };
+  }
+  const previousSignature = (await snapshot(signatureKey))?.Body;
+  if (!previousManifest && !previousSignature) return null;
+  if (previousManifest && previousSignature) {
+    const manifest = verifyNativePair(previousManifest.Body, previousSignature);
+    if (manifest) {
+      return { manifest, bytes: previousManifest.Body, signature: previousSignature, signatureSource: "detached" };
+    }
+  }
+  if (previousManifest?.Body.equals(release.manifestBytes)) {
+    // 格式有效的独立签名可能来自中断的更高版本发布。
+    if (recordedSignature === undefined && (!previousSignature || !hasValidSignatureEncoding(previousSignature))) {
+      return {
+        manifest: release.manifest,
+        bytes: previousManifest.Body,
+        signature: signatureBytes,
+        signatureSource: "release",
+      };
+    }
+    if (!previousSignature) return null;
+  }
+  if (recordedSignature !== undefined) throw new Error("COS 清单的 NSH 签名元数据无效");
+  // 旧发布器先写签名，只有本次已验签的发布制品可以证明中断的目标版本。
+  if (previousSignature?.equals(signatureBytes)) {
+    if (!previousManifest) return null;
+    const { id, version: previousVersion } = JSON.parse(previousManifest.Body.toString("utf8"));
+    if (id === config.id && typeof previousVersion === "string" &&
+      Bun.semver.order(releaseVersion(`v${previousVersion}`), version) < 0) return null;
+  }
+  throw new Error("NSH 稳定清单和签名缺少一致的签名证据，请用中断的发布标签重试");
+}
+
+const published = await readPublishedNativeManifest();
+let publishNativeStable = true;
+if (published) {
+  if (published.manifest.id !== config.id) {
     throw new Error("稳定发布不能覆盖其他应用的 NSH 更新清单");
   }
-  if (published && Bun.semver.order(releaseVersion(`v${published.version}`), version) > 0) {
+  if (Bun.semver.order(releaseVersion(`v${published.manifest.version}`), version) > 0) {
     if (tag !== tauriUpgradeTag) throw new Error("稳定发布不能覆盖更高版本的 NSH 更新清单");
     // A failed Tauri bridge can still be repaired after NSH has advanced.
     publishNativeStable = false;
   }
-  if (published?.version === version) {
-    const archiveChanged = Object.entries(release.manifest.platforms).some(([platform, asset]) => {
-      const oldAsset = published.platforms?.[platform];
-      return oldAsset?.url !== asset.url || oldAsset?.sha256 !== asset.sha256 || oldAsset?.size !== asset.size;
-    });
-    const notesChanged = Object.entries(release.manifest.localizedNotes).some(([locale, notes]) => {
-      const oldNotes = published.localizedNotes?.[locale];
-      return oldNotes?.url !== notes.url || oldNotes?.sha256 !== notes.sha256;
-    });
-    if (archiveChanged || notesChanged) {
-      throw new Error("相同版本不能替换归档或更新说明");
-    }
-  }
+}
+const reusedNative = published?.manifest.version === version ? published : null;
+if (reusedNative && !reusedNative.bytes.equals(release.manifestBytes)) {
+  throw new Error("相同版本不能替换已验签的 NSH 清单");
 }
 
 // Prepare and verify the one-time bridge before changing either stable feed.
@@ -123,8 +172,9 @@ async function prepareTauriBridge() {
   if (`${location.bucket}.cos.${location.region}.myqcloud.com` !== tauriUpdateEndpoint.hostname) {
     throw new Error("Tauri 升级必须发布到已安装旧版使用的 COS 存储桶");
   }
-  const previous = await snapshot(tauriManifestKey);
-  return { previous, manifest: await prepareTauriUpdate(version, release.files, location.versionUrl, previous) };
+  const previous = (await snapshot(tauriManifestKey))?.Body ?? null;
+  const manifest = await prepareTauriUpdate(version, release.files, location.versionUrl, previous);
+  return { previous, ...manifest };
 }
 
 async function storedHeaders(key: string) {
@@ -169,54 +219,78 @@ for (const file of release.files) {
   console.log(`COS 制品校验通过 ${file.filename}`);
 }
 
-async function uploadStable(key: string, bytes: Buffer, contentType: string) {
-  await upload(key, {
+function writeStable(key: string, bytes: Buffer, contentType: string, headers?: COS.Headers) {
+  return upload(key, {
     Body: bytes,
     ContentLength: bytes.length,
     ContentType: contentType,
     CacheControl: stable,
+    Headers: headers,
   });
-  await readable(key, async (response) => response.ok &&
+}
+
+function readableBytes(key: string, bytes: Buffer) {
+  return readable(key, async (response) => response.ok &&
     Buffer.from(await response.arrayBuffer()).equals(bytes), "GET");
 }
 
 const manifestType = "application/json; charset=utf-8";
 const signatureType = "application/octet-stream";
 
-async function restoreStable(key: string, bytes: Buffer | null, contentType: string) {
-  if (bytes) await uploadStable(key, bytes, contentType);
-  else await cos.deleteObject({ ...bucket, Key: key });
-}
-
 if (publishNativeStable) {
-  try {
-    // 上传并验证全部版本制品后，最后替换稳定频道的签名和清单。
-    await uploadStable(signatureKey, Buffer.from(release.signature), signatureType);
-    await uploadStable(location.manifestKey, release.manifestBytes, manifestType);
-  } catch (error) {
-    try {
-      await restoreStable(signatureKey, previousSignature, signatureType);
-      await restoreStable(location.manifestKey, previousManifest, manifestType);
-    } catch {
-      throw new Error("NSH 稳定清单发布失败，且无法恢复发布前的频道状态", { cause: error });
+  const bytes = reusedNative?.bytes ?? release.manifestBytes;
+  let signature = reusedNative?.signature ?? signatureBytes;
+  let hasValidDetachedSignature = reusedNative?.signatureSource === "detached";
+  if (reusedNative?.signatureSource === "metadata") {
+    const detached = (await snapshot(signatureKey))?.Body;
+    if (detached && verifyNativePair(bytes, detached)) {
+      signature = detached;
+      hasValidDetachedSignature = true;
     }
-    throw error;
   }
-  console.log(`已发布 NSH 稳定更新 ${tag}`);
+
+  const writeManifest = !reusedNative || reset;
+  const writeSignature = !hasValidDetachedSignature || reset;
+  // 保留签名文件的全部字节，清单和恢复证据随同一个对象写入。
+  const manifestSignature = signatureBytesPrefix + signature.toString("base64");
+  if (writeManifest) {
+    await writeStable(location.manifestKey, bytes, manifestType, {
+      [nativeSignatureHeader]: manifestSignature,
+    });
+  }
+  if (writeSignature) await writeStable(signatureKey, signature, signatureType);
+  await Promise.all([
+    readableBytes(location.manifestKey, bytes),
+    readableBytes(signatureKey, signature),
+  ]);
+  if (writeManifest) {
+    const recorded = await snapshot(location.manifestKey);
+    if (!recorded || recorded.headers?.[nativeSignatureHeader] !== manifestSignature ||
+      !recorded.Body.equals(bytes)) {
+      throw new Error("COS 未保存与 NSH 清单匹配的签名元数据");
+    }
+  }
+  console.log(`${writeManifest || writeSignature ? "已发布" : "已验证"} NSH 稳定更新 ${tag}`);
 }
 
-if (tauriUpdate?.manifest) {
+if (tauriUpdate) {
+  const { bytes, reused, previous } = tauriUpdate;
   try {
-    await uploadStable(tauriManifestKey, tauriUpdate.manifest, manifestType);
+    if (!reused || reset) await writeStable(tauriManifestKey, bytes, manifestType);
+    await readableBytes(tauriManifestKey, bytes);
   } catch (error) {
+    if (reused) throw error;
     try {
-      await restoreStable(tauriManifestKey, tauriUpdate.previous, manifestType);
+      if (previous) {
+        await writeStable(tauriManifestKey, previous, manifestType);
+        await readableBytes(tauriManifestKey, previous);
+      } else {
+        await cos.deleteObject({ ...bucket, Key: tauriManifestKey });
+      }
     } catch {
       throw new Error("Tauri 稳定清单发布失败，且无法恢复发布前的频道状态", { cause: error });
     }
     throw error;
   }
-  console.log(`已发布旧版 Tauri 升级 ${tag}`);
-} else if (tauriUpdate) {
-  console.log(`已验证旧版 Tauri 升级 ${tag}`);
+  console.log(`${reused ? "已验证" : "已发布"}旧版 Tauri 升级 ${tag}`);
 }

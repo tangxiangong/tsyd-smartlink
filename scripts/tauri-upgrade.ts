@@ -67,7 +67,7 @@ export async function prepareTauriUpdate(version: string, files: ReleaseFile[], 
 
   const directory = await mkdtemp(path.join(tmpdir(), "smartlink-tauri-update-"));
   try {
-    if (published && order === 0) {
+    if (previous && published && order === 0) {
       if (Object.keys(published.platforms ?? {}).length !== assets.length * 2) {
         throw new Error("已发布的同版本 Tauri 升级清单与预期平台不一致");
       }
@@ -79,7 +79,7 @@ export async function prepareTauriUpdate(version: string, files: ReleaseFile[], 
         }
         await verifySignature(file, entry.signature, directory);
       }
-      return null;
+      return { bytes: previous, reused: true };
     }
 
     const key = requireEnv("TAURI_SIGNING_PRIVATE_KEY");
@@ -102,7 +102,8 @@ export async function prepareTauriUpdate(version: string, files: ReleaseFile[], 
     }
     const previousNotes = typeof published?.notes === "string" ? published.notes.trim() : "";
     const notes = [`# TSYD SmartLink v${version}`, ...sections, previousNotes].filter(Boolean).join("\n\n");
-    return Buffer.from(JSON.stringify({ version, notes, pub_date: new Date().toISOString(), platforms }, null, 2) + "\n");
+    const bytes = Buffer.from(JSON.stringify({ version, notes, pub_date: new Date().toISOString(), platforms }, null, 2) + "\n");
+    return { bytes, reused: false };
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

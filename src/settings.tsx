@@ -22,6 +22,21 @@ const startupCheckDelay = 8000;
 const checkInterval = 6 * 60 * 60_000;
 type UpdateStatus = "available" | "latest" | "failed" | "unconfigured";
 
+async function checkSignedUpdate(locale: Locale) {
+  // 发布脚本为独立签名最多退避 30 秒，再留 10 秒重读整对文件。
+  for (const delay of [500, 1_500, 3_000, 5_000, 10_000, 10_000, 10_000]) {
+    try {
+      return await checkForUpdate({ locale });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message !== "update manifest: the signature does not match the app's publicKey" &&
+        !/\/latest\.json\.sig: HTTP (403|404)$/.test(message)) throw error;
+      await new Promise<void>(resolve => setTimeout(resolve, delay));
+    }
+  }
+  return checkForUpdate({ locale });
+}
+
 /** 更新使用 NSH 的整包校验和安装流程。安装前等待设备断开并将诊断日志落盘。 */
 export function createUpdates(
   preferences: Preferences,
@@ -92,7 +107,7 @@ export function createUpdates(
         return { status: "unconfigured", manual: manualCheck } as const;
       }
       const locale = preferences.locale();
-      const update = await checkForUpdate({ locale });
+      const update = await checkSignedUpdate(locale);
       selectedUpdate.set(update ? { update, locale } : null);
       const next = update ? "available" : "latest";
       if (next === "latest" && status() === "latest" && !currentNotes.loading()) currentNotes.refetch();

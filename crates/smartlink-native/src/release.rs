@@ -1,3 +1,5 @@
+use std::{thread, time::Duration};
+
 use nsh_core::{
     element::{AssetFile, AssetKind},
     prelude::*,
@@ -50,9 +52,24 @@ fn current_notes(host: &dyn UpdaterHost, locale: &str) -> Result<Option<String>,
         return Ok(None);
     };
     let manifest_url = config.manifest_url();
-    let bytes = get_release_metadata(host, &manifest_url)?;
-    let signature = get_release_metadata(host, &signature_url)?;
-    verify(key, &bytes, &signature).map_err(|error| error.to_string())?;
+    // 发布脚本为独立签名最多退避 30 秒，再留 10 秒重读整对文件。
+    let mut retry_delays = [500, 1_500, 3_000, 5_000, 10_000, 10_000, 10_000].into_iter();
+    let bytes = loop {
+        let bytes = get_release_metadata(host, &manifest_url)?;
+        let error = match get_release_metadata(host, &signature_url) {
+            Ok(signature) => match verify(key, &bytes, &signature) {
+                Ok(()) => break bytes,
+                Err(error @ nsh_updater::Error::Manifest(_)) => error.to_string(),
+                Err(error) => return Err(error.to_string()),
+            },
+            Err(error) if matches!(error.as_str(), "HTTP 403" | "HTTP 404") => error,
+            Err(error) => return Err(error),
+        };
+        let Some(delay) = retry_delays.next() else {
+            return Err(error);
+        };
+        thread::sleep(Duration::from_millis(delay));
+    };
     let manifest: Manifest = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
     if manifest.id != config.id {
         return Err("Release manifest belongs to a different app".into());
