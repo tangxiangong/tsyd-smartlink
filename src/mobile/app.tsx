@@ -328,7 +328,7 @@ export function SmartLinkMobile() {
       if (route.page === "settings") {
         return <NavPage title={t("settings.title")} class="flex-1 bg-background" headerClass={pageHeader}>
           <Scroll class="flex-1" contentClass="px-4 pt-4" contentStyle={{ paddingBottom: safeArea().bottom + 24 }}>
-            <MobileSettings preferences={preferences} onHelp={openHelp} onAbout={() => aboutOpen.set(true)} />
+            <MobileSettings preferences={preferences} initialized={initialized} onHelp={openHelp} onAbout={() => aboutOpen.set(true)} />
           </Scroll>
         </NavPage>;
       }

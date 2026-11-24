@@ -76,13 +76,16 @@ export function FormInput(props: {
 }
 
 /** 分组里“标签 + 尾部控件”的一行（选择菜单、按钮）：iOS 44pt / 17pt，Android 56dp / 16sp；可选说明。 */
-export function FormRow(props: { label: string; hint?: string; separated?: boolean; children?: JSX.Element }) {
+export function FormRow(props: { label: string; hint?: string; error?: string; separated?: boolean; children?: JSX.Element }) {
   return <View class={`flex-row items-center justify-between gap-4 px-4 ${ios ? "min-h-11 py-2" : "min-h-14 py-2.5"}`}>
     <If when={props.separated}><Separator inset={16} /></If>
     <View class="min-w-0 flex-1 gap-0.5">
       <Text class={`${primaryText} text-foreground`}>{props.label}</Text>
       <If when={props.hint}>{hint =>
         <Text class="text-[13px] leading-[18px] text-muted-foreground">{hint()}</Text>
+      }</If>
+      <If when={props.error}>{error =>
+        <Text class="text-[13px] leading-[18px] text-destructive" role="alert">{error()}</Text>
       }</If>
     </View>
     {props.children}
@@ -92,6 +95,7 @@ export function FormRow(props: { label: string; hint?: string; separated?: boole
 /** 分组里的开关行，使用系统开关；可选副标题说明。 */
 export function FormSwitch(props: {
   label: string;
+  accessibilityLabel?: string;
   hint?: string;
   checked: boolean;
   disabled?: boolean;
@@ -106,7 +110,7 @@ export function FormSwitch(props: {
         <Text class="text-[13px] leading-[18px] text-muted-foreground">{hint()}</Text>
       }</If>
     </View>
-    <Switch class={touchTargetHeight} accessibilityLabel={props.label} checked={props.checked} disabled={props.disabled}
+    <Switch class={touchTargetHeight} accessibilityLabel={props.accessibilityLabel ?? props.label} checked={props.checked} disabled={props.disabled}
       onChange={({ checked }) => props.onChange(checked)} />
   </View>;
 }

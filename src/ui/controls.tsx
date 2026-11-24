@@ -640,14 +640,10 @@ export function NavigationRow(props: { label: string; hint?: string; onPress: ()
       <View class="absolute right-0 top-0 h-px bg-border" style={{ left: isIos ? 16 : 0 }} accessible={false} />
     </If>
     {isAndroid ? (
-      <View class={`${rowHeight} flex-row items-center justify-between gap-4 px-4 py-2 ${props.disabled ? "opacity-45" : ""}`}
-        role="button" accessible focusable={!props.disabled}
-        accessibilityState={{ disabled: props.disabled }}
-        accessibilityLabel={props.hint ? `${props.label} · ${props.hint}` : props.label}
-        android={androidRipple}
-        onPress={props.disabled ? undefined : props.onPress}>
+      <Tap class={`${rowHeight} flex-row items-center justify-between gap-4 px-4 py-2`}
+        accessibilityLabel={props.hint ? `${props.label} · ${props.hint}` : props.label} disabled={props.disabled} onPress={props.onPress}>
         {content}
-      </View>
+      </Tap>
     ) : (
       <Button class={`${rowHeight} flex-row items-center justify-between gap-4 border border-transparent px-4 py-2 hover:bg-muted ${press}`}
         accessibilityLabel={props.hint ? `${props.label} · ${props.hint}` : props.label} disabled={props.disabled} onPress={props.onPress}>

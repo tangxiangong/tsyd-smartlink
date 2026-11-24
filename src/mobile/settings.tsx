@@ -5,7 +5,6 @@ import { helpContent, helpTopicIds, type HelpTopicId } from "../lib/help-content
 import { localeLabels } from "../lib/i18n";
 import { formatBytes } from "../lib/log-storage";
 import { notificationDeviceTypes } from "../lib/notification-settings";
-import { frontendLogUnavailable } from "../lib/runtime-log";
 import type { ThemeMode } from "../lib/types";
 import type { Preferences } from "../preferences";
 import { HelpArticle, SettingsNotice, createDiagnosticsSettings } from "../settings";
@@ -23,20 +22,24 @@ export const pageHeader = isIos ? "text-foreground tint-primary" : "bg-backgroun
 const topics = helpTopicIds.filter(id => id !== "serial");
 
 /** 手机设置：分组列表，开关使用系统控件；帮助与关于进入下一层。 */
-export function MobileSettings(props: { preferences: Preferences; onHelp: (topic: HelpTopicId) => void; onAbout: () => void }) {
+export function MobileSettings(props: {
+  preferences: Preferences; initialized: Promise<void>; onHelp: (topic: HelpTopicId) => void; onAbout: () => void;
+}) {
   const { t, locale } = props.preferences;
-  const diagnostics = createDiagnosticsSettings();
+  const diagnostics = createDiagnosticsSettings(props.initialized);
   const help = () => helpContent[locale()];
   const version = appInfo().version ?? "--";
 
   return <View class="w-full max-w-[640px] self-center gap-6">
     <Group title={t("settings.general")}>
-      <FormRow label={t("toolbar.language")}>
+      <FormRow label={t("toolbar.language")}
+        error={props.preferences.languageSaveFailed() ? t("settings.languageSaveFailed") : undefined}>
         <View class="w-36"><Choice compact hideLabel label={t("toolbar.language")} value={locale()}
           items={Object.entries(localeLabels).map(([value, title]) => ({ value, title }))}
           onChange={props.preferences.selectLocale} /></View>
       </FormRow>
-      <FormRow separated label={t("toolbar.theme")}>
+      <FormRow separated label={t("toolbar.theme")}
+        error={props.preferences.themeSaveFailed() ? t("settings.themeSaveFailed") : undefined}>
         <View class="w-36"><Choice compact hideLabel label={t("toolbar.theme")} value={props.preferences.theme()}
           items={[
             { value: "system", title: t("toolbar.themeSystem") }, { value: "light", title: t("toolbar.themeLight") },
@@ -45,16 +48,19 @@ export function MobileSettings(props: { preferences: Preferences; onHelp: (topic
       </FormRow>
     </Group>
 
-    <Each of={notificationDeviceTypes}>{device => (
-      <Group title={`${t("settings.notifications")} · ${t(`settings.notifications.${device()}`)}`}>
+    <Each of={notificationDeviceTypes}>{device => {
+      const name = () => t(`settings.notifications.${device()}`);
+      return <Group title={`${t("settings.notifications")} · ${name()}`}>
         <FormSwitch label={t("realtime.warning")}
+          accessibilityLabel={`${name()} · ${t("realtime.warning")}`}
           checked={props.preferences.notifications()[device()].warning}
           onChange={checked => void props.preferences.changeNotification(device(), "warning", checked)} />
         <FormSwitch separated label={t("realtime.faultLabel")}
+          accessibilityLabel={`${name()} · ${t("realtime.faultLabel")}`}
           checked={props.preferences.notifications()[device()].fault}
           onChange={checked => void props.preferences.changeNotification(device(), "fault", checked)} />
-      </Group>
-    )}</Each>
+      </Group>;
+    }}</Each>
     <If when={props.preferences.notificationSaveFailed()}>
       <SettingsNotice error text={t("settings.notificationsSaveFailed")} />
     </If>
@@ -68,9 +74,9 @@ export function MobileSettings(props: { preferences: Preferences; onHelp: (topic
         checked={diagnostics.health()?.debugEnabled ?? false}
         disabled={diagnostics.debugBusy() || !diagnostics.health()} onChange={checked => void diagnostics.debug(checked)} />
     </Group>
-    <If when={!diagnostics.health()?.available || frontendLogUnavailable() || !!diagnostics.health()?.droppedEvents || diagnostics.notice() !== null}>
+    <If when={diagnostics.logUnavailable() || !!diagnostics.health()?.droppedEvents || diagnostics.notice() !== null}>
       <View class="gap-2 px-4">
-        <If when={!diagnostics.health()?.available || frontendLogUnavailable()}>
+        <If when={diagnostics.logUnavailable()}>
           <SettingsNotice error text={t("settings.logUnavailable")} />
         </If>
         <If when={diagnostics.health()?.droppedEvents}>{count => (

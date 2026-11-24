@@ -46,8 +46,7 @@ export function SmartLinkDesktop() {
   const adding = signal(false);
   const quitRequested = signal(false);
   const confirmQuitOpen = signal(false);
-  const macSettingsOpen = signal(false);
-  const updates = createUpdates(preferences, online, () => macSettingsOpen() || workspace.activePage() === "settings",
+  const updates = createUpdates(preferences, online, () => workspace.activePage() === "settings",
     () => quitRequested() || confirmQuitOpen() || adding() || workspace.isConnecting() || workspace.disconnectingSessionId() !== null);
   const initialPairing = signal<PairingTarget | null>(null);
   const aboutOpen = signal(false);
@@ -176,17 +175,8 @@ export function SmartLinkDesktop() {
   cleanup(Application.on("quit", close));
   function showOverview() { workspace.activePage.set("overview"); }
   function showSettings() {
-    if (!mac) {
-      workspace.activePage.set("settings");
-      return;
-    }
-    const existing = Window.get("settings");
-    if (existing) {
-      existing.show();
-      existing.focus();
-    } else {
-      macSettingsOpen.set(true);
-    }
+    workspace.activePage.set("settings");
+    if (mac) win.focus();
   }
   function openHelp(topic: HelpTopicId) {
     const existing = Window.get("help");
@@ -337,7 +327,7 @@ export function SmartLinkDesktop() {
       </If>
       <If when={workspace.activePage() === "settings"}>
         <Scroll class="flex-1" contentClass="p-5">
-          <Settings preferences={preferences} updates={updates} onHelp={openHelp} />
+          <Settings preferences={preferences} updates={updates} initialized={initialized} onHelp={openHelp} />
         </Scroll>
       </If>
       <Each of={workspace.sessions()} key={session => session.profile.sessionId}>{session => (
@@ -398,18 +388,7 @@ export function SmartLinkDesktop() {
         <Action label={t("quit.confirmAction")} variant="danger" onPress={confirmQuit} />
       </View>
     </CompactDialog>
-    <If when={!macSettingsOpen()}><UpdateDialog updates={updates} preferences={preferences} /></If>
-    {mac && <Window id="settings" open={macSettingsOpen()} title={t("settings.title")}
-      defaultSize={{ width: 680, height: 640 }} minSize={{ width: 540, height: 440 }} defaultPosition="center"
-      minimizable={false} maximizable={false} backdrop="window"
-      onOpenChange={event => macSettingsOpen.set(event.open)}>
-      <View class="flex-1">
-        <Scroll class="flex-1" contentClass="p-5">
-          <Settings preferences={preferences} updates={updates} onHelp={openHelp} windowContent />
-        </Scroll>
-        <UpdateDialog updates={updates} preferences={preferences} />
-      </View>
-    </Window>}
+    <UpdateDialog updates={updates} preferences={preferences} />
     <About open={aboutOpen()} onClose={() => aboutOpen.set(false)} preferences={preferences} />
     <HelpWindow topic={help()} setTopic={help.set} openRequest={helpRequest()} preferences={preferences} />
   </View>;

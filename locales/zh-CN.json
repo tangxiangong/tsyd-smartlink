@@ -555,6 +555,8 @@
   "datePicker.chooseDate": "选择日期 %{date}",
   "settings.title": "设置",
   "settings.general": "通用",
+  "settings.languageSaveFailed": "无法保存语言设置，请重试。",
+  "settings.themeSaveFailed": "无法保存外观设置，请重试。",
   "settings.notifications": "系统通知",
   "settings.notifications.cpr": "心肺复苏机",
   "settings.notifications.infusion": "输液泵",

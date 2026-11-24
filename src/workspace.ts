@@ -768,7 +768,7 @@ export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoin
   function clearActiveSession(sessionId: string) {
     if (activeSessionId() !== sessionId) return;
     activeSessionId.set(null);
-    activePage.set("overview");
+    if (activePage() === "device") activePage.set("overview");
   }
 
   observe({

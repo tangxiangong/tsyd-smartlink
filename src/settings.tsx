@@ -15,7 +15,7 @@ import { invoke } from "./lib/runtime-host";
 import type { ThemeMode } from "./lib/types";
 import type { Preferences, Translate } from "./preferences";
 import { continuousCornerStyle, isIos, isLinux, isMacos, isWindows, macosLiquidGlass, macosSidebarBackdrop } from "./ui/appearance";
-import { Action, Badge, Choice, CollapsibleSection, Copy, Modal, NavigationRow, ProgressBar, RadioChoices, SidebarTabs, Toggle, mobile } from "./ui/controls";
+import { Action, Choice, CollapsibleSection, Copy, Modal, NavigationRow, ProgressBar, RadioChoices, Section, SidebarTabs, Toggle, mobile } from "./ui/controls";
 import { AppIcon } from "./ui/AppIcon";
 
 const startupCheckDelay = 8000;
@@ -222,19 +222,10 @@ export function createUpdates(
 
 export type Updates = ReturnType<typeof createUpdates>;
 
-function ReleaseNotesPanel(props: { version: string; notes: string | null; ready: boolean; t: Translate }) {
-  return <View class="shrink-1 overflow-hidden rounded-(--radius-card) border border-border bg-surface-muted" style={continuousCornerStyle}>
-    <View class="flex-row items-center justify-between gap-3 border-b border-border bg-surface px-4 py-3">
-      <View class="min-w-0 flex-row items-center gap-2">
-        <View class="size-7 shrink-0 items-center justify-center rounded-(--radius-field) bg-primary/10" style={continuousCornerStyle}>
-          <AppIcon name="update" size={16} tone="primary" />
-        </View>
-        <Text class="text-sm font-semibold text-foreground" role="header">{props.t("update.releaseNotes")}</Text>
-      </View>
-      <Badge label={`v${props.version}`} />
-    </View>
+function ReleaseNotes(props: { title?: string; notes: string | null; ready: boolean; t: Translate }) {
+  return <Section plain class="min-h-0 shrink-1" title={props.title}>
     <If when={props.ready}>
-      <Scroll class="max-h-56 shrink" contentClass="px-4 py-3">
+      <Scroll class="max-h-56 shrink">
         <TextView selectable markdown={props.notes || props.t("update.noReleaseNotes")} options={{ html: false, math: false }}
           classes={{
             root: "text-sm leading-6 text-foreground/80", heading: "mt-3 mb-1 font-semibold text-foreground",
@@ -244,7 +235,7 @@ function ReleaseNotesPanel(props: { version: string; notes: string | null; ready
           onLinkPress={event => { if (/^https?:\/\//i.test(event.url)) void openUrl(event.url); }} />
       </Scroll>
     </If>
-  </View>;
+  </Section>;
 }
 
 function UpdateDownloadProgress(props: { updates: Updates; t: Translate }) {
@@ -289,8 +280,8 @@ export function UpdateDialog(props: { preferences: Preferences; updates: Updates
   const summary = () => {
     if (update.checking()) return t("update.checking");
     switch (update.status()) {
-      case "available": return `${t("update.available")} · v${latestVersion()}`;
-      case "latest": return `${t("update.latest")} · v${latestVersion()}`;
+      case "available": return t("update.available");
+      case "latest": return t("update.latest");
       case "failed": return t("update.failed");
       case "unconfigured": return t("update.sourceUnavailable");
       default: return t("toolbar.checkUpdates");
@@ -303,10 +294,8 @@ export function UpdateDialog(props: { preferences: Preferences; updates: Updates
   const dialogActionClass = mobile ? undefined : isWindows ? "min-w-20" : "min-w-[76px]";
   return <Modal title={currentOnly() ? t("update.releaseNotes") : summary()}
     open={update.dialogMode() !== null} onClose={update.closeDialog} locked={update.downloading()} width={672}>
-    <If when={!currentOnly()}>
-      <Copy text={available() ? `v${update.version} → v${latestVersion()}` : `v${update.version}`} />
-    </If>
-    <ReleaseNotesPanel t={t} version={latestVersion()} notes={notes()}
+    <Copy text={available() ? `v${update.version} → v${latestVersion()}` : `v${update.version}`} />
+    <ReleaseNotes t={t} title={currentOnly() ? undefined : t("update.releaseNotes")} notes={notes()}
       ready={available() ? update.localizedNotesReady() : notes() !== null || !update.installedNotesLoading()} />
     <If when={available()?.canInstall === false}>
       <Copy small text={t("update.browserDownloadHint")} />
@@ -348,7 +337,7 @@ function SettingsUpdateResult(props: { preferences: Preferences; updates: Update
         <Text class="text-[13px] font-medium text-foreground">
           {t(update.status() === "available" ? "update.available" : "update.latest")} · v{latestVersion()}
         </Text>
-        <ReleaseNotesPanel t={t} version={latestVersion()} notes={notes()}
+        <ReleaseNotes t={t} title={t("update.releaseNotes")} notes={notes()}
           ready={update.result() ? update.localizedNotesReady() : notes() !== null || !update.installedNotesLoading()} />
       </If>
       <If when={update.result()}>
@@ -366,13 +355,19 @@ function SettingsUpdateResult(props: { preferences: Preferences; updates: Update
 }
 
 /** 设置页的诊断日志状态：健康度、缓存大小、清理与调试开关。桌面与手机设置共用。 */
-export function createDiagnosticsSettings() {
-  const health = signal<DiagnosticHealth | null>(null);
+export function createDiagnosticsSettings(initialized: Promise<void>) {
+  const health = signal<DiagnosticHealth | null | undefined>(undefined);
+  const logUnavailable = () => {
+    const current = health();
+    // 日志线程完成首次写入前，available 默认为 false，写入结果仍未知。
+    return frontendLogUnavailable() || current === null || (current?.available === false && current.lastError !== null);
+  };
   const size = signal<number | null>(null);
   const notice = signal<"readFailed" | "cleared" | "clearFailed" | "openFailed" | "debugFailed" | null>(null);
   const opening = signal(false);
   const clearing = signal(false);
   const debugBusy = signal(false);
+  let healthTimer: ReturnType<typeof setInterval> | undefined;
   let disposed = false;
 
   async function refreshHealth() {
@@ -437,35 +432,39 @@ export function createDiagnosticsSettings() {
     } finally { if (!disposed) opening.set(false); }
   }
 
-  void refreshHealth();
-  void refreshSize().then(ok => { if (!ok && !disposed) notice.set("readFailed"); });
-  const timer = setInterval(() => void refreshHealth(), 3000);
-  cleanup(() => { disposed = true; clearInterval(timer); });
-  return { health, size, notice, opening, clearing, debugBusy, clear, debug, openFolder };
+  function startDiagnosticsRefresh() {
+    if (disposed) return;
+    void refreshHealth();
+    void refreshSize().then(ok => { if (!ok && !disposed) notice.set("readFailed"); });
+    healthTimer = setInterval(() => void refreshHealth(), 3000);
+  }
+  void initialized.then(startDiagnosticsRefresh, startDiagnosticsRefresh);
+  cleanup(() => { disposed = true; clearInterval(healthTimer); });
+  return { health, logUnavailable, size, notice, opening, clearing, debugBusy, clear, debug, openFolder };
 }
 
 export function Settings(props: {
-  preferences: Preferences; updates: Updates; onHelp: (topic: HelpTopicId) => void; windowContent?: boolean;
+  preferences: Preferences; updates: Updates; initialized: Promise<void>; onHelp: (topic: HelpTopicId) => void;
 }) {
   const { t, locale } = props.preferences;
-  const { health, size, notice, opening, clearing, debugBusy, clear, debug, openFolder } = createDiagnosticsSettings();
+  const { health, logUnavailable, size, notice, opening, clearing, debugBusy, clear, debug, openFolder } = createDiagnosticsSettings(props.initialized);
   const notificationsOpen = signal(false);
   const help = () => helpContent[locale()];
   const languages = Object.entries(localeLabels).map(([value, title]) => ({ value, title }));
 
   return <View class="w-full max-w-[704px] self-center gap-4">
-    <If when={!props.windowContent}>
-      <Text class="text-xl font-semibold text-foreground" role="header" focusable
-        ref={heading => heading.focus()}>{t("settings.title")}</Text>
-    </If>
+    <Text class="text-xl font-semibold text-foreground" role="header" focusable
+      ref={heading => heading.focus()}>{t("settings.title")}</Text>
     <SettingsGroup label={t("settings.general")}>
-      <SettingsRow label={t("toolbar.language")}>
+      <SettingsRow label={t("toolbar.language")}
+        error={props.preferences.languageSaveFailed() ? t("settings.languageSaveFailed") : undefined}>
         {isLinux
           ? <RadioChoices label={t("toolbar.language")} value={locale()} items={languages} onChange={props.preferences.selectLocale} />
           : <View class="w-36"><Choice hideLabel label={t("toolbar.language")} value={locale()}
             items={languages} onChange={props.preferences.selectLocale} /></View>}
       </SettingsRow>
-      <SettingsRow separated label={t("toolbar.theme")}>
+      <SettingsRow separated label={t("toolbar.theme")}
+        error={props.preferences.themeSaveFailed() ? t("settings.themeSaveFailed") : undefined}>
         <View class="w-36"><Choice hideLabel label={t("toolbar.theme")} value={props.preferences.theme()}
           items={[
             { value: "system", title: t("toolbar.themeSystem") }, { value: "light", title: t("toolbar.themeLight") },
@@ -526,9 +525,9 @@ export function Settings(props: {
       <If when={SmartLink.hasRuntimeLog()}>
         <NavigationRow separated label={t("settings.runtimeLog")} disabled={opening()} onPress={() => void openFolder(true)} />
       </If>
-      <If when={!health()?.available || frontendLogUnavailable() || !!health()?.droppedEvents || notice() !== null}>
+      <If when={logUnavailable() || !!health()?.droppedEvents || notice() !== null}>
         <View class="gap-3 px-4 pb-3">
-          <If when={!health()?.available || frontendLogUnavailable()}>
+          <If when={logUnavailable()}>
             <SettingsNotice error text={t("settings.logUnavailable")} />
           </If>
           <If when={health()?.droppedEvents}>{count => (
@@ -581,7 +580,7 @@ export function SettingsGroup(props: { label: string; children?: JSX.Element }) 
   </View>;
 }
 
-export function SettingsRow(props: { label: string; hint?: string; children?: JSX.Element; separated?: boolean; compact?: boolean }) {
+export function SettingsRow(props: { label: string; hint?: string; error?: string; children?: JSX.Element; separated?: boolean; compact?: boolean }) {
   const height = () => props.compact ? 44 : isWindows ? 60 : 56;
   return <View>
     <If when={props.separated}>
@@ -592,6 +591,7 @@ export function SettingsRow(props: { label: string; hint?: string; children?: JS
       <View class="min-w-0 flex-1 gap-1">
         <Text class="text-sm text-foreground">{props.label}</Text>
         <If when={props.hint}>{hint => <Copy small text={hint()} />}</If>
+        <If when={props.error}>{error => <SettingsNotice error text={error()} />}</If>
       </View>
       {props.children}
     </View>

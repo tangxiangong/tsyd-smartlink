@@ -555,6 +555,8 @@
   "datePicker.chooseDate": "Choose date %{date}",
   "settings.title": "Settings",
   "settings.general": "General",
+  "settings.languageSaveFailed": "Could not save the language setting. Please retry.",
+  "settings.themeSaveFailed": "Could not save the appearance setting. Please retry.",
   "settings.notifications": "System Notifications",
   "settings.notifications.cpr": "CPR machine",
   "settings.notifications.infusion": "Infusion pump",

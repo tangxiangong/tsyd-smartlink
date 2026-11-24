@@ -7,7 +7,7 @@
 
 | 平台 | 视觉语言与材质 | 导航与页签 | 表单、卡片与浮层 |
 | --- | --- | --- | --- |
-| **macOS** | macOS HIG + **Liquid Glass**（macOS 26+ 浮动侧栏、顶栏控制按钮、状态胶囊、下拉菜单与报警浮层使用标准液态玻璃，无多余描边；macOS < 26 回退 AppKit vibrancy/popover 模糊）；内容工作区保持中性实底 | 融合标题栏、侧栏折叠平滑过渡、独立 `⌘,` 设置窗口；原生菜单的系统项也使用应用内语言词条，侧栏 `⌘B` / `⌃⌘S`；有设备在线时退出需确认；分段胶囊页签 | `borderCurve: "continuous"` 连续圆角、细腻微边界、紧凑桌面密度（32pt 控件 / 28pt 工具栏图标按钮） |
+| **macOS** | macOS HIG + **Liquid Glass**（macOS 26+ 浮动侧栏、顶栏控制按钮、状态胶囊、下拉菜单与报警浮层使用标准液态玻璃，无多余描边；macOS < 26 回退 AppKit vibrancy/popover 模糊）；内容工作区保持中性实底 | 融合标题栏、侧栏折叠平滑过渡；从侧栏、应用菜单或 `⌘,` 在主工作区打开设置；原生菜单的系统项使用应用内语言词条，侧栏 `⌘B` / `⌃⌘S`；有设备在线时退出需确认；分段胶囊页签 | `borderCurve: "continuous"` 连续圆角、细腻微边界、紧凑桌面密度（32pt 控件 / 28pt 工具栏图标按钮） |
 | **Windows** | Windows 11 **Fluent Design** + **Mica**（主窗、帮助窗底层材质）与 **Acrylic**（下拉菜单、日期选择器、浮层使用窗内背景模糊） | 隐藏系统标题栏，应用工具栏即标题栏（保留系统窗口按钮与贴靠布局），不显示 macOS 式菜单栏，快捷键 `Ctrl+B` / `Ctrl+,` / `F1`，`Alt+F4` 与 `Ctrl+Q` 由系统处理并在有设备在线时确认；侧栏与帮助目录采用左侧 3px 主色圆角指示条 + 浅底选中态；**底部 3px 下划线页签**（透明悬停，无外框槽） | Fluent Surface Layering 卡片分层、4px/8px 圆角、输入框底部微强调线与聚焦主色底边线、工作区组合框 |
 | **Linux** | 现代 **GNOME / Adwaita** HIG（独立 `linux` 平台令牌，高对比度中性浅/暗层次） | 一体化 HeaderBar，主菜单贴靠工具栏按钮，分段胶囊页签，语言单选按钮 | 克制留白、8px/12px 一致圆角、清晰实底卡片与下拉浮层 |
 | **iOS** | iOS HIG + **Liquid Glass**（iOS 26+ 底部浮动设备栏与报警历史胶囊使用标准液态玻璃，iOS < 26 使用 `UIBlurEffect` chrome/regular 模糊），`continuous` 连续圆角 | 首页系统大标题，设备、设置、帮助、添加设备和配对页由 `NavStack` 管理，支持系统返回和侧滑返回，配网中锁定返回 | **无外框 Inset Grouped 圆角分组列表**，系统 `SegmentedControl`、`UIMenu`、`pageSheet`、`DateTimePicker` 和 `AlertDialog`，≥44pt 触控热区 |
@@ -54,7 +54,7 @@
 | 折叠面板箭头旋转（通知偏好、移动端日志筛选） | `transition-transform`（`rotate-180`） | 150ms |
 | 进行中（扫描、连接、刷新、忘记设备、下载更新） | `Spinner` 用 Canvas 绘制连续底环和高对比弧段 | 原生线性旋转，启用减少动态效果时显示静止圆环 |
 | 对话框与紧凑确认框出现/关闭 | `Dialog animation="fade"` | 平台默认 |
-| macOS 设置窗口打开、聚焦与关闭 | 系统窗口 | 系统默认 |
+| 桌面端进入设置 | 主工作区切换，焦点移至设置标题 | 即时 |
 | 侧栏收起与展开 | `LayoutAnimation` | 150ms easeInEaseOut |
 | Android 总览与设备页切换 | `LayoutAnimation` | 200ms easeInEaseOut opacity |
 | iOS 设备页和手机端设置、帮助、添加设备、配对页进出 | `NavStack` | 平台默认 |
