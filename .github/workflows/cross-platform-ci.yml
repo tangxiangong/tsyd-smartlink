@@ -48,14 +48,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - uses: swatinem/rust-cache@v2
 
-      - name: 安装 Linux 编译依赖
+      - name: 配置 Linux 编译环境
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-4-dev libdbus-1-dev libudev-dev clang libclang-dev pkg-config
+          # 减少 NSH 编译和 Rust 测试产物占用的磁盘空间。
+          printf '%s\n' CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 >> "$GITHUB_ENV"
 
+      - uses: swatinem/rust-cache@v2
       - uses: ./.github/actions/setup-nsh
 
       - name: 验证桌面端
