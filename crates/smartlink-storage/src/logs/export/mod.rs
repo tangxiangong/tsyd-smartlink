@@ -82,8 +82,6 @@ pub struct ExportStartRequest {
     path: String,
     locale: String,
     format: ExportFormat,
-    #[serde(default)]
-    exclusive: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -102,8 +100,6 @@ pub struct ExportFinishRequest {
     path: String,
     record_count: usize,
     format: ExportFormat,
-    #[serde(default)]
-    exclusive: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -160,7 +156,7 @@ pub fn export_machine_logs(
             total,
             &request.path,
         )?;
-        create_export_file(&request.path, &request.locale, request.format, false)?;
+        create_export_file(&request.path, &request.locale, request.format)?;
         if let Err(error) = append_export_records(
             &request.path,
             &request.logs,
@@ -168,7 +164,7 @@ pub fn export_machine_logs(
             request.format,
             &request.context,
         )
-        .and_then(|()| finish_export_file(&request.path, request.format, false))
+        .and_then(|()| finish_export_file(&request.path, request.format))
         {
             return match abort_export_file(&request.path, request.format) {
                 Ok(()) => Err(error),
@@ -207,12 +203,7 @@ pub fn start_machine_log_export(
         diagnostic_context,
         false,
         || {
-            create_export_file(
-                &request.path,
-                &request.locale,
-                request.format,
-                request.exclusive,
-            )?;
+            create_export_file(&request.path, &request.locale, request.format)?;
             export_file_length(&request.path, request.format)
         },
     )
@@ -248,7 +239,7 @@ pub fn finish_machine_log_export(
         diagnostic_context,
         false,
         || {
-            finish_export_file(&request.path, request.format, request.exclusive)?;
+            finish_export_file(&request.path, request.format)?;
             Ok(ExportLogsResult {
                 path: request.path,
                 record_count: request.record_count,
@@ -354,7 +345,7 @@ mod tests {
             }),
         };
 
-        create_export_file(&path_text, "zh-CN", ExportFormat::Csv, false).unwrap();
+        create_export_file(&path_text, "zh-CN", ExportFormat::Csv).unwrap();
         append_export_records(
             &path_text,
             std::slice::from_ref(&log),
@@ -412,7 +403,7 @@ mod tests {
             }),
         };
 
-        create_export_file(&path_text, "zh-CN", ExportFormat::Csv, false).unwrap();
+        create_export_file(&path_text, "zh-CN", ExportFormat::Csv).unwrap();
         let committed_bytes = export_file_length(&path_text, ExportFormat::Csv).unwrap();
         append_export_records(
             &path_text,
@@ -463,7 +454,7 @@ mod tests {
             }),
         };
 
-        create_export_file(&path_text, "zh-CN", ExportFormat::Txt, false).unwrap();
+        create_export_file(&path_text, "zh-CN", ExportFormat::Txt).unwrap();
         append_export_records(
             &path_text,
             &[log],
@@ -508,7 +499,7 @@ mod tests {
             }),
         };
 
-        create_export_file(&path_text, "zh-CN", ExportFormat::Xlsx, false).unwrap();
+        create_export_file(&path_text, "zh-CN", ExportFormat::Xlsx).unwrap();
         append_export_records(
             &path_text,
             &[log],
@@ -517,8 +508,8 @@ mod tests {
             &test_export_context(),
         )
         .unwrap();
-        finish_export_file(&path_text, ExportFormat::Xlsx, false).unwrap();
-        finish_export_file(&path_text, ExportFormat::Xlsx, false).unwrap();
+        finish_export_file(&path_text, ExportFormat::Xlsx).unwrap();
+        finish_export_file(&path_text, ExportFormat::Xlsx).unwrap();
 
         let mut workbook = open_workbook_auto(&path).unwrap();
         let worksheet = workbook.worksheet_range("设备日志").unwrap();
@@ -540,7 +531,7 @@ mod tests {
         ));
         let path_text = path.to_string_lossy();
         std::fs::write(&path, b"existing workbook").unwrap();
-        create_export_file(&path_text, "zh-CN", ExportFormat::Xlsx, false).unwrap();
+        create_export_file(&path_text, "zh-CN", ExportFormat::Xlsx).unwrap();
 
         abort_export_file(&path_text, ExportFormat::Xlsx).unwrap();
 
@@ -561,105 +552,34 @@ mod tests {
         let invalid_rows = b"header\tsecond column\nmissing column\n";
         std::fs::write(&rows_path, invalid_rows).unwrap();
 
-        assert!(finish_export_file(&path_text, ExportFormat::Xlsx, false).is_err());
+        assert!(finish_export_file(&path_text, ExportFormat::Xlsx).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"existing workbook");
         assert_eq!(std::fs::read(&rows_path).unwrap(), invalid_rows);
 
         std::fs::write(&rows_path, b"header\tsecond column\ndata\tmore data\n").unwrap();
-        finish_export_file(&path_text, ExportFormat::Xlsx, false).unwrap();
+        finish_export_file(&path_text, ExportFormat::Xlsx).unwrap();
         assert!(!rows_path.exists());
         assert!(std::fs::read(&path).unwrap().starts_with(b"PK\x03\x04"));
         std::fs::remove_file(path).unwrap();
     }
 
-    fn start_export(
-        path: &std::path::Path,
-        format: ExportFormat,
-        exclusive: bool,
-    ) -> Result<u64, String> {
-        start_machine_log_export(
+    #[test]
+    fn xlsx_export_does_not_overwrite_an_existing_temporary_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("logs.xlsx");
+        let path = path.to_str().unwrap();
+        let rows = export_write_path(path, ExportFormat::Xlsx);
+        std::fs::write(&rows, b"original rows").unwrap();
+        let error = start_machine_log_export(
             ExportStartRequest {
-                path: path.to_str().unwrap().to_owned(),
+                path: path.to_owned(),
                 locale: "zh-CN".into(),
-                format,
-                exclusive,
+                format: ExportFormat::Xlsx,
             },
             None,
         )
-    }
-
-    #[test]
-    fn csv_save_as_preserves_existing_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("logs.csv");
-        let original = b"time,event\r\n12:00,original\r\n";
-        std::fs::write(&path, original).unwrap();
-
-        let error = start_export(&path, ExportFormat::Csv, true).unwrap_err();
-
-        assert_eq!(error, "Log export destination already exists");
-        assert_eq!(std::fs::read(&path).unwrap(), original);
-    }
-
-    #[test]
-    fn xlsx_save_as_does_not_claim_an_existing_target_or_temporary_rows() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("logs.xlsx");
-        let rows = export_write_path(path.to_str().unwrap(), ExportFormat::Xlsx);
-        std::fs::write(&path, b"original workbook").unwrap();
-
-        let error = start_export(&path, ExportFormat::Xlsx, true).unwrap_err();
-        assert_eq!(error, "Log export destination already exists");
-        assert_eq!(std::fs::read(&path).unwrap(), b"original workbook");
-        assert!(!rows.exists());
-
-        std::fs::remove_file(&path).unwrap();
-        std::fs::write(&rows, b"original rows").unwrap();
-        let error = start_export(&path, ExportFormat::Xlsx, false).unwrap_err();
+        .unwrap_err();
         assert_eq!(error, "Log export destination already exists");
         assert_eq!(std::fs::read(rows).unwrap(), b"original rows");
-    }
-
-    #[test]
-    fn xlsx_publish_collision_preserves_target_and_retryable_rows() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("logs.xlsx");
-        let name = path.to_str().unwrap();
-        start_export(&path, ExportFormat::Xlsx, true).unwrap();
-        let rows = export_write_path(name, ExportFormat::Xlsx);
-        let staged = b"time\tevent\n12:00\tpending record\n";
-        std::fs::write(&rows, staged).unwrap();
-        std::fs::write(&path, b"competing workbook").unwrap();
-        let finish = || {
-            finish_machine_log_export(
-                ExportFinishRequest {
-                    path: name.to_owned(),
-                    record_count: 1,
-                    format: ExportFormat::Xlsx,
-                    exclusive: true,
-                },
-                None,
-            )
-        };
-
-        assert_eq!(
-            finish().unwrap_err(),
-            "Log export destination already exists"
-        );
-        assert_eq!(std::fs::read(&path).unwrap(), b"competing workbook");
-        assert_eq!(std::fs::read(&rows).unwrap(), staged);
-
-        let competing = dir.path().join("competing.xlsx");
-        std::fs::rename(&path, &competing).unwrap();
-        finish().unwrap();
-        let mut workbook = open_workbook_auto(&path).unwrap();
-        let sheet = workbook.worksheet_range("设备日志").unwrap();
-        assert_eq!(
-            sheet.get_value((1, 1)).unwrap().to_string(),
-            "pending record"
-        );
-        assert_eq!(std::fs::read(competing).unwrap(), b"competing workbook");
-        assert!(!rows.exists());
-        assert!(finish().is_err());
     }
 }

@@ -2,8 +2,8 @@
 
 mod alarms;
 mod bridge;
+mod checkpoints;
 mod device;
-mod legacy_storage;
 mod logs;
 mod monitor;
 mod platform;
@@ -17,8 +17,7 @@ fn native(registry: &mut Registry) {
     registry
         .assets(release::NOTES_ASSETS)
         .module::<release::Release>()
-        .module::<legacy_storage::LegacyStorage>()
-        .module::<legacy_storage::DesktopCheckpoints>()
+        .module::<checkpoints::DesktopCheckpoints>()
         .class::<bridge::SmartLink>()
         .register::<monitor::MonitorMetric>()
         .register::<monitor::CprMonitorPanel>()

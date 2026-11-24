@@ -17,34 +17,17 @@ smartlink-core.workspace = true
 url = "2"
 
 [target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dependencies]
-dirs.workspace = true
 rusqlite = { version = "0.43", features = ["bundled"] }
 sha2 = "0.11"
-
-[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
-base64 = "0.23"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nsh-platform-linux.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 nsh-platform-macos.workspace = true
-objc2-app-kit = { version = "0.3", default-features = false, features = [
-    "std",
-    "libc",
-    "NSRunningApplication",
-] }
-objc2-foundation = { version = "0.3", default-features = false, features = [
-    "std",
-    "NSArray",
-    "NSString",
-] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-crc32c = "0.6"
-integer-encoding = "4"
 nsh-platform-windows.workspace = true
-rusty-leveldb = { version = "4", default-features = false }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 nsh-platform-ios.workspace = true

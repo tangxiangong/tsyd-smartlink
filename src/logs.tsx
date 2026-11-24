@@ -370,9 +370,6 @@ export function ExportStatus(props: { controller: LogController; preferences: Pr
   const { t, locale } = props.preferences;
   const statusLabel = () => {
     const checkpoint = state.checkpoint();
-    if (state.needsNewFile() && !state.busy()) {
-      return t(props.connected ? "logs.exportLegacyRestart" : "logs.exportLegacyReconnect");
-    }
     switch (state.phase()) {
       case "streaming": return state.percent() === null
         ? t("logs.exportStreamingUnknown", { matched: checkpoint?.matched ?? 0 })
@@ -390,7 +387,6 @@ export function ExportStatus(props: { controller: LogController; preferences: Pr
     const checkpoint = state.checkpoint();
     const phase = state.phase();
     const busy = state.busy();
-    const needsNewFile = state.needsNewFile();
     const showPause = busy && (phase === "streaming" || phase === "pausing" ||
       (phase === "canceling" && checkpoint?.status === "running"));
     return {
@@ -399,9 +395,9 @@ export function ExportStatus(props: { controller: LogController; preferences: Pr
       canMinimize: busy || checkpoint !== null,
       pause: checkpoint && showPause ? t("logs.exportPauseAction") : null,
       pauseDisabled: phase !== "streaming",
-      resume: checkpoint && !busy ? t(needsNewFile ? "logs.exportRestartAction" : "logs.exportResumeAction") : null,
-      resumeDisabled: !props.connected && (needsNewFile || !checkpoint?.readComplete),
-      cancel: checkpoint ? t(needsNewFile ? "logs.exportClearCheckpointAction" : "logs.exportCancelAction") : null,
+      resume: checkpoint && !busy ? t("logs.exportResumeAction") : null,
+      resumeDisabled: !props.connected && !checkpoint?.readComplete,
+      cancel: checkpoint ? t("logs.exportCancelAction") : null,
       cancelDisabled: phase === "canceling" || phase === "preparing" || phase === "finishing",
     };
   };
@@ -419,7 +415,7 @@ export function ExportStatus(props: { controller: LogController; preferences: Pr
   };
   const estimate = () => {
     const phase = state.phase();
-    if (phase === null || phase === "finishing" || phase === "finished" || state.needsNewFile() || state.error()) return null;
+    if (phase === null || phase === "finishing" || phase === "finished" || state.error()) return null;
     const eta = state.eta();
     return eta === null ? t("logs.exportEtaEstimating") : t("logs.exportEta", { time: formatRemainingTime(eta, locale()) });
   };
@@ -428,8 +424,7 @@ export function ExportStatus(props: { controller: LogController; preferences: Pr
     <NativeLogExportStatus name={props.name} title={title()} minimized={state.minimized()} actions={actions()}
       exportIcon={exportIcon} closeIcon={closeIcon}
       progressLabel={state.phase() ? statusLabel() : null} percent={state.percent()}
-      compactLabel={state.needsNewFile() ? t("logs.exportLegacyPending") :
-        state.phase() === "streaming" && state.percent() !== null ? t("logs.exportingAction") : statusLabel()}
+      compactLabel={state.phase() === "streaming" && state.percent() !== null ? t("logs.exportingAction") : statusLabel()}
       path={state.path()} estimate={estimate()} error={error()}
       onExpand={() => state.minimized.set(false)} onClose={close}
       onPause={state.pause} onResume={state.resume} onCancel={() => void state.cancel()} />

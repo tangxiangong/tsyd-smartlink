@@ -58,38 +58,48 @@ function packageMacos(app: Package) {
 }
 
 function packageWindows(app: Package) {
-  const original = file(join(app.output, `${app.name}-setup.exe`));
-  const installerName = `${app.artifactName}-setup`;
-  const destination = join(app.output, `${installerName}.exe`);
-  if (app.arch === "x64") {
-    renameSync(original, destination);
-    return;
-  }
+  const source = join(app.output, app.name);
+  const executable = `${app.name}.exe`;
+  const target = `${architectures[app.arch].binary}-pc-windows-msvc`;
+  const project = join(app.staging, "src-tauri");
+  const targetDir = join(app.staging, "target");
+  const release = join(targetDir, target, "release");
+  const icon = file(resolve("assets/icons/icon.ico"));
+  file(join(source, "nsh", "app.json"));
+  mkdirSync(join(project, "src"), { recursive: true });
+  mkdirSync(release, { recursive: true });
+  copyFileSync(file(join(source, executable)), join(release, executable));
+  cpSync(join(source, "nsh"), join(project, "nsh"), { recursive: true, verbatimSymlinks: true });
 
-  // NSH 0.6.0 的脚本以 x64 为默认值，ARM64 沿用其安装行为并收紧架构选择。
-  const originalScript = file(join(app.output, `${app.name}.iss`));
-  const script = readFileSync(originalScript, "utf8");
-  const armScript = script.replace(/^(ArchitecturesAllowed|ArchitecturesInstallIn64BitMode)=x64compatible\r?$/gm, "$1=arm64");
-  if (!/^ArchitecturesAllowed=arm64\r?$/m.test(armScript) || !/^ArchitecturesInstallIn64BitMode=arm64\r?$/m.test(armScript)) {
-    throw new Error("NSH 安装脚本未声明可识别的架构，无法生成 ARM64 安装程序");
-  }
-  const compiler = Bun.which("ISCC.exe") ?? ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"]
-    .map(key => process.env[key])
-    .filter((base): base is string => !!base)
-    .flatMap(base => [join(base, "Inno Setup 6", "ISCC.exe"), join(base, "Programs", "Inno Setup 6", "ISCC.exe")])
-    .find(existsSync);
-  if (!compiler) throw new Error("找不到 Inno Setup 6 的 ISCC.exe");
+  // Reuse the old NSIS product identity and updater flags with the prebuilt NSH executable.
+  // The staging manifest is only read by `tauri bundle`; no Tauri application is built.
+  writeFileSync(join(project, "Cargo.toml"), `[package]
+name = "tsyd-smartlink-desktop"
+version = "${app.version}"
+edition = "2024"
+authors = ["TSYD"]
 
-  // NSH 的源文件路径以 .iss 所在目录为起点。
-  const temporaryScript = join(app.output, `.${installerName}-${process.pid}.iss`);
-  writeFileSync(temporaryScript, armScript, { flag: "wx" });
-  try {
-    execute(compiler, ["/Q", `/O${app.staging}`, `/F${installerName}`, temporaryScript]);
-    publish(join(app.staging, `${installerName}.exe`), app.output);
-    rmSync(original);
-  } finally {
-    rmSync(temporaryScript);
-  }
+[workspace]
+`);
+  writeFileSync(join(project, "src", "main.rs"), "fn main() {}\n");
+  writeFileSync(join(project, "tauri.conf.json"), JSON.stringify({
+    productName: app.name, identifier: app.id, version: app.version, mainBinaryName: app.name,
+    bundle: {
+      active: true, targets: ["nsis"], icon: [icon], resources: { "nsh/": "nsh/" },
+      windows: { webviewInstallMode: { type: "skip" }, nsis: { installerIcon: icon } },
+    },
+  }));
+
+  execute(process.execPath, ["x", "--no-install", "-p", "@tauri-apps/cli", "tauri", "bundle",
+    "--target", target, "--bundles", "nsis", "--no-binary-patching", "--ci"], {
+    cwd: app.staging, env: { CARGO_TARGET_DIR: targetDir },
+  });
+  const installers = join(release, "bundle", "nsis");
+  const names = readdirSync(installers).filter(name => name.endsWith("-setup.exe"));
+  if (names.length !== 1) throw new Error("NSIS 打包应产生一个安装程序");
+  renameSync(file(join(installers, names[0])), join(app.output, `${app.artifactName}-setup.exe`));
+  // NSH can produce its own installer when Inno Setup is available on the runner.
+  rmSync(join(app.output, `${app.name}-setup.exe`), { force: true });
 }
 
 function pngSize(path: string): number {
@@ -108,6 +118,7 @@ function stageLinux(app: Package, source: string, desktopEntry: string, icon: st
   const paths = {
     app: `/opt/${app.id}`,
     link: `/usr/bin/${app.executable}`,
+    legacyLink: "/usr/bin/tsyd-smartlink-desktop",
     desktop: `/usr/share/applications/${app.id}.desktop`,
     icon: `/usr/share/icons/hicolor/${size}x${size}/apps/${app.id}.png`,
     license: `/usr/share/licenses/${app.packageName}/LICENSE`,
@@ -120,6 +131,7 @@ function stageLinux(app: Package, source: string, desktopEntry: string, icon: st
 
   // NSH 通过实际可执行文件的位置找到旁边的 nsh 资源目录。
   symlinkSync(`${paths.app}/${app.executable}`, join(root, paths.link));
+  symlinkSync(paths.link, join(root, paths.legacyLink));
   return { root, paths };
 }
 
@@ -174,6 +186,7 @@ cp -a -- "$SMARTLINK_INSTALLER_ROOT/." "%{buildroot}/"
 %files
 ${paths.app}
 ${paths.link}
+${paths.legacyLink}
 ${paths.desktop}
 ${paths.icon}
 %license ${paths.license}
@@ -220,7 +233,7 @@ async function main() {
   const app: Package = {
     name, id, version, arch: arch as Arch, output, staging, artifactName,
     executable: name.replace(/[^A-Za-z0-9]/g, ""),
-    packageName: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+    packageName: "tsyd-smart-link",
   };
   try {
     ({ macos: packageMacos, windows: packageWindows, linux: packageLinux })[target as Target](app);

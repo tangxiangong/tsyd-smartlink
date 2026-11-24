@@ -11,8 +11,6 @@ export type LogExportCheckpoint = {
   deviceKey: string;
   path: string;
   format: LogExportFormat;
-  // Absent in desktop checkpoints that predate destination selection tracking.
-  overwrite?: boolean;
   cursor: HistoryCursor | null;
   committedBytes: number;
   readComplete: boolean;
@@ -151,7 +149,6 @@ function isCheckpoint(value: unknown): value is LogExportCheckpoint {
     typeof checkpoint.deviceKey === "string" &&
     typeof checkpoint.path === "string" && checkpoint.path.length > 0 &&
     ["csv", "txt", "xlsx"].includes(checkpoint.format ?? "") &&
-    (checkpoint.overwrite === undefined || typeof checkpoint.overwrite === "boolean") &&
     isCursor(checkpoint.cursor) &&
     isNonNegativeInteger(checkpoint.committedBytes) &&
     typeof checkpoint.readComplete === "boolean" &&

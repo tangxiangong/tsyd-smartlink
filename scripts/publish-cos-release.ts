@@ -3,6 +3,7 @@ import COS from "cos-nodejs-sdk-v5";
 import {
   readProject, releaseLocation, releaseVersion, requireEnv, signedManifest, verifyRelease,
 } from "./release";
+import { prepareTauriUpdate, tauriUpdateEndpoint, tauriUpgradeTag } from "./tauri-upgrade";
 
 const tag = requireEnv("SMARTLINK_RELEASE_TAG");
 const config = await readProject();
@@ -18,8 +19,10 @@ const cos = new COS({ SecretId: secretId, SecretKey: secretKey, UseAccelerate: t
 const bucket = { Bucket: location.bucket, Region: location.region };
 const immutable = "public, max-age=31536000, immutable";
 const stable = "no-cache, max-age=0";
+const tauriManifestKey = tauriUpdateEndpoint.pathname.slice(1);
 
 function urlFor(key: string) {
+  if (key === tauriManifestKey) return tauriUpdateEndpoint;
   return new URL("/" + key.split("/").map(encodeURIComponent).join("/"), location.updater);
 }
 
@@ -80,6 +83,7 @@ async function snapshot(key: string): Promise<Buffer | null> {
 // 通过存储桶读取当前对象，避免公网入口缓存旧版本或把缺失的对象报告为权限错误。
 const previousManifest = await snapshot(location.manifestKey);
 const previousSignature = await snapshot(signatureKey);
+let publishNativeStable = true;
 if (previousManifest || previousSignature) {
   let published;
   try {
@@ -90,9 +94,13 @@ if (previousManifest || previousSignature) {
     // 手动重发可修复半写的发布状态，旧清单上的版本仍参与回退检查。
     published = previousManifest ? JSON.parse(previousManifest.toString("utf8")) : null;
   }
-  if (published && (published.id !== config.id ||
-    Bun.semver.order(releaseVersion(`v${published.version}`), version) > 0)) {
-    throw new Error("稳定发布不能覆盖其他应用或更高版本的 NSH 更新清单");
+  if (published && published.id !== config.id) {
+    throw new Error("稳定发布不能覆盖其他应用的 NSH 更新清单");
+  }
+  if (published && Bun.semver.order(releaseVersion(`v${published.version}`), version) > 0) {
+    if (tag !== tauriUpgradeTag) throw new Error("稳定发布不能覆盖更高版本的 NSH 更新清单");
+    // A failed Tauri bridge can still be repaired after NSH has advanced.
+    publishNativeStable = false;
   }
   if (published?.version === version) {
     const archiveChanged = Object.entries(release.manifest.platforms).some(([platform, asset]) => {
@@ -107,6 +115,22 @@ if (previousManifest || previousSignature) {
       throw new Error("相同版本不能替换归档或更新说明");
     }
   }
+}
+
+// Prepare and verify the one-time bridge before changing either stable feed.
+const tauriUpdate = tag === tauriUpgradeTag ? await prepareTauriBridge() : null;
+async function prepareTauriBridge() {
+  if (`${location.bucket}.cos.${location.region}.myqcloud.com` !== tauriUpdateEndpoint.hostname) {
+    throw new Error("Tauri 升级必须发布到已安装旧版使用的 COS 存储桶");
+  }
+  const previous = await snapshot(tauriManifestKey);
+  const published = previous ? JSON.parse(previous.toString("utf8")) as { version: string; notes?: unknown } : null;
+  const order = published ? Bun.semver.order(releaseVersion(`v${published.version.replace(/^v/, "")}`), version) : -1;
+  if (order > 0) throw new Error("Tauri 稳定频道已有更高版本");
+  const notes = published && typeof published.notes === "string" ? published.notes : "";
+  const earlierRelease = notes.indexOf("\n# TSYD SmartLink v", 1);
+  const previousNotes = order < 0 ? notes : earlierRelease < 0 ? "" : notes.slice(earlierRelease);
+  return { previous, manifest: await prepareTauriUpdate(version, release.files, location.versionUrl, previousNotes) };
 }
 
 async function storedHeaders(key: string) {
@@ -170,17 +194,33 @@ async function restoreStable(key: string, bytes: Buffer | null, contentType: str
   else await cos.deleteObject({ ...bucket, Key: key });
 }
 
-try {
-  // 上传并验证全部版本制品后，最后替换稳定频道的签名和清单。
-  await uploadStable(signatureKey, Buffer.from(release.signature), signatureType);
-  await uploadStable(location.manifestKey, release.manifestBytes, manifestType);
-} catch (error) {
+if (publishNativeStable) {
   try {
-    await restoreStable(signatureKey, previousSignature, signatureType);
-    await restoreStable(location.manifestKey, previousManifest, manifestType);
-  } catch {
-    throw new Error("NSH 稳定清单发布失败，且无法恢复发布前的频道状态", { cause: error });
+    // 上传并验证全部版本制品后，最后替换稳定频道的签名和清单。
+    await uploadStable(signatureKey, Buffer.from(release.signature), signatureType);
+    await uploadStable(location.manifestKey, release.manifestBytes, manifestType);
+  } catch (error) {
+    try {
+      await restoreStable(signatureKey, previousSignature, signatureType);
+      await restoreStable(location.manifestKey, previousManifest, manifestType);
+    } catch {
+      throw new Error("NSH 稳定清单发布失败，且无法恢复发布前的频道状态", { cause: error });
+    }
+    throw error;
   }
-  throw error;
+  console.log(`已发布 NSH 稳定更新 ${tag}`);
 }
-console.log(`已发布 NSH 稳定更新 ${tag}`);
+
+if (tauriUpdate) {
+  try {
+    await uploadStable(tauriManifestKey, tauriUpdate.manifest, manifestType);
+  } catch (error) {
+    try {
+      await restoreStable(tauriManifestKey, tauriUpdate.previous, manifestType);
+    } catch {
+      throw new Error("Tauri 稳定清单发布失败，且无法恢复发布前的频道状态", { cause: error });
+    }
+    throw error;
+  }
+  console.log(`已发布旧版 Tauri 升级 ${tag}`);
+}

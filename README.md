@@ -43,6 +43,8 @@ nsh package --target linux
 
 桌面版本使用标识 `com.tsydmed.smartlink`。在 CI 的发布工作目录中可通过 `SMARTLINK_UPDATE_URL` 和 `SMARTLINK_UPDATE_PUBLIC_KEY` 配置 NSH 的签名更新源。协议详见 [通信协议](docs/desktop/smartlink-device-protocol.md)。
 
+桌面 v0.6.1 发布后，Windows 和 macOS 上的旧版可以从设置检查更新。Linux 用户可用同架构的 `.deb` 或 `.rpm` 安装包覆盖安装，AppImage 用户退出应用后替换文件。Linux 运行环境需要 GTK 4.14 或更新版本。
+
 ## 微信小程序
 
 ```bash
@@ -55,6 +57,6 @@ bun run build:weapp
 
 在微信开发者工具中打开 `wechat-miniprogram/`，项目配置会加载 `dist/`。最终验收使用受支持的微信真机。桌面端和小程序版本独立管理。详见 [微信小程序](wechat-miniprogram/README.md)。
 
-- [桌面 v0.6.0 更新说明](release-notes/v0.6.0/zh-CN.md)
+- [桌面 v0.6.1 更新说明](release-notes/v0.6.1/zh-CN.md)
 - [微信小程序 v0.6.1 更新说明](wechat-miniprogram/release-notes/v0.6.1/zh-CN.md)
 - [MIT 许可证](LICENSE)

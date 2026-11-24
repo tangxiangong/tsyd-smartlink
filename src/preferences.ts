@@ -8,7 +8,7 @@ import {
 import type { ThemeMode } from "./lib/types";
 import { logError } from "./lib/runtime-log";
 
-export const localeKey = "tsyd-smartlink.locale";
+const localeKey = "tsyd-smartlink.locale";
 const themeKey = "tsyd-smartlink.theme";
 export type Translate = (key: I18nKey, values?: TranslationValues) => string;
 
@@ -20,9 +20,9 @@ export function createPreferences() {
   const notificationSaveFailed = signal(false);
   const t: Translate = (key, values) => adaptHostWording(translate(key, { ...values, locale: locale() }));
 
-  async function initialize(imported?: ReadonlyMap<string, string>) {
+  async function initialize() {
     const [savedLocale, savedTheme, storedNotifications] = await Promise.all(
-      [localeKey, themeKey, notificationSettingsKey].map(async key => (await Storage.getItem(key)) ?? imported?.get(key) ?? null),
+      [localeKey, themeKey, notificationSettingsKey].map(key => Storage.getItem(key)),
     );
     setLocale(savedLocale === null ? locale() : normalizeLocale(savedLocale));
     if (savedTheme === "light" || savedTheme === "dark") theme.set(savedTheme);

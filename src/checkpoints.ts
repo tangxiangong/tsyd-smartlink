@@ -26,7 +26,6 @@ export function createCheckpoints() {
   const desktopLocks = new Map<string, DesktopCheckpointLock>();
   const listeners = new Set<() => void>();
   const desktop = platform.os === "macos" || platform.os === "windows" || platform.os === "linux";
-  const needsNewFile = (value: LogExportCheckpoint) => desktop && value.overwrite === undefined;
   const reserve = createLogExportReservations(() => cache.values(), async path => {
     const key = await SmartLink.logExportPathKey(path);
     return platform.os === "macos" ? key.normalize("NFC") : key;
@@ -84,7 +83,6 @@ export function createCheckpoints() {
       return readKey(logExportDeviceKey(exportContext(profile)));
     },
     readKey,
-    needsNewFile,
     async reserve(deviceKey: string) {
       if (desktop && !initialized) await initialize();
       if (!initialized) throw new Error("日志导出断点加载失败");

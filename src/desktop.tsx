@@ -8,7 +8,6 @@ import { createAlarms, AlarmHistory, AlarmNotices } from "./alarms";
 import { createCheckpoints } from "./checkpoints";
 import { ConnectionFlow, type PairingTarget } from "./connection";
 import { DeviceScreen, type DeviceExport } from "./device";
-import { migrateLegacyStorage } from "./legacy-storage";
 import { probeHostLinkCapabilities, type HostLinkCapabilities } from "./lib/host-capabilities";
 import { logError, logRuntime } from "./lib/runtime-log";
 import { userFacingErrorText } from "./lib/user-facing-error";
@@ -29,14 +28,10 @@ export function SmartLinkDesktop() {
   const { t, locale } = preferences;
   const { client, initialized, shutdown } = createRuntime();
   const checkpoints = createCheckpoints();
-  const migration = migrateLegacyStorage().catch(error => {
-    logError("startup.legacy-storage.failed", error);
-    return undefined;
-  });
   const ready = Promise.allSettled([
     initialized,
-    migration.then(() => checkpoints.initialize()),
-    migration.then(entries => preferences.initialize(entries)),
+    checkpoints.initialize(),
+    preferences.initialize(),
   ])
     .then(results => {
       for (const result of results) {

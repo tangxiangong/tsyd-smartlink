@@ -24,6 +24,10 @@ on:
         required: true
       COS_SECRET_KEY:
         required: true
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
 
 permissions:
   contents: read
@@ -52,6 +56,12 @@ jobs:
       - name: 安装发布依赖
         run: bun install --frozen-lockfile
 
+      - name: 安装 Tauri 升级签名校验工具
+        if: inputs.release_tag == 'v0.6.1'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y minisign
+
       - name: 下载已发布的 NSH 资产
         env:
           GH_TOKEN: ${{ github.token }}
@@ -65,5 +75,7 @@ jobs:
         env:
           COS_SECRET_ID: ${{ secrets.COS_SECRET_ID }}
           COS_SECRET_KEY: ${{ secrets.COS_SECRET_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           SMARTLINK_RESET_EXISTING: ${{ inputs.reset_existing }}
         run: bun scripts/publish-cos-release.ts

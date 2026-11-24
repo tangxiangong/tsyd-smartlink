@@ -234,7 +234,6 @@ export function createLogController(options: HistoryOptions) {
 export type LogController = ReturnType<typeof createLogController>;
 
 type Control = "run" | "pause" | "cancel";
-type ExportSelection = Pick<LogExportCheckpoint, "format" | "locale" | "filters" | "context">;
 type ExportLease = Awaited<ReturnType<Checkpoints["reserve"]>>;
 function createExport(
   options: HistoryOptions,
@@ -251,10 +250,6 @@ function createExport(
   const busy = signal(false);
   const minimized = signal(false);
   const locked = computed(() => busy() || checkpoint() !== null);
-  const needsNewFile = computed(() => {
-    const value = checkpoint();
-    return value !== null && options.checkpoints.needsNewFile(value);
-  });
   const eta = signal<number | null>(null);
   effect(() => {
     const state = checkpoint();
@@ -299,7 +294,7 @@ function createExport(
 
   async function abort(value: LogExportCheckpoint) {
     // CSV/TXT 的完整内容已在目标文件内；XLSX 的取消只移除暂存数据。
-    if (!options.checkpoints.needsNewFile(value) && (value.format === "xlsx" || !value.readComplete || value.matched === 0)) {
+    if (value.format === "xlsx" || !value.readComplete || value.matched === 0) {
       await abortMachineLogExport(value.path, value.format, context(value));
     }
     await clear(value);
@@ -348,7 +343,7 @@ function createExport(
         error.set({ key: "logs.exportNoRecords" });
       } else {
         phase.set("finishing");
-        await finishMachineLogExport(value.path, value.matched, value.format, context(value), value.overwrite === false);
+        await finishMachineLogExport(value.path, value.matched, value.format, context(value));
         // 文件已经完成。断点清理失败时保留文件，用户可再次清理断点。
         try {
           await clear(value);
@@ -382,48 +377,20 @@ function createExport(
 
   function requestedControl(): Control { return control; }
 
-  async function prepareExport(
-    lease: ExportLease,
-    selection: ExportSelection,
-    overwrite: boolean,
-  ) {
-    const { format, locale } = selection;
-    const deviceKey = logExportDeviceKey(selection.context);
-    const operationId = crypto.randomUUID();
-    const diagnostics = { operationId, deviceId: deviceKey };
-    const destination = await SmartLink.saveLogFile(defaultExportName(options.profile(), format), format);
-    if (!destination) return null;
-    if (!options.connected()) throw new Error("Device disconnected");
-    await lease.claimPath(destination, format);
-    if (!options.connected()) throw new Error("Device disconnected");
-    phase.set("preparing");
-    const committedBytes = await startMachineLogExport(destination, locale, format, diagnostics, !overwrite);
-    const value: LogExportCheckpoint = {
-      ...selection, version: 1, deviceKey, operationId, path: destination, overwrite, cursor: null, committedBytes,
-      readComplete: false, scanned: 0, matched: 0, total: storage()?.totalRecords ?? 0,
-      activeElapsedMs: 0, status: "running",
-    };
-    try {
-      await persist(value);
-    } catch (cause) {
-      await abortMachineLogExport(destination, format, diagnostics).catch(
-        cleanupError => logError("export.cleanup.failed", cleanupError, diagnostics),
-      );
-      throw cause;
-    }
-    return value;
-  }
-
   async function start(format: LogExportFormat) {
     if (locked() || !options.connected()) return;
     busy.set(true);
     minimized.set(false);
     error.set(null);
-    const device = exportContext(options.profile());
+    const profile = options.profile();
+    const device = exportContext(profile);
     const deviceKey = logExportDeviceKey(device);
+    const operationId = crypto.randomUUID();
+    const diagnostics = { operationId, deviceId: deviceKey };
     const locale = options.locale();
-    const selection = { format, locale, filters: { ...filters() }, context: device };
+    const selected = { ...filters() };
     let lease: ExportLease | undefined;
+    let createdPath: string | null = null;
     try {
       lease = await options.checkpoints.reserve(deviceKey);
       const current = options.checkpoints.readKey(deviceKey);
@@ -431,10 +398,28 @@ function createExport(
         showCheckpoint(current);
         return;
       }
-      const value = await prepareExport(lease, selection, true);
-      if (value) await run(value, true);
+      const destination = await SmartLink.saveLogFile(defaultExportName(profile, format), format);
+      if (!destination) return;
+      if (!options.connected()) throw new Error("Device disconnected");
+      await lease.claimPath(destination, format);
+      if (!options.connected()) throw new Error("Device disconnected");
+      path.set(destination);
+      phase.set("preparing");
+      const committedBytes = await startMachineLogExport(destination, locale, format, diagnostics);
+      createdPath = destination;
+      const value: LogExportCheckpoint = {
+        version: 1, deviceKey, operationId, path: destination, format, cursor: null, committedBytes,
+        readComplete: false, scanned: 0, matched: 0, total: storage()?.totalRecords ?? 0,
+        activeElapsedMs: 0, filters: selected, locale, context: device, status: "running",
+      };
+      await persist(value);
+      createdPath = null;
+      await run(value, true);
     } catch (cause) {
-      logError("export.failed", cause, { deviceId: deviceKey });
+      if (createdPath) await abortMachineLogExport(createdPath, format, diagnostics).catch(
+        cleanupError => logError("export.cleanup.failed", cleanupError, diagnostics),
+      );
+      logError("export.failed", cause, diagnostics);
       phase.set(null);
       error.set(userFacingErrorText(locale, cause, "logExport"));
     } finally {
@@ -461,7 +446,7 @@ function createExport(
   }
   function resume() {
     const value = checkpoint();
-    if (!busy() && value && (options.connected() || (value.readComplete && !options.checkpoints.needsNewFile(value)))) {
+    if (!busy() && value && (options.connected() || value.readComplete)) {
       void useCheckpoint(value, "resume");
     }
   }
@@ -480,19 +465,6 @@ function createExport(
         showCheckpoint(current);
         return;
       }
-      if (options.checkpoints.needsNewFile(current)) {
-        if (action === "cancel") {
-          await abort(current);
-          path.set("");
-          error.set(null);
-        } else {
-          const { format, locale, filters, context } = current;
-          const value = await prepareExport(lease, { format, locale, filters, context }, false);
-          if (value) await run(value, true);
-          else phase.set(previousPhase);
-        }
-        return;
-      }
       await lease.claimPath(current.path, current.format);
       if (action === "resume") await run({ ...current, status: snapshot.status });
       else {
@@ -509,7 +481,7 @@ function createExport(
     }
   }
 
-  return { start, pause, cancel, resume, phase, error, path, finished, busy, locked, needsNewFile, checkpoint, percent, eta, minimized };
+  return { start, pause, cancel, resume, phase, error, path, finished, busy, locked, checkpoint, percent, eta, minimized };
 }
 
 function defaultExportName(profile: DeviceProfile, format: LogExportFormat): string {
