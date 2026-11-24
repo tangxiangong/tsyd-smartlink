@@ -9,6 +9,7 @@ mod monitor;
 mod platform;
 mod release;
 mod shell;
+mod spinner;
 
 use nsh_core::prelude::*;
 
@@ -36,5 +37,6 @@ fn native(registry: &mut Registry) {
         .register::<shell::SidebarDevice>()
         .register::<shell::OverviewFrame>()
         .register::<shell::OverviewDeviceRow>()
-        .register::<shell::OverviewMethod>();
+        .register::<shell::OverviewMethod>()
+        .register::<spinner::NativeSpinner>();
 }

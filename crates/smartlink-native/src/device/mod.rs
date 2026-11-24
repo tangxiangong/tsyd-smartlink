@@ -14,6 +14,7 @@ use nsh_base::theme;
 use nsh_core::{element::ImageSrc, prelude::*};
 
 use crate::shell::{ButtonStyle, action as shell_action, action_text};
+use crate::spinner::loading_spinner;
 
 /// 带名称和文本值的设备详情项。
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
@@ -129,27 +130,13 @@ fn device_action(
         .on_press(move |_: &()| on_press())
         .child(when(
             move || busy.get(),
-            move || loading_icon(icon_size, color),
+            move || loading_spinner(icon_size, move || (color(), 0.28)),
         ))
         .child(when(
             move || !busy.get(),
             move || icon(src, icon_size, color),
         ))
         .child(action_text(label, style).font_weight(FontWeight::SEMIBOLD))
-}
-
-fn loading_icon(size: f32, color: impl Fn() -> AdaptiveColor + Copy + 'static) -> View {
-    view()
-        .w(px(size))
-        .h(px(size))
-        .flex_shrink(0.0)
-        .rounded_full()
-        .border_2()
-        .border_color(move || color().opacity(0.28))
-        .border_t_color(color)
-        .animate_spin()
-        .app_class("motion-reduce:animate-none")
-        .accessible(false)
 }
 
 fn surface() -> AdaptiveColor {

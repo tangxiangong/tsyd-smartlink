@@ -1,4 +1,4 @@
-import { Scroll, Text, View, computed, effect, platform, reduceMotion, safeArea, signal, type JSX, type StyleProp, type ViewStyle } from "nsh";
+import { Scroll, Text, View, computed, effect, platform, reduceMotion, safeArea, signal, token, type JSX, type StyleProp, type ViewStyle } from "nsh";
 import {
   Button,
   Checkbox,
@@ -22,6 +22,7 @@ import {
   type SelectItem,
 } from "nsh/base";
 import { DateTimePicker, SegmentedControl } from "nsh/mobile";
+import { NativeSpinner } from "tsyd-smartlink/native";
 import { AppIcon, type AppIconName, type Tone } from "./AppIcon";
 import {
   androidRipple,
@@ -75,19 +76,23 @@ const tones: Record<Tone, string> = {
   warning: "text-warning", destructive: "text-destructive", info: "text-info",
 };
 
-const spinnerTones = {
-  foreground: "border-foreground/25 border-t-foreground",
-  "primary-foreground": "border-primary-foreground/35 border-t-primary-foreground",
-  "destructive-foreground": "border-destructive-foreground/35 border-t-destructive-foreground",
-  destructive: "border-destructive/25 border-t-destructive",
-  muted: "border-muted-foreground/25 border-t-muted-foreground",
+const spinnerTrackOpacity = {
+  foreground: 0.25,
+  "primary-foreground": 0.35,
+  "destructive-foreground": 0.35,
+  destructive: 0.25,
+  muted: 0.25,
 } as const;
 
 /** 不确定时长的进行中指示。旁边的文字负责说明，指示本身不进入读屏。 */
-export function Spinner(props: { size?: "sm" | "md" | "lg"; tone?: keyof typeof spinnerTones }) {
-  const size = () => props.size === "lg" ? "size-6" : props.size === "sm" ? "size-3" : "size-4";
-  return <View class={`${size()} shrink-0 rounded-full border-2 ${spinnerTones[props.tone ?? "foreground"]} animate-spin motion-reduce:animate-none`}
-    accessible={false} />;
+export function Spinner(props: { size?: "sm" | "md" | "lg"; tone?: keyof typeof spinnerTrackOpacity }) {
+  const diameter = () => props.size === "lg" ? 24 : props.size === "sm" ? 12 : 16;
+  const tone = () => props.tone ?? "foreground";
+  const tint = () => {
+    const name = tone();
+    return token(name === "muted" ? "muted-foreground" : name);
+  };
+  return <NativeSpinner diameter={diameter()} tint={tint()} trackOpacity={spinnerTrackOpacity[tone()]} />;
 }
 
 export function Action(props: {

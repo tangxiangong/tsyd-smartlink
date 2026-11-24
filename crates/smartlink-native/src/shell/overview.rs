@@ -10,6 +10,8 @@ use nsh_core::{
     prelude::*,
 };
 
+use crate::spinner::loading_spinner;
+
 /// 总览页面的标题、计数与列表内容。
 #[derive(Clone, Copy, Debug, PartialEq, Props)]
 pub struct OverviewFrameProps {
@@ -880,18 +882,8 @@ fn card_icon_action(
     )
 }
 
-fn spinner(size: f32) -> View {
-    view()
-        .w(px(size))
-        .h(px(size))
-        .flex_shrink(0.0)
-        .rounded_full()
-        .border_2()
-        .border_color(move || theme().foreground.opacity(0.28))
-        .border_t_color(move || theme().foreground)
-        .animate_spin()
-        .app_class("motion-reduce:animate-none")
-        .accessible(false)
+fn spinner(size: f32) -> CanvasView {
+    loading_spinner(size, || (theme().foreground, 0.28))
 }
 
 fn signal_meter(bars: Prop<u16>, label: Prop<Option<SharedString>>) -> View {

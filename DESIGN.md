@@ -52,7 +52,7 @@
 | 按钮、行、设备卡、表格行、页签悬停与按下 | `transition-colors` / `.transition_colors()`，按下 `opacity-75` | 150ms |
 | 开关拨动 | `transition-transform` | 150ms |
 | 折叠面板箭头旋转（通知偏好、移动端日志筛选） | `transition-transform`（`rotate-180`） | 150ms |
-| 进行中（扫描、连接、刷新、忘记设备、下载更新） | `Spinner`（`animate-spin`） | 系统默认 |
+| 进行中（扫描、连接、刷新、忘记设备、下载更新） | `Spinner` 用 Canvas 绘制连续底环和高对比弧段 | 原生线性旋转，启用减少动态效果时显示静止圆环 |
 | 对话框与紧凑确认框出现/关闭 | `Dialog animation="fade"` | 平台默认 |
 | macOS 设置窗口打开、聚焦与关闭 | 系统窗口 | 系统默认 |
 | 侧栏收起与展开 | `LayoutAnimation` | 150ms easeInEaseOut |
