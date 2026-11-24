@@ -627,12 +627,18 @@ export function reduceInfusionPumpState(
 
 function resetGenerationTelemetry(current: InfusionPumpTelemetry): InfusionPumpTelemetry {
   return {
-    ...emptyLiveTelemetry(),
-    runState: current.runState,
-    runtimeSeconds: current.runtimeSeconds,
-    batteryPercent: current.batteryPercent,
-    faultCode: current.faultCode,
-    chargeState: current.chargeState,
+    ...current,
+    infusionSetBrand: "",
+    drugConcentrationMgPerMl: null,
+    doseRateMicrogramsPerKgMinute: null,
+    weightKg: null,
+    drug: "",
+    stageDelay: "",
+    currentStage: 0,
+    configuredStages: 0,
+    totalInfusionTime: "",
+    infusedTime: "",
+    programStages: [],
   };
 }
 
