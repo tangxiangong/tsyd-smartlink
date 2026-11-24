@@ -20,9 +20,9 @@ export function createPreferences() {
   const notificationSaveFailed = signal(false);
   const t: Translate = (key, values) => adaptHostWording(translate(key, { ...values, locale: locale() }));
 
-  async function initialize() {
+  async function initialize(imported?: ReadonlyMap<string, string>) {
     const [savedLocale, savedTheme, storedNotifications] = await Promise.all(
-      [localeKey, themeKey, notificationSettingsKey].map(key => Storage.getItem(key)),
+      [localeKey, themeKey, notificationSettingsKey].map(async key => (await Storage.getItem(key)) ?? imported?.get(key) ?? null),
     );
     setLocale(savedLocale === null ? locale() : normalizeLocale(savedLocale));
     if (savedTheme === "light" || savedTheme === "dark") theme.set(savedTheme);

@@ -2064,6 +2064,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8bb03732005da905c88227371639bf1ad885cc712789c011c31c5fb3ab3ccf02"
 
 [[package]]
+name = "integer-encoding"
+version = "4.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "14c00403deb17c3221a1fe4fb571b9ed0370b3dcd116553c77fa294a3d918699"
+
+[[package]]
 name = "io-extras"
 version = "0.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2853,6 +2859,7 @@ checksum = "d49e936b501e5c5bf01fda3a9452ff86dc3ea98ad5f283e1455153142d97518c"
 dependencies = [
  "bitflags 2.13.2",
  "block2",
+ "libc",
  "objc2",
  "objc2-core-foundation",
  "objc2-core-graphics",
@@ -3604,7 +3611,7 @@ checksum = "e5cedca2c163b3a98ee5bec9025dfaa7d5b64edc1ff0b8f034bf1977fa58f4c9"
 dependencies = [
  "bytes",
  "crc32c",
- "integer-encoding",
+ "integer-encoding 3.0.4",
  "rand",
  "snap",
 ]
@@ -3930,8 +3937,10 @@ dependencies = [
 name = "smartlink-native"
 version = "0.6.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
+ "crc32c",
  "dirs",
+ "integer-encoding 4.1.0",
  "ndk-context",
  "nsh-base",
  "nsh-core",
@@ -3941,11 +3950,14 @@ dependencies = [
  "nsh-platform-macos",
  "nsh-platform-windows",
  "nsh-updater",
+ "objc2-app-kit",
+ "objc2-foundation",
  "rusqlite",
  "rusty-leveldb",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "smartlink-core",
+ "tempfile",
  "url",
 ]
 
@@ -3977,6 +3989,7 @@ dependencies = [
  "rust_xlsxwriter",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "uuid",
  "zeroize",

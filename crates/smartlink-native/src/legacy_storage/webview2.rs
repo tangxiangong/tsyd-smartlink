@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Read},
+    io::{self, Read, Write},
     os::windows::fs::OpenOptionsExt,
     path::Path,
     rc::Rc,
@@ -9,6 +9,8 @@ use std::{
 use rusty_leveldb::{DB, LdbIterator, MemEnv, Options, env::Env};
 
 use super::{APP_ID, LegacyStorageEntry, allowed_legacy_key, decode_utf16};
+
+mod wal;
 
 const ORIGIN_PREFIX: &[u8] = b"_http://tauri.localhost\0";
 
@@ -61,31 +63,69 @@ fn copy_database(
         .read(true)
         .share_mode(0)
         .open(directory.join("LOCK"))?;
-    let mut remaining = 64 * 1024 * 1024;
+    let mut current = String::new();
+    File::open(directory.join("CURRENT"))?
+        .take(128)
+        .read_to_string(&mut current)?;
+    let manifest = current
+        .strip_suffix('\n')
+        .filter(|name| {
+            name.strip_prefix("MANIFEST-").is_some_and(|number| {
+                !number.is_empty()
+                    && number.bytes().all(|byte| byte.is_ascii_digit())
+                    && number.parse::<u64>().is_ok()
+            })
+        })
+        .ok_or("Invalid WebView2 CURRENT file")?;
+    env.open_writable_file(&snapshot.join("CURRENT"))?
+        .write_all(current.as_bytes())?;
+
+    let mut remaining = 64 * 1024 * 1024 - current.len() as u64;
+    let mut found_manifest = false;
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
         let name = entry.file_name();
-        if !entry.file_type()?.is_file() || !database_file(&name.to_string_lossy()) {
+        let name = name.to_string_lossy();
+        let is_manifest = name == manifest;
+        if !entry.file_type()?.is_file() || !(is_manifest || numbered_database_file(&name)) {
             continue;
         }
         let mut source = File::open(entry.path())?.take(remaining + 1);
-        let mut target = env.open_writable_file(&snapshot.join(name))?;
-        let copied = io::copy(&mut source, &mut target)?;
+        let mut target = env.open_writable_file(&snapshot.join(name.as_ref()))?;
+        let copied = if is_manifest || name.ends_with(".log") {
+            let mut bytes = Vec::new();
+            let copied = source.read_to_end(&mut bytes)? as u64;
+            if copied <= remaining {
+                // rusty-leveldb 4.0.2 silently stops replay on a log or manifest read error.
+                let valid = if is_manifest {
+                    wal::validate_manifest(&bytes)
+                } else {
+                    wal::validate_wal(&bytes)
+                };
+                valid.ok_or_else(|| format!("Corrupt WebView2 storage file: {name}"))?;
+                target.write_all(&bytes)?;
+            }
+            found_manifest |= is_manifest;
+            copied
+        } else {
+            io::copy(&mut source, &mut target)?
+        };
         remaining = remaining
             .checked_sub(copied)
             .ok_or("Legacy localStorage snapshot exceeds 64 MiB")?;
     }
+    if !found_manifest {
+        return Err("WebView2 storage manifest is missing".into());
+    }
     Ok(())
 }
 
-fn database_file(name: &str) -> bool {
-    name == "CURRENT"
-        || name.starts_with("MANIFEST-")
-        || name.rsplit_once('.').is_some_and(|(stem, ext)| {
-            !stem.is_empty()
-                && stem.bytes().all(|byte| byte.is_ascii_digit())
-                && matches!(ext, "log" | "ldb" | "sst")
-        })
+fn numbered_database_file(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(stem, ext)| {
+        !stem.is_empty()
+            && stem.bytes().all(|byte| byte.is_ascii_digit())
+            && matches!(ext, "log" | "ldb" | "sst")
+    })
 }
 
 fn decode_string(bytes: &[u8]) -> Option<String> {

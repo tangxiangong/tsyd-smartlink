@@ -36,6 +36,87 @@ fn storage_paths() -> Option<(Vec<PathBuf>, PathBuf)> {
 }
 
 pub(super) fn read() -> Result<Vec<LegacyStorageEntry>, ReadError> {
+    ensure_closed()?;
+    let entries = read_stores()?;
+    ensure_closed()?;
+    Ok(entries)
+}
+
+pub(super) fn ensure_closed() -> Result<(), ReadError> {
+    if another_app_is_running()? {
+        return Err("Close the previous SmartLink app before importing WebKit data".into());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn another_app_is_running() -> Result<bool, ReadError> {
+    use objc2_app_kit::NSRunningApplication;
+    use objc2_foundation::NSString;
+
+    // The Tauri and NSH bundles share an identifier. Exclude this process.
+    let applications =
+        NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(APP_ID));
+    Ok((0..applications.count()).any(|index| {
+        let app = applications.objectAtIndex(index);
+        app.processIdentifier() != std::process::id() as i32 && !app.isTerminated()
+    }))
+}
+
+#[cfg(target_os = "linux")]
+fn another_app_is_running() -> Result<bool, ReadError> {
+    use std::io::ErrorKind::{NotFound, PermissionDenied};
+    use std::os::unix::fs::MetadataExt;
+
+    // deb, rpm and AppImage all launch the Tauri Cargo binary under this name.
+    const LEGACY_BINARY: &str = "tsyd-smartlink-desktop";
+    let uid = fs::metadata("/proc/self")?.uid();
+    for entry in fs::read_dir("/proc")? {
+        let entry = entry?;
+        if !entry
+            .file_name()
+            .as_encoded_bytes()
+            .iter()
+            .all(u8::is_ascii_digit)
+        {
+            continue;
+        }
+        match entry.metadata() {
+            Ok(metadata) if metadata.uid() == uid => {}
+            Ok(_) => continue,
+            Err(error) if matches!(error.kind(), NotFound | PermissionDenied) => continue,
+            Err(error) => return Err(error.into()),
+        }
+        match fs::read_link(entry.path().join("exe")) {
+            Ok(exe)
+                if exe.file_name().is_some_and(|name| {
+                    name == LEGACY_BINARY || name == "tsyd-smartlink-desktop (deleted)"
+                }) =>
+            {
+                return Ok(true);
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == NotFound => {}
+            Err(error) if error.kind() == PermissionDenied => {
+                // Linux truncates comm to 15 bytes when the executable cannot be opened.
+                match fs::read(entry.path().join("comm")) {
+                    Ok(name)
+                        if name.strip_suffix(b"\n") == Some(&LEGACY_BINARY.as_bytes()[..15]) =>
+                    {
+                        return Ok(true);
+                    }
+                    Ok(_) => {}
+                    Err(error) if error.kind() == NotFound => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(false)
+}
+
+fn read_stores() -> Result<Vec<LegacyStorageEntry>, ReadError> {
     let (general, named) = storage_paths().ok_or("Legacy WebKit data directory is unavailable")?;
     for directory in general {
         if let Some(path) = persistent_origin_database(&directory)?

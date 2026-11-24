@@ -105,8 +105,9 @@ export async function startMachineLogExport(
   locale: Locale,
   format: LogExportFormat,
   diagnosticContext?: DiagnosticContext,
+  exclusive = false,
 ): Promise<number> {
-  return await diagnosticInvoke<number>("start_machine_log_export", { request: { path, locale, format } }, diagnosticContext);
+  return await diagnosticInvoke<number>("start_machine_log_export", { request: { path, locale, format, exclusive } }, diagnosticContext);
 }
 
 export async function appendMachineLogExport(
@@ -136,9 +137,10 @@ export async function finishMachineLogExport(
   recordCount: number,
   format: LogExportFormat,
   diagnosticContext?: DiagnosticContext,
+  exclusive = false,
 ): Promise<ExportLogsResult> {
   return await diagnosticInvoke<ExportLogsResult>("finish_machine_log_export", {
-    request: { path, recordCount, format },
+    request: { path, recordCount, format, exclusive },
   }, diagnosticContext);
 }
 

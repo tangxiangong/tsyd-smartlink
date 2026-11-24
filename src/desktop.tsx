@@ -29,11 +29,14 @@ export function SmartLinkDesktop() {
   const { t, locale } = preferences;
   const { client, initialized, shutdown } = createRuntime();
   const checkpoints = createCheckpoints();
-  const migration = migrateLegacyStorage().catch(error => logError("startup.legacy-storage.failed", error));
+  const migration = migrateLegacyStorage().catch(error => {
+    logError("startup.legacy-storage.failed", error);
+    return undefined;
+  });
   const ready = Promise.allSettled([
     initialized,
     migration.then(() => checkpoints.initialize()),
-    migration.then(() => preferences.initialize()),
+    migration.then(entries => preferences.initialize(entries)),
   ])
     .then(results => {
       for (const result of results) {

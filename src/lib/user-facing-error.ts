@@ -58,6 +58,12 @@ function knownActionableErrorKey(
   if (/(?:磁盘空间不足|no space left|disk full)/i.test(raw) && context === "logExport") {
     return "error.exportDiskFull";
   }
+  if (context === "logExport" && raw.includes("Log export destination already exists")) {
+    return "error.exportDestinationExists";
+  }
+  if (context === "logExport" && raw.includes("Another SmartLink process is using this log export")) {
+    return "error.exportInUse";
+  }
   if (/(?:permission denied|not authorized|权限|授权|钥匙串|keychain)/i.test(raw)) {
     if (context === "bluetoothScan" || context === "bluetoothConnect") {
       return "error.bluetoothPermission";

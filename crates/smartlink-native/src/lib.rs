@@ -18,6 +18,7 @@ fn native(registry: &mut Registry) {
         .assets(release::NOTES_ASSETS)
         .module::<release::Release>()
         .module::<legacy_storage::LegacyStorage>()
+        .module::<legacy_storage::DesktopCheckpoints>()
         .class::<bridge::SmartLink>()
         .register::<monitor::MonitorMetric>()
         .register::<monitor::CprMonitorPanel>()

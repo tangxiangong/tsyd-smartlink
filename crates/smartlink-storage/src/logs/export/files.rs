@@ -1,13 +1,13 @@
 //! 日志文件编码、分批写入、断点恢复及 XLSX 封装。
 
 use std::{
-    fs::{File, OpenOptions},
-    io::{BufWriter, Write},
+    fs::{self, File, OpenOptions},
+    io::{self, BufWriter, Write},
     path::{Path, PathBuf},
 };
 
 use rust_xlsxwriter::{Format, Workbook};
-use uuid::Uuid;
+use tempfile::NamedTempFile;
 
 use super::{ExportContext, ExportFormat, ExportLogRecord};
 
@@ -15,10 +15,40 @@ pub(super) fn create_export_file(
     path: &str,
     locale: &str,
     format: ExportFormat,
+    exclusive: bool,
 ) -> Result<(), String> {
     let output_path = export_write_path(path, format);
-    let mut file =
-        File::create(output_path).map_err(|error| format!("无法创建导出文件：{error}"))?;
+    if !exclusive && format != ExportFormat::Xlsx {
+        let mut file =
+            File::create(output_path).map_err(|error| format!("无法创建导出文件：{error}"))?;
+        return write_export_header(&mut file, locale, format);
+    }
+    if exclusive && format == ExportFormat::Xlsx {
+        match fs::symlink_metadata(path) {
+            Ok(_) => return Err("Log export destination already exists".into()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("无法检查导出路径：{error}")),
+        }
+    }
+    let mut staged = NamedTempFile::new_in(export_parent(&output_path))
+        .map_err(|error| format!("无法创建导出文件：{error}"))?;
+    write_export_header(staged.as_file_mut(), locale, format)?;
+    staged
+        .persist_noclobber(&output_path)
+        .map_err(|error| match error.error.kind() {
+            io::ErrorKind::AlreadyExists => "Log export destination already exists".into(),
+            _ => format!("无法创建导出文件：{}", error.error),
+        })?;
+    Ok(())
+}
+
+fn export_parent(path: &Path) -> &Path {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+}
+
+fn write_export_header(file: &mut File, locale: &str, format: ExportFormat) -> Result<(), String> {
     if format == ExportFormat::Txt {
         let mut writer = BufWriter::new(file);
         writer
@@ -145,33 +175,43 @@ pub(super) fn truncate_export_file(
         .map_err(|error| format!("无法恢复导出断点：{error}"))
 }
 
-pub(super) fn finish_export_file(path: &str, format: ExportFormat) -> Result<(), String> {
+pub(super) fn finish_export_file(
+    path: &str,
+    format: ExportFormat,
+    exclusive: bool,
+) -> Result<(), String> {
     if format != ExportFormat::Xlsx {
         return File::open(path)
             .map(|_| ())
             .map_err(|error| format!("无法打开已导出的文件：{error}"));
     }
     let rows_path = export_write_path(path, format);
-    if !rows_path.exists() && Path::new(path).is_file() {
+    if !exclusive && !rows_path.exists() && Path::new(path).is_file() {
         return Ok(());
     }
     // 同目录先封装再替换目标。封装失败时保留已有工作簿和可重试的 TSV。
-    let package_path =
-        rows_path.with_file_name(format!(".smartlink-log-{}.xlsx.tmp", Uuid::new_v4()));
-    let mut package = File::create_new(&package_path)
+    let mut package = tempfile::Builder::new()
+        .prefix(".smartlink-log-")
+        .suffix(".xlsx.tmp")
+        .tempfile_in(export_parent(&rows_path))
         .map_err(|error| format!("无法创建 XLSX 临时文件：{error}"))?;
-    let packaged = build_xlsx_from_rows(&rows_path, &mut package).and_then(|()| {
-        package
-            .sync_all()
-            .map_err(|error| format!("无法保存 XLSX 文件：{error}"))
-    });
-    drop(package);
-    if let Err(error) = packaged.and_then(|()| {
-        std::fs::rename(&package_path, path).map_err(|error| format!("无法替换 XLSX 文件：{error}"))
-    }) {
-        let _ = std::fs::remove_file(&package_path);
-        return Err(error);
-    }
+    build_xlsx_from_rows(&rows_path, package.as_file_mut())?;
+    package
+        .as_file()
+        .sync_all()
+        .map_err(|error| format!("无法保存 XLSX 文件：{error}"))?;
+    let published = if exclusive {
+        package.persist_noclobber(path)
+    } else {
+        package.persist(path)
+    };
+    published.map_err(|error| {
+        if exclusive && error.error.kind() == io::ErrorKind::AlreadyExists {
+            "Log export destination already exists".into()
+        } else {
+            format!("无法替换 XLSX 文件：{}", error.error)
+        }
+    })?;
     remove_export_file(&rows_path)
 }
 
