@@ -59,6 +59,7 @@ jobs:
       - uses: ./.github/actions/setup-nsh
 
       - name: 验证桌面端
+        shell: bash
         run: |
           bun install --frozen-lockfile
           bun test ./tests
