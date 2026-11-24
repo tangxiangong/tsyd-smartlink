@@ -20,10 +20,14 @@ on:
         default: false
         type: boolean
     secrets:
+      SMARTLINK_COS_SECRET_ID:
+        required: true
+      SMARTLINK_COS_SECRET_KEY:
+        required: true
       COS_SECRET_ID:
-        required: true
+        required: false
       COS_SECRET_KEY:
-        required: true
+        required: false
       TAURI_SIGNING_PRIVATE_KEY:
         required: false
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
@@ -31,6 +35,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   publish:
@@ -38,7 +43,7 @@ jobs:
     timeout-minutes: 90
     concurrency:
       group: smartlink-native-cos-stable
-      cancel-in-progress: false
+      queue: max
     env:
       COS_BUCKET: ${{ vars.COS_BUCKET }}
       COS_REGION: ${{ vars.COS_REGION }}
@@ -48,13 +53,40 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/heads/{0}', github.event.repository.default_branch) || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
       - name: 安装发布依赖
         run: bun install --frozen-lockfile
+
+      - name: 确认旧 COS 发布器已停止
+        if: inputs.release_tag == 'v0.6.1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEGACY_COS_SECRETS_PRESENT: ${{ secrets.COS_SECRET_ID != '' || secrets.COS_SECRET_KEY != '' }}
+        run: |
+          set -euo pipefail
+          if [[ "$LEGACY_COS_SECRETS_PRESENT" == true ]]; then
+            echo '请迁移至 SMARTLINK_COS_SECRET_ID 和 SMARTLINK_COS_SECRET_KEY 并移除旧发布 secret。' >&2
+            exit 1
+          fi
+
+          active_shas=$(
+            for workflow in desktop-release.yml desktop-publish-cos.yml; do
+              gh api --method GET --paginate "repos/{owner}/{repo}/actions/workflows/$workflow/runs" \
+                -F per_page=100 \
+                --jq ".workflow_runs[] | select(.status != \"completed\" and .id != $GITHUB_RUN_ID) | .head_sha" || exit 1
+            done | sort -u
+          )
+          while IFS= read -r sha; do
+            [[ -n "$sha" ]] || continue
+            if ! gh api --method GET --silent 'repos/{owner}/{repo}/contents/scripts/publish-cos-release.ts' -f "ref=$sha"; then
+              echo "仍有旧版桌面发布任务在运行或排队（$sha）。任务停止后请重试。" >&2
+              exit 1
+            fi
+          done <<< "$active_shas"
 
       - name: 安装 Tauri 升级签名校验工具
         if: inputs.release_tag == 'v0.6.1'
@@ -73,8 +105,8 @@ jobs:
 
       - name: 校验签名并分发到 Tencent COS
         env:
-          COS_SECRET_ID: ${{ secrets.COS_SECRET_ID }}
-          COS_SECRET_KEY: ${{ secrets.COS_SECRET_KEY }}
+          COS_SECRET_ID: ${{ secrets.SMARTLINK_COS_SECRET_ID }}
+          COS_SECRET_KEY: ${{ secrets.SMARTLINK_COS_SECRET_KEY }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           SMARTLINK_RESET_EXISTING: ${{ inputs.reset_existing }}

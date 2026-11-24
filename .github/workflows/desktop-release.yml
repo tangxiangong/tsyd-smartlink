@@ -184,10 +184,13 @@ jobs:
     needs: release
     permissions:
       contents: read
+      actions: read
     uses: ./.github/workflows/desktop-publish-cos.yml
     with:
       release_tag: ${{ github.event.release.tag_name }}
     secrets:
+      SMARTLINK_COS_SECRET_ID: ${{ secrets.SMARTLINK_COS_SECRET_ID }}
+      SMARTLINK_COS_SECRET_KEY: ${{ secrets.SMARTLINK_COS_SECRET_KEY }}
       COS_SECRET_ID: ${{ secrets.COS_SECRET_ID }}
       COS_SECRET_KEY: ${{ secrets.COS_SECRET_KEY }}
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}

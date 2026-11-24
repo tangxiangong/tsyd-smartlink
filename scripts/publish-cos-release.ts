@@ -124,13 +124,7 @@ async function prepareTauriBridge() {
     throw new Error("Tauri 升级必须发布到已安装旧版使用的 COS 存储桶");
   }
   const previous = await snapshot(tauriManifestKey);
-  const published = previous ? JSON.parse(previous.toString("utf8")) as { version: string; notes?: unknown } : null;
-  const order = published ? Bun.semver.order(releaseVersion(`v${published.version.replace(/^v/, "")}`), version) : -1;
-  if (order > 0) throw new Error("Tauri 稳定频道已有更高版本");
-  const notes = published && typeof published.notes === "string" ? published.notes : "";
-  const earlierRelease = notes.indexOf("\n# TSYD SmartLink v", 1);
-  const previousNotes = order < 0 ? notes : earlierRelease < 0 ? "" : notes.slice(earlierRelease);
-  return { previous, manifest: await prepareTauriUpdate(version, release.files, location.versionUrl, previousNotes) };
+  return { previous, manifest: await prepareTauriUpdate(version, release.files, location.versionUrl, previous) };
 }
 
 async function storedHeaders(key: string) {
@@ -159,10 +153,10 @@ for (const file of release.files) {
   const unchanged = existing &&
     Number(existing["content-length"]) === file.size &&
     existing["x-cos-meta-sha256"] === file.sha256;
+  if (existing && !unchanged) {
+    throw new Error(`同一版本的 COS 制品内容冲突 ${file.filename}`);
+  }
   if (!unchanged || reset) {
-    if (existing && !unchanged && !reset) {
-      throw new Error(`同一版本的 COS 制品内容冲突 ${file.filename}`);
-    }
     await upload(key, {
       Body: file.location,
       ContentLength: file.size,
@@ -211,7 +205,7 @@ if (publishNativeStable) {
   console.log(`已发布 NSH 稳定更新 ${tag}`);
 }
 
-if (tauriUpdate) {
+if (tauriUpdate?.manifest) {
   try {
     await uploadStable(tauriManifestKey, tauriUpdate.manifest, manifestType);
   } catch (error) {
@@ -223,4 +217,6 @@ if (tauriUpdate) {
     throw error;
   }
   console.log(`已发布旧版 Tauri 升级 ${tag}`);
+} else if (tauriUpdate) {
+  console.log(`已验证旧版 Tauri 升级 ${tag}`);
 }

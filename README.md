@@ -43,7 +43,7 @@ nsh package --target linux
 
 桌面版本使用标识 `com.tsydmed.smartlink`。在 CI 的发布工作目录中可通过 `SMARTLINK_UPDATE_URL` 和 `SMARTLINK_UPDATE_PUBLIC_KEY` 配置 NSH 的签名更新源。协议详见 [通信协议](docs/desktop/smartlink-device-protocol.md)。
 
-桌面 v0.6.1 发布后，Windows 和 macOS 上的旧版可以从设置检查更新。Linux 用户可用同架构的 `.deb` 或 `.rpm` 安装包覆盖安装，AppImage 用户退出应用后替换文件。Linux 运行环境需要 GTK 4.14 或更新版本。
+桌面 v0.6.1 发布后，Windows 上的旧版可以从设置检查更新。macOS 14 及更新版本可打开新版 DMG，将应用拖入「应用程序」覆盖安装。Linux 用户可用同架构的 `.deb` 或 `.rpm` 覆盖安装，AppImage 用户可退出应用后替换文件。Linux 运行环境需要 GTK 4.14 或更新版本。
 
 ## 微信小程序
 
