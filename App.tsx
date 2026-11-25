@@ -1,4 +1,5 @@
 import { ErrorBoundary, Text, View, locale, localeSettings, mount, platform } from "nsh";
+import { Window } from "nsh/desktop";
 import { SmartLinkDesktop } from "./src/desktop";
 import { SmartLinkMobile } from "./src/mobile/app";
 import { t } from "nsh/i18n";
@@ -7,8 +8,7 @@ import { logError } from "./src/lib/runtime-log";
 import { Action } from "./src/ui/controls";
 import { applyPlatformTheme } from "./src/ui/appearance";
 
-function App() {
-  applyPlatformTheme();
+function AppContent() {
   return <ErrorBoundary fallback={(error, retry) => {
     logError("render.failed", error);
     // 早期渲染失败时偏好可能尚未加载，按系统首选语言选择界面词条。
@@ -21,6 +21,12 @@ function App() {
   }}>
     {platform.desktop ? <SmartLinkDesktop /> : <SmartLinkMobile />}
   </ErrorBoundary>;
+}
+
+function App() {
+  applyPlatformTheme();
+  // 显式声明主窗，让它和帮助窗都能在 NSH 0.7 的窗口模型中挂载。
+  return platform.desktop ? <Window id="main"><AppContent /></Window> : <AppContent />;
 }
 
 mount(App);

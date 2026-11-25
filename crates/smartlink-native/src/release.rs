@@ -101,7 +101,7 @@ fn current_notes(host: &dyn UpdaterHost, locale: &str) -> Result<Option<String>,
 fn get_release_metadata(host: &dyn UpdaterHost, url: &str) -> Result<Vec<u8>, String> {
     const MAX_BYTES: usize = 1 << 20;
     let mut bytes = Vec::new();
-    host.get(url, &mut |chunk, _| {
+    host.get(url, 0, &mut |_, chunk, _| {
         if chunk.len() > MAX_BYTES - bytes.len() {
             return Err("Release metadata exceeds 1 MiB".into());
         }
@@ -157,7 +157,8 @@ mod tests {
             )
         }
 
-        fn get(&self, url: &str, sink: UpdaterSink<'_>) -> Result<(), String> {
+        fn get(&self, url: &str, from: u64, sink: UpdaterSink<'_>) -> Result<(), String> {
+            assert_eq!(from, 0);
             let bytes = match url {
                 MANIFEST_URL => &self.manifest,
                 "https://updates.example.test/releases/latest.json.sig" => {
@@ -166,7 +167,7 @@ mod tests {
                 "https://updates.example.test/releases/zh-CN.md" => self.localized_notes.as_bytes(),
                 _ => return Err(format!("Unexpected release URL: {url}")),
             };
-            sink(bytes, None)
+            sink(from, bytes, None)
         }
     }
 

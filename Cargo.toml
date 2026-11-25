@@ -24,14 +24,15 @@ futures = "0.3"
 keyring = "4.1"
 keyring-core = "1"
 libc = "0.2"
-nsh-base = "0.6"
-nsh-core = "0.6"
+nsh-base = "0.7"
+nsh-core = "0.7"
 ndk-context = "0.1"
-nsh-platform-android = { version = "0.6", default-features = false }
-nsh-platform-ios = { version = "0.6", default-features = false }
-nsh-platform-linux = { version = "0.6", default-features = false }
-nsh-platform-macos = { version = "0.6", default-features = false }
-nsh-platform-windows = { version = "0.6", default-features = false }
+nsh-platform-android = { version = "0.7", default-features = false }
+nsh-platform-ios = { version = "0.7", default-features = false }
+nsh-platform-linux = { version = "0.7", default-features = false }
+nsh-platform-macos = { version = "0.7", default-features = false }
+nsh-platform-windows = { version = "0.7", default-features = false }
+nsh-updater = "0.7"
 block2 = "0.6"
 objc2 = "0.6"
 objc2-core-location = { version = "0.3", features = ["CLLocationManager"] }

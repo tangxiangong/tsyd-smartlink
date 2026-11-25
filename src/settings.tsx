@@ -736,8 +736,9 @@ export function HelpArticle(props: { topic: HelpTopicId; narrow: boolean; prefer
     copying.set(true);
     copyResult.set(null);
     try {
-      await Clipboard.writeText(companyContact[field]);
-      if (startedAt === navigation) copyResult.set({ field, ok: true });
+      const result = await Clipboard.writeText(companyContact[field]);
+      if (result === "failed") throw new Error("Clipboard write failed");
+      if (result === "written" && startedAt === navigation) copyResult.set({ field, ok: true });
     } catch (error) {
       logError("help.copy.failed", error);
       if (startedAt === navigation) copyResult.set({ field, ok: false });

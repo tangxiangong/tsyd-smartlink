@@ -23,7 +23,7 @@ mixed 模式由 TSX 入口组合 NSH 控件和 Rust 导出的组件。Rust 负�
 
 ## 桌面开发
 
-使用 Rust stable、Bun 和 NSH CLI 0.6.1。macOS 使用 AppKit，Windows 使用 Win32，Linux 使用 GTK 4.14 或更新版本。Linux 设备连接还需要 BlueZ、可用的系统凭据服务，以及 SoftAP 配网所用的 NetworkManager。各平台的编译工具见 [NSH 安装文档](https://nsh.dev/docs/installation.md#platform-tools)。
+使用 Rust stable、Bun 和 NSH CLI 0.7。CI 从 NSH 官方 GitHub Release 安装最新稳定版 CLI，并校验下载包。macOS 使用 AppKit，Windows 使用 Win32，Linux 使用 GTK 4.14 或更新版本。Linux 设备连接还需要 BlueZ、可用的系统凭据服务，以及 SoftAP 配网所用的 NetworkManager。各平台的编译工具见 [NSH 安装文档](https://nsh.dev/docs/installation.md#platform-tools)。
 
 ```bash
 bun install --frozen-lockfile

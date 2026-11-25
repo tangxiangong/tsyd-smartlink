@@ -11,7 +11,7 @@ repository.workspace = true
 [dependencies]
 nsh-base.workspace = true
 nsh-core.workspace = true
-nsh-updater = "0.6"
+nsh-updater.workspace = true
 serde_json.workspace = true
 smartlink-core.workspace = true
 url = "2"
