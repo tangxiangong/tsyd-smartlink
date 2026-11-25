@@ -4,17 +4,17 @@
 
 This repository contains two standalone TSYD SmartLink clients:
 
-- Repository root: NSH mixed desktop client. Rust is organized in the root Cargo workspace and TSX uses NSH.
+- Repository root: NSH mixed native client for macOS, Windows, Linux, iOS, and Android. Rust is organized in the root Cargo workspace and TSX uses NSH.
 - `wechat-miniprogram/`: Taro 4, React, TypeScript, and WeChat Mini Program.
 
 Use Bun for JavaScript dependency management and scripts in both clients. Keep the
-clients build-time independent: do not import source files across the desktop `src/` or `crates/` and
+clients build-time independent: do not import source files across the native client’s `src/` or `crates/` and
 `wechat-miniprogram/`, and do not add build-time imports from the MCC firmware
 repository.
 
 ## Source of truth
 
-The root desktop app is the product and device-protocol baseline for the mini program.
+The root native app is the product and device-protocol baseline for the mini program.
 In particular:
 
 - Use `src/` for current information architecture, UI behavior, state
@@ -29,14 +29,15 @@ In particular:
 
 ## Repository map
 
-### Desktop
+### NSH native client
 
 - Root `App.tsx`, `nsh.json` and `Cargo.toml`: mixed entry and workspace.
 - `crates/smartlink-core/`: device sessions, BLE, TCP, serial and onboarding.
 - `crates/smartlink-protocol/`: framing, checksums and record decoding.
 - `crates/smartlink-storage/`: keyring, trust records, diagnostics and exports.
 - `crates/smartlink-native/`: Rust UI and the exports used by the TSX entry.
-- `src/`: TSX views, presentation state, design controls and TypeScript tests in `tests/`.
+- `src/desktop.tsx` and `src/mobile/app.tsx`: desktop and phone shells selected by `App.tsx`. Shared views, state and controls live in `src/`. Root Bun tests live in `tests/`.
+- `scripts/android/`: APK packaging, platform permissions and Java bridge.
 - `shared/assets/`: canonical assets imported directly by both clients.
 
 ### WeChat Mini Program
@@ -44,8 +45,8 @@ In particular:
 - `wechat-miniprogram/config/`: Taro build configuration.
 - `wechat-miniprogram/miniprogram/pages/`: React pages.
 - `wechat-miniprogram/miniprogram/components/`: React presentation components.
-- `wechat-miniprogram/miniprogram/protocol/`: generic device, CPR, and Wi-Fi
-  envelope codecs ported from the current desktop Rust implementation.
+- `wechat-miniprogram/miniprogram/protocol/`: generic device frames, CPR, infusion pump, syringe pump and Wi-Fi envelope codecs.
+- `wechat-miniprogram/miniprogram/workspace/`: device screens and log views.
 - `wechat-miniprogram/miniprogram/transports/`: WeChat BLE and TCP adapters.
 - `wechat-miniprogram/miniprogram/state/`: multi-device application state.
 - `wechat-miniprogram/miniprogram/services/`: orchestration and encrypted trusted
@@ -55,7 +56,9 @@ In particular:
 
 ## Commands
 
-### Desktop
+Run relevant tests before committing. Without a commit request, run tests only when explicitly requested.
+
+### NSH native client
 
 ```bash
 bun install --frozen-lockfile
@@ -67,6 +70,14 @@ nsh run
 ```
 
 `nsh package --target macos`, `--target windows`, or `--target linux` builds on its matching OS.
+
+Build Android with `bun run package:android` to include the Java bridge and permissions. Build iOS on macOS with `bun run package:ios`. See the `Justfile` for simulator and emulator launch commands.
+
+### Native updates and distribution
+
+- Stable `vX.Y.Z` releases build desktop installers and a signed Android APK. Android checks the stable manifest and opens the APK download link. Distribution uses GitHub Release and COS.
+- Signed `.nshpkg` OTA updates deliver TSX and bundled resources to an installed host. Use the **NSH OTA** workflow with a higher revision for the same host version. Changes to Rust exports, platform bridges or host configuration require a new host release.
+- Both workflows use the existing `COS_SECRET_ID` and `COS_SECRET_KEY`. Keep the Android keystore, OTA signing credentials and manifest signing key out of Git. See [README.md](README.md#原生客户端发布与-ota) for setup and release steps.
 
 ### WeChat Mini Program
 
@@ -96,7 +107,7 @@ and UI validation must run on a real supported WeChat device.
   instead of guessing.
 - Add or update golden-vector tests whenever wire behavior changes.
 
-## Credential rules
+## WeChat credential rules
 
 - Store trusted-device PINs only with asynchronous `wx.setStorage` and
   `wx.getStorage`, with `encrypt: true` on both calls.
@@ -120,5 +131,5 @@ and UI validation must run on a real supported WeChat device.
 
 - Commit the appropriate Bun lockfile and use frozen installs in validation.
 - Never commit credentials, local `.env` files, `node_modules`, Taro `dist`,
-  `.swc`, Rust `target`, or other generated build output.
+  `.swc`, NSH `.nsh/`, Rust `target`, or other generated build output.
 - Preserve unrelated user changes in a dirty worktree.

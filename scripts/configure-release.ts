@@ -1,4 +1,4 @@
-import { decodeKey, readProject, releaseLocation, releaseVersion, requireEnv } from "./release";
+import { decodeKey, otaLocation, readProject, releaseLocation, releaseVersion, requireEnv } from "./release";
 
 const config = await readProject();
 const tag = process.env.SMARTLINK_RELEASE_TAG?.trim();
@@ -13,6 +13,10 @@ if (tag || publicKey || updateUrl) {
   const verifiedKey = requireEnv("SMARTLINK_UPDATE_PUBLIC_KEY");
   decodeKey(verifiedKey, 32);
   const { updater } = releaseLocation(tag || `v${config.version}`);
-  config.updater = { url: updater.href, publicKey: verifiedKey };
+  const root = requireEnv("SMARTLINK_OTA_ROOT_PUBLIC_KEY");
+  decodeKey(root, 32);
+  const ota = otaLocation(config.version);
+  config.build = ota.build;
+  config.updater = { url: ota.url, publicKey: verifiedKey, packages: { roots: [root] }, channels: { stable: updater.href } };
   await Bun.write("nsh.json", JSON.stringify(config, null, 2) + "\n");
 }

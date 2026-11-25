@@ -38,7 +38,8 @@ const installerSignature = installerManifest + ".sig";
 export interface ProjectConfig {
   id: string;
   version: string;
-  updater?: { url: string; publicKey: string };
+  build: number;
+  updater?: { url: string; publicKey: string; packages: { roots: string[] }; channels: { stable: string } };
 }
 
 export interface ReleaseFile {
@@ -107,6 +108,18 @@ export function releaseLocation(tag: string, environment = process.env) {
   return { bucket, region, manifestKey, updater, versionKey, versionUrl };
 }
 
+export function otaLocation(version: string, revision = 0) {
+  const [major, minor, patch] = releaseVersion(`v${version}`).split(".").map(Number);
+  const build = ((major * 100 + minor) * 1000 + patch) * 1000 + revision;
+  if (minor >= 100 || patch >= 1000 || !Number.isInteger(revision) || revision < 0 ||
+    revision >= 1000 || build <= 0 || build > 2100000000) throw new Error("版本超出 Android / OTA 构建号范围");
+  const key = `smartlink-native/ota/v${version}`;
+  const url = new URL(`/${key}/latest.json`, releaseLocation(`v${version}`).updater).href;
+  return { build, key, url };
+}
+
+export const androidFilename = (version: string) => `TSYD-SmartLink-${version}-android.apk`;
+
 export function decodeKey(value: string, size: number): Buffer {
   const trimmed = value.trim();
   const decoded = Buffer.from(trimmed, "base64");
@@ -121,7 +134,7 @@ function archiveTarget(filename: string, version: string) {
 }
 
 function isInstaller(filename: string, version: string) {
-  return installerPattern.test(filename) &&
+  return filename === androidFilename(version) || installerPattern.test(filename) &&
     (filename.includes(`-${version}-`) || filename.includes(`_${version}_`));
 }
 
@@ -169,6 +182,11 @@ export async function collectRunnerArtifacts(artifactDirectory: string, version:
     }
   }
   requireArchives([...names], version);
+  const apk = androidFilename(version);
+  if (names.has(apk)) throw new Error(`桌面构建制品不应包含 ${apk}`);
+  const android = path.join(artifactDirectory, "smartlink-android", apk);
+  await requireRegularFile(android);
+  files.push(android);
   return files;
 }
 
@@ -233,6 +251,7 @@ export function signedManifest(publicKey: string, contents: Uint8Array, signatur
     id: string;
     version: string;
     platforms: Record<string, { url: string; size: number; sha256: string }>;
+    package?: { url: string; size: number; sha256: string; version: string; build: number };
     localizedNotes: Record<string, { url: string; sha256: string }>;
   };
 }
@@ -274,7 +293,7 @@ export async function verifyRelease(
   const signature = (await readAsset("latest.json.sig")).toString("utf8");
   const manifest = signedManifest(publicKey, manifestBytes, signature);
   if (manifest.id !== appId || manifest.version !== version ||
-    Object.keys(manifest.platforms ?? {}).length !== platforms.length) {
+    Object.keys(manifest.platforms ?? {}).length !== platforms.length + Number(!!manifest.platforms?.android)) {
     throw new Error("更新清单的应用、版本或平台数与发布配置不匹配");
   }
   const filenames = includedFiles(await readdir(directory), version);
@@ -291,6 +310,12 @@ export async function verifyRelease(
     throw new Error("系统安装包清单与发布配置不一致");
   }
 
+  const apk = androidFilename(version);
+  if (manifest.platforms.android || filenames.includes(apk)) {
+    if (!filenames.includes(apk) || manifest.platforms.android?.url !== new URL(apk, versionUrl).href) {
+      throw new Error("Android 更新链接与已签名安装包不一致");
+    }
+  }
   const files: ReleaseFile[] = [];
   for (const filename of filenames) {
     const file = await fingerprint(path.join(directory, filename));

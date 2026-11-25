@@ -19,7 +19,7 @@ import { ExportStatus } from "../logs";
 import { deviceIcons } from "../overview";
 import { createPreferences } from "../preferences";
 import { createRuntime } from "../runtime";
-import { About } from "../settings";
+import { About, createUpdates, UpdateDialog } from "../settings";
 import { Action, BottomSheet, Notice, Tap } from "../ui/controls";
 import { AppIcon } from "../ui/AppIcon";
 import {
@@ -75,6 +75,10 @@ export function SmartLinkMobile() {
   const deviceList = signal(false);
   const historyOpen = alarms.open;
   const aboutOpen = signal(false);
+  const updates = createUpdates(preferences,
+    () => workspace.sessions().filter(session => session.connectionState === "connected").length,
+    () => false,
+    () => adding() || workspace.isConnecting() || workspace.disconnectingSessionId() !== null);
   const shareError = signal("");
   let capabilityRequest = 0;
   let shareErrorTimer: ReturnType<typeof setTimeout> | undefined;
@@ -328,7 +332,7 @@ export function SmartLinkMobile() {
       if (route.page === "settings") {
         return <NavPage title={t("settings.title")} class="flex-1 bg-background" headerClass={pageHeader}>
           <Scroll class="flex-1" contentClass="px-4 pt-4" contentStyle={{ paddingBottom: safeArea().bottom + 24 }}>
-            <MobileSettings preferences={preferences} initialized={initialized} onHelp={openHelp} onAbout={() => aboutOpen.set(true)} />
+            <MobileSettings onCheckUpdates={() => void updates.check(true)} preferences={preferences} initialized={initialized} onHelp={openHelp} onAbout={() => aboutOpen.set(true)} />
           </Scroll>
         </NavPage>;
       }
@@ -365,6 +369,7 @@ export function SmartLinkMobile() {
         showDeviceName={workspace.activePage() !== "device"} />
     </BottomSheet>
 
+    <UpdateDialog updates={updates} preferences={preferences} />
     <About open={aboutOpen()} onClose={() => aboutOpen.set(false)} preferences={preferences} />
   </View>;
 }

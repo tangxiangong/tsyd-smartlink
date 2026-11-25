@@ -1,4 +1,5 @@
 import { Image, Scroll, View, appInfo, safeArea, type JSX } from "nsh";
+import { shellInfo } from "nsh/updater";
 import { NavPage } from "nsh/base";
 import brandLogo from "../../shared/assets/logo.png";
 import { helpContent, helpTopicIds, type HelpTopicId } from "../lib/help-content";
@@ -10,7 +11,7 @@ import type { Preferences } from "../preferences";
 import { HelpArticle, SettingsNotice, createDiagnosticsSettings } from "../settings";
 import { Action, Choice, NavigationRow } from "../ui/controls";
 import { FormRow, FormSection, FormSwitch } from "../ui/mobile-form";
-import { isIos } from "../ui/appearance";
+import { isAndroid, isIos } from "../ui/appearance";
 
 /**
  * 系统导航栏：Android 需要显式跟随应用的浅色/深色背景，否则深色模式下仍是浅色顶栏；
@@ -23,12 +24,12 @@ const topics = helpTopicIds.filter(id => id !== "serial");
 
 /** 手机设置：分组列表，开关使用系统控件；帮助与关于进入下一层。 */
 export function MobileSettings(props: {
-  preferences: Preferences; initialized: Promise<void>; onHelp: (topic: HelpTopicId) => void; onAbout: () => void;
+  onCheckUpdates: () => void; preferences: Preferences; initialized: Promise<void>; onHelp: (topic: HelpTopicId) => void; onAbout: () => void;
 }) {
   const { t, locale } = props.preferences;
   const diagnostics = createDiagnosticsSettings(props.initialized);
   const help = () => helpContent[locale()];
-  const version = appInfo().version ?? "--";
+  const version = shellInfo().version ?? appInfo().version ?? "--";
 
   return <View class="w-full max-w-[640px] self-center gap-6">
     <Group title={t("settings.general")}>
@@ -94,7 +95,8 @@ export function MobileSettings(props: {
     </Group>
 
     <Group title={t("toolbar.about")}>
-      <NavigationRow label={t("toolbar.about")} hint={`${t("app.name")} · v${version}`} onPress={props.onAbout} />
+      <If when={isAndroid}><NavigationRow label={t("toolbar.checkUpdates")} onPress={props.onCheckUpdates} /></If>
+      <NavigationRow separated={isAndroid} label={t("toolbar.about")} hint={`${t("app.name")} · v${version}`} onPress={props.onAbout} />
     </Group>
     <Image src={brandLogo} class="h-8 w-20 self-center object-contain opacity-70" accessibilityLabel={t("app.logoAlt")} />
   </View>;

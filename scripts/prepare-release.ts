@@ -1,7 +1,7 @@
 import { copyFile, lstat, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
-  collectRunnerArtifacts, decodeKey, prepareNotes, readProject, releaseLocation,
+  androidFilename, collectRunnerArtifacts, decodeKey, prepareNotes, readProject, releaseLocation,
   releaseVersion, requireEnv, signInstallers, verifyRelease,
 } from "./release";
 
@@ -14,7 +14,7 @@ const privateKey = requireEnv("SMARTLINK_UPDATE_PRIVATE_KEY");
 delete process.env.SMARTLINK_UPDATE_PRIVATE_KEY;
 decodeKey(publicKey, 32);
 decodeKey(privateKey, 32);
-if (version !== config.version || config.updater?.url !== updater.href ||
+if (version !== config.version || config.updater?.channels.stable !== updater.href ||
   config.updater.publicKey !== publicKey) {
   throw new Error("生成签名清单前必须校验项目版本及更新配置");
 }
@@ -42,6 +42,7 @@ try {
     await copyFile(source, file);
     if (file.endsWith(".tar.gz") || file.endsWith(".zip")) archives.push(file);
   }
+  const apk = androidFilename(version);
   const secret = path.join(temporary, "update.secret");
   const english = path.join(temporary, "en.md");
   const chinese = path.join(temporary, "zh-CN.md");
@@ -51,7 +52,7 @@ try {
   const process = Bun.spawn([
     "nsh", "update-manifest", ...archives, "--key", secret,
     "--notes", english, "--notes", `en=${english}`, "--notes", `zh-CN=${chinese}`,
-    "--base-url", versionUrl, "--out", staging,
+    "--link", `android=${new URL(apk, versionUrl).href}`, "--base-url", versionUrl, "--out", staging,
   ], { stdout: "inherit", stderr: "inherit" });
   if (await process.exited !== 0) throw new Error("NSH 更新清单生成或签名失败");
   await signInstallers(staging, config, privateKey);

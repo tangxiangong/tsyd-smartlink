@@ -47,6 +47,11 @@ fn current_notes(host: &dyn UpdaterHost, locale: &str) -> Result<Option<String>,
         return Ok(None);
     };
     let config = Config::parse(&bytes).map_err(|error| error.to_string())?;
+    let config = if config.channels.contains_key("stable") {
+        config.channel("stable").map_err(|error| error.to_string())?
+    } else {
+        config
+    };
     let (Some(key), Some(signature_url)) = (config.public_key.as_deref(), config.signature_url())
     else {
         return Ok(None);
@@ -146,7 +151,7 @@ mod tests {
         fn config(&self) -> Option<Vec<u8>> {
             Some(
                 format!(
-                    r#"{{"id":"com.tsydmed.smartlink","version":"0.6.0","url":"{MANIFEST_URL}","publicKey":"{PUBLIC}"}}"#
+                    r#"{{"id":"com.tsydmed.smartlink","version":"0.6.0","url":"https://updates.example.test/ota/latest.json","channels":{{"stable":"{MANIFEST_URL}"}},"publicKey":"{PUBLIC}"}}"#
                 )
                 .into_bytes(),
             )

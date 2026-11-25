@@ -11,6 +11,7 @@ permissions:
 env:
   COS_BUCKET: ${{ vars.COS_BUCKET }}
   COS_REGION: ${{ vars.COS_REGION }}
+  SMARTLINK_OTA_ROOT_PUBLIC_KEY: ${{ vars.SMARTLINK_OTA_ROOT_PUBLIC_KEY }}
   SMARTLINK_UPDATE_URL: ${{ vars.SMARTLINK_UPDATE_URL }}
   SMARTLINK_UPDATE_PUBLIC_KEY: ${{ vars.SMARTLINK_UPDATE_PUBLIC_KEY }}
 
@@ -128,9 +129,66 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
+  android:
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v') && !github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - uses: swatinem/rust-cache@v2
+      - name: 安装 Android 打包依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apktool clang libclang-dev pkg-config libgtk-4-dev libdbus-1-dev libudev-dev
+      - uses: ./.github/actions/setup-nsh
+      - name: 配置更新源并构建正式签名 APK
+        env:
+          SMARTLINK_RELEASE_TAG: ${{ github.event.release.tag_name }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.SMARTLINK_ANDROID_KEYSTORE_BASE64 }}
+          SMARTLINK_ANDROID_KEY_ALIAS: ${{ vars.SMARTLINK_ANDROID_KEY_ALIAS }}
+          NSH_KEYSTORE_PASSWORD: ${{ secrets.SMARTLINK_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export SMARTLINK_ANDROID_KEYSTORE="$RUNNER_TEMP/smartlink-release.jks"
+          trap 'rm -f "$SMARTLINK_ANDROID_KEYSTORE"' EXIT
+          printf '%s' "${ANDROID_KEYSTORE_BASE64:?}" | base64 -d > "$SMARTLINK_ANDROID_KEYSTORE"
+          unset ANDROID_KEYSTORE_BASE64
+          bun scripts/configure-release.ts
+          bun run package:android
+          mkdir -p .nsh/release/android
+          apks=(.nsh/out/android/*.apk)
+          test "${#apks[@]}" -eq 1
+          aapt="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/aapt2"
+          "$aapt" dump badging "${apks[0]}" > "$RUNNER_TEMP/smartlink-apk.txt"
+          python3 - "$RUNNER_TEMP/smartlink-apk.txt" <<'PYTHON'
+          import json, shlex, sys
+          from pathlib import Path
+          info = next(line for line in Path(sys.argv[1]).read_text().splitlines() if line.startswith("package: "))
+          fields = dict(token.split("=", 1) for token in shlex.split(info)[1:] if "=" in token)
+          config = json.loads(Path("nsh.json").read_text())
+          if (fields["name"], fields["versionCode"], fields["versionName"]) != (config["id"], str(config["build"]), config["version"]):
+              sys.exit("APK 的应用标识、版本或构建号与宿主配置不一致")
+          PYTHON
+          mv "${apks[0]}" ".nsh/release/android/TSYD-SmartLink-${SMARTLINK_RELEASE_TAG#v}-android.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smartlink-android
+          path: .nsh/release/android/*.apk
+          include-hidden-files: true
+          if-no-files-found: error
+
   release:
     if: github.event_name == 'release' && !github.event.release.prerelease
-    needs: package
+    needs: [package, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -189,9 +247,19 @@ jobs:
     with:
       release_tag: ${{ github.event.release.tag_name }}
     secrets:
-      SMARTLINK_COS_SECRET_ID: ${{ secrets.SMARTLINK_COS_SECRET_ID }}
-      SMARTLINK_COS_SECRET_KEY: ${{ secrets.SMARTLINK_COS_SECRET_KEY }}
       COS_SECRET_ID: ${{ secrets.COS_SECRET_ID }}
       COS_SECRET_KEY: ${{ secrets.COS_SECRET_KEY }}
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+  ota:
+    needs: publish-cos
+    uses: ./.github/workflows/ota-release.yml
+    with:
+      revision: 0
+    secrets:
+      SMARTLINK_OTA_RELEASE_CERT: ${{ secrets.SMARTLINK_OTA_RELEASE_CERT }}
+      SMARTLINK_OTA_RELEASE_KEY: ${{ secrets.SMARTLINK_OTA_RELEASE_KEY }}
+      SMARTLINK_UPDATE_PRIVATE_KEY: ${{ secrets.SMARTLINK_UPDATE_PRIVATE_KEY }}
+      COS_SECRET_ID: ${{ secrets.COS_SECRET_ID }}
+      COS_SECRET_KEY: ${{ secrets.COS_SECRET_KEY }}

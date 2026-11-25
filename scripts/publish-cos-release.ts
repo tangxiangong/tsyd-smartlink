@@ -187,6 +187,7 @@ async function storedHeaders(key: string) {
 }
 
 function contentType(key: string): string {
+  if (key.endsWith(".apk")) return "application/vnd.android.package-archive";
   if (key.endsWith(".zip")) return "application/zip";
   if (key.endsWith(".tar.gz")) return "application/gzip";
   if (key.endsWith(".json")) return "application/json; charset=utf-8";

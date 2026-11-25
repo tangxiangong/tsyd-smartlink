@@ -45,6 +45,16 @@ nsh package --target linux
 
 桌面 v0.6.1 发布后，Windows 上的旧版可以从设置检查更新。macOS 14 及更新版本可打开新版 DMG，将应用拖入「应用程序」覆盖安装。Linux 用户可用同架构的 `.deb` 或 `.rpm` 覆盖安装，AppImage 用户可退出应用后替换文件。Linux 运行环境需要 GTK 4.14 或更新版本。
 
+## 原生客户端发布与 OTA
+
+首次启用 OTA 需要安装包含 OTA 根公钥的宿主。正式发布时，`desktop-release.yml` 为桌面和 Android 构建安装包，把 APK 下载地址写入签名的稳定清单，再发布到 GitHub Release 和 COS。Android 可在设置页的「关于」分组点「检查更新」，确认后通过系统打开 APK 下载地址。Android 升级安装需要使用与已安装版本一致的签名证书。
+
+1. 在离线环境运行 `nsh keygen root`、`nsh keygen release`，再运行 `nsh certify --root root.secret --key release.pub --apps com.tsydmed.smartlink -o release.cert`。离线保管根私钥。将 `root.pub` 的内容写入 GitHub Actions 变量 `SMARTLINK_OTA_ROOT_PUBLIC_KEY`，将 `release.secret` 和 `release.cert` 的文件内容分别写入 secrets `SMARTLINK_OTA_RELEASE_KEY`、`SMARTLINK_OTA_RELEASE_CERT`。证书到期前用同一根密钥续签。
+2. 配置 Android 变量 `SMARTLINK_ANDROID_KEY_ALIAS` 和 secrets `SMARTLINK_ANDROID_KEYSTORE_BASE64`（正式 keystore 的 Base64）、`SMARTLINK_ANDROID_KEYSTORE_PASSWORD`。密钥和 keystore 使用相同密码。清单签名和 COS 分发沿用现有的 `SMARTLINK_UPDATE_PUBLIC_KEY`、`SMARTLINK_UPDATE_PRIVATE_KEY`、`COS_SECRET_ID`、`COS_SECRET_KEY`。
+3. 发布与项目版本一致的新稳定标签 `vX.Y.Z`。整包发布成功后会初始化该宿主的 OTA 渠道，修订号为 0。单独构建 iOS 分发包时，在发布工作目录设置相同的两个公钥及更新源配置，执行 `bun scripts/configure-release.ts` 后再执行 `bun run package:ios`。
+4. 单独发布 TSX 或资源变更时，从对应宿主标签派生的分支运行 Actions 中的 **NSH OTA**，填写该宿主递增的修订号（1–999）。保留宿主版本号。发布器校验宿主接口、签名证书和包摘要，先上传不可变资源包，再切换该版本的 OTA 清单。同一提交和修订号可重试。要撤回界面改动，用更高修订号发布已恢复的代码。
+5. 已配置的客户端在启动后约 8 秒及之后每 6 小时检查更新。签名资源包在后台下载，下次正常启动时生效。首次加载的健康确认和失败回退由 NSH 处理。Rust、Android 原生桥或宿主配置发生变化时发布新的宿主版本。
+
 ## 微信小程序
 
 ```bash

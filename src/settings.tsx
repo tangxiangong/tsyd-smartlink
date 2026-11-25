@@ -1,7 +1,7 @@
-import { Clipboard, Image, Scroll, Text, View, appInfo, cleanup, computed, effect, openUrl, platform, resource, signal, type Accessor, type JSX, type ScrollRef } from "nsh";
+import { Clipboard, Image, Scroll, Storage, Text, View, appInfo, cleanup, computed, effect, openUrl, platform, resource, signal, type Accessor, type JSX, type ScrollRef } from "nsh";
 import { Window } from "nsh/desktop";
 import { AlertDialog, TextView } from "nsh/base";
-import { checkForUpdate, downloadUpdate, installAndRestart, shellInfo, type AppUpdate, type UpdateProgress } from "nsh/updater";
+import { checkForPackage, downloadPackage, checkForUpdate, downloadUpdate, installAndRestart, shellInfo, type AppUpdate, type UpdateProgress } from "nsh/updater";
 import { Release, SmartLink } from "tsyd-smartlink/native";
 import applicationIcon from "../assets/icons/icon.png";
 import brandLogo from "../shared/assets/logo.png";
@@ -10,7 +10,7 @@ import { localeLabels, type Locale } from "./lib/i18n";
 import { formatBytes } from "./lib/log-storage";
 import { notificationDeviceTypes } from "./lib/notification-settings";
 import { releaseNotesForDisplay } from "./lib/release-notes";
-import { flushRuntimeLogs, frontendLogUnavailable, logError, type DiagnosticHealth } from "./lib/runtime-log";
+import { flushRuntimeLogs, frontendLogUnavailable, logError, logRuntime, type DiagnosticHealth } from "./lib/runtime-log";
 import { invoke } from "./lib/runtime-host";
 import type { ThemeMode } from "./lib/types";
 import type { Preferences, Translate } from "./preferences";
@@ -22,11 +22,11 @@ const startupCheckDelay = 8000;
 const checkInterval = 6 * 60 * 60_000;
 type UpdateStatus = "available" | "latest" | "failed" | "unconfigured";
 
-async function checkSignedUpdate(locale: Locale) {
+async function checkSignedUpdate<T>(check: () => Promise<T>) {
   // 发布脚本为独立签名最多退避 30 秒，再留 10 秒重读整对文件。
   for (const delay of [500, 1_500, 3_000, 5_000, 10_000, 10_000, 10_000]) {
     try {
-      return await checkForUpdate({ locale });
+      return await check();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (message !== "update manifest: the signature does not match the app's publicKey" &&
@@ -34,7 +34,7 @@ async function checkSignedUpdate(locale: Locale) {
       await new Promise<void>(resolve => setTimeout(resolve, delay));
     }
   }
-  return checkForUpdate({ locale });
+  return check();
 }
 
 /** 更新使用 NSH 的整包校验和安装流程。安装前等待设备断开并将诊断日志落盘。 */
@@ -60,8 +60,9 @@ export function createUpdates(
   const installFailed = signal(false);
   const progress = signal<UpdateProgress | null>(null);
   const installBlocked = () => online() > 0 || connectionBusy();
-  const version = appInfo().version ?? "--";
-  const installedVersion = shellInfo().version;
+  const shell = shellInfo();
+  const installedVersion = shell.version;
+  const version = installedVersion ?? appInfo().version ?? "--";
   let pendingCheck: Promise<{ status: UpdateStatus; manual: boolean }> | null = null;
   let manualCheck = false;
   let menuChecking = false;
@@ -99,15 +100,30 @@ export function createUpdates(
   };
   const installedNotesLoading = () => currentNotes.loading() || bundledNotes.loading();
 
+  const stagedBuildKey = "tsyd-smartlink.ota.staged-build";
+  async function stagePackage() {
+    if (!shell.packages) return;
+    try {
+      const update = await checkSignedUpdate(() => checkForPackage({ locale: preferences.locale() }));
+      if (!update || update.version !== installedVersion) return;
+      // 回退后等待更高修订号，避免每次启动都重新下载同一个失败的包。
+      if (Number(await Storage.getItem(stagedBuildKey)) >= update.build) return;
+      await downloadPackage();
+      await Storage.setItem(stagedBuildKey, String(update.build));
+      logRuntime("update.package.staged", { build: update.build });
+    } catch (error) {
+      logError("update.package.failed", error);
+    }
+  }
+
   async function fetchUpdate() {
-    checking.set(true);
     try {
       if (!installedVersion) {
         if (manualCheck) status.set("unconfigured");
         return { status: "unconfigured", manual: manualCheck } as const;
       }
       const locale = preferences.locale();
-      const update = await checkSignedUpdate(locale);
+      const update = await checkSignedUpdate(() => checkForUpdate({ locale, channel: "stable" }));
       selectedUpdate.set(update ? { update, locale } : null);
       const next = update ? "available" : "latest";
       if (next === "latest" && status() === "latest" && !currentNotes.loading()) currentNotes.refetch();
@@ -131,7 +147,12 @@ export function createUpdates(
       progress.set(null);
       if (status() === "failed") status.set("idle");
     }
-    pendingCheck ??= fetchUpdate().finally(() => {
+    checking.set(true);
+    pendingCheck ??= (async () => {
+      const outcome = await fetchUpdate();
+      if (!manualCheck) await stagePackage();
+      return { ...outcome, manual: manualCheck };
+    })().finally(() => {
       pendingCheck = null;
       manualCheck = false;
       checking.set(false);
@@ -203,8 +224,12 @@ export function createUpdates(
       downloading.set(false);
     }
   }
-  const initial = setTimeout(() => void check(false), startupCheckDelay);
-  const periodic = setInterval(() => void check(false), checkInterval);
+  const backgroundCheck = () => {
+    if (isIos) void stagePackage();
+    else void check(false);
+  };
+  const initial = setTimeout(backgroundCheck, startupCheckDelay);
+  const periodic = setInterval(backgroundCheck, checkInterval);
   cleanup(() => { clearTimeout(initial); clearInterval(periodic); });
   effect(() => {
     const selected = selectedUpdate();
