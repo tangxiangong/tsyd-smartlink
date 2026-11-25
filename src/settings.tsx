@@ -14,7 +14,7 @@ import { flushRuntimeLogs, frontendLogUnavailable, logError, logRuntime, type Di
 import { invoke } from "./lib/runtime-host";
 import type { ThemeMode } from "./lib/types";
 import type { Preferences, Translate } from "./preferences";
-import { continuousCornerStyle, isIos, isLinux, isMacos, isWindows, macosLiquidGlass, macosSidebarBackdrop } from "./ui/appearance";
+import { continuousCornerStyle, isIos, isLinux, isMacos, isWindows, macosLiquidGlass, macosSidebarBackdrop, windowsChromeFillClass } from "./ui/appearance";
 import { Action, Choice, CollapsibleSection, Copy, Modal, NavigationRow, ProgressBar, RadioChoices, Section, SidebarTabs, Toggle, mobile } from "./ui/controls";
 import { AppIcon } from "./ui/AppIcon";
 
@@ -686,7 +686,7 @@ export function HelpWindow(props: {
     ref={window => { narrow.set((window.state()?.contentBounds.size.width ?? 900) <= 700); window.focus(); }}
     onBoundsChange={({ bounds }) => narrow.set(bounds.size.width <= 700)}
     onOpenChange={event => { if (!event.open) props.setTopic(null); }}>
-    <View class={`flex-row min-h-0 flex-1 ${macosLiquidGlass ? "bg-workspace" : ""}`}>
+    <View class={`flex-row min-h-0 flex-1 ${macosLiquidGlass ? "bg-workspace" : windowsChromeFillClass(props.preferences.theme())}`}>
       <Scroll class={`shrink-0 ${sidebarClass}`}
         macos={macosSidebarBackdrop}
         style={{

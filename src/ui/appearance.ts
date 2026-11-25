@@ -11,6 +11,7 @@ import {
 } from "nsh";
 import commonTheme from "../../theme.json";
 import platformThemes from "../../theme-platforms.json";
+import type { ThemeMode } from "../lib/types";
 
 type PlatformThemeKey = "macos" | "windows" | "linux" | "ios" | "android";
 type Palette = Theme["cssVars"];
@@ -21,6 +22,11 @@ export const isWindows = platform.os === "windows";
 export const isLinux = platform.os === "linux";
 export const isIos = platform.os === "ios";
 export const isAndroid = platform.os === "android";
+
+/** 手动选主题时，给 Windows 的 Mica 底层补一层应用配色。 */
+export function windowsChromeFillClass(mode: ThemeMode): string {
+  return isWindows && mode !== "system" ? "bg-chrome/95" : "";
+}
 
 const majorVersion = Number.parseInt(platform.version, 10);
 export const macosLiquidGlass = isMacos && majorVersion >= 26;

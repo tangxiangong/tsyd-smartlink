@@ -154,7 +154,7 @@ pub fn DesktopShell(props: DesktopShellProps, cx: Scope<DesktopShellEvent>) -> i
     view()
         .flex_1()
         .min_h(px(0.0))
-        // 窗口材质透过外壳底色（macOS 透明 / Windows 极低不透明度透出 Mica），工作区单独保持实底。
+        // macOS 用主题底色衬托液态玻璃，Windows 用低不透明度底色透出 Mica。
         .bg(chrome_color)
         .child(jump_to_main)
         .child(when(

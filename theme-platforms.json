@@ -31,7 +31,7 @@
       "sidebar-accent": "#d3d6dc",
       "warning-surface": "#fbf4e4",
       "error-surface": "#fdf0ef",
-      "chrome-fill": "#00000000"
+      "chrome-fill": "#e8eaeef5"
     },
     "dark": {
       "background": "#1c1c1e",
@@ -56,7 +56,7 @@
       "sidebar-accent": "#323236",
       "warning-surface": "#382f1f",
       "error-surface": "#3b2223",
-      "chrome-fill": "#00000000"
+      "chrome-fill": "#1c1c1ef5"
     }
   },
   "windows": {

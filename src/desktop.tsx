@@ -17,7 +17,7 @@ import { createPreferences } from "./preferences";
 import { createRuntime } from "./runtime";
 import { createUpdates, Settings, HelpWindow, About, UpdateDialog } from "./settings";
 import { helpContent, type HelpTopicId } from "./lib/help-content";
-import { continuousCornerStyle } from "./ui/appearance";
+import { continuousCornerStyle, windowsChromeFillClass } from "./ui/appearance";
 import { Action, CompactDialog, Notice } from "./ui/controls";
 import { AppIcon, appIconAsset, deviceIcon } from "./ui/AppIcon";
 import { createWorkspace } from "./workspace";
@@ -283,7 +283,7 @@ export function SmartLinkDesktop() {
   };
   const hasExports = () => exports().some(item => item.controller.export.phase() !== null || item.controller.export.error() !== null);
 
-  return <View class="flex-1">
+  return <View class={`flex-1 ${windowsChromeFillClass(preferences.theme())}`}>
     <DesktopShell collapsed={collapsed()} overviewActive={workspace.activePage() === "overview"}
       settingsActive={workspace.activePage() === "settings"} hasOnline={online() > 0} hasAlarms={alarmCount() > 0}
       appName={t("app.shortName")}
