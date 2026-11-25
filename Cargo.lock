@@ -3881,6 +3881,7 @@ dependencies = [
 name = "smartlink-native"
 version = "0.6.1"
 dependencies = [
+ "dispatch2",
  "ndk-context",
  "nsh-base",
  "nsh-core",

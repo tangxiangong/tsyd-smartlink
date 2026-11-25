@@ -2,7 +2,7 @@ import {
   LayoutAnimation, Overlay, Scroll, Text, View, cleanup, computed, effect, keymap, platform, reduceMotion, signal,
 } from "nsh";
 import { Application, Menu, Window, currentWindow } from "nsh/desktop";
-import { DesktopShell, SidebarDevice } from "tsyd-smartlink/native";
+import { DesktopShell, SidebarDevice, SmartLink } from "tsyd-smartlink/native";
 import logo from "../shared/assets/logo.png";
 import { createAlarms, AlarmHistory, AlarmNotices } from "./alarms";
 import { createCheckpoints } from "./checkpoints";
@@ -15,9 +15,9 @@ import { ExportStatus } from "./logs";
 import { Overview } from "./overview";
 import { createPreferences } from "./preferences";
 import { createRuntime } from "./runtime";
-import { createUpdates, Settings, HelpWindow, About, UpdateDialog } from "./settings";
+import { createUpdates, Settings, HelpWindow, About, aboutAppName, aboutContactLines, UpdateDialog } from "./settings";
 import { helpContent, type HelpTopicId } from "./lib/help-content";
-import { continuousCornerStyle, windowsChromeFillClass } from "./ui/appearance";
+import { continuousCornerStyle, windowsChromeFillClass, windowsMicaBackdrop } from "./ui/appearance";
 import { Action, CompactDialog, Notice } from "./ui/controls";
 import { AppIcon, appIconAsset, deviceIcon } from "./ui/AppIcon";
 import { createWorkspace } from "./workspace";
@@ -69,7 +69,7 @@ export function SmartLinkDesktop() {
   if (mac) {
     win.set({ titleBar: { style: "hidden", height: 56, controlsOffset: { x: 16, y: 22 } } });
   } else if (windows) {
-    win.set({ titleBar: { style: "hidden", height: 48 } });
+    win.set({ titleBar: { style: "hidden", height: 48 }, backdrop: windowsMicaBackdrop ?? "none" });
   } else if (linux) {
     win.set({ titleBar: { style: "hidden", height: 46 } });
   }
@@ -178,6 +178,10 @@ export function SmartLinkDesktop() {
     workspace.activePage.set("settings");
     if (mac) win.focus();
   }
+  function showAbout() {
+    if (mac && SmartLink.showMacosAbout?.(aboutAppName(), updates.version, aboutContactLines(t).join("\n"))) return;
+    aboutOpen.set(true);
+  }
   function openHelp(topic: HelpTopicId) {
     const existing = Window.get("help");
     existing?.show();
@@ -196,11 +200,11 @@ export function SmartLinkDesktop() {
     cleanup(keymap.bind("ctrl+cmd+s", runWithoutDialog(toggleSidebar)));
     effect(() => {
       const copy = helpContent[locale()];
-      const name = t("app.name");
+      const name = aboutAppName();
       const updateBusy = updates.version === "--" || updates.checking() || updates.downloading();
       Menu.setApplicationMenu([
         { label: t("app.shortName"), submenu: [
-          { role: "about", label: t("menu.about", { name }) },
+          { label: t("menu.about", { name }), onSelect: showAbout },
           { label: t("menu.checkUpdates"), disabled: updateBusy, onSelect: runWithoutDialog(() => void updates.check(true)) },
           { type: "separator" },
           { label: t("menu.settings"), shortcut: "mod+,", onSelect: runWithoutDialog(showSettings) },
@@ -259,7 +263,7 @@ export function SmartLinkDesktop() {
           onSelect: () => openHelp(topic),
         })),
         { type: "separator" },
-        { label: t("menu.aboutApp", { name: t("app.name") }), onSelect: () => aboutOpen.set(true) },
+        { label: t("menu.aboutApp", { name: aboutAppName() }), onSelect: showAbout },
         { label: t("menu.quit"), disabled: updates.installing(), onSelect: quit },
       ], at);
     } catch (error) {
@@ -389,7 +393,7 @@ export function SmartLinkDesktop() {
       </View>
     </CompactDialog>
     <UpdateDialog updates={updates} preferences={preferences} />
-    <About open={aboutOpen()} onClose={() => aboutOpen.set(false)} preferences={preferences} />
+    <About open={aboutOpen()} onClose={() => aboutOpen.set(false)} preferences={preferences} version={updates.version} />
     <HelpWindow topic={help()} setTopic={help.set} openRequest={helpRequest()} preferences={preferences} />
   </View>;
 }

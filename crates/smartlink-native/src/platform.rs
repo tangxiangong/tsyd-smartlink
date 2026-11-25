@@ -43,6 +43,95 @@ pub(crate) fn view_type() -> &'static str {
     std::env::consts::OS
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn show_macos_about(name: String, version: String, contact: String) {
+    use dispatch2::DispatchQueue;
+    use nsh_platform_macos::{
+        objc2::{
+            AnyThread, MainThreadMarker,
+            runtime::{AnyObject, ProtocolObject},
+        },
+        objc2_app_kit::{
+            NSAboutPanelOptionApplicationIcon, NSAboutPanelOptionApplicationName,
+            NSAboutPanelOptionApplicationVersion, NSAboutPanelOptionCredits,
+            NSAboutPanelOptionVersion, NSApplication, NSImage,
+        },
+        objc2_foundation::{NSAttributedString, NSData, NSMutableDictionary, NSString, ns_string},
+    };
+
+    const ABOUT_ICON: &[u8] = include_bytes!("../../../shared/assets/icon.png");
+
+    DispatchQueue::main().exec_async(move || {
+        let Some(main_thread) = MainThreadMarker::new() else {
+            return;
+        };
+        let app = NSApplication::sharedApplication(main_thread);
+        let name = NSString::from_str(&name);
+        let version = NSString::from_str(&version);
+        let contact = NSString::from_str(&contact);
+        let blank = ns_string!("");
+        let credits = NSAttributedString::from_nsstring(blank);
+        let icon = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(ABOUT_ICON));
+
+        // SAFETY: Each AppKit option receives its documented Objective-C type.
+        unsafe {
+            let options = NSMutableDictionary::<NSString, AnyObject>::from_slices(
+                &[
+                    NSAboutPanelOptionApplicationName,
+                    NSAboutPanelOptionApplicationVersion,
+                    NSAboutPanelOptionVersion,
+                    NSAboutPanelOptionCredits,
+                    ns_string!("Copyright"),
+                ],
+                &[&name, &version, blank, &credits, &contact],
+            );
+            if let Some(icon) = icon {
+                options.setObject_forKey(
+                    &icon,
+                    ProtocolObject::from_ref(NSAboutPanelOptionApplicationIcon),
+                );
+            }
+            app.orderFrontStandardAboutPanelWithOptions(&options);
+        }
+    });
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn supports_window_mica() -> bool {
+    use nsh_platform_windows::windows::{
+        Win32::System::{
+            LibraryLoader::{GetModuleHandleW, GetProcAddress},
+            SystemInformation::OSVERSIONINFOW,
+        },
+        core::{s, w},
+    };
+
+    const MIN_MICA_BUILD: u32 = 22_621;
+    type RtlGetVersion = unsafe extern "system" fn(*mut OSVERSIONINFOW) -> i32;
+
+    let mut version = OSVERSIONINFOW {
+        dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: ntdll remains loaded for the process. RtlGetVersion takes a writable
+    // OSVERSIONINFOW with its size set and reports the build without manifest filtering.
+    unsafe {
+        let Ok(ntdll) = GetModuleHandleW(w!("ntdll.dll")) else {
+            return false;
+        };
+        let Some(address) = GetProcAddress(ntdll, s!("RtlGetVersion")) else {
+            return false;
+        };
+        let get_version: RtlGetVersion = std::mem::transmute(address);
+        get_version(&mut version) == 0 && version.dwBuildNumber >= MIN_MICA_BUILD
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn supports_window_mica() -> bool {
+    false
+}
+
 /// 在设备服务读写数据目录和系统凭据库之前调用。
 pub(crate) fn prepare() -> Result<(), String> {
     #[cfg(target_os = "android")]

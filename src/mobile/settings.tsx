@@ -1,5 +1,4 @@
-import { Image, Scroll, View, appInfo, safeArea, type JSX } from "nsh";
-import { shellInfo } from "nsh/updater";
+import { Image, Scroll, View, safeArea, type JSX } from "nsh";
 import { NavPage } from "nsh/base";
 import brandLogo from "../../shared/assets/logo.png";
 import { helpContent, helpTopicIds, type HelpTopicId } from "../lib/help-content";
@@ -8,7 +7,7 @@ import { formatBytes } from "../lib/log-storage";
 import { notificationDeviceTypes } from "../lib/notification-settings";
 import type { ThemeMode } from "../lib/types";
 import type { Preferences } from "../preferences";
-import { HelpArticle, SettingsNotice, createDiagnosticsSettings } from "../settings";
+import { HelpArticle, SettingsNotice, aboutAppName, createDiagnosticsSettings } from "../settings";
 import { Action, Choice, NavigationRow } from "../ui/controls";
 import { FormRow, FormSection, FormSwitch } from "../ui/mobile-form";
 import { isAndroid, isIos } from "../ui/appearance";
@@ -24,12 +23,12 @@ const topics = helpTopicIds.filter(id => id !== "serial");
 
 /** 手机设置：分组列表，开关使用系统控件；帮助与关于进入下一层。 */
 export function MobileSettings(props: {
-  onCheckUpdates: () => void; preferences: Preferences; initialized: Promise<void>; onHelp: (topic: HelpTopicId) => void; onAbout: () => void;
+  onCheckUpdates: () => void; preferences: Preferences; initialized: Promise<void>; version: string;
+  onHelp: (topic: HelpTopicId) => void; onAbout: () => void;
 }) {
   const { t, locale } = props.preferences;
   const diagnostics = createDiagnosticsSettings(props.initialized);
   const help = () => helpContent[locale()];
-  const version = shellInfo().version ?? appInfo().version ?? "--";
 
   return <View class="w-full max-w-[640px] self-center gap-6">
     <Group title={t("settings.general")}>
@@ -96,7 +95,8 @@ export function MobileSettings(props: {
 
     <Group title={t("toolbar.about")}>
       <If when={isAndroid}><NavigationRow label={t("toolbar.checkUpdates")} onPress={props.onCheckUpdates} /></If>
-      <NavigationRow separated={isAndroid} label={t("toolbar.about")} hint={`${t("app.name")} · v${version}`} onPress={props.onAbout} />
+      <NavigationRow separated={isAndroid} label={t("toolbar.about")}
+        hint={`${aboutAppName()} · ${t("about.version", { version: props.version })}`} onPress={props.onAbout} />
     </Group>
     <Image src={brandLogo} class="h-8 w-20 self-center object-contain opacity-70" accessibilityLabel={t("app.logoAlt")} />
   </View>;

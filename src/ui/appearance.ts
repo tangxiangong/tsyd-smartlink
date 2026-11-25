@@ -9,6 +9,7 @@ import {
   type ViewStyle,
   type WindowsBackdrop,
 } from "nsh";
+import { SmartLink } from "tsyd-smartlink/native";
 import commonTheme from "../../theme.json";
 import platformThemes from "../../theme-platforms.json";
 import type { ThemeMode } from "../lib/types";
@@ -23,9 +24,13 @@ export const isLinux = platform.os === "linux";
 export const isIos = platform.os === "ios";
 export const isAndroid = platform.os === "android";
 
-/** 手动选主题时，给 Windows 的 Mica 底层补一层应用配色。 */
+export const windowsMicaBackdrop = isWindows && SmartLink.supportsWindowMica?.() ? "window" : undefined;
+
+/** 手动选主题时给 Mica 补一层应用配色，旧版 Windows 使用主题实底。 */
 export function windowsChromeFillClass(mode: ThemeMode): string {
-  return isWindows && mode !== "system" ? "bg-chrome/95" : "";
+  if (!isWindows) return "";
+  if (!windowsMicaBackdrop) return "bg-chrome";
+  return mode === "system" ? "" : "bg-chrome/95";
 }
 
 const majorVersion = Number.parseInt(platform.version, 10);

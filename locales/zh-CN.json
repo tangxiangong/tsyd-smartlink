@@ -590,6 +590,7 @@
   "toolbar.language": "语言",
   "toolbar.checkUpdates": "检查更新",
   "toolbar.about": "关于",
+  "about.version": "版本 %{version}",
   "about.phone": "电话",
   "about.website": "官网",
   "about.email": "邮箱",

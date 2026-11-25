@@ -53,6 +53,13 @@ describe("i18n", () => {
     expect(translate("en", "about.phone")).toBe("Phone");
   });
 
+  test("formats the About version and keeps the official company name", () => {
+    expect(translate("zh-CN", "about.version", { version: "1.2.3" })).toBe("版本 1.2.3");
+    expect(translate("en", "about.version", { version: "1.2.3" })).toBe("Version 1.2.3");
+    expect(translate("zh-CN", "about.company")).toBe("通盛易达");
+    expect(translate("en", "about.company")).toBe("通盛易达");
+  });
+
   test("distinguishes connected devices from discoverable trusted devices", () => {
     expect(translate("zh-CN", "status.deviceOnline", { count: 1 })).toBe("1 台已连接");
     expect(translate("zh-CN", "overview.presence.connected")).toBe("已连接");

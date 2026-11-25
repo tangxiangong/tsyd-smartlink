@@ -332,7 +332,8 @@ export function SmartLinkMobile() {
       if (route.page === "settings") {
         return <NavPage title={t("settings.title")} class="flex-1 bg-background" headerClass={pageHeader}>
           <Scroll class="flex-1" contentClass="px-4 pt-4" contentStyle={{ paddingBottom: safeArea().bottom + 24 }}>
-            <MobileSettings onCheckUpdates={() => void updates.check(true)} preferences={preferences} initialized={initialized} onHelp={openHelp} onAbout={() => aboutOpen.set(true)} />
+            <MobileSettings onCheckUpdates={() => void updates.check(true)} preferences={preferences} initialized={initialized}
+              version={updates.version} onHelp={openHelp} onAbout={() => aboutOpen.set(true)} />
           </Scroll>
         </NavPage>;
       }
@@ -370,7 +371,7 @@ export function SmartLinkMobile() {
     </BottomSheet>
 
     <UpdateDialog updates={updates} preferences={preferences} />
-    <About open={aboutOpen()} onClose={() => aboutOpen.set(false)} preferences={preferences} />
+    <About open={aboutOpen()} onClose={() => aboutOpen.set(false)} preferences={preferences} version={updates.version} />
   </View>;
 }
 

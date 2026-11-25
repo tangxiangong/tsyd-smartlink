@@ -3,8 +3,7 @@ import { Window } from "nsh/desktop";
 import { AlertDialog, TextView } from "nsh/base";
 import { checkForPackage, downloadPackage, checkForUpdate, downloadUpdate, installAndRestart, shellInfo, type AppUpdate, type UpdateProgress } from "nsh/updater";
 import { Release, SmartLink } from "tsyd-smartlink/native";
-import applicationIcon from "../assets/icons/icon.png";
-import brandLogo from "../shared/assets/logo.png";
+import aboutIcon from "../shared/assets/icon.png";
 import { companyContact, helpContent, helpTopicIds, type HelpTopicId } from "./lib/help-content";
 import { localeLabels, type Locale } from "./lib/i18n";
 import { formatBytes } from "./lib/log-storage";
@@ -14,7 +13,7 @@ import { flushRuntimeLogs, frontendLogUnavailable, logError, logRuntime, type Di
 import { invoke } from "./lib/runtime-host";
 import type { ThemeMode } from "./lib/types";
 import type { Preferences, Translate } from "./preferences";
-import { continuousCornerStyle, isIos, isLinux, isMacos, isWindows, macosLiquidGlass, macosSidebarBackdrop, windowsChromeFillClass } from "./ui/appearance";
+import { continuousCornerStyle, isIos, isLinux, isMacos, isWindows, macosLiquidGlass, macosSidebarBackdrop, windowsChromeFillClass, windowsMicaBackdrop } from "./ui/appearance";
 import { Action, Choice, CollapsibleSection, Copy, Modal, NavigationRow, ProgressBar, RadioChoices, Section, SidebarTabs, Toggle, mobile } from "./ui/controls";
 import { AppIcon } from "./ui/AppIcon";
 
@@ -580,10 +579,11 @@ export function Settings(props: {
       </Each>
     </SettingsGroup>
     <SettingsGroup label={t("toolbar.about")}>
-      <SettingsRow label={t("toolbar.about")} hint={`${t("app.name")} · v${props.updates.version}`}>
-        <Image src={brandLogo} class="h-9 w-20 object-contain" accessibilityLabel={t("app.logoAlt")} />
+      <SettingsRow label={aboutAppName()} hint={t("about.version", { version: props.updates.version })}>
+        <Image src={aboutIcon} class="size-9 object-contain" accessible={false} />
       </SettingsRow>
       <View class="px-4 pb-4" selectable>
+        <Text class="py-[6px] text-[13px] text-foreground">{t("about.company")}</Text>
         <Each of={["phone", "website", "email"] as const}>{field => (
           <View class="flex-row items-baseline gap-4 py-[6px]">
             <Text class="w-20 shrink-0 text-[13px] text-muted-foreground">{t(`about.${field()}`)}</Text>
@@ -628,21 +628,32 @@ export function SettingsNotice(props: { error?: boolean; text: string }) {
     class={`text-xs ${props.error ? "text-destructive" : "text-muted-foreground"}`}>{props.text}</Text>;
 }
 
-export function About(props: { open: boolean; onClose: () => void; preferences: Preferences }) {
+export function aboutAppName(): string {
+  return appInfo().name ?? "TSYD SmartLink";
+}
+
+export function aboutContactLines(t: Translate): string[] {
+  return [t("about.company"), companyContact.website, `${companyContact.phone} · ${companyContact.email}`];
+}
+
+export function About(props: { open: boolean; onClose: () => void; preferences: Preferences; version: string }) {
   const { t } = props.preferences;
-  const app = appInfo();
   return <Modal title={t("toolbar.about")} open={props.open} onClose={props.onClose} width={360}>
-    <View class="items-center gap-2" selectable>
-      <Image src={applicationIcon} class="size-16 object-contain" accessible={false} />
-      <Text class="text-center text-lg font-semibold text-foreground">{app.name ?? "TSYD SmartLink"}</Text>
-      <Text class="text-center text-sm tabular-nums text-muted-foreground">{`v${app.version ?? "--"}`}</Text>
-      <View class="mt-2 items-center gap-1">
-        <Text class="text-center text-xs text-muted-foreground">{t("about.company")}</Text>
-        <Text class="text-center text-xs text-muted-foreground">{companyContact.website}</Text>
-        <Text class="text-center text-xs text-muted-foreground">{`${companyContact.phone} · ${companyContact.email}`}</Text>
+    <Scroll class="min-h-0 shrink">
+      <View class="items-center gap-3" selectable>
+        <Image src={aboutIcon} class="size-16 object-contain" accessible={false} />
+        <View class="items-center gap-1">
+          <Text class="text-center text-xl font-semibold text-foreground">{aboutAppName()}</Text>
+          <Text class="text-center text-sm tabular-nums text-foreground">{t("about.version", { version: props.version })}</Text>
+        </View>
+        <View class="w-full items-center">
+          <Each of={aboutContactLines(t)}>{line => (
+            <Text class="max-w-full text-center text-sm leading-5 text-foreground">{line()}</Text>
+          )}</Each>
+        </View>
       </View>
-    </View>
-    <View class="flex-row justify-end"><Action label={t("connection.close")} variant="primary" onPress={props.onClose} /></View>
+    </Scroll>
+    <View class="shrink-0 flex-row justify-end"><Action label={t("connection.close")} variant="primary" onPress={props.onClose} /></View>
   </Modal>;
 }
 
@@ -661,7 +672,6 @@ export function HelpWindow(props: {
   const isOpen = computed(() => props.topic !== null);
   const narrow = signal(false);
   let article: ScrollRef | undefined;
-  const hasWindowMaterial = isWindows || isMacos;
   const sidebarClass = macosLiquidGlass
     ? "m-2 rounded-(--radius-workspace) bg-transparent"
     : isMacos
@@ -682,7 +692,7 @@ export function HelpWindow(props: {
 
   return <Window id="help" open={isOpen()} title={content().title}
     defaultSize={{ width: 900, height: 660 }} minSize={{ width: 640, height: 420 }} defaultPosition="center"
-    backdrop={hasWindowMaterial ? "window" : undefined}
+    backdrop={windowsMicaBackdrop}
     ref={window => { narrow.set((window.state()?.contentBounds.size.width ?? 900) <= 700); window.focus(); }}
     onBoundsChange={({ bounds }) => narrow.set(bounds.size.width <= 700)}
     onOpenChange={event => { if (!event.open) props.setTopic(null); }}>

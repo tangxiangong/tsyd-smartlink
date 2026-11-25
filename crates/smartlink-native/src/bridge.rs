@@ -25,6 +25,25 @@ impl SmartLink {
         crate::platform::view_type().into()
     }
 
+    /// 用应用提供的品牌和版本信息打开 macOS 系统关于面板。
+    pub fn show_macos_about(name: String, version: String, contact: String) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            crate::platform::show_macos_about(name, version, contact);
+            true
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (name, version, contact);
+            false
+        }
+    }
+
+    /// Windows 11 22H2 起支持 NSH 使用的整窗 Mica 接口。
+    pub fn supports_window_mica() -> bool {
+        crate::platform::supports_window_mica()
+    }
+
     /// 创建本次运行的设备服务和事件队列。
     pub fn new() -> Self {
         Self {
