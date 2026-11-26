@@ -1,7 +1,7 @@
 import { Scroll, cleanup, effect, keyboardFrame, safeArea } from "nsh";
 import { NavPage } from "nsh/base";
 import { createConnectionFlow, type ConnectionFlowModel, type ConnectionFlowProps } from "../connection";
-import { pageHeader } from "./settings";
+import { mobileStatusBar, pageHeader } from "./settings";
 
 /**
  * 手机“添加设备”页：压入导航栈，使用系统标题栏与返回手势；配网进行中禁止返回。
@@ -23,7 +23,7 @@ export function MobileAddPage(props: ConnectionFlowProps & {
   });
   const locked = () => flow.wifiOwnsWork();
   return <NavPage title={flow.t("overview.addDevice")} class="flex-1 bg-background" headerClass={pageHeader}
-    popOnBack={!locked()} popOnSwipe={!locked()}>
+    statusBar={mobileStatusBar()} popOnBack={!locked()} popOnSwipe={!locked()}>
     <Scroll class="flex-1" contentClass="gap-5 px-4 pt-3" contentStyle={{ paddingBottom: safeArea().bottom + 24 }}>
       <flow.Kinds />
       <flow.Status />
@@ -37,7 +37,7 @@ export function MobilePairPage(props: { flow: ConnectionFlowModel }) {
   const flow = props.flow;
   const locked = () => flow.wifiOwnsWork();
   return <NavPage title={flow.pairingTitle()} class="flex-1 bg-background" headerClass={pageHeader}
-    popOnBack={!locked()} popOnSwipe={!locked()} onDismiss={flow.closePairing}>
+    statusBar={mobileStatusBar()} popOnBack={!locked()} popOnSwipe={!locked()} onDismiss={flow.closePairing}>
     <Scroll class="flex-1" contentClass="px-4 pt-4" keyboardDismissMode="interactive"
       contentStyle={{ paddingBottom: Math.max(safeArea().bottom, keyboardFrame().height) + 24 }}>
       <If when={flow.pending()}>{target => <flow.PairPage target={target} />}</If>

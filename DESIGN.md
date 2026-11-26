@@ -11,7 +11,7 @@
 | **Windows** | Windows 11 **Fluent Design** + **Mica**（主窗、帮助窗底层材质）与 **Acrylic**（下拉菜单、日期选择器、浮层使用窗内背景模糊） | 隐藏系统标题栏，应用工具栏即标题栏（保留系统窗口按钮与贴靠布局），不显示 macOS 式菜单栏，快捷键 `Ctrl+B` / `Ctrl+,` / `F1`，`Alt+F4` 与 `Ctrl+Q` 由系统处理并在有设备在线时确认；侧栏与帮助目录采用左侧 3px 主色圆角指示条 + 浅底选中态；**底部 3px 下划线页签**（透明悬停，无外框槽） | Fluent Surface Layering 卡片分层、4px/8px 圆角、输入框底部微强调线与聚焦主色底边线、工作区组合框 |
 | **Linux** | 现代 **GNOME / Adwaita** HIG（独立 `linux` 平台令牌，高对比度中性浅/暗层次） | 一体化 HeaderBar，主菜单贴靠工具栏按钮，分段胶囊页签，语言单选按钮 | 克制留白、8px/12px 一致圆角、清晰实底卡片与下拉浮层 |
 | **iOS** | iOS HIG + **Liquid Glass**（iOS 26+ 底部浮动设备栏与报警历史胶囊使用标准液态玻璃，iOS < 26 使用 `UIBlurEffect` chrome/regular 模糊），`continuous` 连续圆角 | 首页系统大标题，设备、设置、帮助、添加设备和配对页由 `NavStack` 管理，支持系统返回和侧滑返回，配网中锁定返回 | **无外框 Inset Grouped 圆角分组列表**，系统 `SegmentedControl`、`UIMenu`、`pageSheet`、`DateTimePicker` 和 `AlertDialog`，≥44pt 触控热区 |
-| **Android** | **Material Design 3** Surface Container 色彩层级（明暗模式区分 `workspace` / `card` / `muted` 阶梯） | **Material 下划线页签**，底部设备栏采用 M3 Tonal 胶囊指示器 | 主色分组标题、Outlined 输入框、原生按压涟漪、BottomSheet 抓手、≥48dp 触控热区 |
+| **Android** | **Material Design 3** Surface Container 色彩层级（明暗模式区分 `workspace` / `card` / `muted` 阶梯），状态栏前景色跟随应用内明暗主题 | 设备、设置、帮助、添加设备与配对页统一由 `NavStack` 管理（原生顶栏与返回手势）；通栏设备头 + **Material 下划线页签**；底部设备栏采用 M3 Tonal 胶囊指示器 | 主色分组标题、Outlined 输入框、药丸按钮（`--radius-button` 20dp）与同心递增圆角（`4 / 8 / 16 / 28dp`）、原生按压涟漪（禁用态不触发）、BottomSheet 抓手、≥48dp 触控热区 |
 
 > **内容区清晰可读红线**：实时监护读数卡、波形趋势图、报警条目、数据表格与长表单始终保持高对比度实底，不在内容数据区滥用玻璃或模糊材质。
 
@@ -28,7 +28,7 @@
 | 浮层 / 提示 | `popover` + `floating_surface` | 菜单、日期选择器、Tooltip、紧凑弹窗（Apple 26+ 为 Liquid Glass） |
 
 - **控件尺寸令牌**（TSX 与 Rust 共同读取 `theme.json` / `theme-platforms.json`）：默认 `--control-h`（macOS / Windows 32pt，Linux 34pt，iOS 44pt，Android 48dp）；紧凑图标按钮 `--control-h-sm`（桌面 28pt，移动 44/48pt）；按钮内图标 16pt。
-- **圆角**：控件 `--radius`，输入框 `--radius-field`，卡片 `--radius-card`，对话框 `--radius-dialog`，工作区 `--radius-workspace`。
+- **圆角**：按钮 `--radius-button`（Android 为 20dp M3 药丸，其余平台跟随控件圆角），通用控件 `--radius`，输入框 `--radius-field`，卡片 `--radius-card`，对话框 `--radius-dialog`，工作区 `--radius-workspace`。
 - **字号与字重**：`--text-caption`（12pt，可读下限，禁止低于 12pt）、`--text-footnote`（13pt）、`--text-control`（macOS 13pt / Windows & Linux 14pt / 移动 15pt）、`--text-body`（桌面 14pt / iOS 17pt / Android 16pt）、`--text-heading`（桌面 20pt / Android 24pt / iOS 30pt）、`--text-display-md`（28pt 次读数）、`--text-display-lg`（36pt 监护主读数）。全屏最多两种字重：`SEMIBOLD` 用于标题、重点与监护读数，`REGULAR` / `MEDIUM` 用于正文与标签；读数统一 `tabular-nums`，不再混用 `BOLD`、`EXTRA_BOLD` 或大写加宽字距。
 - **间距**：控件内部 4–8pt，同组 12pt，组间 16pt，区块之间 24pt（`gap-6`）。
 - **面板不嵌套**：已在对话框或面板内的分区使用 `Section plain`，不再套边框卡片。
@@ -67,8 +67,7 @@
 | 对话框与紧凑确认框出现/关闭 | `Dialog animation="fade"` | 平台默认 |
 | 桌面端进入设置 | 主工作区切换，焦点移至设置标题 | 即时 |
 | 侧栏收起与展开 | `LayoutAnimation` | `motion-base` (150ms easeInEaseOut) |
-| Android 总览与设备页切换 | `LayoutAnimation` | `motion-slow` (200ms easeInEaseOut opacity) |
-| iOS 设备页和手机端设置、帮助、添加设备、配对页进出 | `NavStack` | 平台默认 |
+| 移动端设备页、设置、帮助、添加设备与配对页进出 | `NavStack` | 平台默认（iOS 侧滑返回 / Android 预测返回） |
 | 报警提醒卡片出现与堆叠 | 淡入上移进入（`Animation::timing`），故障底色保留柔和脉冲 | `motion-base` (150ms ease-out)，减少动态效果时即时显示 |
 | iOS 下拉选择展开与收起 | 系统 `UIMenu` | 系统动效与辅助功能设置 |
 | Android、桌面下拉与桌面日期浮层展开和收起 | 锚定字段的 `Popover` | `motion-base` (150ms 渐显与渐隐) |

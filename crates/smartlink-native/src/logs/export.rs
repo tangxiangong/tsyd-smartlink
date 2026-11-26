@@ -149,139 +149,161 @@ fn expanded_export(
         .app_class("shrink-0 rounded-(--radius-card) border border-border bg-card shadow-xl")
         .w(px(336.0))
         .max_w(relative(1.0))
-        .gap_2()
+        .flex_row()
+        .items_stretch()
+        .gap_3()
         .p(px(14.0))
-        .border_l(px(4.0))
-        .border_l_color(move || theme().primary)
         .label(props.title)
         .child(
+            // 内嵌圆角强调条，避免在大圆角卡片（如 Android 16dp）边缘做左粗边框产生尖角裁切。
             view()
-                .flex_row()
-                .items_center()
+                .w_1()
+                .flex_shrink(0.0)
+                .rounded_full()
+                .bg(move || theme().primary)
+                .accessible(false),
+        )
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
                 .gap_2()
-                .child(export_mark(props.export_icon, false))
                 .child(
                     view()
-                        .flex_1()
-                        .min_w(px(0.0))
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(export_mark(props.export_icon, false))
                         .child(
-                            text(props.title)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_sm()
-                                .number_of_lines(1)
-                                .text_color(move || theme().foreground),
+                            view()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .child(
+                                    text(props.title)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_sm()
+                                        .number_of_lines(1)
+                                        .text_color(move || theme().foreground),
+                                )
+                                .child(muted(props.name).text_xs().number_of_lines(1)),
                         )
-                        .child(muted(props.name).text_xs().number_of_lines(1)),
+                        .child(when(
+                            move || props.percent.with(Option::is_some),
+                            move || {
+                                text(move || {
+                                    props
+                                        .percent
+                                        .get()
+                                        .map_or_else(SharedString::default, |value| {
+                                            format!("{value:.0}%").into()
+                                        })
+                                })
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(move || theme().primary)
+                                .app_class("tabular-nums")
+                            },
+                        ))
+                        .child(
+                            view()
+                                .flex_shrink(0.0)
+                                .tooltip(tooltip_box(close_label))
+                                .child(
+                                    ghost_action()
+                                        .h(close_target)
+                                        .w(close_target)
+                                        .px_0()
+                                        .rounded_full()
+                                        .accessibility_label(move || Some(close_label()))
+                                        .on_press(move |_: &()| {
+                                            cx.emit(NativeLogExportStatusEvent::Close)
+                                        })
+                                        .child(
+                                            when(
+                                                move || {
+                                                    props.actions.with(|actions| actions.can_minimize)
+                                                },
+                                                || {
+                                                    text("–")
+                                                        .text_sm()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(move || theme().muted_foreground)
+                                                },
+                                            )
+                                            .otherwise(move || {
+                                                image(props.close_icon)
+                                                    .w_4()
+                                                    .h_4()
+                                                    .tint_color(move || theme().muted_foreground)
+                                                    .accessible(false)
+                                            }),
+                                        ),
+                                ),
+                        ),
                 )
                 .child(when(
-                    move || props.percent.with(Option::is_some),
+                    move || props.progress_label.with(Option::is_some),
                     move || {
-                        text(move || {
-                            props
-                                .percent
-                                .get()
-                                .map_or_else(SharedString::default, |value| {
-                                    format!("{value:.0}%").into()
+                        progress_track(
+                            move || props.title.get(),
+                            move || props.percent.get(),
+                            "h-1.5",
+                            "bg-primary",
+                        )
+                    },
+                ))
+                .child(when(
+                    move || props.path.with(|name| !name.is_empty()),
+                    move || {
+                        // 屏幕上仅展示文件名，完整路径仍可通过提示读取。
+                        view()
+                            .tooltip(tooltip_box(props.path))
+                            .label(props.path)
+                            .child(
+                                muted(move || {
+                                    props.path.with(|path| {
+                                        path.rsplit(['/', '\\'])
+                                            .next()
+                                            .filter(|name| !name.is_empty())
+                                            .map_or_else(
+                                                || path.clone(),
+                                                |name| name.to_owned().into(),
+                                            )
+                                    })
                                 })
-                        })
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || theme().primary)
-                        .app_class("tabular-nums")
+                                .text_xs()
+                                .number_of_lines(1),
+                            )
                     },
                 ))
                 .child(
-                    view()
-                        .flex_shrink(0.0)
-                        .tooltip(tooltip_box(close_label))
-                        .child(
-                            ghost_action()
-                                .h(close_target)
-                                .w(close_target)
-                                .px_0()
-                                .rounded_full()
-                                .accessibility_label(move || Some(close_label()))
-                                .on_press(move |_: &()| cx.emit(NativeLogExportStatusEvent::Close))
-                                .child(
-                                    when(
-                                        move || props.actions.with(|actions| actions.can_minimize),
-                                        || {
-                                            text("–")
-                                                .text_sm()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(move || theme().muted_foreground)
-                                        },
-                                    )
-                                    .otherwise(move || {
-                                        image(props.close_icon)
-                                            .w_4()
-                                            .h_4()
-                                            .tint_color(move || theme().muted_foreground)
-                                            .accessible(false)
-                                    }),
-                                ),
-                        ),
-                ),
-        )
-        .child(when(
-            move || props.progress_label.with(Option::is_some),
-            move || {
-                progress_track(
-                    move || props.title.get(),
-                    move || props.percent.get(),
-                    "h-1.5",
-                    "bg-primary",
-                )
-            },
-        ))
-        .child(when(
-            move || props.path.with(|name| !name.is_empty()),
-            move || {
-                // 屏幕上仅展示文件名，完整路径仍可通过提示读取。
-                view()
-                    .tooltip(tooltip_box(props.path))
-                    .label(props.path)
-                    .child(
-                        muted(move || {
-                            props.path.with(|path| {
-                                path.rsplit(['/', '\\'])
-                                    .next()
-                                    .filter(|name| !name.is_empty())
-                                    .map_or_else(|| path.clone(), |name| name.to_owned().into())
-                            })
-                        })
-                        .text_xs()
-                        .number_of_lines(1),
+                    when(
+                        move || props.error.with(|message| !message.is_empty()),
+                        move || {
+                            text(props.error)
+                                .text_xs()
+                                .text_color(move || theme().destructive)
+                                .role(AccessibilityRole::Alert)
+                        },
                     )
-            },
-        ))
-        .child(
-            when(
-                move || props.error.with(|message| !message.is_empty()),
-                move || {
-                    text(props.error)
-                        .text_xs()
-                        .text_color(move || theme().destructive)
-                        .role(AccessibilityRole::Alert)
-                },
-            )
-            .otherwise(move || {
-                muted(move || props.progress_label.get().unwrap_or_default()).text_xs()
-            }),
+                    .otherwise(move || {
+                        muted(move || props.progress_label.get().unwrap_or_default()).text_xs()
+                    }),
+                )
+                .child(when(
+                    move || props.estimate.with(Option::is_some),
+                    move || {
+                        muted(move || props.estimate.get().unwrap_or_default())
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .app_class("tabular-nums")
+                    },
+                ))
+                .child(when(
+                    move || props.actions.with(|actions| actions.cancel.is_some()),
+                    move || export_actions(props.actions, cx),
+                )),
         )
-        .child(when(
-            move || props.estimate.with(Option::is_some),
-            move || {
-                muted(move || props.estimate.get().unwrap_or_default())
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .app_class("tabular-nums")
-            },
-        ))
-        .child(when(
-            move || props.actions.with(|actions| actions.cancel.is_some()),
-            move || export_actions(props.actions, cx),
-        ))
 }
 
 fn export_mark(src: Prop<ImageSrc>, round: bool) -> View {

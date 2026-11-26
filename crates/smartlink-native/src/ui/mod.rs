@@ -201,6 +201,14 @@ pub(crate) fn control_radius() -> Points {
     theme().radius
 }
 
+pub(crate) fn button_radius() -> Points {
+    let theme = theme();
+    theme
+        .number("radius-button")
+        .map(px)
+        .unwrap_or(theme.radius)
+}
+
 pub(crate) fn card_radius() -> Points {
     let theme = theme();
     theme.number("radius-card").map(px).unwrap_or(theme.radius)
@@ -432,7 +440,13 @@ fn styled_button(style: ButtonStyle, motion: PressMotion) -> ButtonElement {
         .justify_center()
         .px_3()
         .gap_2()
-        .rounded(control_radius)
+        .rounded(move || {
+            if motion == PressMotion::Wash {
+                control_radius()
+            } else {
+                button_radius()
+            }
+        })
         .border_1()
         .border_color(move || {
             let theme = theme();
@@ -700,6 +714,10 @@ mod tests {
             );
             let tokens = theme.tokens();
             for number_key in [
+                "radius-button",
+                "radius-field",
+                "radius-card",
+                "radius-dialog",
                 "control-h",
                 "control-h-sm",
                 "text-caption",
@@ -715,6 +733,22 @@ mod tests {
                 assert!(
                     tokens.number(number_key).is_some(),
                     "missing number token {number_key} for {platform}"
+                );
+            }
+            if platform == "android" {
+                // Android M3 按钮保持 20dp 药丸圆角，通用圆角保持 8dp，确保与卡片（16dp）和弹窗（28dp）同心递增。
+                let radius = theme.radius.0;
+                let field_r = tokens.number("radius-field").expect("android radius-field");
+                let card_r = tokens.number("radius-card").expect("android radius-card");
+                let dialog_r = tokens.number("radius-dialog").expect("android radius-dialog");
+                let button_r = tokens.number("radius-button").expect("android radius-button");
+                assert!(
+                    field_r < radius && radius < card_r && card_r < dialog_r,
+                    "android concentric radii broken: field={field_r}, radius={radius}, card={card_r}, dialog={dialog_r}"
+                );
+                assert!(
+                    button_r >= 20.0,
+                    "android button radius should stay M3 pill (>=20dp), got {button_r}"
                 );
             }
             // 深色模式悬停必须提亮，浅色模式悬停必须加深。
@@ -752,6 +786,8 @@ mod tests {
         tw.set_tokens(base.tokens());
 
         let classes = [
+            "rounded-(--radius-button)",
+            "rounded-t-(--radius-field)",
             "h-(--control-h)",
             "w-(--control-h)",
             "h-(--control-h-sm)",

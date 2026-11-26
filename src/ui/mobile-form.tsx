@@ -137,7 +137,7 @@ export function FormActionRow(props: {
         role="button" accessible focusable={!props.disabled}
         accessibilityState={{ disabled: props.disabled }}
         accessibilityLabel={props.label}
-        android={androidRipple}
+        android={props.disabled ? undefined : androidRipple}
         onPress={props.disabled ? undefined : props.onPress}>
         <Text class={`${primaryText} font-medium ${toneClass()}`}>{props.label}</Text>
       </View>
@@ -179,7 +179,7 @@ export function ListRow(props: {
         role="button" accessible focusable={!props.disabled}
         accessibilityState={{ disabled: props.disabled }}
         accessibilityLabel={props.accessibilityLabel}
-        android={androidRipple}
+        android={props.disabled ? undefined : androidRipple}
         onPress={props.disabled ? undefined : props.onPress}>
         {content}
       </View>
@@ -203,7 +203,7 @@ export function ChoiceRow(props: {
       role="radio" accessible focusable={!props.disabled}
       accessibilityState={{ checked: props.selected, disabled: props.disabled }}
       accessibilityLabel={props.detail ? `${props.title} · ${props.detail}` : props.title}
-      android={androidRipple}
+      android={props.disabled ? undefined : androidRipple}
       onPress={props.disabled ? undefined : props.onPress}>
       <If when={!ios}>
         <View class={`size-5 shrink-0 items-center justify-center rounded-full border-2 ${props.selected ? "border-primary" : "border-muted-foreground"} ${transitionColorsFast}`}

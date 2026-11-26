@@ -4,6 +4,7 @@ use nsh_base::theme;
 use nsh_core::{
     PointerEvents,
     element::{Animation, Timing},
+    platform::Os,
     prelude::*,
 };
 
@@ -67,14 +68,16 @@ pub fn AlarmHistoryContent(
     props: AlarmHistoryContentProps,
     cx: Scope<AlarmHistoryContentEvent>,
 ) -> impl IntoElement {
-    // macOS 的历史浮层要容纳设备名、标题和两行说明，较长记录仍由列表滚动展示。
-    let row_estimate = if cfg!(target_os = "macos") {
+    let mobile = matches!(os(), Os::Ios | Os::Android);
+    // macOS 与移动端的历史项要容纳设备名、标题和两行说明，较长记录仍由列表滚动展示。
+    let row_estimate = if mobile || cfg!(target_os = "macos") {
         96.0
     } else {
         64.0
     };
     let target_size = control_target_size(24.0);
     view()
+        .style_when(mobile, |style| style.flex_1().min_h(px(0.0)))
         .label(props.title)
         .role(AccessibilityRole::Region)
         .gap(px(10.0))
@@ -261,10 +264,13 @@ pub fn AlarmHistoryContent(
                         .with(|rows| rows.iter().map(|row| row.key.clone()).collect::<Vec<_>>())
                 })
                 .estimated_item_size(px(row_estimate))
-                .h(move || {
-                    px(props
-                        .rows
-                        .with(|rows| (rows.len() as f32 * row_estimate).min(304.0)))
+                .style_when(mobile, |style| style.flex_1())
+                .style_when(!mobile, move |style| {
+                    style.h(move || {
+                        px(props
+                            .rows
+                            .with(|rows| (rows.len() as f32 * row_estimate).min(304.0)))
+                    })
                 })
                 .min_h(px(0.0))
                 .flex_shrink(1.0)

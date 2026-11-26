@@ -1,5 +1,5 @@
-import { Image, Scroll, View, safeArea, type JSX } from "nsh";
-import { NavPage } from "nsh/base";
+import { Image, Scroll, View, colorScheme, safeArea, type JSX } from "nsh";
+import { NavPage, type StatusBar } from "nsh/base";
 import brandLogo from "../../shared/assets/logo.png";
 import { helpContent, helpTopicIds, type HelpTopicId } from "../lib/help-content";
 import { localeLabels } from "../lib/i18n";
@@ -17,6 +17,11 @@ import { isAndroid, isIos } from "../ui/appearance";
  * iOS 不设背景色，保留系统半透明导航栏、iOS 26 液态玻璃与滚动边缘效果。
  */
 export const pageHeader = isIos ? "text-foreground tint-primary" : "bg-background text-foreground tint-primary";
+
+/** 状态栏文字与图标跟随应用内主题（而非仅系统外观），避免手动切明暗时出现暗底暗字或亮底亮字。 */
+export function mobileStatusBar(): StatusBar {
+  return { foreground: colorScheme() === "dark" ? "light" : "dark" };
+}
 
 // 手机端不提供串口连接，帮助中不列出串口主题。
 const topics = helpTopicIds.filter(id => id !== "serial");
@@ -111,7 +116,8 @@ function Group(props: { title: string; children?: JSX.Element }) {
 export function MobileHelp(props: { topic: HelpTopicId; preferences: Preferences; onTopic: (topic: HelpTopicId) => void }) {
   const { locale } = props.preferences;
   const content = () => helpContent[locale()];
-  return <NavPage title={content().topics[props.topic].title} class="flex-1 bg-background" headerClass={pageHeader}>
+  return <NavPage title={content().topics[props.topic].title} class="flex-1 bg-background" headerClass={pageHeader}
+    statusBar={mobileStatusBar()}>
     <Scroll class="flex-1" contentClass="gap-8 px-5 pt-4" contentStyle={{ paddingBottom: safeArea().bottom + 24 }}>
       <HelpArticle topic={props.topic} narrow preferences={props.preferences} />
       <FormSection title={content().contents}>

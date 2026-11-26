@@ -198,6 +198,15 @@ fn section_heading(label: Prop<SharedString>) -> View {
 }
 
 fn status_panel(summary: Prop<CprSummary>, narrow: Memo<bool>) -> View {
+    let accent_color = move || {
+        summary.with(|summary| {
+            if summary.headline.tone == MonitorTone::Muted {
+                theme().foreground.opacity(0.25)
+            } else {
+                summary.headline.tone.color()
+            }
+        })
+    };
     section()
         .p_0()
         .style_with(move |style| {
@@ -211,42 +220,50 @@ fn status_panel(summary: Prop<CprSummary>, narrow: Memo<bool>) -> View {
         .justify_between()
         .gap_0()
         .overflow_hidden()
-        .border_l(px(4.0))
-        .border_l_color(move || {
-            summary.with(|summary| {
-                if summary.headline.tone == MonitorTone::Muted {
-                    theme().foreground.opacity(0.25)
-                } else {
-                    summary.headline.tone.color()
-                }
-            })
-        })
         .child(
             view()
                 .flex_1()
                 .min_w(px(0.0))
                 .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .px_5()
+                .items_stretch()
+                .gap_3()
+                .px_4()
                 .py_4()
-                .child(status_badge(move || {
-                    summary.with(|summary| summary.headline.clone())
-                }))
-                .child(when(
-                    move || summary.with(|summary| summary.running.is_some()),
-                    move || {
-                        status_badge(move || {
-                            summary.with(|summary| {
-                                summary
-                                    .running
-                                    .clone()
-                                    .unwrap_or_else(|| summary.headline.clone())
-                            })
-                        })
-                    },
-                )),
+                .child(
+                    // 内嵌圆角强调条，避免在大圆角卡片（如 Android 16dp）边缘做左粗边框产生尖角裁切。
+                    view()
+                        .w_1()
+                        .min_h(px(24.0))
+                        .flex_shrink(0.0)
+                        .rounded_full()
+                        .bg(accent_color)
+                        .accessible(false),
+                )
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(status_badge(move || {
+                            summary.with(|summary| summary.headline.clone())
+                        }))
+                        .child(when(
+                            move || summary.with(|summary| summary.running.is_some()),
+                            move || {
+                                status_badge(move || {
+                                    summary.with(|summary| {
+                                        summary
+                                            .running
+                                            .clone()
+                                            .unwrap_or_else(|| summary.headline.clone())
+                                    })
+                                })
+                            },
+                        )),
+                ),
         )
         .child(when(
             move || summary.with(|summary| summary.runtime.is_some()),

@@ -62,7 +62,7 @@ const controlHeight = "h-(--control-h)";
 const controlHeightSm = "h-(--control-h-sm)";
 const iconControlSize = "h-(--control-h) w-(--control-h)";
 const iconControlSizeSm = "h-(--control-h-sm) w-(--control-h-sm)";
-const buttonBase = `flex-row shrink-0 items-center justify-center gap-2 rounded-(--radius) border border-transparent`;
+const buttonBase = `flex-row shrink-0 items-center justify-center gap-2 rounded-(--radius-button) border border-transparent`;
 const controlText = "text-(length:--text-control)";
 const choicePopupFrame = appleLiquidGlass
   ? "rounded-(--radius-dialog) shadow-lg"
@@ -167,7 +167,7 @@ export function Action(props: {
     </If>
   </>;
   if (isAndroid) {
-    return <Tap class={classes()} style={continuousCornerStyle}
+    return <Tap class={`overflow-hidden ${classes()}`} style={continuousCornerStyle}
       accessibilityLabel={props.accessibilityLabel ?? props.label} disabled={props.disabled || props.busy}
       selected={props.selected} onPress={props.onPress}>{content()}</Tap>;
   }
@@ -209,7 +209,7 @@ export function Tap(props: {
     return <View class={`${base} ${isAndroid ? "" : feedback()} ${props.disabled ? "opacity-45" : ""} ${props.class ?? ""}`}
       style={props.style} role="button" accessible focusable={!props.disabled}
       accessibilityState={{ disabled: !!props.disabled, selected: props.selected, expanded: props.expanded }}
-      accessibilityLabel={props.accessibilityLabel} android={androidRipple}
+      accessibilityLabel={props.accessibilityLabel} android={props.disabled ? undefined : androidRipple}
       onPress={props.disabled ? undefined : props.onPress}>{props.children}</View>;
   }
   return <Button class={`${base} ${feedback()} disabled:opacity-45 ${props.class ?? ""}`} style={props.style}
@@ -543,7 +543,7 @@ export function Segments<T extends string>(props: {
       <Each of={props.items} key={item => item.id}>{item => (
         <Tab selected={props.value === item().id} disabled={item().disabled}
           accessibilityLabel={item().hint ? `${item().label} · ${item().hint}` : item().label}
-          class={`items-center justify-center gap-0.5 ${underline ? "rounded-t-(--radius) border-transparent hover:bg-foreground/5 active:bg-foreground/10" : "rounded-(--radius) active:bg-foreground/8"} border px-3 ${pressSurface} ${tabHeight()} ${props.fill ? "min-w-0 flex-1" : ""}`}
+          class={`items-center justify-center gap-0.5 ${underline ? "rounded-t-(--radius-field) border-transparent hover:bg-foreground/5 active:bg-foreground/10" : "rounded-(--radius) active:bg-foreground/8"} border px-3 ${pressSurface} ${tabHeight()} ${props.fill ? "min-w-0 flex-1" : ""}`}
           style={props.cards ? continuousCornerStyle : undefined}
           onPress={() => props.onChange(item().id)}>
           <View class="flex-row items-center justify-center gap-2">

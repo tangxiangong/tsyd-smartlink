@@ -40,7 +40,7 @@ export function MobileOverview(props: {
   }
 
   return <View class="gap-6">
-    <If when={!props.headerInBar}><View class="min-h-14 flex-row items-center justify-between gap-3">
+    <If when={!props.headerInBar}><View class="min-h-16 flex-row items-center justify-between gap-3">
       <Text class={`min-w-0 flex-1 text-(length:--text-heading) text-foreground ${ios ? "font-semibold" : "font-medium"}`} role="header">
         {t("nav.connectShort")}
       </Text>

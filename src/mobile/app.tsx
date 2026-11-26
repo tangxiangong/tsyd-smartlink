@@ -1,8 +1,7 @@
 import {
-  LayoutAnimation, Scroll, Share, Text, View, cleanup, computed, effect, reduceMotion, safeArea, signal, untracked,
+  Scroll, Share, Text, View, cleanup, computed, effect, safeArea, signal, untracked,
 } from "nsh";
 import { AlertDialog, NavPage, NavStack, createNavStack } from "nsh/base";
-import { BackHandler } from "nsh/mobile";
 import { createAlarms, AlarmHistory, AlarmNotices } from "../alarms";
 import { createCheckpoints } from "../checkpoints";
 import type { ConnectionFlowModel, PairingTarget } from "../connection";
@@ -22,7 +21,6 @@ import { createRuntime } from "../runtime";
 import { About, createUpdates, UpdateDialog } from "../settings";
 import { Action, BottomSheet, Notice, Tap } from "../ui/controls";
 import { AppIcon } from "../ui/AppIcon";
-import { MOTION_SLOW_MS } from "../ui/motion";
 import {
   continuousCornerStyle,
   iosChromeBackdrop,
@@ -32,7 +30,7 @@ import {
   isIos,
 } from "../ui/appearance";
 import { createWorkspace } from "../workspace";
-import { MobileHelp, MobileSettings, pageHeader } from "./settings";
+import { MobileHelp, MobileSettings, mobileStatusBar, pageHeader } from "./settings";
 import { MobileAddPage, MobilePairPage } from "./connect";
 import { MobileOverview } from "./overview";
 
@@ -44,11 +42,9 @@ const addRoute: Route = { page: "add" };
 const pairRoute: Route = { page: "pair" };
 
 const ios = isIos;
-const railHeight = 56;
-/** iOS 把设备页压入原生导航栈（系统返回按钮、侧滑返回、液态玻璃导航栏）；Android 保持首页内切换与系统返回键。 */
-const pushDevice = ios;
+const railHeight = ios ? 56 : 64;
 
-/** 手机外壳：首页在总览与设备工作区之间切换，底部设备栏切换设备；设置与帮助压入导航栈。 */
+/** 手机外壳：iOS 与 Android 均由 NavStack 管理总览、设备页、设置、帮助、添加设备与配对页，底部设备栏切换设备。 */
 export function SmartLinkMobile() {
   setPhoneHost(true);
   const preferences = createPreferences();
@@ -144,25 +140,19 @@ export function SmartLinkMobile() {
     exports.update(value => [...value, item]);
     return () => exports.update(value => value.filter(entry => entry !== item));
   }
-  function animateSwitch() {
-    if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(MOTION_SLOW_MS, "easeInEaseOut", "opacity"));
-  }
   function showOverview() {
-    if (!pushDevice) animateSwitch();
     deviceList.set(false);
     workspace.activePage.set("overview");
   }
   function openDevice(sessionId: string) {
-    if (!pushDevice) animateSwitch();
     deviceList.set(false);
     workspace.openSession(sessionId);
   }
   /**
-   * iOS：让导航栈跟随工作区的当前页面。只在工作区变化时同步（不追踪路由），
-   * 用户侧滑或返回弹出设备页时由 `onDismiss` 把工作区切回总览，避免两边互相再压入。
+   * 让导航栈跟随工作区的当前页面（iOS 与 Android 统一使用原生导航栏与返回手势）。
+   * 只在工作区变化时同步（不追踪路由），用户返回弹出设备页时由 `onDismiss` 把工作区切回总览，避免两边互相再压入。
    */
   function syncDeviceRoute() {
-    if (!pushDevice) return;
     const routes = untracked(nav.routes);
     const top = routes[routes.length - 1];
     const sessionId = untracked(workspace.activeSessionId);
@@ -182,16 +172,7 @@ export function SmartLinkMobile() {
   });
   function openHelp(topic: HelpTopicId) { nav.push({ page: "help", topic }); }
 
-  cleanup(BackHandler.on("press", () => {
-    if (nav.routes().length === 1 && workspace.activePage() !== "overview") {
-      showOverview();
-      return true;
-    }
-    return false;
-  }));
-
   const hasSessions = () => workspace.visibleSessions().length > 0;
-  const bottomInset = () => (hasSessions() ? railHeight + 16 : 0) + safeArea().bottom + 16;
   const historyCounts = computed(() => alarms.history().reduce((counts, entry) => {
     if (alarmSource() && entry.sourceId !== alarmSource()) return counts;
     if (entry.alarm.level === "ERROR") counts.error++;
@@ -200,12 +181,20 @@ export function SmartLinkMobile() {
   }, { error: 0, warning: 0 }));
   const hasHistory = () => historyCounts().warning + historyCounts().error > 0;
   const hasExports = () => exports().some(item => item.controller.export.phase() !== null || item.controller.export.error() !== null);
+  const railFootprint = () => hasSessions() ? (ios ? railHeight + 8 : railHeight) : 0;
+  /** 导出状态与报警历史胶囊贴靠在设备栏上方 16pt/dp（无设备栏时贴靠安全区上方 16pt/dp）。 */
+  const floatingBottom = () => railFootprint() + safeArea().bottom + 16;
+  /** 滚动列表底部留白：同时避开设备栏、安全区与可见浮层，防止列表末尾被遮挡。 */
+  const scrollBottomInset = () => floatingBottom()
+    + (hasHistory() ? 60 : 0)
+    + (hasExports() ? 96 : 0)
+    + (shareError() ? 56 : 0);
   const activeSession = () => workspace.visibleSessions().find(session => session.profile.sessionId === workspace.activeSessionId()) ?? null;
 
-  /** 设备栏、导出进度与报警历史胶囊：首页与（iOS）设备页各放一份，分享面板只在外壳里触发一次。 */
+  /** 设备栏、导出进度与报警历史胶囊：首页与设备页各放一份，分享面板只在外壳里触发一次。 */
   function FloatingChrome(props: { overview: boolean }) {
     return <>
-      <View class="absolute inset-x-4 items-end gap-2" style={{ bottom: bottomInset() - 8, pointerEvents: "box-none" }}>
+      <View class="absolute inset-x-4 items-end gap-2" style={{ bottom: floatingBottom(), pointerEvents: "box-none" }}>
         <If when={shareError()}>{message => <View class="w-full"><Notice message={message()} tone="destructive" /></View>}</If>
         <If when={hasExports()}>
           <View class="w-full gap-2" style={{ pointerEvents: "box-none" }}>
@@ -217,7 +206,7 @@ export function SmartLinkMobile() {
         </If>
         <If when={hasHistory()}>
           <View class={`overflow-hidden rounded-full ${iosFloatingChromeClass}`} style={iosFloatingChromeStyle} ios={iosPopoverBackdrop}>
-            <Tap class={`${ios ? "min-h-11" : "min-h-12"} flex-row items-center gap-2 rounded-full px-4 `}
+            <Tap class={`${ios ? "min-h-11" : "min-h-12 overflow-hidden"} flex-row items-center gap-2 rounded-full px-4`}
               accessibilityLabel={t("realtime.showAlarmInfo", historyCounts())} onPress={() => historyOpen.set(true)}>
               <AppIcon name="alert-triangle" size={16} tone={historyCounts().error > 0 ? "destructive" : "warning"} />
               <Text class="text-sm font-semibold tabular-nums text-warning">{`${t("realtime.warning")} ${historyCounts().warning}`}</Text>
@@ -238,7 +227,7 @@ export function SmartLinkMobile() {
     const id = props.session.profile.sessionId;
     return <If when={deviceLogs().get(id)}>{logs =>
       <DeviceScreen session={props.session} workspace={workspace} preferences={preferences} checkpoints={checkpoints}
-        logs={logs()} bottomInset={bottomInset()} alarmNotice={
+        logs={logs()} aliasInBar bottomInset={scrollBottomInset()} alarmNotice={
           <If when={alarmSource() === id && alarms.active().length > 0}>
             <View class="px-4 pb-3">
               <AlarmNotices state={alarms} preferences={preferences} showDeviceName={false} />
@@ -262,11 +251,11 @@ export function SmartLinkMobile() {
     return null;
   }
 
-  /** iOS 压入导航栈的设备页：系统导航栏标题为设备别名，返回按钮与侧滑返回由系统提供。 */
+  /** 压入导航栈的设备页：iOS 与 Android 均由系统导航栏展示设备别名，返回按钮、侧滑与预测返回由系统提供。 */
   function DevicePage(props: { sessionId: string }) {
     const session = () => workspace.sessions().find(item => item.profile.sessionId === props.sessionId) ?? null;
     return <NavPage title={session()?.profile.alias ?? t("mobile.deviceTitle")} headerBackTitle={t("nav.connectShort")}
-      class="flex-1 bg-background" headerClass={pageHeader}
+      class="flex-1 bg-background" headerClass={pageHeader} statusBar={mobileStatusBar()}
       onDismiss={() => {
         if (untracked(workspace.activeSessionId) === props.sessionId && untracked(workspace.activePage) === "device") {
           workspace.activePage.set("overview");
@@ -280,9 +269,8 @@ export function SmartLinkMobile() {
   }
 
   function Home() {
-    // iOS 设备页另行压入，首页始终是总览；Android 仍在首页内切换总览与设备工作区。
-    const overviewShown = () => pushDevice || workspace.activePage() !== "device";
     return <NavPage title={t("nav.connectShort")} headerVisible={ios} headerLargeTitle={ios} headerClass={pageHeader}
+      statusBar={mobileStatusBar()}
       ios={{
         headerRightItems: [
           { key: "add", systemItem: "add", label: t("overview.add"), disabled: adding() || workspace.isConnecting(), onPress: () => openAdd() },
@@ -291,34 +279,18 @@ export function SmartLinkMobile() {
       }}
       class="flex-1 bg-background">
       <View class="flex-1" style={{ paddingTop: ios ? 0 : safeArea().top }}>
-        <If when={!overviewShown()}>
-          <View class="min-h-12 flex-row items-center gap-1 px-1">
-            <Tap class="h-12 flex-row items-center gap-0.5 rounded-(--radius) px-2 "
-              accessibilityLabel={t("mobile.back")} onPress={showOverview}>
-              <View class="rotate-180"><AppIcon name="arrow" size={22} /></View>
-            </Tap>
-            <Text class="text-xl font-medium text-foreground" role="header" style={{ numberOfLines: 1 }}>{t("mobile.deviceTitle")}</Text>
-          </View>
-        </If>
-        <If when={overviewShown()}>
-          <Scroll class="flex-1" contentClass="px-4 pt-2" contentStyle={{ paddingBottom: bottomInset() }}>
-            <MobileOverview workspace={workspace} preferences={preferences} capabilities={capabilities()}
-              openAdd={openAdd} forget={(id, name) => void chooseForget(id, name)} busy={adding()} headerInBar={ios}
-              onSettings={() => nav.push({ page: "settings" })} onGuide={() => openHelp("start")} />
-          </Scroll>
-        </If>
-        <If when={!pushDevice}>
-          <Each of={workspace.sessions()} key={session => session.profile.sessionId}>{session => (
-            <DeviceContent session={session()} />
-          )}</Each>
-        </If>
+        <Scroll class="flex-1" contentClass="px-4 pt-2" contentStyle={{ paddingBottom: scrollBottomInset() }}>
+          <MobileOverview workspace={workspace} preferences={preferences} capabilities={capabilities()}
+            openAdd={openAdd} forget={(id, name) => void chooseForget(id, name)} busy={adding()} headerInBar={ios}
+            onSettings={() => nav.push({ page: "settings" })} onGuide={() => openHelp("start")} />
+        </Scroll>
 
-        <If when={overviewShown() && alarms.active().length > 0}>
-          <View class="absolute inset-x-4" style={{ top: safeArea().top + (ios ? 8 : 64), pointerEvents: "box-none" }}>
+        <If when={alarms.active().length > 0}>
+          <View class="absolute inset-x-4" style={{ top: safeArea().top + (ios ? 8 : 72), pointerEvents: "box-none" }}>
             <AlarmNotices state={alarms} preferences={preferences} showDeviceName />
           </View>
         </If>
-        <FloatingChrome overview={pushDevice || workspace.activePage() !== "device"} />
+        <FloatingChrome overview />
       </View>
     </NavPage>;
   }
@@ -331,7 +303,7 @@ export function SmartLinkMobile() {
     <NavStack state={nav} class="flex-1">{route => {
       if (route.page === "device") return <DevicePage sessionId={route.sessionId} />;
       if (route.page === "settings") {
-        return <NavPage title={t("settings.title")} class="flex-1 bg-background" headerClass={pageHeader}>
+        return <NavPage title={t("settings.title")} class="flex-1 bg-background" headerClass={pageHeader} statusBar={mobileStatusBar()}>
           <Scroll class="flex-1" contentClass="px-4 pt-4" contentStyle={{ paddingBottom: safeArea().bottom + 24 }}>
             <MobileSettings onCheckUpdates={() => void updates.check(true)} preferences={preferences} initialized={initialized}
               version={updates.version} onHelp={openHelp} onAbout={() => aboutOpen.set(true)} />
@@ -346,7 +318,7 @@ export function SmartLinkMobile() {
       }
       if (route.page === "pair") {
         const current = untracked(flow);
-        return current ? <MobilePairPage flow={current} /> : <NavPage class="flex-1 bg-background" headerClass={pageHeader} />;
+        return current ? <MobilePairPage flow={current} /> : <NavPage class="flex-1 bg-background" headerClass={pageHeader} statusBar={mobileStatusBar()} />;
       }
       return <Home />;
     }}</NavStack>
@@ -412,12 +384,12 @@ function DeviceRail(props: {
       paddingBottom: ios ? 0 : safeArea().bottom,
     }}
     role="toolbar" accessibilityLabel={props.t("device.switcher")}>
-    <Tap class={`${ios ? "size-11 rounded-full" : "h-10 w-14 rounded-full"} items-center justify-center ${props.overview ? "bg-primary/15" : ""}`}
+    <Tap class={`${ios ? "size-11 rounded-full" : "h-12 w-16 overflow-hidden rounded-full"} items-center justify-center ${props.overview ? "bg-primary/15" : ""}`}
       accessibilityLabel={props.t("nav.connectShort")} selected={props.overview} onPress={props.onOverview}>
       <AppIcon name="devices" size={22} tone={props.overview ? "primary" : "muted"} />
     </Tap>
     <View class="h-6 w-px bg-border" />
-    <Tap class={`min-w-0 flex-1 flex-row items-center gap-2 px-3 ${ios ? "h-11 rounded-full" : "h-12 rounded-full"} ${props.overview ? "" : "bg-primary/15"}`}
+    <Tap class={`min-w-0 flex-1 flex-row items-center gap-2 px-3 ${ios ? "h-11 rounded-full" : "h-12 overflow-hidden rounded-full"} ${props.overview ? "" : "bg-primary/15"}`}
       accessibilityLabel={`${props.t("mobile.deviceList")} · ${shown()?.profile.alias ?? ""}`} onPress={props.onList}>
       <AppIcon name={deviceIcons[type()]} size={20} tone={props.overview ? "muted" : "primary"} />
       <Text class={`min-w-0 flex-1 text-(length:--text-footnote) font-medium ${props.overview ? "text-foreground" : "text-primary"}`} style={{ numberOfLines: 1 }}>{shown()?.profile.alias ?? ""}</Text>

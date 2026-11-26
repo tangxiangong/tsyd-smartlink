@@ -128,8 +128,8 @@ export function LogView(props: {
     <If when={!syringe}>
       <View class={`shrink-0 gap-3 rounded-(--radius-card) ${isIos ? "" : "border border-border"} bg-card p-4`}
         style={continuousCornerStyle} accessibilityLabel={t("logs.filters")}>
-        <View class={`min-h-8 flex-row items-center justify-between gap-3 ${showFilters() ? "border-b border-border pb-3" : ""}`}>
-          <Tap class="min-w-0 flex-1 flex-row items-center gap-2.5 rounded-(--radius) py-0.5 hover:bg-muted/50 "
+        <View class={`${mobile ? "min-h-(--control-h)" : "min-h-8"} flex-row items-center justify-between gap-3 ${showFilters() ? "border-b border-border pb-3" : ""}`}>
+          <Tap class={`min-w-0 flex-1 flex-row items-center gap-2.5 rounded-(--radius) ${mobile ? "min-h-(--control-h) overflow-hidden py-1.5" : "py-0.5"} hover:bg-muted/50`}
             accessibilityLabel={t("logs.filters")} expanded={showFilters()} onPress={() => showFilters.update(value => !value)}>
             <View class="size-8 shrink-0 items-center justify-center rounded-(--radius-card) bg-primary/10" style={continuousCornerStyle}>
               <AppIcon name="sliders" size={16} tone="primary" />

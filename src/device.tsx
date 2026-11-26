@@ -22,6 +22,7 @@ import { LogView } from "./logs";
 import { CprMonitor, InfusionMonitor, SyringeMonitor } from "./monitors";
 import type { Preferences } from "./preferences";
 import { Notice, mobile } from "./ui/controls";
+import { isIos } from "./ui/appearance";
 import { MobileDeviceHeader } from "./mobile/device-header";
 import type { Workspace } from "./workspace";
 
@@ -68,6 +69,8 @@ export function DeviceScreen(props: {
   onHeaderBottom?: (bottom: number) => void;
   /** 手机端底部设备栏和浮层占用的高度，内容滚动到底时留出这段空间。 */
   bottomInset?: number;
+  /** 手机端导航栏已显示设备别名时，头部不再重复渲染别名。 */
+  aliasInBar?: boolean;
   /** 手机端固定在设备头部与滚动内容之间的活动报警。 */
   alarmNotice?: JSX.Element;
 }) {
@@ -163,8 +166,8 @@ export function DeviceScreen(props: {
 
   if (mobile) return <View class={isActive() ? "flex-1" : "hidden"}>
     <If when={module()} else={missing()}>
-      <View class="px-4 pb-3">
-        <MobileDeviceHeader alias={profile().alias} model={model()} preferences={props.preferences}
+      <View class={isIos ? "px-4 pb-3" : "pb-3"}>
+        <MobileDeviceHeader alias={profile().alias} aliasInBar={props.aliasInBar} model={model()} preferences={props.preferences}
           status={t(`status.${props.session.connectionState}`)} connected={connected()}
           batteryLabel={batteryLabel()} batteryPercent={batteryPercent()} chargeState={chargeState()}
           tabs={tabs()} activeTab={tab()} onSelectTab={tab.set}
