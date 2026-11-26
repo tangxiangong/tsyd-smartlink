@@ -2,26 +2,6 @@ name: cross-platform-ci
 
 on:
   push:
-    paths:
-      - App.tsx
-      - assets/**
-      - Cargo.toml
-      - Cargo.lock
-      - bun.lock
-      - package.json
-      - nsh.json
-      - theme.json
-      - theme-platforms.json
-      - tsconfig.json
-      - locales/**
-      - release-notes/**
-      - src/**
-      - crates/**
-      - shared/**
-      - tests/**
-      - wechat-miniprogram/**
-      - .github/actions/setup-nsh/**
-      - .github/workflows/cross-platform-ci.yml
   workflow_dispatch:
 
 permissions:
@@ -31,14 +11,29 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  changes:
+    if: github.event.deleted != true
+    runs-on: ubuntu-24.04
+    outputs:
+      native: ${{ steps.select.outputs.native }}
+      wechat: ${{ steps.select.outputs.wechat }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: select
+        run: python3 .github/scripts/ci-platforms.py
+
   test:
-    name: ${{ matrix.runner }}
+    needs: changes
+    if: needs.changes.outputs.native != '[]'
+    name: ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: ${{ matrix.platform == 'windows' && 90 || (matrix.platform == 'android' || matrix.platform == 'ios') && 75 || 45 }}
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, windows-2025, ubuntu-24.04]
+        include: ${{ fromJSON(needs.changes.outputs.native) }}
 
     steps:
       - uses: actions/checkout@v6
@@ -57,10 +52,21 @@ jobs:
           # 减少 NSH 编译和 Rust 测试产物占用的磁盘空间。
           printf '%s\n' CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 >> "$GITHUB_ENV"
 
+      - name: 配置 Android 编译环境
+        if: matrix.platform == 'android'
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi
+          sudo apt-get install -y apktool
+      - name: 配置 iOS 编译环境
+        if: matrix.platform == 'ios'
+        run: rustup target add aarch64-apple-ios
       - uses: swatinem/rust-cache@v2
+        with:
+          key: ${{ (matrix.platform == 'ios' || matrix.platform == 'android') && matrix.platform || '' }}
       - uses: ./.github/actions/setup-nsh
 
       - name: 验证桌面端
+        if: matrix.platform != 'ios' && matrix.platform != 'android'
         shell: bash
         run: |
           bun install --frozen-lockfile
@@ -70,6 +76,23 @@ jobs:
           cargo test --workspace --locked
           nsh build --release
 
+      - name: 验证移动端
+        if: matrix.platform == 'ios' || matrix.platform == 'android'
+        run: |
+          bun install --frozen-lockfile
+          bun test ./tests
+          bun run check
+          bun run package:${{ matrix.platform }}
+
+  wechat:
+    needs: changes
+    if: needs.changes.outputs.wechat == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
       - name: 验证微信小程序
         working-directory: wechat-miniprogram
         run: |
