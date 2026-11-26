@@ -13,8 +13,11 @@ pub use version::DeviceVersion;
 use nsh_base::theme;
 use nsh_core::{element::ImageSrc, prelude::*};
 
-use crate::shell::{ButtonStyle, action as shell_action, action_text};
 use crate::spinner::loading_spinner;
+use crate::ui::{
+    ButtonStyle, Tone, button, button_text, control_radius, icon as ui_icon, muted as ui_muted,
+    panel as ui_panel, surface as ui_surface, surface_muted as ui_surface_muted,
+};
 
 /// 带名称和文本值的设备详情项。
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
@@ -26,13 +29,7 @@ pub struct DeviceDetailRow {
 }
 
 fn panel() -> View {
-    view()
-        .flex_shrink(0.0)
-        .overflow_hidden()
-        .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().card)
-        .app_class("rounded-(--radius-card)")
+    ui_panel()
 }
 
 fn detail_section() -> View {
@@ -65,9 +62,9 @@ fn illustrated_title(label: Prop<SharedString>, src: Prop<ImageSrc>) -> View {
                 .h_9()
                 .items_center()
                 .justify_center()
-                .rounded(px(12.0))
+                .rounded(control_radius)
                 .bg(move || theme().primary.opacity(0.1))
-                .child(icon(src, 16.0, move || theme().primary)),
+                .child(ui_icon(src, 16.0, move || theme().primary)),
         )
         .child(section_title(label))
 }
@@ -80,33 +77,18 @@ fn section_title(label: Prop<SharedString>) -> Text {
 }
 
 fn muted(label: impl IntoReactive<SharedString>) -> Text {
-    text(label)
-        .text_sm()
-        .text_color(move || theme().muted_foreground)
+    ui_muted(label)
 }
 
 fn detail_label(label: impl IntoReactive<SharedString>) -> Text {
-    muted(label).text_xs().font_weight(FontWeight::MEDIUM)
+    ui_muted(label).text_xs().font_weight(FontWeight::MEDIUM)
 }
 
 fn measurement_value(row: Prop<DeviceDetailRow>) -> Text {
     text(move || row.with(|value| value.value.clone()))
-        .font_weight(FontWeight::BOLD)
+        .font_weight(FontWeight::SEMIBOLD)
         .tabular_nums()
         .text_color(move || theme().foreground)
-}
-
-fn icon(
-    src: Prop<ImageSrc>,
-    size: f32,
-    color: impl Fn() -> AdaptiveColor + 'static,
-) -> impl IntoElement {
-    image(src)
-        .w(px(size))
-        .h(px(size))
-        .flex_shrink(0.0)
-        .tint_color(color)
-        .accessible(false)
 }
 
 fn device_action(
@@ -124,7 +106,7 @@ fn device_action(
     };
     let color = move || style.foreground();
     let icon_size = 16.0;
-    shell_action(style)
+    button(style)
         .accessibility_label(move || Some(label.get()))
         .disabled(disabled)
         .on_press(move |_: &()| on_press())
@@ -134,19 +116,25 @@ fn device_action(
         ))
         .child(when(
             move || !busy.get(),
-            move || icon(src, icon_size, color),
+            move || ui_icon(src, icon_size, color),
         ))
-        .child(action_text(label, style).font_weight(FontWeight::SEMIBOLD))
+        .child(button_text(label, style))
 }
 
 fn surface() -> AdaptiveColor {
-    theme().color("surface").unwrap_or(theme().card)
+    ui_surface()
 }
 
 fn muted_surface() -> AdaptiveColor {
-    theme().color("surface-muted").unwrap_or(theme().muted)
+    ui_surface_muted()
 }
 
 fn status_color(name: &str) -> AdaptiveColor {
-    theme().color(name).unwrap_or_else(|| theme().foreground)
+    match name {
+        "success" => Tone::Success.color(),
+        "warning" => Tone::Warning.color(),
+        "info" => Tone::Info.color(),
+        "destructive" => Tone::Destructive.color(),
+        other => theme().color(other).unwrap_or_else(|| theme().foreground),
+    }
 }

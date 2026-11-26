@@ -15,8 +15,9 @@ import type { LogExportFormat } from "./lib/commands";
 import type { HistoryFilters, LogLevel, MachineLog } from "./lib/types";
 import type { Preferences } from "./preferences";
 import { continuousCornerStyle, isIos } from "./ui/appearance";
-import { Action, Choice, CompactDialog, Copy, DateChoice, EmptyState, InfoLine, Modal, Notice, Spinner, mobile, Tap } from "./ui/controls";
-import { AppIcon } from "./ui/AppIcon";
+import { Action, Badge, Choice, CompactDialog, Copy, DateChoice, EmptyState, InfoLine, Modal, Notice, Spinner, mobile, Tap } from "./ui/controls";
+import { AppIcon, type Tone } from "./ui/AppIcon";
+import { transitionTransformBase } from "./ui/motion";
 import { historyPageSize, type LogController } from "./log-controller";
 
 const formats = ["csv", "txt", "xlsx"] as const;
@@ -140,7 +141,7 @@ export function LogView(props: {
               </Text>
             </If>
             <View class="flex-1" />
-            <View class="px-1 transition-transform duration-150 motion-reduce:transition-none"
+            <View class={`px-1 ${transitionTransformBase}`}
               style={{ transform: [{ rotate: showFilters() ? "90deg" : "270deg" }] }} accessible={false}>
               <AppIcon name="chevron-left" size={14} tone="muted" />
             </View>
@@ -214,8 +215,8 @@ export function LogView(props: {
                 selectFormat.set(false);
                 void logs.export.start(format() as LogExportFormat);
               }}>
-              <Text class="text-[15px] font-semibold text-foreground">{format().toUpperCase()}</Text>
-              <Text class="min-w-0 shrink text-right text-[13px] text-muted-foreground">{t(`logs.exportFormat.${format()}`)}</Text>
+              <Text class="text-(length:--text-control) font-semibold text-foreground">{format().toUpperCase()}</Text>
+              <Text class="min-w-0 shrink text-right text-(length:--text-footnote) text-muted-foreground">{t(`logs.exportFormat.${format()}`)}</Text>
             </Tap>
           )}</Each>
         </View>
@@ -261,11 +262,11 @@ type LogPagination = {
   current: number; label: string; status: string; previousLabel: string; nextLabel: string;
   canPrevious: boolean; canNext: boolean; locked: boolean;
 };
-const levelStyles: Record<LogLevel, { surface: string; text: string }> = {
-  ERROR: { surface: "bg-destructive/10", text: "text-destructive" },
-  WARN: { surface: "bg-warning/10", text: "text-warning" },
-  INFO: { surface: "bg-info/10", text: "text-info" },
-  DEBUG: { surface: "bg-muted", text: "text-muted-foreground" },
+const levelTones: Record<LogLevel, Tone> = {
+  ERROR: "destructive",
+  WARN: "warning",
+  INFO: "info",
+  DEBUG: "muted",
 };
 
 /** 手机端的日志列表：工具栏、记录卡片和上一页/下一页。 */
@@ -279,14 +280,14 @@ function MobileLogList(props: {
     <View class="flex-row items-center gap-2">
       <View class="min-w-0 flex-1 gap-0.5">
         <Text class="text-base font-semibold text-foreground" role="header">{props.title}</Text>
-        <Text class="text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>{props.count}</Text>
+        <Text class="text-(length:--text-footnote) text-muted-foreground" style={{ numberOfLines: 1 }}>{props.count}</Text>
       </View>
       {props.children}
     </View>
     <If when={busy()}>{label => (
       <View class="flex-row items-center gap-2 px-1">
         <Spinner size="sm" tone="muted" />
-        <Text class="text-[13px] text-muted-foreground">{label()}</Text>
+        <Text class="text-(length:--text-footnote) text-muted-foreground">{label()}</Text>
       </View>
     )}</If>
     <Notice message={props.error} tone="destructive" />
@@ -299,14 +300,12 @@ function MobileLogList(props: {
             style={continuousCornerStyle}
             accessibilityLabel={`${row().timestamp} · ${row().levelLabel} · ${row().event}`} onPress={() => props.onOpen(row().id)}>
             <View class="flex-row items-center gap-2">
-              <View class={`rounded-full px-2 py-0.5 ${levelStyles[row().level].surface}`}>
-                <Text class={`text-xs font-semibold ${levelStyles[row().level].text}`}>{row().levelLabel}</Text>
-              </View>
-              <Text class="min-w-0 flex-1 text-[13px] tabular-nums text-muted-foreground" style={{ numberOfLines: 1 }}>{row().timestamp}</Text>
+              <Badge label={row().levelLabel} tone={levelTones[row().level]} variant="tinted" size="sm" />
+              <Text class="min-w-0 flex-1 text-(length:--text-footnote) tabular-nums text-muted-foreground" style={{ numberOfLines: 1 }}>{row().timestamp}</Text>
               <View class="rotate-180"><AppIcon name="chevron-left" size={14} tone="muted" /></View>
             </View>
-            <Text class="text-[15px] font-semibold text-foreground" style={{ numberOfLines: 2 }}>{row().event}</Text>
-            <Text class="text-[13px] leading-5 text-muted-foreground" style={{ numberOfLines: 2 }}>
+            <Text class="text-(length:--text-control) font-semibold text-foreground" style={{ numberOfLines: 2 }}>{row().event}</Text>
+            <Text class="text-(length:--text-footnote) leading-5 text-muted-foreground" style={{ numberOfLines: 2 }}>
               {row().summary ? `${row().module} · ${row().summary}` : row().module}
             </Text>
           </Tap>
@@ -316,7 +315,7 @@ function MobileLogList(props: {
     <View class="flex-row items-center gap-2" role="toolbar" accessibilityLabel={props.pagination.label}>
       <Action label={props.pagination.previousLabel} icon="chevron-left" iconOnly variant="outline"
         disabled={!props.pagination.canPrevious} onPress={() => props.onPage(props.pagination.current - 1)} />
-      <Text class="min-w-0 flex-1 text-center text-[13px] tabular-nums text-muted-foreground">{props.pagination.status}</Text>
+      <Text class="min-w-0 flex-1 text-center text-(length:--text-footnote) tabular-nums text-muted-foreground">{props.pagination.status}</Text>
       <View class="rotate-180">
         <Action label={props.pagination.nextLabel} icon="chevron-left" iconOnly variant="outline"
           disabled={!props.pagination.canNext} onPress={() => props.onPage(props.pagination.current + 1)} />

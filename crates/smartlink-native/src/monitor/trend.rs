@@ -196,9 +196,9 @@ fn y_axis(ticks: Memo<Vec<f64>>, right: bool) -> impl IntoElement {
             display(Some(value)).into()
         })))
         .label_class(Some(if right {
-            "text-[11px] font-semibold text-muted-foreground pl-1".into()
+            "text-xs font-medium text-muted-foreground pl-1".into()
         } else {
-            "text-[11px] font-semibold text-muted-foreground pr-1".into()
+            "text-xs font-medium text-muted-foreground pr-1".into()
         }))
         .line_class(Some("w-px bg-border".into()))
         .tick_class(Some("w-1.5 h-px bg-border".into()))
@@ -396,7 +396,7 @@ pub(super) fn chart(
                         })
                     })))
                     .label_class(Some(
-                        "text-[11px] font-semibold text-muted-foreground pt-1".into(),
+                        "text-xs font-medium text-muted-foreground pt-1".into(),
                     ))
                     .line_class(Some("h-px bg-border".into()))
                     .tick_class(Some("h-1 w-px bg-border".into()))
@@ -407,18 +407,21 @@ pub(super) fn chart(
         .child(when(
             move || has_readings.get() && hover.get().is_some(),
             move || {
-                view()
-                    .absolute()
-                    .top(px(4.0))
-                    .right(px(4.0))
-                    .pointer_events(PointerEvents::None)
-                    .accessibility_elements_hidden(true)
-                    .rounded(move || theme().radius)
-                    .border_1()
-                    .border_color(move || theme().border)
-                    .bg(move || theme().popover)
-                    .p_2()
-                    .child(copy(hover_text).text_xs())
+                crate::ui::floating_surface(
+                    view()
+                        .absolute()
+                        .top(px(4.0))
+                        .right(px(4.0))
+                        .pointer_events(PointerEvents::None)
+                        .accessibility_elements_hidden(true)
+                        .rounded(move || theme().radius)
+                        .border_1()
+                        .border_color(move || theme().border)
+                        .shadow_sm()
+                        .p_2(),
+                    || theme().popover,
+                )
+                .child(copy(hover_text).text_xs())
             },
         ));
 

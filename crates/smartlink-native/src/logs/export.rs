@@ -1,10 +1,11 @@
 //! 全局导出状态的原生面板。所有动作由当前设备的导出控制器执行。
 
-use nsh_base::{theme, tooltip};
+use nsh_base::theme;
 use nsh_core::{element::ImageSrc, prelude::*};
 
 use super::{action, action_label, ghost_action, muted, panel, progress_track};
 use crate::platform::control_target_size;
+use crate::ui::{ButtonStyle, button as ui_button, tooltip_box};
 
 /// 导出面板中当前阶段的可用操作。
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
@@ -133,7 +134,7 @@ fn minimized_export(
         .child(
             text("⌃")
                 .text_xs()
-                .font_weight(FontWeight::BOLD)
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(move || theme().primary),
         )
 }
@@ -192,13 +193,7 @@ fn expanded_export(
                 .child(
                     view()
                         .flex_shrink(0.0)
-                        .tooltip(
-                            tooltip()
-                                .app_class(
-                                    "rounded-(--radius) border border-border bg-popover px-2 py-1",
-                                )
-                                .child(muted(close_label).text_xs()),
-                        )
+                        .tooltip(tooltip_box(close_label))
                         .child(
                             ghost_action()
                                 .h(close_target)
@@ -213,7 +208,7 @@ fn expanded_export(
                                         || {
                                             text("–")
                                                 .text_sm()
-                                                .font_weight(FontWeight::BOLD)
+                                                .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(move || theme().muted_foreground)
                                         },
                                     )
@@ -244,13 +239,7 @@ fn expanded_export(
             move || {
                 // 屏幕上仅展示文件名，完整路径仍可通过提示读取。
                 view()
-                    .tooltip(
-                        tooltip()
-                            .app_class(
-                                "rounded-(--radius) border border-border bg-popover px-2 py-1",
-                            )
-                            .child(muted(props.path).text_xs()),
-                    )
+                    .tooltip(tooltip_box(props.path))
                     .label(props.path)
                     .child(
                         muted(move || {
@@ -339,10 +328,8 @@ fn export_actions(
         .child(when(
             move || actions.with(|item| item.resume.is_some()),
             move || {
-                action()
+                ui_button(ButtonStyle::Accent)
                     .h(target_height)
-                    .bg(move || theme().primary)
-                    .hover(|style| style.opacity(0.85))
                     .disabled(move || actions.with(|item| item.resume_disabled))
                     .on_press(move |_: &()| cx.emit(NativeLogExportStatusEvent::Resume))
                     .child(

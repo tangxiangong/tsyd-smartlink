@@ -1,7 +1,11 @@
 //! 设备总览的分隔统计、可信设备面板与连接卡片。
 
-use super::{
-    ButtonStyle, ShellTone, action, action_text, hinted_action, icon, muted, surface_muted,
+use super::ShellTone;
+use crate::spinner::loading_spinner;
+use crate::ui::{
+    BadgeSize, BadgeVariant, ButtonStyle, Tone, badge, button as action,
+    button_text as action_text, caption, heading_size, hinted_action, icon, icon_button,
+    notice as ui_notice, panel, signal_meter, surface_muted, transition_fast,
 };
 use nsh_base::{button, theme};
 use nsh_core::{
@@ -9,8 +13,6 @@ use nsh_core::{
     element::{ImageSrc, SlotElement},
     prelude::*,
 };
-
-use crate::spinner::loading_spinner;
 
 /// 总览页面的标题、计数与列表内容。
 #[derive(Clone, Copy, Debug, PartialEq, Props)]
@@ -124,7 +126,7 @@ pub fn OverviewFrame(props: OverviewFrameProps, cx: Scope<OverviewFrameEvent>) -
                 .items_center()
                 .justify_between()
                 .gap_4()
-                .child(heading(props.title, 20.0))
+                .child(heading(props.title, heading_size()))
                 .child(
                     view()
                         .on_layout(move |bounds: &Bounds<Points>| {
@@ -132,7 +134,6 @@ pub fn OverviewFrame(props: OverviewFrameProps, cx: Scope<OverviewFrameEvent>) -
                         })
                         .child(
                             action(ButtonStyle::Accent)
-                                .h_8()
                                 .disabled(props.add_disabled)
                                 .on_press(move || cx.emit(OverviewFrameEvent::Add))
                                 .child(icon(props.add_icon, 16.0, move || {
@@ -332,7 +333,7 @@ fn empty_state(props: OverviewFrameProps, cx: Scope<OverviewFrameEvent>) -> View
                                                 .text_color(move || theme().foreground),
                                         )
                                         .child(
-                                            muted(move || {
+                                            caption(move || {
                                                 step.with(|step| step.description.clone())
                                             })
                                             .text_sm(),
@@ -378,25 +379,26 @@ pub fn OverviewMethod(
     cx: Scope<OverviewMethodEvent>,
 ) -> impl IntoElement {
     let unavailable = move || props.unavailable.with(Option::is_some);
-    button()
-        .min_w(px(0.0))
-        .min_h(px(132.0))
-        .items_stretch()
-        .gap_3()
-        .p_4()
-        .app_class("rounded-(--radius-card)")
-        .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().card)
-        .hover(|style| {
-            style
-                .border_color(move || theme().primary.opacity(0.45))
-                .bg(move || theme().primary.opacity(0.04))
-        })
-        .active(|style| style.opacity(0.75))
-        .focus_visible(|style| style.border_color(move || theme().ring))
-        .disabled_style(|style| style.opacity(0.5))
-        .transition_colors()
+    transition_fast(
+        button()
+            .min_w(px(0.0))
+            .min_h(px(132.0))
+            .items_stretch()
+            .gap_3()
+            .p_4()
+            .app_class("rounded-(--radius-card)")
+            .border_1()
+            .border_color(move || theme().border)
+            .bg(move || theme().card)
+            .hover(|style| {
+                style
+                    .border_color(move || theme().primary.opacity(0.45))
+                    .bg(move || theme().primary.opacity(0.04))
+            })
+            .active(|style| style.bg(move || theme().primary.opacity(0.08)))
+            .focus_visible(|style| style.border_color(move || theme().ring))
+            .disabled_style(|style| style.opacity(0.5)),
+    )
         .disabled(move || props.disabled.get())
         .accessibility_label(move || {
             let detail = props
@@ -474,16 +476,6 @@ fn card_grid(slot: SlotElement) -> SlotElement {
         .gap_3()
 }
 
-fn panel() -> View {
-    view()
-        .flex_shrink(0.0)
-        .app_class("rounded-(--radius-card)")
-        .overflow_hidden()
-        .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().card)
-}
-
 fn heading(label: Prop<SharedString>, size: f32) -> Text {
     text(label)
         .role(AccessibilityRole::Header)
@@ -511,7 +503,7 @@ fn stat(
         .child(
             text(move || value.get().to_string())
                 .text_size(px(24.0))
-                .font_weight(FontWeight::BOLD)
+                .font_weight(FontWeight::SEMIBOLD)
                 .tabular_nums()
                 .text_color(color),
         )
@@ -525,20 +517,7 @@ fn stat(
 fn notice(message: Prop<SharedString>, tone: ShellTone) -> impl IntoElement {
     when(
         move || !message.get().is_empty(),
-        move || {
-            view()
-                .role(AccessibilityRole::Alert)
-                .p_3()
-                .rounded(move || theme().radius)
-                .border_1()
-                .border_color(move || tone.color().opacity(0.45))
-                .bg(move || tone.color().opacity(0.10))
-                .child(
-                    text(message)
-                        .text_sm()
-                        .text_color(move || theme().foreground),
-                )
-        },
+        move || ui_notice(message, move || Tone::from(tone)).p_3(),
     )
 }
 
@@ -710,11 +689,16 @@ pub fn OverviewDeviceRow(
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(move || theme().foreground),
                                 )
-                                .child(card_status(props.status, props.tone)),
+                                .child(badge(
+                                    props.status,
+                                    move || Tone::from(props.tone.get()),
+                                    BadgeVariant::Tinted,
+                                    BadgeSize::Sm,
+                                )),
                         )
                         .child(
-                            muted(props.description)
-                                .font_weight(FontWeight::SEMIBOLD)
+                            caption(props.description)
+                                .font_weight(FontWeight::MEDIUM)
                                 .number_of_lines(1),
                         ),
                 ),
@@ -743,7 +727,7 @@ pub fn OverviewDeviceRow(
                                 icon(props.transport_icon, 14.0, move || theme().muted_foreground)
                             },
                         ))
-                        .child(muted(props.metadata).min_w(px(0.0)).number_of_lines(2))
+                        .child(caption(props.metadata).min_w(px(0.0)).number_of_lines(2))
                         .child(when(
                             move || props.signal_bars.get() > 0,
                             move || signal_meter(props.signal_bars, props.signal_label),
@@ -810,53 +794,18 @@ pub fn OverviewDeviceRow(
                             move || {
                                 hinted_action(
                                     props.primary_label,
-                                    action(ButtonStyle::Outline)
-                                        .w_7()
-                                        .px_0()
+                                    icon_button(ButtonStyle::Outline)
                                         .accessibility_label(move || {
                                             Some(props.primary_label.get())
                                         })
                                         .on_press(move || cx.emit(OverviewDeviceRowEvent::Primary))
-                                        .child(icon(props.open_icon, 20.0, move || {
+                                        .child(icon(props.open_icon, 16.0, move || {
                                             theme().foreground
                                         })),
                                 )
                             },
                         )),
                 ),
-        )
-}
-
-fn card_status(label: Prop<SharedString>, tone: Prop<ShellTone>) -> View {
-    view()
-        .flex_shrink(0.0)
-        .px_2()
-        .py(px(2.0))
-        .rounded_full()
-        .bg(move || {
-            let theme = theme();
-            match tone.get() {
-                ShellTone::Destructive => theme
-                    .color("error-surface")
-                    .unwrap_or_else(|| theme.destructive.opacity(0.14)),
-                ShellTone::Warning => theme
-                    .color("warning-surface")
-                    .unwrap_or_else(|| ShellTone::Warning.color().opacity(0.14)),
-                ShellTone::Muted => theme.muted,
-                other => other.color().opacity(0.12),
-            }
-        })
-        .child(
-            text(label)
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || {
-                    if tone.get() == ShellTone::Muted {
-                        theme().muted_foreground
-                    } else {
-                        tone.get().color()
-                    }
-                }),
         )
 }
 
@@ -871,42 +820,15 @@ fn card_icon_action(
 ) -> View {
     hinted_action(
         label,
-        action(style)
-            .w_7()
-            .px_0()
+        icon_button(style)
             .disabled(disabled)
             .accessibility_label(move || Some(label()))
-            .child(when(busy, || spinner(16.0)))
-            .child(when(move || !busy(), move || icon(source, 20.0, color)))
+            .child(when(busy, || spinner(14.0)))
+            .child(when(move || !busy(), move || icon(source, 16.0, color)))
             .on_press(on_press),
     )
 }
 
 fn spinner(size: f32) -> CanvasView {
     loading_spinner(size, || (theme().foreground, 0.28))
-}
-
-fn signal_meter(bars: Prop<u16>, label: Prop<Option<SharedString>>) -> View {
-    let bar = move |index, height| {
-        view().w(px(1.5)).h(px(height)).rounded_full().bg(move || {
-            let level = bars.get();
-            let tone = match level {
-                3 => ShellTone::Success,
-                2 => ShellTone::Primary,
-                1 => ShellTone::Warning,
-                _ => ShellTone::Muted,
-            };
-            tone.color().opacity(if index <= level { 1.0 } else { 0.2 })
-        })
-    };
-    view()
-        .flex_row()
-        .flex_shrink(0.0)
-        .items_end()
-        .gap(px(3.0))
-        .role(AccessibilityRole::Image)
-        .optional_label(label)
-        .child(bar(1, 4.0))
-        .child(bar(2, 8.0))
-        .child(bar(3, 12.0))
 }

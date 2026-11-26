@@ -3,6 +3,8 @@ import activity from "../../shared/assets/icons/activity.svg";
 import alertTriangle from "../../shared/assets/icons/alert-triangle.svg";
 import arrow from "../../shared/assets/icons/arrow.svg";
 import bluetooth from "../../shared/assets/icons/bluetooth.svg";
+import bolt from "../../shared/assets/icons/bolt.svg";
+import check from "../../shared/assets/icons/check.svg";
 import chevronLeft from "../../shared/assets/icons/chevron-left.svg";
 import clipboardList from "../../shared/assets/icons/clipboard-list.svg";
 import close from "../../shared/assets/icons/close.svg";
@@ -36,6 +38,8 @@ const assets = {
   "alert-triangle": alertTriangle,
   arrow,
   bluetooth,
+  bolt,
+  check,
   "chevron-left": chevronLeft,
   "clipboard-list": clipboardList,
   close,

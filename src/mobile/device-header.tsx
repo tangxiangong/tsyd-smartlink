@@ -2,6 +2,7 @@ import { Text, View } from "nsh";
 import type { BatteryChargeState } from "../lib/types";
 import type { Preferences } from "../preferences";
 import { Action, Badge, Segments } from "../ui/controls";
+import { AppIcon } from "../ui/AppIcon";
 import { continuousCornerStyle, isIos } from "../ui/appearance";
 
 type Tab = "monitor" | "device" | "logs";
@@ -20,8 +21,8 @@ export function MobileDeviceHeader(props: {
       <View class="min-w-0 flex-1 gap-1.5">
         <Text class="text-xl font-semibold text-foreground" role="header" style={{ numberOfLines: 1 }}>{props.alias}</Text>
         <View class="flex-row items-center gap-2">
-          <Badge label={props.model} tone="info" />
-          <If when={!props.connected}><Badge label={props.status} tone="warning" /></If>
+          <Badge label={props.model} tone="muted" variant="tinted" size="sm" />
+          <If when={!props.connected}><Badge label={props.status} tone="warning" variant="tinted" size="sm" /></If>
         </View>
       </View>
       <If when={props.batteryLabel}>{label =>
@@ -37,18 +38,27 @@ export function MobileDeviceHeader(props: {
   </View>;
 }
 
+/** 电池指示：阈值（≤20% 故障 / ≤40% 警告 / 正常）与充电图标和桌面 Rust 保持一致。 */
 function Battery(props: { label: string; percent: number | null; chargeState: BatteryChargeState | null }) {
   const fill = () => props.percent === null ? "bg-transparent" : props.percent <= 20 ? "bg-destructive"
     : props.percent <= 40 ? "bg-warning" : "bg-success";
+  const charging = () => props.chargeState === "charging";
+  const complete = () => props.chargeState === "complete";
   return <View class="flex-row items-center gap-1.5" accessible accessibilityLabel={props.label}>
-    <View class="flex-row items-center">
-      <View class="h-[17px] w-[32px] rounded-[5px] border-[1.5px] border-muted-foreground p-[2px]">
-        <View class={`h-full rounded-[2px] ${fill()}`} style={{ width: `${props.percent ?? 0}%` }} />
+    <View class="flex-row items-center" accessible={false}>
+      <View class={`relative h-[18px] w-9 items-center justify-center overflow-hidden rounded-sm border-2 ${charging() ? "border-primary" : "border-muted-foreground"} bg-border`}>
+        <View class={`absolute bottom-0 left-0 top-0 ${fill()}`} style={{ width: `${props.percent ?? 0}%` }} />
+        <If when={charging()}>
+          <AppIcon name="bolt" size={12} tone="primary-foreground" />
+        </If>
+        <If when={complete()}>
+          <AppIcon name="check" size={12} tone="primary-foreground" />
+        </If>
       </View>
-      <View class="ml-px h-[6px] w-[2px] rounded-r-sm bg-muted-foreground" />
+      <View class={`ml-0.5 h-2 w-[3px] rounded-r-sm ${charging() ? "bg-primary" : "bg-muted-foreground"}`} />
     </View>
     <Text class="text-sm font-semibold tabular-nums text-foreground">
-      {`${props.chargeState === "charging" ? "ϟ" : props.chargeState === "complete" ? "✓" : ""}${props.percent === null ? "--" : `${props.percent}%`}`}
+      {props.percent === null ? "--" : `${props.percent}%`}
     </Text>
   </View>;
 }

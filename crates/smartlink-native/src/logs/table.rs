@@ -7,6 +7,7 @@ use nsh_base::{
 use nsh_core::{element::ImageSrc, prelude::*};
 
 use super::{action, action_label, badge, error_notice, icon_action, muted, panel, progress_bar};
+use crate::ui::{Tone, transition_fast};
 
 const ROW_CLASS: &str = "items-center gap-3 px-3.5 py-2.5 border-b border-border";
 const TIME_WIDTH: &str = "w-[10.75rem] shrink-0";
@@ -274,18 +275,19 @@ fn records(props: NativeLogTableProps, cx: Scope<NativeLogTableEvent>) -> impl I
             props.rows,
             |row| row.id.clone(),
             move |row, index| {
-                table_row()
-                    .app_class(ROW_CLASS)
-                    .min_h(px(44.0))
-                    .bg(move || {
-                        if index.get() % 2 == 1 {
-                            theme().muted.opacity(0.45)
-                        } else {
-                            theme().card
-                        }
-                    })
-                    .hover(|style| style.bg(move || theme().primary.opacity(0.06)))
-                    .transition_colors()
+                transition_fast(
+                    table_row()
+                        .app_class(ROW_CLASS)
+                        .min_h(px(44.0))
+                        .bg(move || {
+                            if index.get() % 2 == 1 {
+                                theme().muted.opacity(0.45)
+                            } else {
+                                theme().card
+                            }
+                        })
+                        .hover(|style| style.bg(move || theme().primary.opacity(0.06))),
+                )
                     .child(
                         table_cell().app_class(TIME_WIDTH).child(
                             muted(move || row.with(|entry| entry.timestamp.clone()))
@@ -295,7 +297,7 @@ fn records(props: NativeLogTableProps, cx: Scope<NativeLogTableEvent>) -> impl I
                     )
                     .child(table_cell().app_class(LEVEL_WIDTH).child(badge(
                         move || row.with(|entry| entry.level_label.clone()),
-                        move || row.with(|entry| severity_color(&entry.level)),
+                        move || row.with(|entry| severity_tone(&entry.level)),
                     )))
                     .child(
                         table_cell().app_class(EVENT_WIDTH).child(
@@ -409,16 +411,14 @@ fn page_button() -> ButtonElement {
 }
 
 fn info_color() -> AdaptiveColor {
-    theme().color("info").unwrap_or_else(|| theme().primary)
+    Tone::Info.color()
 }
 
-fn severity_color(level: &str) -> AdaptiveColor {
+fn severity_tone(level: &str) -> Tone {
     match level {
-        "ERROR" => theme().destructive,
-        "WARN" => theme()
-            .color("warning")
-            .unwrap_or_else(|| theme().foreground),
-        "INFO" => info_color(),
-        _ => theme().muted_foreground,
+        "ERROR" => Tone::Destructive,
+        "WARN" => Tone::Warning,
+        "INFO" => Tone::Info,
+        _ => Tone::Muted,
     }
 }

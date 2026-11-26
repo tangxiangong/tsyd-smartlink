@@ -1,11 +1,12 @@
 //! 用一排字段展示版本和连接详情，并承载同一面板内的其它详情区域。
 
-use nsh_base::{theme, tooltip};
+use nsh_base::theme;
 use nsh_core::{element::ImageSrc, prelude::*};
 
 use super::{
     DeviceDetailRow, detail_header, detail_label, illustrated_title, muted, muted_surface, panel,
 };
+use crate::ui::tooltip_box;
 
 /// 版本信息区域的内容。
 #[derive(Clone, Debug, PartialEq, Props)]
@@ -95,11 +96,7 @@ pub fn DeviceVersion(props: DeviceVersionProps) -> impl IntoElement {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .tabular_nums()
                                     .text_color(move || theme().foreground)
-                                    .tooltip(
-                                        tooltip()
-                                            .app_class("rounded-(--radius) border border-border bg-popover px-2 py-1")
-                                            .child(text(value).text_xs().text_color(move || theme().popover_foreground)),
-                                    ),
+                                    .tooltip(tooltip_box(value)),
                             )
                     },
                 )),

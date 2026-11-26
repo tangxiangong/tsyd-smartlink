@@ -190,7 +190,7 @@ fn timeline(program: Memo<Option<ProgramReadings>>, stages: Memo<Vec<ProgramStag
                             })
                         })
                         .text_xs()
-                        .font_weight(FontWeight::BOLD),
+                        .font_weight(FontWeight::SEMIBOLD),
                     )
                     .child(
                         heading(move || {
@@ -284,7 +284,7 @@ fn timeline(program: Memo<Option<ProgramReadings>>, stages: Memo<Vec<ProgramStag
                                     })
                                 })
                                 .text_xs()
-                                .font_weight(FontWeight::BOLD)
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(move || theme().primary),
                             ),
                     )
@@ -302,24 +302,28 @@ fn timeline(program: Memo<Option<ProgramReadings>>, stages: Memo<Vec<ProgramStag
 
 fn stage_marker(stage: ReadSignal<ProgramStage>) -> View {
     let state = computed(move || stage.with(|stage| stage.state));
-    let hint = tooltip()
-        // 当前阶段的参数已在轨道下方显示，其余阶段可悬停或键盘聚焦查看。
-        .disabled(move || state.get() == StageState::Current)
-        .delay(0.0)
-        .offset(px(9.6))
-        .rounded(move || theme().radius)
-        .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().popover)
-        .shadow_md()
-        .p_3()
-        .w(px(168.0))
-        .gap_1()
-        .child(heading(move || stage.with(|stage| stage.title.clone())).text_sm())
-        .child(copy(move || stage.with(|stage| stage.state_label.clone())).text_xs())
-        .child(reading_lines(move || {
-            stage.with(|stage| stage.readings.clone())
-        }));
+    let liquid_glass = crate::ui::macos_liquid_glass();
+    let hint = crate::ui::floating_surface(
+        tooltip()
+            // 当前阶段的参数已在轨道下方显示，其余阶段可悬停或键盘聚焦查看。
+            .disabled(move || state.get() == StageState::Current)
+            .delay(0.0)
+            .offset(px(9.6))
+            .rounded(move || theme().radius)
+            .style_when(!liquid_glass, |style| {
+                style.border_1().border_color(move || theme().border)
+            })
+            .shadow_md()
+            .p_3()
+            .w(px(168.0))
+            .gap_1(),
+        || theme().popover,
+    )
+    .child(heading(move || stage.with(|stage| stage.title.clone())).text_sm())
+    .child(copy(move || stage.with(|stage| stage.state_label.clone())).text_xs())
+    .child(reading_lines(move || {
+        stage.with(|stage| stage.readings.clone())
+    }));
     view()
         .w(px(28.0))
         .h(px(28.0))

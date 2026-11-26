@@ -16,6 +16,7 @@ import type { Preferences, Translate } from "./preferences";
 import { continuousCornerStyle, isIos, isLinux, isMacos, isWindows, macosLiquidGlass, macosSidebarBackdrop, windowsChromeFillClass, windowsMicaBackdrop } from "./ui/appearance";
 import { Action, Choice, CollapsibleSection, Copy, Modal, NavigationRow, ProgressBar, RadioChoices, Section, SidebarTabs, Toggle, mobile } from "./ui/controls";
 import { AppIcon } from "./ui/AppIcon";
+import { transitionColorsFast, transitionTransformBase } from "./ui/motion";
 
 const startupCheckDelay = 8000;
 const checkInterval = 6 * 60 * 60_000;
@@ -315,7 +316,7 @@ export function UpdateDialog(props: { preferences: Preferences; updates: Updates
     if (update.downloading()) return t("update.updating");
     return t(available()?.canInstall === false ? "update.openDownloadPage" : "update.downloadAndInstall");
   };
-  const dialogActionClass = mobile ? undefined : isWindows ? "min-w-20" : "min-w-[76px]";
+  const dialogActionClass = mobile ? undefined : "min-w-20";
   return <Modal title={currentOnly() ? t("update.releaseNotes") : summary()}
     open={update.dialogMode() !== null} onClose={update.closeDialog} locked={update.downloading()} width={672}>
     <Copy text={available() ? `v${update.version} → v${latestVersion()}` : `v${update.version}`} />
@@ -358,7 +359,7 @@ function SettingsUpdateResult(props: { preferences: Preferences; updates: Update
       <If when={update.status() === "failed"}><SettingsNotice error text={t("update.failed")} /></If>
       <If when={update.status() === "unconfigured"}><SettingsNotice error text={t("update.sourceUnavailable")} /></If>
       <If when={result()}>
-        <Text class="text-[13px] font-medium text-foreground">
+        <Text class="text-(length:--text-footnote) font-medium text-foreground">
           {t(update.status() === "available" ? "update.available" : "update.latest")} · v{latestVersion()}
         </Text>
         <ReleaseNotes t={t} title={t("update.releaseNotes")} notes={notes()}
@@ -468,7 +469,7 @@ export function createDiagnosticsSettings(initialized: Promise<void>) {
 }
 
 export function Settings(props: {
-  preferences: Preferences; updates: Updates; initialized: Promise<void>; onHelp: (topic: HelpTopicId) => void;
+  preferences: Preferences; updates: Updates; initialized: Promise<void>; onHelp: (topic: HelpTopicId) => void; onOpenGallery?: () => void;
 }) {
   const { t, locale } = props.preferences;
   const { health, logUnavailable, size, notice, opening, clearing, debugBusy, clear, debug, openFolder } = createDiagnosticsSettings(props.initialized);
@@ -476,7 +477,7 @@ export function Settings(props: {
   const help = () => helpContent[locale()];
   const languages = Object.entries(localeLabels).map(([value, title]) => ({ value, title }));
 
-  return <View class="w-full max-w-[704px] self-center gap-4">
+  return <View class="w-full max-w-2xl self-center gap-4">
     <Text class="text-xl font-semibold text-foreground" role="header" focusable
       ref={heading => heading.focus()}>{t("settings.title")}</Text>
     <SettingsGroup label={t("settings.general")}>
@@ -521,13 +522,13 @@ export function Settings(props: {
           </If>
         </View>
       }>
-        <View class="flex-row items-center justify-between gap-6 border border-transparent px-4 py-3 hover:bg-muted focus-visible:border-ring transition-colors duration-150 motion-reduce:transition-none"
+        <View class={`flex-row items-center justify-between gap-6 border border-transparent px-4 py-3 hover:bg-muted active:bg-action-surface-pressed focus-visible:border-ring ${transitionColorsFast}`}
           style={{ minHeight: isWindows ? 60 : 56 }}
           role="button" accessible focusable accessibilityLabel={t("settings.notifications")}
           accessibilityState={{ expanded: notificationsOpen() }}
           onPress={() => notificationsOpen.update(value => !value)}>
           <Text class="text-sm font-semibold text-foreground">{t("settings.notifications")}</Text>
-          <View class="transition-transform duration-150 motion-reduce:transition-none" style={{ transform: [{ rotate: notificationsOpen() ? "270deg" : "180deg" }] }}>
+          <View class={transitionTransformBase} style={{ transform: [{ rotate: notificationsOpen() ? "270deg" : "180deg" }] }}>
             <AppIcon name="chevron-left" size={14} tone="muted" />
           </View>
         </View>
@@ -548,6 +549,10 @@ export function Settings(props: {
       </SettingsRow>
       <If when={SmartLink.hasRuntimeLog()}>
         <NavigationRow separated label={t("settings.runtimeLog")} disabled={opening()} onPress={() => void openFolder(true)} />
+      </If>
+      <If when={Boolean(props.onOpenGallery && health()?.debugEnabled)}>
+        <NavigationRow separated label={locale() === "zh-CN" ? "界面组件展示" : "UI Component Gallery"}
+          onPress={() => props.onOpenGallery?.()} />
       </If>
       <If when={logUnavailable() || !!health()?.droppedEvents || notice() !== null}>
         <View class="gap-3 px-4 pb-3">
@@ -583,11 +588,11 @@ export function Settings(props: {
         <Image src={aboutIcon} class="size-9 object-contain" accessible={false} />
       </SettingsRow>
       <View class="px-4 pb-4" selectable>
-        <Text class="py-[6px] text-[13px] text-foreground">{t("about.company")}</Text>
+        <Text class="py-1.5 text-(length:--text-footnote) text-foreground">{t("about.company")}</Text>
         <Each of={["phone", "website", "email"] as const}>{field => (
-          <View class="flex-row items-baseline gap-4 py-[6px]">
-            <Text class="w-20 shrink-0 text-[13px] text-muted-foreground">{t(`about.${field()}`)}</Text>
-            <Text class="min-w-0 flex-1 text-[13px] text-foreground">{companyContact[field()]}</Text>
+          <View class="flex-row items-baseline gap-4 py-1.5">
+            <Text class="w-20 shrink-0 text-(length:--text-footnote) text-muted-foreground">{t(`about.${field()}`)}</Text>
+            <Text class="min-w-0 flex-1 text-(length:--text-footnote) text-foreground">{companyContact[field()]}</Text>
           </View>
         )}</Each>
       </View>
@@ -703,7 +708,7 @@ export function HelpWindow(props: {
           width: narrow() ? 160 : 196,
           ...(macosLiquidGlass ? { glassEffect: "regular", borderCurve: "continuous" } : undefined),
         }}
-        contentClass="px-[10px] py-[12px]">
+        contentClass="px-2.5 py-3">
         <SidebarTabs label={content().contents} items={topics()} value={props.topic ?? "start"} onChange={navigate} />
       </Scroll>
       <Scroll class="min-w-0 flex-1 border border-transparent bg-workspace focus-visible:border-ring" focusable
@@ -745,24 +750,25 @@ export function HelpArticle(props: { topic: HelpTopicId; narrow: boolean; prefer
     } finally { copying.set(false); }
   }
 
+  const articleText = platform.desktop ? "text-(length:--text-footnote)" : "text-(length:--text-control)";
   return <View selectable>
-    <Text class="text-[22px] font-semibold text-foreground" role="header">{topic().title}</Text>
-    <Text class={`mt-[10px] ${props.narrow && !platform.desktop ? "text-[15px]" : "text-[13px]"} leading-relaxed text-muted-foreground`}>{topic().intro}</Text>
+    <Text class="text-xl font-semibold text-foreground" role="header">{topic().title}</Text>
+    <Text class={`mt-2.5 ${articleText} leading-relaxed text-muted-foreground`}>{topic().intro}</Text>
     <If when={props.topic === "support"}>
       <View class="mt-5">
         <Each of={["phone", "email", "website"] as const}>{field => (
           <View class={`py-2 ${props.narrow ? "gap-1" : "flex-row items-center gap-2.5"}`}>
-            <Text class={`text-[13px] text-muted-foreground ${props.narrow ? "" : "w-16 shrink-0"}`}>{content()[field()]}</Text>
+            <Text class={`text-(length:--text-footnote) text-muted-foreground ${props.narrow ? "" : "w-16 shrink-0"}`}>{content()[field()]}</Text>
             <View class="min-w-0 flex-1 flex-row items-center gap-2.5">
-              <Text class={`min-w-0 flex-1 ${platform.desktop ? "text-[13px]" : "text-[15px]"} text-foreground`}>{companyContact[field()]}</Text>
-              <Action class={platform.desktop ? "h-6 min-w-14 px-2.5" : undefined}
+              <Text class={`min-w-0 flex-1 ${articleText} text-foreground`}>{companyContact[field()]}</Text>
+              <Action size="sm" class={platform.desktop ? "min-w-14" : undefined}
                 label={t(copyResult()?.ok && copyResult()?.field === field() ? "common.copied" : "common.copy")}
                 accessibilityLabel={`${t("common.copy")} ${content()[field()]}`} disabled={copying()}
                 onPress={() => void copyContact(field())} />
             </View>
           </View>
         )}</Each>
-        <View class="mt-1.5 min-h-[22px]">
+        <View class="mt-1.5 min-h-6">
           <If when={copyResult()}>{result => <SettingsNotice error={!result().ok}
             text={result().ok ? `${content()[result().field]} · ${t("common.copied")}` : content().copyFailed} />}</If>
         </View>
@@ -772,12 +778,12 @@ export function HelpArticle(props: { topic: HelpTopicId; narrow: boolean; prefer
       <View class="mt-6 gap-1.5" role="group" accessibilityLabel={section().title}>
         <Text class={`${platform.desktop ? "text-sm" : "text-base"} font-semibold text-foreground`} role="header">{section().title}</Text>
         <Each of={section().paragraphs ?? []}>{text => (
-          <Text class={`${platform.desktop ? "text-[13px]" : "text-[15px]"} leading-relaxed text-foreground`}>{text()}</Text>
+          <Text class={`${articleText} leading-relaxed text-foreground`}>{text()}</Text>
         )}</Each>
         <Each of={section().steps ?? []}>{(step, index) => (
           <View class="flex-row gap-1.5 pl-1">
-            <Text class={`w-4 shrink-0 text-right ${platform.desktop ? "text-[13px]" : "text-[15px]"} leading-relaxed text-foreground`}>{`${index() + 1}.`}</Text>
-            <Text class={`min-w-0 flex-1 ${platform.desktop ? "text-[13px]" : "text-[15px]"} leading-relaxed text-foreground`}>{step()}</Text>
+            <Text class={`w-4 shrink-0 text-right ${articleText} leading-relaxed text-foreground`}>{`${index() + 1}.`}</Text>
+            <Text class={`min-w-0 flex-1 ${articleText} leading-relaxed text-foreground`}>{step()}</Text>
           </View>
         )}</Each>
       </View>

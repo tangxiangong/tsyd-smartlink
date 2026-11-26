@@ -133,7 +133,7 @@ export function DeviceScreen(props: {
 
   // 按会话保留已挂载的页签与日志控件，避免切换设备时丢失筛选或重读详情。
   const disconnectBusy = () => props.workspace.disconnectingSessionId() === id;
-  const missing = () => <View class={`${mobile ? "mx-4 min-h-64" : "min-h-[448px]"} items-center justify-center gap-4 rounded-[20px] border border-border bg-card p-6`}>
+  const missing = () => <View class={`${mobile ? "mx-4 min-h-64" : "min-h-96"} items-center justify-center gap-4 rounded-(--radius-card) border border-border bg-card p-6`}>
     <Text class="rounded-full bg-warning-surface px-2 py-1 text-xs font-semibold text-warning">{`Profile ${profile().profileId}`}</Text>
     <Text class="text-xl font-semibold text-center text-foreground" role="header">{t("device.moduleMissingTitle")}</Text>
   </View>;
@@ -181,7 +181,7 @@ export function DeviceScreen(props: {
   </View>;
 
   return <Scroll class={isActive() ? "flex-1" : "hidden"} contentClass="p-5">
-    <View class="w-full max-w-[1280px] self-center gap-5">
+    <View class="w-full max-w-7xl self-center gap-5">
       <If when={module()} else={missing()}>
         <Notice message={props.workspace.connectionError()} tone="destructive" />
         <DeviceHeader alias={profile().alias} model={model()}

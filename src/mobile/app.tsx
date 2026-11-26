@@ -22,6 +22,7 @@ import { createRuntime } from "../runtime";
 import { About, createUpdates, UpdateDialog } from "../settings";
 import { Action, BottomSheet, Notice, Tap } from "../ui/controls";
 import { AppIcon } from "../ui/AppIcon";
+import { MOTION_SLOW_MS } from "../ui/motion";
 import {
   continuousCornerStyle,
   iosChromeBackdrop,
@@ -144,7 +145,7 @@ export function SmartLinkMobile() {
     return () => exports.update(value => value.filter(entry => entry !== item));
   }
   function animateSwitch() {
-    if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(200, "easeInEaseOut", "opacity"));
+    if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(MOTION_SLOW_MS, "easeInEaseOut", "opacity"));
   }
   function showOverview() {
     if (!pushDevice) animateSwitch();
@@ -419,7 +420,7 @@ function DeviceRail(props: {
     <Tap class={`min-w-0 flex-1 flex-row items-center gap-2 px-3 ${ios ? "h-11 rounded-full" : "h-12 rounded-full"} ${props.overview ? "" : "bg-primary/15"}`}
       accessibilityLabel={`${props.t("mobile.deviceList")} · ${shown()?.profile.alias ?? ""}`} onPress={props.onList}>
       <AppIcon name={deviceIcons[type()]} size={20} tone={props.overview ? "muted" : "primary"} />
-      <Text class={`min-w-0 flex-1 text-[13px] font-medium ${props.overview ? "text-foreground" : "text-primary"}`} style={{ numberOfLines: 1 }}>{shown()?.profile.alias ?? ""}</Text>
+      <Text class={`min-w-0 flex-1 text-(length:--text-footnote) font-medium ${props.overview ? "text-foreground" : "text-primary"}`} style={{ numberOfLines: 1 }}>{shown()?.profile.alias ?? ""}</Text>
       <View class="rounded-full bg-muted px-2 py-0.5">
         <Text class="text-xs tabular-nums text-muted-foreground">{props.t("mobile.deviceCountShort", { count: props.sessions.length })}</Text>
       </View>
@@ -436,7 +437,7 @@ function DeviceListRow(props: {
   const online = () => props.session.connectionState === "connected";
   const type = () => identifyDevice(profile().advertisedName, props.locale as never, profile().profileId).type;
   const status = () => fault() ? props.t("device.state.fault") : props.t(`status.${props.session.connectionState}`);
-  return <Tap feedback="wash" class={`min-h-[72px] flex-row items-center gap-3 rounded-(--radius-card) px-2.5 py-2 ${props.selected ? "bg-muted" : ""}`}
+  return <Tap feedback="wash" class={`min-h-18 flex-row items-center gap-3 rounded-(--radius-card) px-2.5 py-2 ${props.selected ? "bg-muted" : ""}`}
     style={continuousCornerStyle}
     accessibilityLabel={`${profile().alias} · ${status()}`} selected={props.selected} onPress={props.onPress}>
     <View class="size-11 items-center justify-center rounded-(--radius-card) bg-primary/10" style={continuousCornerStyle}>
@@ -444,8 +445,8 @@ function DeviceListRow(props: {
       <View class={`absolute -bottom-0.5 -right-0.5 size-3 rounded-full border-2 border-surface ${fault() ? "bg-destructive" : online() ? "bg-success" : "bg-muted-foreground"}`} />
     </View>
     <View class="min-w-0 flex-1 gap-0.5">
-      <Text class="text-[15px] font-medium text-foreground" style={{ numberOfLines: 1 }}>{profile().alias}</Text>
-      <Text class={`text-[13px] ${fault() ? "text-destructive" : "text-muted-foreground"}`}>{status()}</Text>
+      <Text class="text-(length:--text-control) font-medium text-foreground" style={{ numberOfLines: 1 }}>{profile().alias}</Text>
+      <Text class={`text-(length:--text-footnote) ${fault() ? "text-destructive" : "text-muted-foreground"}`}>{status()}</Text>
     </View>
     <If when={props.selected}><Text class="text-xs font-semibold text-primary">{props.t("mobile.currentDevice")}</Text></If>
   </Tap>;

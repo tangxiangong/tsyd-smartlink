@@ -332,8 +332,8 @@ fn health_ring(percent: Prop<Option<f64>>) -> View {
                             .get()
                             .map_or_else(|| "--".to_owned(), |value| value.to_string())
                     })
-                    .text_size(px(28.0))
-                    .font_weight(FontWeight::BOLD)
+                    .text_size(move || px(crate::ui::display_md_size()))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .tabular_nums()
                     .text_color(move || theme().foreground),
                 )

@@ -30,7 +30,7 @@ export function MobileSettings(props: {
   const diagnostics = createDiagnosticsSettings(props.initialized);
   const help = () => helpContent[locale()];
 
-  return <View class="w-full max-w-[640px] self-center gap-6">
+  return <View class="w-full max-w-2xl self-center gap-6">
     <Group title={t("settings.general")}>
       <FormRow label={t("toolbar.language")}
         error={props.preferences.languageSaveFailed() ? t("settings.languageSaveFailed") : undefined}>

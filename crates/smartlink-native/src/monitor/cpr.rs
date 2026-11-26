@@ -8,6 +8,7 @@ use super::{
     heading, section, severity_badge, small_badge, status_badge, tint,
     trend::{TrendLabels, TrendPoint, TrendSeries, chart},
 };
+use crate::ui::{ReadoutSize, card_radius, readout_value, transition_fast};
 
 /// 设备故障的标题、说明与严重程度。
 #[derive(Clone, Debug, PartialEq, JsObject)]
@@ -190,13 +191,10 @@ pub fn CprMonitorPanel(props: CprMonitorPanelProps) -> impl IntoElement {
 }
 
 fn section_heading(label: Prop<SharedString>) -> View {
-    view().flex_row().items_center().child(
-        text(label)
-            .text_size(px(15.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .role(AccessibilityRole::Header)
-            .text_color(move || theme().foreground),
-    )
+    view()
+        .flex_row()
+        .items_center()
+        .child(crate::ui::section_title(label))
 }
 
 fn status_panel(summary: Prop<CprSummary>, narrow: Memo<bool>) -> View {
@@ -295,7 +293,7 @@ fn status_panel(summary: Prop<CprSummary>, narrow: Memo<bool>) -> View {
                             })
                         })
                         .text_2xl()
-                        .font_weight(FontWeight::BOLD)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .tabular_nums(),
                     )
             },
@@ -379,149 +377,112 @@ fn fault_panel(summary: Prop<CprSummary>) -> View {
 
 fn metric_card(
     metric: ReadSignal<CprMetric>,
-    actual_label: Prop<SharedString>,
+    _actual_label: Prop<SharedString>,
     narrow: Memo<bool>,
 ) -> View {
     let compared = computed(move || metric.with(|metric| metric.target.is_some()));
     let is_mode = metric.with_untracked(|metric| metric.reading.id.as_ref() == "mode");
-    section()
-        // 两列时，模式标题占满一行，紧随其后的是实际设备指标。
-        .col_span(move || if is_mode && narrow.get() { 2u16 } else { 1 })
-        .min_w(px(0.0))
-        .min_h(px(112.0))
-        .p(px(14.0))
-        .gap_2()
-        .overflow_hidden()
-        // 正常读数保持中性，只有需要留意或无效的读数使用告警表面。
-        .border_color(move || metric.with(|metric| alert_surface(metric.tone).1))
-        .bg(move || {
-            metric.with(|metric| match metric.tone {
-                MonitorTone::Warning | MonitorTone::Destructive => alert_surface(metric.tone).0,
-                _ => base_surface(),
-            })
-        })
-        .transition_colors()
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .child(when(
-                    move || {
-                        metric.with(|metric| {
-                            !matches!(metric.tone, MonitorTone::Muted | MonitorTone::Primary)
-                        })
-                    },
-                    move || {
-                        view()
-                            .w(px(6.0))
-                            .h(px(6.0))
-                            .rounded_full()
-                            .flex_shrink(0.0)
-                            .bg(move || metric.with(|metric| metric.tone.color()))
-                            .accessible(false)
-                    },
-                ))
-                .child(
-                    copy(move || metric.with(|metric| metric.reading.label.clone()))
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM),
-                ),
-        )
-        .child(when(
-            move || compared.get(),
-            move || {
-                view()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        copy(move || {
-                            metric.with(|metric| {
-                                metric
-                                    .target
-                                    .as_ref()
-                                    .map(|target| target.label.clone())
-                                    .unwrap_or_default()
-                            })
-                        })
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM),
-                    )
-                    .child(
-                        heading(move || {
-                            metric.with(|metric| {
-                                metric
-                                    .target
-                                    .as_ref()
-                                    .map(|target| target.value.clone())
-                                    .unwrap_or_default()
-                            })
-                        })
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || theme().muted_foreground)
-                        .tabular_nums(),
-                    )
-            },
-        ))
-        .child(
-            view()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex_row()
-                .items_center()
-                .style_with(move |style| {
-                    if compared.get() {
-                        style.justify_between()
-                    } else {
-                        style.justify_center()
-                    }
+    transition_fast(
+        section()
+            // 两列时，模式标题占满一行，紧随其后的是实际设备指标。
+            .col_span(move || if is_mode && narrow.get() { 2u16 } else { 1 })
+            .min_w(px(0.0))
+            .min_h(px(112.0))
+            .p(px(14.0))
+            .gap_2()
+            .overflow_hidden()
+            // 正常读数保持中性，只有需要留意或无效的读数使用告警表面。
+            .border_color(move || metric.with(|metric| alert_surface(metric.tone).1))
+            .bg(move || {
+                metric.with(|metric| match metric.tone {
+                    MonitorTone::Warning | MonitorTone::Destructive => alert_surface(metric.tone).0,
+                    _ => base_surface(),
                 })
-                .gap_2()
-                .child(when(
-                    move || compared.get(),
-                    move || {
-                        copy(actual_label)
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                    },
-                ))
-                .child(
+            }),
+    )
+    .child(
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .child(when(
+                move || {
+                    metric.with(|metric| {
+                        !matches!(metric.tone, MonitorTone::Muted | MonitorTone::Primary)
+                    })
+                },
+                move || {
                     view()
-                        .flex_row()
-                        .min_w(px(0.0))
-                        .items_baseline()
-                        .gap(px(3.0))
-                        .child(
-                            heading(move || metric.with(|metric| metric.reading.value.clone()))
-                                .text_size(move || {
-                                    px(if compared.get() {
-                                        23.0
-                                    } else if is_mode {
-                                        29.0
-                                    } else {
-                                        38.0
-                                    })
-                                })
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .tabular_nums(),
-                        )
-                        .child(when(
-                            move || metric.with(|metric| metric.reading.unit.is_some()),
-                            move || {
-                                copy(move || {
-                                    metric.with(|metric| {
-                                        metric.reading.unit.clone().unwrap_or_default()
-                                    })
-                                })
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                            },
-                        )),
-                ),
+                        .w(px(6.0))
+                        .h(px(6.0))
+                        .rounded_full()
+                        .flex_shrink(0.0)
+                        .bg(move || metric.with(|metric| metric.tone.color()))
+                        .accessible(false)
+                },
+            ))
+            .child(
+                copy(move || metric.with(|metric| metric.reading.label.clone()))
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM),
+            ),
+    )
+    // 数值读数固定使用 Secondary 档位（28pt semibold），不因是否存在目标值跳变；模式为文字标签，使用 20pt 避免英文长模式名挤高卡片。
+    .child(view().flex_1().justify_center().child(if is_mode {
+        text(move || metric.with(|metric| metric.reading.value.clone()))
+            .text_xl()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(move || theme().foreground)
+            .into_element()
+    } else {
+        readout_value(
+            move || metric.with(|metric| metric.reading.value.clone()),
+            move || metric.with(|metric| metric.reading.unit.clone()),
+            ReadoutSize::Secondary,
         )
+        .into_element()
+    }))
+    .child(when(
+        move || compared.get(),
+        move || {
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .pt_1()
+                .border_t_1()
+                .border_color(move || theme().border.opacity(0.6))
+                .child(
+                    copy(move || {
+                        metric.with(|metric| {
+                            metric
+                                .target
+                                .as_ref()
+                                .map(|target| target.label.clone())
+                                .unwrap_or_default()
+                        })
+                    })
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM),
+                )
+                .child(
+                    text(move || {
+                        metric.with(|metric| {
+                            metric
+                                .target
+                                .as_ref()
+                                .map(|target| target.value.clone())
+                                .unwrap_or_default()
+                        })
+                    })
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(move || theme().muted_foreground)
+                    .tabular_nums(),
+                )
+        },
+    ))
 }
 
 fn sensor_card(sensor: ReadSignal<CprSensor>) -> View {
@@ -545,13 +506,12 @@ fn sensor_card(sensor: ReadSignal<CprSensor>) -> View {
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .rounded(px(16.0))
+                .rounded(card_radius)
                 .border_1()
                 .border_color(move || color().opacity(0.25))
                 .bg(move || color().opacity(0.1))
                 .child(
                     heading(move || sensor.with(|sensor| sensor.marker.clone()))
-                        .font_weight(FontWeight::BOLD)
                         .text_color(color),
                 ),
         )
@@ -597,29 +557,11 @@ fn sensor_card(sensor: ReadSignal<CprSensor>) -> View {
                     |reading, _| {
                         view()
                             .gap_1()
-                            .child(
-                                view()
-                                    .flex_row()
-                                    .items_baseline()
-                                    .gap_1()
-                                    .child(
-                                        heading(move || {
-                                            reading.with(|reading| reading.value.clone())
-                                        })
-                                        .text_2xl()
-                                        .font_weight(FontWeight::BOLD)
-                                        .tabular_nums(),
-                                    )
-                                    .child(
-                                        copy(move || {
-                                            reading.with(|reading| {
-                                                reading.unit.clone().unwrap_or_default()
-                                            })
-                                        })
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD),
-                                    ),
-                            )
+                            .child(readout_value(
+                                move || reading.with(|reading| reading.value.clone()),
+                                move || reading.with(|reading| reading.unit.clone()),
+                                ReadoutSize::Secondary,
+                            ))
                             .child(
                                 copy(move || reading.with(|reading| reading.label.clone()))
                                     .text_xs()

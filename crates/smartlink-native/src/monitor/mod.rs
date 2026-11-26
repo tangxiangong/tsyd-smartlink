@@ -10,6 +10,12 @@ pub use pump::{InfusionMonitorPanel, SyringeMonitorPanel};
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
+use crate::ui::{
+    BadgeSize, BadgeVariant, ReadoutSize, Tone, badge as ui_badge, heading as ui_heading,
+    muted as ui_muted, notice as ui_notice, panel as ui_panel, readout_value,
+    status_badge as ui_status_badge, surface as ui_surface, tint as ui_tint,
+};
+
 /// 各设备监护页共用的指标属性。
 #[derive(Clone, Debug, PartialEq, Props)]
 pub struct MonitorMetricProps {
@@ -27,48 +33,37 @@ pub struct MonitorMetricProps {
 #[component]
 pub fn MonitorMetric(props: MonitorMetricProps) -> impl IntoElement {
     let value = props.value;
-    view()
+    let unit = props.unit;
+    ui_panel()
         .flex_1()
         .min_w(px(0.0))
         .gap_2()
         .p_3()
-        .rounded(move || theme().radius)
-        .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().card)
         .child(
             text(move || props.label.get())
-                .text_sm()
-                .text_color(move || theme().muted_foreground),
-        )
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap_1()
-                .child(
-                    text(move || value.get())
-                        .text_size(px(28.0))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(move || theme().foreground),
-                )
-                .child(
-                    text(move || {
-                        if props.value.get().as_ref() == "--" {
-                            SharedString::default()
-                        } else {
-                            props.unit.get().unwrap_or_default()
-                        }
-                    })
-                    .text_sm()
-                    .text_color(move || theme().muted_foreground),
-                ),
-        )
-        .child(
-            text(move || props.detail.get().unwrap_or_default())
                 .text_xs()
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(move || theme().muted_foreground),
         )
+        .child(readout_value(
+            move || value.get(),
+            move || {
+                if value.get().as_ref() == "--" {
+                    None
+                } else {
+                    unit.get()
+                }
+            },
+            ReadoutSize::Secondary,
+        ))
+        .child(when(
+            move || props.detail.with(|d| d.as_ref().is_some_and(|s| !s.is_empty())),
+            move || {
+                text(move || props.detail.get().unwrap_or_default())
+                    .text_xs()
+                    .text_color(move || theme().muted_foreground)
+            },
+        ))
 }
 
 /// 一组监护视图复用的读数。
@@ -97,7 +92,7 @@ pub struct ReadingLine {
     pub value: SharedString,
 }
 
-/// 状态提示的主题色。
+/// 状态提示的主题色（保持对外 PropEnum 名称兼容）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, PropEnum)]
 pub enum MonitorTone {
     /// 设备尚未运行或未提供数据。
@@ -115,17 +110,22 @@ pub enum MonitorTone {
     Info,
 }
 
+impl From<MonitorTone> for Tone {
+    fn from(value: MonitorTone) -> Self {
+        match value {
+            MonitorTone::Muted => Self::Muted,
+            MonitorTone::Primary => Self::Primary,
+            MonitorTone::Success => Self::Success,
+            MonitorTone::Warning => Self::Warning,
+            MonitorTone::Destructive => Self::Destructive,
+            MonitorTone::Info => Self::Info,
+        }
+    }
+}
+
 impl MonitorTone {
     fn color(self) -> AdaptiveColor {
-        let theme = theme();
-        match self {
-            Self::Muted => theme.muted_foreground,
-            Self::Primary => theme.primary,
-            Self::Success => theme.color("success").unwrap_or(theme.primary),
-            Self::Warning => theme.color("warning").unwrap_or(theme.foreground),
-            Self::Destructive => theme.destructive,
-            Self::Info => theme.color("info").unwrap_or(theme.primary),
-        }
+        Tone::from(self).color()
     }
 }
 
@@ -139,173 +139,69 @@ pub struct StatusText {
 }
 
 fn section() -> View {
-    view()
-        .gap_3()
-        .p_4()
-        .rounded(move || {
-            let theme = theme();
-            theme.number("radius-card").map(px).unwrap_or(theme.radius)
-        })
-        .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().card)
+    ui_panel().gap_3().p_4()
 }
 
 fn heading(label: impl IntoReactive<SharedString>) -> Text {
-    text(label)
-        .text_base()
-        .font_weight(FontWeight::BOLD)
-        .text_color(move || theme().foreground)
+    ui_heading(label)
 }
 
 fn copy(value: impl IntoReactive<SharedString>) -> Text {
-    text(value)
-        .text_sm()
-        .text_color(move || theme().muted_foreground)
+    ui_muted(value)
 }
 
-/// 按主题分别合成浅色填充，避免直接透出下方不同的工作区材料。
 fn tint(base: AdaptiveColor, accent: AdaptiveColor, opacity: f32) -> AdaptiveColor {
-    AdaptiveColor::new(
-        base.light.blend(accent.light.opacity(opacity)),
-        base.dark.blend(accent.dark.opacity(opacity)),
-    )
+    ui_tint(base, accent, opacity)
 }
 
 fn base_surface() -> AdaptiveColor {
-    let theme = theme();
-    theme.color("surface").unwrap_or(theme.card)
+    ui_surface()
 }
 
 fn badge(status: impl Fn() -> StatusText + Copy + 'static) -> View {
-    badge_body(status, false, false)
-}
-
-fn small_badge(status: impl Fn() -> StatusText + Copy + 'static) -> View {
-    badge_body(status, false, true)
-}
-
-fn status_badge(status: impl Fn() -> StatusText + Copy + 'static) -> View {
-    badge_body(status, true, false)
-}
-
-fn badge_body(status: impl Fn() -> StatusText + Copy + 'static, dot: bool, small: bool) -> View {
-    let tone = move || status().tone;
-    // 旧徽标的语义色在 Oklab 中混合，中性色填充使用 sRGB。
-    let mix = move |weight| {
-        let base = base_surface();
-        let accent = if tone() == MonitorTone::Muted {
-            theme().foreground
-        } else {
-            tone().color()
-        };
-        AdaptiveColor::new(
-            accent.light.mix_oklab(base.light, weight),
-            accent.dark.mix_oklab(base.dark, weight),
-        )
-    };
-    badge_frame()
-        .min_h(px(if small { 20.0 } else { 24.0 }))
-        .px(px(if small { 9.0 } else { 11.0 }))
-        .gap(px(6.0))
-        .border_color(move || mix(0.1))
-        .bg(move || {
-            if tone() == MonitorTone::Muted {
-                tint(base_surface(), theme().foreground, 0.08)
-            } else {
-                mix(0.08)
-            }
-        })
-        .map(|frame| {
-            if dot {
-                // 状态点沿用设备状态色，并由同一徽标的文字说明状态。
-                frame.child(
-                    view()
-                        .size(px(6.0))
-                        .flex_none()
-                        .rounded_full()
-                        .bg(move || tone().color()),
-                )
-            } else {
-                frame
-            }
-        })
-        .child(
-            badge_label(move || status().label)
-                .text_size(px(if small { 12.0 } else { 14.0 }))
-                .text_color(move || tone().color()),
-        )
-}
-
-fn severity_badge(status: impl Fn() -> StatusText + Copy + 'static) -> View {
-    let tone = move || status().tone;
-    badge_frame()
-        .bg(move || tone().color())
-        .border_color(move || tone().color())
-        .child(
-            badge_label(move || status().label)
-                .font_weight(FontWeight::BOLD)
-                .text_color(move || {
-                    let theme = theme();
-                    theme
-                        .color(if tone() == MonitorTone::Warning {
-                            "warning-foreground"
-                        } else {
-                            "destructive-foreground"
-                        })
-                        .unwrap_or(theme.card)
-                }),
-        )
-}
-
-fn badge_frame() -> View {
-    view()
-        .flex_none()
-        .min_h(px(20.0))
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .rounded(move || theme().radius)
-        .border_1()
-        .px(px(9.0))
-}
-
-fn badge_label(value: impl IntoReactive<SharedString>) -> Text {
-    text(value).text_xs().font_weight(FontWeight::SEMIBOLD)
-}
-
-/// 设备告警与其他工作区提示使用同一组明暗主题表面和边框。
-fn alert_surface(tone: MonitorTone) -> (AdaptiveColor, AdaptiveColor) {
-    let theme = theme();
-    let (surface, border) = match tone {
-        MonitorTone::Warning => ("warning-surface", "warning-border"),
-        MonitorTone::Destructive => ("error-surface", "error-border"),
-        _ => return (theme.card, theme.border),
-    };
-    (
-        theme.color(surface).unwrap_or(theme.card),
-        theme.color(border).unwrap_or(theme.border),
+    ui_badge(
+        move || status().label,
+        move || Tone::from(status().tone),
+        BadgeVariant::Tinted,
+        BadgeSize::Md,
     )
 }
 
+fn small_badge(status: impl Fn() -> StatusText + Copy + 'static) -> View {
+    ui_badge(
+        move || status().label,
+        move || Tone::from(status().tone),
+        BadgeVariant::Tinted,
+        BadgeSize::Sm,
+    )
+}
+
+fn status_badge(status: impl Fn() -> StatusText + Copy + 'static) -> View {
+    ui_status_badge(move || status().label, move || Tone::from(status().tone))
+}
+
+fn severity_badge(status: impl Fn() -> StatusText + Copy + 'static) -> View {
+    ui_badge(
+        move || status().label,
+        move || Tone::from(status().tone),
+        BadgeVariant::Solid,
+        BadgeSize::Sm,
+    )
+}
+
+fn alert_surface(tone: MonitorTone) -> (AdaptiveColor, AdaptiveColor) {
+    Tone::from(tone).alert_surface()
+}
+
 fn notice(status: impl Fn() -> Option<StatusText> + Copy + 'static) -> AnyElement {
-    let tone = move || status().map_or(MonitorTone::Muted, |status| status.tone);
+    let tone = move || status().map_or(Tone::Muted, |status| Tone::from(status.tone));
     when(
         move || status().is_some(),
         move || {
-            view()
-                .rounded(move || theme().radius)
-                .border_1()
-                .border_color(move || alert_surface(tone()).1)
-                .bg(move || alert_surface(tone()).0)
-                .px_3()
-                .py_2()
-                .role(AccessibilityRole::Alert)
-                .child(
-                    text(move || status().map(|status| status.label).unwrap_or_default())
-                        .text_sm()
-                        .text_color(move || theme().foreground),
-                )
+            ui_notice(
+                move || status().map(|status| status.label).unwrap_or_default(),
+                tone,
+            )
         },
     )
     .into_element()

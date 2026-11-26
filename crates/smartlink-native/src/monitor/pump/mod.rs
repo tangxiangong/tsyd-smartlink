@@ -420,7 +420,7 @@ fn treatment_stage(reading: Memo<PumpReading>, diagram: View, syringe: bool) -> 
 fn rate_readout(reading: Memo<Option<MetricReading>>, centered: bool) -> View {
     view()
         .when(centered, |rate| rate.items_center())
-        .gap(px(3.5))
+        .gap_1()
         .child(
             copy(move || {
                 reading.with(|reading| {
@@ -433,37 +433,18 @@ fn rate_readout(reading: Memo<Option<MetricReading>>, centered: bool) -> View {
             .text_xs()
             .font_weight(FontWeight::MEDIUM),
         )
-        .child(
-            view()
-                .flex_row()
-                .items_baseline()
-                .gap(px(3.5))
-                .child(
-                    heading(move || {
-                        reading.with(|reading| {
-                            reading
-                                .as_ref()
-                                .map(|reading| reading.value.clone())
-                                .unwrap_or_default()
-                        })
-                    })
-                    .text_size(px(30.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .tabular_nums(),
-                )
-                .child(
-                    copy(move || {
-                        reading.with(|reading| {
-                            reading
-                                .as_ref()
-                                .and_then(|reading| reading.unit.clone())
-                                .unwrap_or_default()
-                        })
-                    })
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM),
-                ),
-        )
+        .child(crate::ui::readout_value(
+            move || {
+                reading.with(|reading| {
+                    reading
+                        .as_ref()
+                        .map(|reading| reading.value.clone())
+                        .unwrap_or_default()
+                })
+            },
+            move || reading.with(|reading| reading.as_ref().and_then(|reading| reading.unit.clone())),
+            crate::ui::ReadoutSize::Primary,
+        ))
 }
 
 fn temperatures(reading: Memo<PumpReading>) -> View {
@@ -544,7 +525,7 @@ fn countdown(
                 let value = reported();
                 if value.is_empty() { "--".into() } else { value }
             })
-            .text_2xl()
+            .text_size(move || px(crate::ui::display_md_size()))
             .font_weight(FontWeight::SEMIBOLD)
             .tabular_nums(),
         )

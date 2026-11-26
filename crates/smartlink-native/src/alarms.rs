@@ -1,11 +1,18 @@
 //! 按旧版呈现右下报警历史和重叠提醒，由会话状态处理关闭、清除和通知。
 
 use nsh_base::theme;
-use nsh_core::{PointerEvents, prelude::*};
+use nsh_core::{
+    PointerEvents,
+    element::{Animation, Timing},
+    prelude::*,
+};
 
 use crate::{
     platform::control_target_size,
-    shell::{ButtonStyle, action as shell_action},
+    ui::{
+        BadgeSize, BadgeVariant, ButtonStyle, MOTION_BASE_MS, Tone, badge,
+        button as shell_action, caption, control_radius,
+    },
 };
 
 /// 一条报警历史的显示内容。
@@ -111,6 +118,13 @@ pub fn AlarmHistoryContent(
                         let error = move || {
                             row.with(|value| value.as_ref().is_some_and(|value| value.error))
                         };
+                        let tone = move || {
+                            if error() {
+                                Tone::Destructive
+                            } else {
+                                Tone::Warning
+                            }
+                        };
                         view().pb(px(6.0)).child(
                             view()
                                 .flex_row()
@@ -120,12 +134,12 @@ pub fn AlarmHistoryContent(
                                 .gap_2()
                                 .px(px(10.0))
                                 .py_2()
-                                .rounded(px(6.0))
+                                .rounded(control_radius)
                                 .border_1()
-                                .border_color(move || severity_color(error()).opacity(0.35))
+                                .border_color(move || tone().color().opacity(0.35))
                                 .bg(move || theme().muted)
                                 .child(
-                                    severity_tag(
+                                    badge(
                                         move || {
                                             row.with(|value| {
                                                 value
@@ -134,7 +148,9 @@ pub fn AlarmHistoryContent(
                                                     .unwrap_or_default()
                                             })
                                         },
-                                        error,
+                                        tone,
+                                        BadgeVariant::Tinted,
+                                        BadgeSize::Sm,
                                     )
                                     .min_w(px(57.6)),
                                 )
@@ -162,7 +178,7 @@ pub fn AlarmHistoryContent(
                                                             .unwrap_or_default()
                                                     })
                                                 })
-                                                .text_size(px(11.0))
+                                                .text_xs()
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .number_of_lines(1)
                                                 .text_color(move || theme().primary)
@@ -306,6 +322,23 @@ pub fn AlarmNoticeList(
             |row| row.key.clone(),
             move |row, index| {
                 let error = move || row.with(|value| value.error);
+                let tone = move || {
+                    if error() {
+                        Tone::Destructive
+                    } else {
+                        Tone::Warning
+                    }
+                };
+                let enter_y = animated_value(if reduce_motion() { 0.0 } else { -8.0 });
+                if !reduce_motion() {
+                    let slide = Animation::timing(
+                        &enter_y,
+                        0.0,
+                        Timing::new(MOTION_BASE_MS, Easing::EaseOut),
+                    );
+                    let _ = slide.start();
+                    cleanup(move || slide.stop());
+                }
                 view()
                     // 提醒共用网格单元，当前可见卡片的高度随布局自动更新。
                     .col_start(1_i16)
@@ -315,15 +348,16 @@ pub fn AlarmNoticeList(
                     .z_index(move || 3 - index.get() as i32)
                     .scale(move || 1.0_f32 - index.get() as f32 * 0.035)
                     .opacity(move || 1.0_f32 - index.get() as f32 * 0.08)
+                    .bind_translate_y(&enter_y)
                     .flex_row()
                     .min_w(px(0.0))
                     .items_center()
                     .gap_2()
                     .px_4()
                     .py(px(10.0))
-                    .rounded(move || theme().radius)
+                    .rounded(control_radius)
                     .border_1()
-                    .border_color(move || severity_color(error()).opacity(0.45))
+                    .border_color(move || tone().color().opacity(0.45))
                     .bg(move || theme().card)
                     .shadow_lg()
                     .pointer_events(PointerEvents::BoxNone)
@@ -334,9 +368,9 @@ pub fn AlarmNoticeList(
                         view()
                             .absolute()
                             .inset_0()
-                            .rounded(move || theme().radius)
+                            .rounded(control_radius)
                             .bg(move || {
-                                severity_color(error()).opacity(if error() { 0.10 } else { 0.12 })
+                                tone().color().opacity(if error() { 0.10 } else { 0.12 })
                             })
                             .app_class(move || {
                                 error().then(|| "animate-pulse motion-reduce:animate-none".into())
@@ -344,9 +378,11 @@ pub fn AlarmNoticeList(
                             .pointer_events(PointerEvents::None)
                             .accessible(false),
                     )
-                    .child(severity_tag(
+                    .child(badge(
                         move || row.with(|value| value.severity.clone()),
-                        error,
+                        tone,
+                        BadgeVariant::Tinted,
+                        BadgeSize::Sm,
                     ))
                     .child(
                         view()
@@ -406,49 +442,6 @@ pub fn AlarmNoticeList(
         ))
 }
 
-fn severity_tag(
-    label: impl IntoReactive<SharedString>,
-    error: impl Fn() -> bool + Copy + 'static,
-) -> View {
-    view()
-        .flex_shrink(0.0)
-        .items_center()
-        .rounded_full()
-        .px_2()
-        .py(px(2.0))
-        .bg(move || severity_surface(error()))
-        .child(
-            text(label)
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || severity_color(error())),
-        )
-}
-
 fn muted_text(label: impl IntoReactive<SharedString>) -> Text {
-    text(label)
-        .text_xs()
-        .text_color(move || theme().muted_foreground)
-}
-
-fn severity_color(error: bool) -> AdaptiveColor {
-    let theme = theme();
-    if error {
-        theme.destructive
-    } else {
-        theme.color("warning").unwrap_or(theme.foreground)
-    }
-}
-
-fn severity_surface(error: bool) -> AdaptiveColor {
-    let theme = theme();
-    if error {
-        theme
-            .color("error-surface")
-            .unwrap_or_else(|| theme.destructive.opacity(0.14))
-    } else {
-        theme
-            .color("warning-surface")
-            .unwrap_or_else(|| severity_color(false).opacity(0.14))
-    }
+    caption(label)
 }

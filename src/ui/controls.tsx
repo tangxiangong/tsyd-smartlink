@@ -25,6 +25,14 @@ import { DateTimePicker, SegmentedControl } from "nsh/mobile";
 import { NativeSpinner } from "tsyd-smartlink/native";
 import { AppIcon, type AppIconName, type Tone } from "./AppIcon";
 import {
+  transitionAllFast,
+  transitionColorsBase,
+  transitionColorsFast,
+  transitionOpacityBase,
+  transitionTransformBase,
+} from "./motion";
+import type { SignalLevel } from "../lib/signal";
+import {
   androidRipple,
   appleLiquidGlass,
   compactDialogBackdropClass,
@@ -43,16 +51,19 @@ import {
   windowsBlurBackdrop,
 } from "./appearance";
 
-/** 手机端按 iOS 44pt / Android 48dp 的触控尺寸放大控件，桌面端按平台规范匹配（Linux 34px / macOS & Windows 32px）。 */
+/** 手机端按 iOS 44pt / Android 48dp 的触控尺寸放大控件，桌面端通过主题令牌统一尺寸与字号。 */
 export const mobile = !platform.desktop;
-export const touchTargetHeight = isAndroid ? "min-h-12" : "min-h-11";
-const press = "active:opacity-75 focus-visible:border-ring disabled:opacity-45 transition-colors duration-150 motion-reduce:transition-none";
-const controlHeight = isAndroid ? "h-12" : mobile ? "h-11" : isLinux ? "h-[34px]" : "h-8";
-const iconControlWidth = isAndroid ? "w-12" : mobile ? "w-11" : isLinux ? "w-[34px]" : "w-8";
-const button = `flex-row shrink-0 items-center justify-center gap-2 rounded-(--radius) border border-transparent ${
-  mobile ? `${touchTargetHeight} px-4` : isLinux ? "h-[34px] px-3.5" : "h-8 px-3"
-}`;
-const controlText = mobile ? "text-[15px]" : "text-sm";
+export const touchTargetHeight = "min-h-(--control-h)";
+const controlFocus = "focus-visible:border-ring disabled:opacity-45";
+const pressButton = `${controlFocus} ${transitionAllFast} active:scale-(--press-scale) motion-reduce:active:scale-100`;
+const pressIconButton = `${controlFocus} ${transitionAllFast} active:scale-(--icon-press-scale) motion-reduce:active:scale-100`;
+const pressSurface = `${controlFocus} ${transitionColorsFast}`;
+const controlHeight = "h-(--control-h)";
+const controlHeightSm = "h-(--control-h-sm)";
+const iconControlSize = "h-(--control-h) w-(--control-h)";
+const iconControlSizeSm = "h-(--control-h-sm) w-(--control-h-sm)";
+const buttonBase = `flex-row shrink-0 items-center justify-center gap-2 rounded-(--radius) border border-transparent`;
+const controlText = "text-(length:--text-control)";
 const choicePopupFrame = appleLiquidGlass
   ? "rounded-(--radius-dialog) shadow-lg"
   : `rounded-(--radius-card) ${floatingSurfaceBorderClass} ${isWindows ? "shadow-lg" : "shadow-md"}`;
@@ -62,18 +73,46 @@ const choiceSelection = isMacos
   : isWindows
     ? "group selected:font-semibold selected:bg-muted/70"
     : "selected:text-primary";
-const choiceTrigger = `w-full flex-row ${controlHeight} items-center justify-between gap-2 rounded-(--radius-field) border border-input bg-action-surface px-2.5 hover:bg-muted ${press}`;
+const choiceTrigger = `w-full flex-row ${controlHeight} items-center justify-between gap-2 rounded-(--radius-field) border border-input bg-action-surface px-2.5 hover:bg-action-surface-hover active:bg-action-surface-pressed ${pressSurface}`;
 const variants = {
-  primary: { surface: "bg-primary hover:opacity-90", text: "text-primary-foreground", icon: "primary-foreground" },
-  quiet: { surface: "bg-transparent hover:bg-muted selected:bg-muted", text: "text-foreground", icon: "foreground" },
+  primary: { surface: "bg-primary hover:bg-primary-hover active:bg-primary-pressed", text: "text-primary-foreground", icon: "primary-foreground" },
+  quiet: { surface: "bg-transparent hover:bg-foreground/7 active:bg-foreground/12 selected:bg-foreground/9", text: "text-foreground", icon: "foreground" },
   // 手机端的次要按钮与 iOS / Android 的灰底按钮一致，不画描边。
-  outline: { surface: mobile ? "bg-action-surface" : "border-border bg-action-surface hover:bg-muted", text: "text-foreground", icon: "foreground" },
-  danger: { surface: "bg-destructive hover:opacity-90", text: "text-destructive-foreground", icon: "destructive-foreground" },
-  "danger-outline": { surface: mobile ? "bg-action-surface" : "border-border bg-action-surface hover:bg-muted", text: "text-destructive", icon: "destructive" },
+  outline: {
+    surface: mobile
+      ? "bg-action-surface active:bg-action-surface-pressed"
+      : "border-border bg-action-surface hover:bg-action-surface-hover active:bg-action-surface-pressed",
+    text: "text-foreground",
+    icon: "foreground",
+  },
+  danger: { surface: "bg-destructive hover:bg-destructive-hover active:bg-destructive-pressed", text: "text-destructive-foreground", icon: "destructive-foreground" },
+  "danger-outline": {
+    surface: mobile
+      ? "bg-action-surface active:bg-action-surface-pressed"
+      : "border-border bg-action-surface hover:bg-action-surface-hover active:bg-action-surface-pressed",
+    text: "text-destructive",
+    icon: "destructive",
+  },
 } as const;
 const tones: Record<Tone, string> = {
   muted: "text-muted-foreground", primary: "text-primary", success: "text-success",
   warning: "text-warning", destructive: "text-destructive", info: "text-info",
+};
+const tintedBadgeSurfaces: Record<Tone, string> = {
+  muted: "border-border/60 bg-muted",
+  primary: "border-primary/20 bg-primary/12",
+  success: "border-success/20 bg-success/12",
+  warning: "border-warning/20 bg-warning-surface",
+  destructive: "border-destructive/20 bg-error-surface",
+  info: "border-info/20 bg-info/12",
+};
+const solidBadgeStyles: Record<Tone, { surface: string; text: string }> = {
+  muted: { surface: "border-border bg-muted", text: "text-foreground" },
+  primary: { surface: "border-primary bg-primary", text: "text-primary-foreground" },
+  success: { surface: "border-success bg-success", text: "text-primary-foreground" },
+  warning: { surface: "border-warning bg-warning", text: "text-warning-foreground" },
+  destructive: { surface: "border-destructive bg-destructive", text: "text-destructive-foreground" },
+  info: { surface: "border-info bg-info", text: "text-primary-foreground" },
 };
 
 const spinnerTrackOpacity = {
@@ -100,6 +139,7 @@ export function Action(props: {
   accessibilityLabel?: string;
   onPress: () => void;
   variant?: keyof typeof variants;
+  size?: "sm" | "md";
   icon?: AppIconName;
   iconOnly?: boolean;
   disabled?: boolean;
@@ -112,7 +152,13 @@ export function Action(props: {
   const iconTone = () => iconDanger() ? "destructive" : appearance().icon;
   const surface = () => isAndroid && props.variant === "quiet" && props.selected
     ? "bg-muted" : appearance().surface;
-  const classes = () => `${button} ${iconDanger() ? "bg-transparent hover:bg-destructive/10" : surface()} ${props.iconOnly ? `${iconControlWidth} px-0` : ""} ${props.class ?? ""}`;
+  const sizeClass = () => {
+    const compact = props.size === "sm";
+    if (props.iconOnly) return compact ? `${iconControlSizeSm} px-0` : `${iconControlSize} px-0`;
+    if (compact) return `${controlHeightSm} px-2.5`;
+    return `${controlHeight} ${mobile ? "px-4" : isLinux ? "px-3.5" : "px-3"}`;
+  };
+  const classes = () => `${buttonBase} ${sizeClass()} ${iconDanger() ? "bg-transparent hover:bg-destructive/10 active:bg-destructive/16" : surface()} ${props.class ?? ""}`;
   const content = () => <>
     <If when={props.busy}><Spinner tone={iconTone()} /></If>
     <If when={props.busy ? undefined : props.icon}>{name => <AppIcon name={name()} size={16} tone={iconTone()} />}</If>
@@ -126,7 +172,7 @@ export function Action(props: {
       selected={props.selected} onPress={props.onPress}>{content()}</Tap>;
   }
   return (
-    <Button class={`${classes()} ${press}`}
+    <Button class={`${classes()} ${props.iconOnly ? pressIconButton : pressButton}`}
       style={continuousCornerStyle}
       accessibilityLabel={props.accessibilityLabel ?? props.label} disabled={props.disabled || props.busy}
       selected={props.selected} onPress={props.onPress}
@@ -151,14 +197,14 @@ export function Tap(props: {
   disabled?: boolean;
   selected?: boolean;
   expanded?: boolean;
-  /** `opacity`：按下变淡（默认）；`wash`：按下铺底色，用于列表行。 */
-  feedback?: "opacity" | "wash";
+  /** `surface`：按下加深底色（默认）；`wash`：按下铺底色，用于列表行与卡片（不缩放）。 */
+  feedback?: "opacity" | "wash" | "surface";
   class?: string;
   style?: StyleProp<ViewStyle>;
   children?: JSX.Element;
 }) {
-  const base = "border border-transparent focus-visible:border-ring transition-colors duration-150 motion-reduce:transition-none";
-  const feedback = () => props.feedback === "wash" ? "active:bg-muted" : "active:opacity-75";
+  const base = `border border-transparent focus-visible:border-ring ${transitionColorsFast}`;
+  const feedback = () => props.feedback === "wash" ? "active:bg-muted" : "active:bg-foreground/10";
   if (isAndroid || props.expanded !== undefined) {
     return <View class={`${base} ${isAndroid ? "" : feedback()} ${props.disabled ? "opacity-45" : ""} ${props.class ?? ""}`}
       style={props.style} role="button" accessible focusable={!props.disabled}
@@ -199,9 +245,42 @@ export function Copy(props: { text: string; tone?: Tone; small?: boolean }) {
   return <Text class={`${props.small ? "text-xs" : "text-sm"} ${tones[props.tone ?? "muted"]}`}>{props.text}</Text>;
 }
 
-export function Badge(props: { label: string; tone?: Tone }) {
-  return <View class="shrink-0 self-start rounded-full border border-border bg-card px-2.5 py-0.5">
-    <Text class={`text-xs font-semibold ${tones[props.tone ?? "muted"]}`}>{props.label}</Text>
+export function Badge(props: {
+  label: string;
+  tone?: Tone;
+  variant?: "neutral" | "tinted" | "solid";
+  size?: "sm" | "md";
+}) {
+  const tone = () => props.tone ?? "muted";
+  const variant = () => props.variant ?? "tinted";
+  const frameClass = () => {
+    const pad = props.size === "md" ? "min-h-6 px-2.5 py-0.5" : "min-h-5 px-2 py-0.5";
+    const style = variant() === "solid"
+      ? solidBadgeStyles[tone()].surface
+      : variant() === "neutral"
+        ? "border-border bg-card"
+        : tintedBadgeSurfaces[tone()];
+    return `shrink-0 self-start items-center justify-center rounded-full border ${pad} ${style}`;
+  };
+  const textClass = () => variant() === "solid" ? solidBadgeStyles[tone()].text : tones[tone()];
+  return <View class={frameClass()}>
+    <Text class={`text-xs font-semibold ${textClass()}`}>{props.label}</Text>
+  </View>;
+}
+
+const signalBarCount: Record<SignalLevel, number> = { weak: 1, medium: 2, strong: 3, unknown: 0 };
+
+/** 蓝牙信号格：常态单色前景，仅弱信号标 warning，避免把主色当作状态色。 */
+export function SignalBars(props: { level: SignalLevel; label?: string; decorative?: boolean; tooltip?: JSX.Element }) {
+  const strength = () => signalBarCount[props.level];
+  const color = () => props.level === "weak" ? "bg-warning" : props.level === "unknown" ? "bg-muted-foreground" : "bg-foreground/85";
+  return <View class="shrink-0 flex-row items-end gap-0.5"
+    accessible={props.decorative ? false : true}
+    accessibilityLabel={props.decorative ? undefined : props.label}
+    tooltip={props.tooltip}>
+    <Each of={[5, 8.5, 12]}>{(height, index) => <View
+      class={`w-0.5 rounded-full ${color()} ${index() < strength() ? "" : "opacity-20"}`}
+      style={{ height: height() }} />}</Each>
   </View>;
 }
 
@@ -231,12 +310,12 @@ export function Field(props: {
   autoComplete?: "off" | "one-time-code";
 }) {
   const heightAndPad = isAndroid
-    ? "h-14 px-3.5 text-base"
+    ? "h-14 px-3.5 text-(length:--text-body)"
     : isIos
-      ? "h-11 px-3 text-[17px]"
+      ? "h-(--control-h) px-3 text-(length:--text-body)"
       : isLinux
-        ? "h-[34px] px-3 text-sm"
-        : "h-8 px-2.5 text-sm";
+        ? "h-(--control-h) px-3 text-(length:--text-control)"
+        : "h-(--control-h) px-2.5 text-(length:--text-control)";
   const borderClass = () => props.error
     ? "border border-destructive focus:border-destructive"
     : isWindows
@@ -246,7 +325,7 @@ export function Field(props: {
         : "border border-input focus:border-ring";
   return <View class="min-w-0 gap-1">
     <Text class={`text-xs font-medium ${props.error ? "text-destructive" : "text-muted-foreground"}`}>{props.label}</Text>
-    <Input class={`${heightAndPad} w-full rounded-(--radius-field) ${borderClass()} bg-surface text-foreground disabled:opacity-45 transition-colors duration-150 motion-reduce:transition-none`}
+    <Input class={`${heightAndPad} w-full rounded-(--radius-field) ${borderClass()} bg-surface text-foreground disabled:opacity-45 ${transitionColorsFast}`}
       accessibilityLabel={props.label} value={props.value} placeholder={props.placeholder} disabled={props.disabled} readonly={props.disabled}
       masked={props.masked} keyboardType={props.numeric ? "number-pad" : "default"} autoComplete={props.autoComplete ?? "off"}
       autoCapitalize="none" autoCorrect={false} maxLength={props.maxLength} autoFocus={props.autoFocus}
@@ -255,8 +334,10 @@ export function Field(props: {
 }
 
 function renderMacChoice(item: SelectEntry) {
-  return <View class="min-w-0 flex-1 flex-row items-center gap-1">
-    <Text class="w-4 shrink-0 text-center font-semibold opacity-0 group-selected:opacity-100" accessible={false}>✓</Text>
+  return <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
+    <View class="w-4 shrink-0 items-center justify-center opacity-0 group-selected:opacity-100" accessible={false}>
+      <AppIcon name="check" size={14} tone="foreground" />
+    </View>
     <Text class="min-w-0 flex-1">{item.title}</Text>
   </View>;
 }
@@ -317,7 +398,7 @@ export function Choice(props: ChoiceProps) {
       class="w-full" disabled={props.disabled} onOpen={props.onOpen}
       popupClass={`${choicePopupFrame} ${floatingSurfaceClass} p-1`} popupStyle={floatingSurfaceStyle}
       backdropClass={mobile ? "bg-overlay" : undefined}
-      itemClass={`${choiceItemHeight} rounded-(--radius) px-2 ${controlText} text-foreground focus:bg-muted ${choiceSelection} disabled:opacity-45 transition-colors duration-150 motion-reduce:transition-none`}
+      itemClass={`${choiceItemHeight} rounded-(--radius) px-2 ${controlText} text-foreground focus:bg-muted ${choiceSelection} disabled:opacity-45 ${transitionColorsFast}`}
       renderItem={isMacos ? renderMacChoice : isWindows ? renderWindowsChoice : undefined}
       onChange={event => { if (event.value !== null) props.onChange(event.value); }}
       trigger={<View class={choiceTrigger} style={continuousCornerStyle}>{triggerContent()}</View>} />}
@@ -333,16 +414,18 @@ function AndroidChoiceMenu(props: Pick<ChoiceProps, "items" | "value" | "disable
   effect(() => { if (props.disabled) open.set(false); });
 
   return <Popover open={open()} onOpenChange={event => open.set(event.open)} align="start" offset={4}
-    popupClass="min-w-48 max-w-72 rounded-(--radius-card) border border-border bg-popover p-1 shadow-md transition-opacity duration-150 motion-reduce:transition-none"
+    popupClass={`min-w-48 max-w-72 rounded-(--radius-card) border border-border bg-popover p-1 shadow-md ${transitionOpacityBase}`}
     popupStartingClass="opacity-0" popupEndingClass="opacity-0"
     trigger={<Button class={choiceTrigger} disabled={props.disabled} accessibilityLabel={props.accessibilityLabel}>{props.children}</Button>}>
     <Scroll class="max-h-60 shrink" role="menu" accessibilityLabel={props.accessibilityLabel}>
       <Each of={props.items} key={item => item.value}>{item => <MenuItem role="menuitemradio"
-        class="group min-h-12 flex-row items-center gap-2 rounded-(--radius) border border-transparent px-2 checked:bg-muted active:bg-muted focus-visible:border-ring disabled:opacity-45 transition-colors duration-150 motion-reduce:transition-none"
+        class={`group min-h-12 flex-row items-center gap-2 rounded-(--radius) border border-transparent px-2 checked:bg-muted active:bg-muted focus-visible:border-ring disabled:opacity-45 ${transitionColorsFast}`}
         checked={item().value === props.value} disabled={item().disabled} accessibilityLabel={item().title}
-        indicator={<Text class="w-4 text-center text-primary opacity-0 group-checked:opacity-100" accessible={false}>✓</Text>}
+        indicator={<View class="w-4 items-center justify-center opacity-0 group-checked:opacity-100" accessible={false}>
+          <AppIcon name="check" size={14} tone="primary" />
+        </View>}
         onSelect={() => { open.set(false); props.onSelect(item().value); }}>
-        <Text class="min-w-0 flex-1 text-[15px] text-popover-foreground">{item().title}</Text>
+        <Text class={`min-w-0 flex-1 ${controlText} text-popover-foreground`}>{item().title}</Text>
       </MenuItem>}</Each>
     </Scroll>
   </Popover>;
@@ -351,13 +434,13 @@ function AndroidChoiceMenu(props: Pick<ChoiceProps, "items" | "value" | "disable
 export function RadioChoices(props: Pick<ChoiceProps, "label" | "items" | "value" | "onChange">) {
   return <RadioGroup class="flex-row flex-wrap gap-x-3" accessibilityLabel={props.label}>
     <Each of={props.items} key={item => item.value}>{item =>
-      <Radio class={`group ${isLinux ? "h-[34px]" : "h-8"} flex-row items-center gap-1.5 rounded-(--radius) border border-transparent px-1.5 hover:bg-muted/70 ${press}`}
+      <Radio class={`group ${controlHeight} flex-row items-center gap-1.5 rounded-(--radius) border border-transparent px-1.5 hover:bg-muted/70 active:bg-muted ${pressSurface}`}
         accessibilityLabel={item().title} checked={item().value === props.value} disabled={item().disabled}
         onChange={() => props.onChange(item().value)}>
-        <View class="size-4 items-center justify-center rounded-full border border-muted-foreground group-checked:border-primary transition-colors duration-150 motion-reduce:transition-none" accessible={false}>
-          <View class="size-2 rounded-full bg-primary opacity-0 group-checked:opacity-100 transition-opacity duration-150 motion-reduce:transition-none" />
+        <View class={`size-4 items-center justify-center rounded-full border border-muted-foreground group-checked:border-primary ${transitionColorsFast}`} accessible={false}>
+          <View class={`size-2 rounded-full bg-primary opacity-0 group-checked:opacity-100 ${transitionOpacityBase}`} />
         </View>
-        <Text class="text-sm text-foreground">{item().title}</Text>
+        <Text class={`${controlText} text-foreground`}>{item().title}</Text>
       </Radio>
     }</Each>
   </RadioGroup>;
@@ -366,13 +449,13 @@ export function RadioChoices(props: Pick<ChoiceProps, "label" | "items" | "value
 export function Toggle(props: { label: string; checked: boolean; disabled?: boolean; hideLabel?: boolean; onChange: (value: boolean) => void }) {
   // Windows Fluent 风格：空心圆角轨道 + 12px 滑块；macOS / Linux 使用系统强调色（primary）；移动端回退使用 switch-on。
   const trackClass = isWindows
-    ? "h-5 w-10 justify-center rounded-full border border-input bg-transparent p-0.5 checked:bg-primary checked:border-primary disabled:opacity-45 transition-colors duration-150 motion-reduce:transition-none"
+    ? `h-5 w-10 justify-center rounded-full border border-input bg-transparent p-0.5 checked:bg-primary checked:border-primary disabled:opacity-45 ${transitionColorsBase}`
     : mobile
-      ? "h-6 w-11 justify-center rounded-full border border-switch-off-border bg-switch-off p-0.5 checked:bg-switch-on checked:border-switch-on disabled:opacity-45 transition-colors duration-150 motion-reduce:transition-none"
-      : "h-6 w-11 justify-center rounded-full border border-switch-off-border bg-switch-off p-0.5 checked:bg-primary checked:border-primary disabled:opacity-45 transition-colors duration-150 motion-reduce:transition-none";
+      ? `h-6 w-11 justify-center rounded-full border border-switch-off-border bg-switch-off p-0.5 checked:bg-switch-on checked:border-switch-on disabled:opacity-45 ${transitionColorsBase}`
+      : `h-6 w-11 justify-center rounded-full border border-switch-off-border bg-switch-off p-0.5 checked:bg-primary checked:border-primary disabled:opacity-45 ${transitionColorsBase}`;
   const thumbClass = isWindows
-    ? "h-3 w-3 rounded-full bg-muted-foreground checked:bg-primary-foreground checked:translate-x-5 transition-transform duration-150 motion-reduce:transition-none"
-    : "h-[18px] w-[18px] rounded-full bg-switch-thumb checked:translate-x-5 transition-transform duration-150 motion-reduce:transition-none";
+    ? `h-3 w-3 rounded-full bg-muted-foreground checked:bg-primary-foreground checked:translate-x-5 ${transitionTransformBase}`
+    : `h-[18px] w-[18px] rounded-full bg-switch-thumb checked:translate-x-5 ${transitionTransformBase}`;
   return <Switch class="flex-row min-h-8 items-center gap-2 rounded-(--radius) border border-transparent focus-visible:border-ring"
     trackClass={trackClass} thumbClass={thumbClass}
     accessibilityLabel={props.label} checked={props.checked} disabled={props.disabled}
@@ -382,11 +465,11 @@ export function Toggle(props: { label: string; checked: boolean; disabled?: bool
 }
 
 export function CheckOption(props: { label: string; hint: string; checked: boolean; disabled?: boolean; onChange: (value: boolean) => void }) {
-  return <Checkbox class={`flex-row items-start gap-3 rounded-(--radius-card) border border-transparent bg-muted px-3 py-3 hover:bg-muted/80 ${press}`}
+  return <Checkbox class={`flex-row items-start gap-3 rounded-(--radius-card) border border-transparent bg-muted px-3 py-3 hover:bg-action-surface-hover active:bg-action-surface-pressed ${pressSurface}`}
     style={continuousCornerStyle}
     accessibilityLabel={`${props.label} · ${props.hint}`} checked={props.checked} disabled={props.disabled}
-    indicatorClass="mt-0.5 size-4 shrink-0 items-center justify-center rounded-sm border border-input bg-surface checked:border-primary checked:bg-primary transition-colors duration-150 motion-reduce:transition-none"
-    indicator={<If when={props.checked}><Text class="text-xs font-bold text-primary-foreground">✓</Text></If>}
+    indicatorClass={`mt-0.5 size-4 shrink-0 items-center justify-center rounded-sm border border-input bg-surface checked:border-primary checked:bg-primary ${transitionColorsFast}`}
+    indicator={<If when={props.checked}><AppIcon name="check" size={12} tone="primary-foreground" /></If>}
     onChange={({ checked }) => props.onChange(checked)}>
     <View class="min-w-0 flex-1 gap-0.5">
       <Text class="text-sm font-semibold text-foreground">{props.label}</Text>
@@ -400,13 +483,13 @@ export type Option<T> = { id: T; label: string; icon?: AppIconName; disabled?: b
 export function SidebarTabs<T extends string>(props: {
   label: string; items: readonly Option<T>[]; value: T; onChange: (value: T) => void;
 }) {
-  const rowHeight = isLinux ? "min-h-[38px]" : isWindows ? "min-h-[36px]" : "min-h-[32px]";
-  const textSize = isLinux ? "text-sm" : "text-[13px]";
+  const rowHeight = isLinux ? "min-h-9.5" : isWindows ? "min-h-9" : "min-h-8";
+  const textSize = isLinux ? "text-sm" : "text-(length:--text-footnote)";
   return <Tabs class="gap-0.5" accessibilityLabel={props.label}>
     <Each of={props.items} key={item => item.id}>{item => {
       const selected = () => item().id === props.value;
       return <Tab selected={selected()} onPress={() => props.onChange(item().id)}
-        class={`${rowHeight} w-full flex-row items-center gap-2 rounded-(--radius) border border-transparent px-[10px] py-1.5 hover:bg-muted/70 selected:bg-sidebar-accent focus-visible:border-ring transition-colors duration-150 motion-reduce:transition-none`}>
+        class={`${rowHeight} w-full flex-row items-center gap-2 rounded-(--radius) border border-transparent px-2.5 py-1.5 hover:bg-muted/70 active:bg-muted selected:bg-sidebar-accent focus-visible:border-ring ${transitionColorsFast}`}>
         <If when={isWindows}>
           <View class={`h-4 w-[3px] shrink-0 rounded-full bg-primary ${selected() ? "opacity-100" : "opacity-0"}`} accessible={false} />
         </If>
@@ -452,7 +535,7 @@ export function Segments<T extends string>(props: {
       ? "min-h-12 border-border bg-card hover:bg-muted/50 selected:border-primary selected:bg-primary/5"
       : hasHints()
         ? "min-h-12 border-transparent"
-        : mobile ? "h-10 border-transparent" : isLinux ? "h-[34px] border-transparent" : "h-8 border-transparent";
+        : mobile ? "h-10 border-transparent" : `${controlHeight} border-transparent`;
   return <View role="group" accessibilityLabel={props.label}>
     <Tabs class={`flex-row shrink-0 ${container()} ${props.fill ? "w-full" : ""}`}
       style={props.cards || underline ? undefined : continuousCornerStyle}
@@ -460,7 +543,7 @@ export function Segments<T extends string>(props: {
       <Each of={props.items} key={item => item.id}>{item => (
         <Tab selected={props.value === item().id} disabled={item().disabled}
           accessibilityLabel={item().hint ? `${item().label} · ${item().hint}` : item().label}
-          class={`items-center justify-center gap-0.5 ${underline ? "rounded-t-(--radius) border-transparent hover:bg-foreground/5" : "rounded-(--radius)"} border px-3 ${press} ${tabHeight()} ${props.fill ? "min-w-0 flex-1" : ""}`}
+          class={`items-center justify-center gap-0.5 ${underline ? "rounded-t-(--radius) border-transparent hover:bg-foreground/5 active:bg-foreground/10" : "rounded-(--radius) active:bg-foreground/8"} border px-3 ${pressSurface} ${tabHeight()} ${props.fill ? "min-w-0 flex-1" : ""}`}
           style={props.cards ? continuousCornerStyle : undefined}
           onPress={() => props.onChange(item().id)}>
           <View class="flex-row items-center justify-center gap-2">
@@ -484,7 +567,7 @@ function NativeSegments<T extends string>(props: { label: string; items: readonl
       selectedIndex={Math.max(0, props.items.findIndex(item => item.id === props.value))}
       onChange={({ index }) => { const item = props.items[index]; if (item) props.onChange(item.id); }} />
     <Each of={hinted()} key={item => item.id}>{item =>
-      <Text class="text-[13px] text-warning">{`${item().label} · ${item().hint}`}</Text>}
+      <Text class="text-(length:--text-footnote) text-warning">{`${item().label} · ${item().hint}`}</Text>}
     </Each>
   </View>;
 }
@@ -572,7 +655,7 @@ export function BottomSheet(props: {
     <View class={`flex-row min-h-11 items-center justify-between gap-3 ${props.flush ? "px-5" : ""}`}>
       <View class="min-w-0 flex-1">
         <Text class={`${titleClass} font-semibold text-popover-foreground`} role="header">{props.title}</Text>
-        <If when={props.subtitle}>{subtitle => <Text class="text-[13px] text-muted-foreground">{subtitle()}</Text>}</If>
+        <If when={props.subtitle}>{subtitle => <Text class="text-(length:--text-footnote) text-muted-foreground">{subtitle()}</Text>}</If>
       </View>
       {props.actions}
     </View>
@@ -586,7 +669,7 @@ export function BottomSheet(props: {
       onOpenChange={({ open }) => { if (!open) props.onClose(); }}
       class={`flex-1 gap-4 bg-surface pt-4 ${padding}`}
       style={{ paddingBottom: safeArea().bottom + (props.flush ? 0 : 16) }}>
-      {header("text-[17px]")}
+      {header("text-(length:--text-body)")}
       {props.children}
     </Dialog>;
   }
@@ -622,8 +705,8 @@ export function ProgressBar(props: { label: string; secondaryLabel?: string; per
 
 /** 分组列表中打开下一层内容的一行：iOS 44pt / 17pt 带系统右箭头；Android M3 56dp / 16sp 无右箭头并带涟漪反馈。 */
 export function NavigationRow(props: { label: string; hint?: string; onPress: () => void; separated?: boolean; disabled?: boolean }) {
-  const rowText = isIos ? "text-[17px]" : isAndroid ? "text-base" : "text-sm";
-  const rowHeight = isAndroid ? "min-h-14" : isIos ? "min-h-11" : "min-h-11";
+  const rowText = "text-(length:--text-body)";
+  const rowHeight = isAndroid ? "min-h-14" : "min-h-11";
   const content = (
     <>
       <View class="min-w-0 flex-1 gap-0.5">
@@ -645,7 +728,7 @@ export function NavigationRow(props: { label: string; hint?: string; onPress: ()
         {content}
       </Tap>
     ) : (
-      <Button class={`${rowHeight} flex-row items-center justify-between gap-4 border border-transparent px-4 py-2 hover:bg-muted ${press}`}
+      <Button class={`${rowHeight} flex-row items-center justify-between gap-4 border border-transparent px-4 py-2 hover:bg-muted active:bg-action-surface-pressed ${pressSurface}`}
         accessibilityLabel={props.hint ? `${props.label} · ${props.hint}` : props.label} disabled={props.disabled} onPress={props.onPress}>
         {content}
       </Button>
@@ -736,8 +819,8 @@ export function DateChoice(props: {
       previousAccessibilityLabel={props.previousMonthLabel} nextAccessibilityLabel={props.nextMonthLabel}
       popupClass={`${choicePopupFrame} ${floatingSurfaceClass} p-3`} popupStyle={floatingSurfaceStyle}
       headerClass="flex-row items-center gap-2 justify-between" rowClass="flex-row gap-1"
-      monthClass="gap-1" itemClass="h-8 min-w-8 rounded-(--radius) border border-transparent text-xs text-foreground tabular-nums hover:bg-muted selected:bg-primary selected:text-primary-foreground disabled:opacity-45 focus-visible:border-ring transition-colors duration-150 motion-reduce:transition-none"
-      trigger={<View class={`${controlHeight} w-full flex-row items-center justify-between gap-2 rounded-(--radius-field) border border-input bg-action-surface px-2.5 hover:bg-muted focus-visible:border-ring active:opacity-75 transition-colors duration-150 motion-reduce:transition-none`} style={continuousCornerStyle}>
+      monthClass="gap-1" itemClass={`h-8 min-w-8 rounded-(--radius) border border-transparent text-xs text-foreground tabular-nums hover:bg-muted selected:bg-primary selected:text-primary-foreground disabled:opacity-45 focus-visible:border-ring ${transitionColorsFast}`}
+      trigger={<View class={`${controlHeight} w-full flex-row items-center justify-between gap-2 rounded-(--radius-field) border border-input bg-action-surface px-2.5 hover:bg-action-surface-hover active:bg-action-surface-pressed focus-visible:border-ring ${transitionColorsFast}`} style={continuousCornerStyle}>
         <Text class={`${controlText} tabular-nums text-foreground`}>{props.value || "--"}</Text>
         <View class="shrink-0 -rotate-90"><AppIcon name="chevron-left" size={14} tone="muted" /></View>
       </View>}

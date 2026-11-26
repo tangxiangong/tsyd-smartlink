@@ -20,9 +20,10 @@ import {
   allocateWifiOnboardingGeneration, WifiOnboardingController, type WifiOnboardingTelemetryConnector,
 } from "./lib/wifi-onboarding-controller";
 import type { I18nKey } from "./lib/i18n";
-import { Action, Badge, CheckOption, Choice, Copy, EmptyState, Field, Modal, Notice, ProgressBar, Section, Segments, Tap, TooltipLabel, mobile, type Option } from "./ui/controls";
+import { Action, Badge, CheckOption, Choice, Copy, EmptyState, Field, Modal, Notice, ProgressBar, Section, Segments, SignalBars, Tap, TooltipLabel, mobile, type Option } from "./ui/controls";
 import { AppIcon, type AppIconName } from "./ui/AppIcon";
 import { continuousCornerStyle } from "./ui/appearance";
+import { transitionColorsFast } from "./ui/motion";
 import { ChoiceRow, FormActionRow, FormHeader, FormInput, FormSection, FormSwitch, ListRow, ValueRow, groupClass } from "./ui/mobile-form";
 import type { Preferences } from "./preferences";
 import type { Workspace } from "./workspace";
@@ -67,9 +68,6 @@ const signalLabels = {
   unknown: "connection.signalUnknown", weak: "connection.signalWeak",
   medium: "connection.signalMedium", strong: "connection.signalStrong",
 } as const;
-const signalColors: Record<SignalLevel, string> = {
-  unknown: "bg-muted-foreground", weak: "bg-warning", medium: "bg-primary", strong: "bg-success",
-};
 const deviceIcons: Record<DeviceType, AppIconName> = {
   cpr: "cpr-device", infusionPump: "infusion-pump", injectionPump: "injection-pump", unknown: "device",
 };
@@ -688,8 +686,8 @@ export function createConnectionFlow(props: ConnectionFlowProps) {
             <AppIcon name={deviceIcons[presentation().type]} size={26} tone="primary" />
           </View>
           <View class="min-w-0 flex-1 gap-0.5">
-            <Text class="text-[17px] font-semibold text-foreground" style={{ numberOfLines: 1 }}>{pairingIdentity(props.target())}</Text>
-            <Text class="text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>{transportLabel()}</Text>
+            <Text class="text-(length:--text-body) font-semibold text-foreground" style={{ numberOfLines: 1 }}>{pairingIdentity(props.target())}</Text>
+            <Text class="text-(length:--text-footnote) text-muted-foreground" style={{ numberOfLines: 1 }}>{transportLabel()}</Text>
           </View>
         </View>
       </If>
@@ -808,7 +806,7 @@ function ListSection(props: { title: string; description?: string; action?: JSX.
     <FormHeader title={props.title} action={props.action} />
     {props.children}
     <If when={props.description}>{description =>
-      <Text class="px-4 text-[13px] leading-[18px] text-muted-foreground">{description()}</Text>}
+      <Text class="px-4 text-(length:--text-footnote) leading-5 text-muted-foreground">{description()}</Text>}
     </If>
   </View>;
 }
@@ -847,7 +845,6 @@ function DeviceChoice(props: {
   icon: AppIconName; name: string; detail: string; trusted?: boolean; disabled: boolean; signal?: SignalLevel;
   separated?: boolean; t: Preferences["t"]; onPress: () => void; forget?: () => void;
 }) {
-  const strength = () => props.signal === "strong" ? 3 : props.signal === "medium" ? 2 : props.signal === "weak" ? 1 : 0;
   const signalLabel = () => props.signal ? props.t(signalLabels[props.signal]) : undefined;
   const label = () => [props.t("connection.connect"), props.name, props.detail,
     props.trusted ? props.t("connection.trusted") : null, signalLabel()].filter(Boolean).join(" · ");
@@ -855,19 +852,13 @@ function DeviceChoice(props: {
     return <ListRow icon={props.icon} title={props.name} detail={props.detail} accessibilityLabel={label()}
       separated={props.separated} disabled={props.disabled} onPress={props.onPress}
       accessory={<View class="shrink-0 flex-row items-center gap-2">
-        <If when={props.trusted}><Badge label={props.t("connection.trusted")} tone="success" /></If>
-        <If when={props.signal}>{level => (
-          <View class="flex-row items-end gap-0.5" accessible={false}>
-            <Each of={[6, 10, 14]}>{(height, index) => <View
-              class={`w-1 rounded-sm ${signalColors[level()]} ${index() < strength() ? "" : "opacity-20"}`}
-              style={{ height: height() }} />}</Each>
-          </View>
-        )}</If>
+        <If when={props.trusted}><Badge label={props.t("connection.trusted")} tone="success" variant="tinted" size="sm" /></If>
+        <If when={props.signal}>{level => <SignalBars level={level()} decorative />}</If>
       </View>}
       trailing={props.forget ? <Action label={props.t("device.forget")} icon="trash" iconOnly variant="danger"
         disabled={props.disabled} onPress={() => props.forget?.()} /> : undefined} />;
   }
-  return <View class="flex-row min-w-0 items-center gap-1 rounded-(--radius-card) border border-border bg-card p-2 hover:border-primary/40 transition-colors duration-150 motion-reduce:transition-none"
+  return <View class={`flex-row min-w-0 items-center gap-1 rounded-(--radius-card) border border-border bg-card p-2 hover:border-primary/40 ${transitionColorsFast}`}
     style={continuousCornerStyle}>
     <Tap class="min-w-0 flex-1 flex-row items-center gap-3 rounded-(--radius) p-1 "
       disabled={props.disabled} accessibilityLabel={label()} onPress={props.onPress}>
@@ -877,20 +868,15 @@ function DeviceChoice(props: {
       <View class="min-w-0 flex-1 gap-1">
         <View class="min-w-0 flex-row items-center gap-2">
           <Text class="min-w-0 shrink text-sm font-semibold text-foreground" style={{ numberOfLines: 1 }}>{props.name}</Text>
-          <If when={props.trusted}><Badge label={props.t("connection.trusted")} tone="success" /></If>
+          <If when={props.trusted}><Badge label={props.t("connection.trusted")} tone="success" variant="tinted" size="sm" /></If>
         </View>
         <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>{props.detail}</Text>
       </View>
       <If when={props.signal}>{level => (
-        <View class="flex-row shrink-0 items-end gap-0.5" accessible={false}
-          tooltip={<TooltipLabel label={signalLabel() ?? ""} />}>
-          <Each of={[6, 10, 14]}>{(height, index) => <View
-            class={`w-1 rounded-sm ${signalColors[level()]} ${index() < strength() ? "" : "opacity-20"}`}
-            style={{ height: height() }} />}</Each>
-        </View>
+        <SignalBars level={level()} decorative tooltip={<TooltipLabel label={signalLabel() ?? ""} />} />
       )}</If>
     </Tap>
-    <If when={props.forget}>{forget => <Action label={props.t("device.forget")} icon="trash" iconOnly variant="danger" disabled={props.disabled} onPress={() => forget()()} />}</If>
+    <If when={props.forget}>{forget => <Action label={props.t("device.forget")} icon="trash" iconOnly size="sm" variant="danger" disabled={props.disabled} onPress={() => forget()()} />}</If>
   </View>;
 }
 

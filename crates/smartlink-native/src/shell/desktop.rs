@@ -1,15 +1,18 @@
 //! 顶栏、侧栏、设备选项及可调整的侧栏分隔线。
 
-use super::{
-    ButtonStyle, ShellTone, action, action_text, badge, chrome_color, hinted_action, icon, muted,
-    workspace_color,
+use super::ShellTone;
+use crate::ui::{
+    BadgeSize, BadgeVariant, ButtonStyle, MOTION_FAST_MS, Tone, badge, button as action,
+    button_text as action_text, caption, chrome_color, floating_surface, hinted_action, icon,
+    macos_backdrop, macos_legacy_backdrop, macos_liquid_glass, motion_duration,
+    notice as ui_notice, row_button, workspace_color,
 };
 use nsh_base::{
     PopoverEvent, ResizeHandleState, popover, resize_handle as native_resize_handle, theme,
 };
 use nsh_core::{
-    AccessibilityActionDef, AccessibilityValue, GlassEffect, MacOsBackdrop, MacOsBackdropBlending,
-    MacOsBackdropMaterial, MacOsBackdropState, ResizeMode,
+    AccessibilityActionDef, AccessibilityValue, GlassEffect, MacOsBackdropBlending,
+    MacOsBackdropMaterial, ResizeMode,
     element::{
         ImageSrc, Renderer,
         desktop::{title_bar, window_state},
@@ -20,38 +23,6 @@ use nsh_core::{
 
 const SIDEBAR_MIN: f32 = 160.0;
 const SIDEBAR_STEP: f32 = 10.0;
-
-fn macos_liquid_glass() -> bool {
-    os() == Os::MacOs && os_version().0 >= 26
-}
-
-fn macos_legacy_backdrop() -> bool {
-    os() == Os::MacOs && os_version().0 < 26
-}
-
-fn macos_backdrop(
-    material: MacOsBackdropMaterial,
-    blending: MacOsBackdropBlending,
-) -> MacOsBackdrop {
-    let mut backdrop = MacOsBackdrop::default();
-    backdrop.material = material;
-    backdrop.blending = blending;
-    backdrop.state = MacOsBackdropState::FollowsWindowActiveState;
-    backdrop
-}
-
-fn floating_surface<S: Styled>(surface: S, fill: fn() -> AdaptiveColor) -> S {
-    match os() {
-        Os::MacOs if macos_liquid_glass() => surface
-            .glass_effect(GlassEffect::Regular)
-            .backdrop_blur(px(24.0)),
-        Os::MacOs => surface.backdrop_blur(px(24.0)),
-        Os::Windows => surface
-            .backdrop_blur(px(24.0))
-            .bg(move || fill().opacity(0.92)),
-        _ => surface.bg(fill),
-    }
-}
 
 /// 当前页面和顶栏的本地化显示数据。
 #[derive(Clone, Copy, Debug, PartialEq, Props)]
@@ -436,22 +407,7 @@ fn status_capsule(
 }
 
 fn session_notice(message: Prop<SharedString>) -> View {
-    view()
-        .mx_5()
-        .mt_5()
-        .px_4()
-        .py_3()
-        .rounded(move || theme().radius)
-        .border_1()
-        .border_color(move || ShellTone::Info.color().opacity(0.35))
-        .bg(move || ShellTone::Info.color().opacity(0.10))
-        .role(AccessibilityRole::Alert)
-        .child(
-            text(message)
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || theme().foreground),
-        )
+    ui_notice(message, || Tone::Info).mx_5().mt_5().px_4().py_3()
 }
 
 fn alarm_history_button(
@@ -477,13 +433,29 @@ fn alarm_history_button(
                     .gap(px(6.0))
                     .rounded_full()
                     .style_when(!liquid_glass, |style| {
-                        style.border_color(move || ShellTone::Warning.color().opacity(0.5))
+                        style.border_color(move || Tone::Warning.color().opacity(0.5))
                     }),
                 || theme().card,
             )
             .accessibility_label(props.history_label)
-            .child(badge(props.warning_label, || ShellTone::Warning).self_center())
-            .child(badge(props.fault_label, || ShellTone::Destructive).self_center()),
+            .child(
+                badge(
+                    props.warning_label,
+                    || Tone::Warning,
+                    BadgeVariant::Neutral,
+                    BadgeSize::Sm,
+                )
+                .self_center(),
+            )
+            .child(
+                badge(
+                    props.fault_label,
+                    || Tone::Destructive,
+                    BadgeVariant::Neutral,
+                    BadgeSize::Sm,
+                )
+                .self_center(),
+            ),
         );
     let panel = element_ref();
 
@@ -648,7 +620,7 @@ fn sidebar_row_height() -> f32 {
 
 fn sidebar_action(collapsed: Prop<bool>, selected: Prop<bool>) -> nsh_base::ButtonElement {
     let windows = os() == Os::Windows;
-    let row = action(ButtonStyle::Quiet)
+    let row = row_button(ButtonStyle::Quiet)
         .w_full()
         .h(px(sidebar_row_height()))
         .px(move || px(if collapsed.get() { 0.0 } else { 10.0 }))
@@ -750,6 +722,8 @@ fn resize_handle(label: Prop<SharedString>, width: Signal<f32>, maximum: Signal<
         .hover(|style| style.bg(move || theme().primary.opacity(0.4)))
         .focus_visible(|style| style.bg(move || theme().ring))
         .transition_colors()
+        .duration(move || motion_duration(MOTION_FAST_MS))
+        .ease_out()
         .on_focus(move || focused.set(true))
         .on_blur(move || focused.set(false))
         .child(
@@ -832,8 +806,7 @@ pub fn SidebarDevice(props: SidebarDeviceProps, cx: Scope<SidebarDeviceEvent>) -
                     .gap(px(1.0))
                     .child(action_text(props.name, ButtonStyle::Quiet).number_of_lines(1))
                     .child(
-                        muted(subtitle)
-                            .text_size(px(11.0))
+                        caption(subtitle)
                             .number_of_lines(1)
                             .text_color(move || {
                                 if props.alarms.get().is_some()

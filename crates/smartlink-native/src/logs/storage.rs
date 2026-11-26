@@ -3,7 +3,7 @@
 use nsh_base::theme;
 use nsh_core::{element::ImageSrc, prelude::*};
 
-use crate::shell::tooltip_box;
+use crate::ui::tooltip_box;
 
 use super::{action_label, ghost_action, icon, muted, panel, progress_track};
 

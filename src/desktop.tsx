@@ -20,7 +20,19 @@ import { helpContent, type HelpTopicId } from "./lib/help-content";
 import { continuousCornerStyle, windowsChromeFillClass, windowsMicaBackdrop } from "./ui/appearance";
 import { Action, CompactDialog, Notice } from "./ui/controls";
 import { AppIcon, appIconAsset, deviceIcon } from "./ui/AppIcon";
+import { UiGalleryWindow } from "./ui/gallery";
+import { MOTION_BASE_MS } from "./ui/motion";
 import { createWorkspace } from "./workspace";
+
+/** 与 Rust DesktopShell 一致的标题栏与工作区几何常量，浮层偏移均由此推导。 */
+const DESKTOP_TITLEBAR_HEIGHT = { macos: 56, windows: 48, linux: 46 } as const;
+const WORKSPACE_TOP_MARGIN = 4;
+const WORKSPACE_CONTENT_INSET = 20;
+const OVERLAY_EDGE_INSET = 20;
+const OVERLAY_HEADER_GAP = 8;
+const ALARM_NOTICE_WIDTH = 352;
+const ALARM_HISTORY_PANEL_WIDTH = 400;
+const ALARM_HISTORY_GAP = 10;
 
 /** 负责窗口、全局导航及视图生命周期。设备服务和用户偏好各自拥有状态。 */
 export function SmartLinkDesktop() {
@@ -50,6 +62,7 @@ export function SmartLinkDesktop() {
     () => quitRequested() || confirmQuitOpen() || adding() || workspace.isConnecting() || workspace.disconnectingSessionId() !== null);
   const initialPairing = signal<PairingTarget | null>(null);
   const aboutOpen = signal(false);
+  const galleryOpen = signal(false);
   const help = signal<HelpTopicId | null>(null);
   const helpRequest = signal(0);
   const capabilities = signal<HostLinkCapabilities | null>(null);
@@ -66,12 +79,13 @@ export function SmartLinkDesktop() {
   const windows = platform.os === "windows";
   const linux = platform.os === "linux";
   // 三大桌面端统一为单层整合标题栏：系统窗口控制键居中嵌入顶部工具栏。
+  const toolbarHeight = mac ? DESKTOP_TITLEBAR_HEIGHT.macos : windows ? DESKTOP_TITLEBAR_HEIGHT.windows : DESKTOP_TITLEBAR_HEIGHT.linux;
   if (mac) {
-    win.set({ titleBar: { style: "hidden", height: 56, controlsOffset: { x: 16, y: 22 } } });
+    win.set({ titleBar: { style: "hidden", height: DESKTOP_TITLEBAR_HEIGHT.macos, controlsOffset: { x: 16, y: 22 } } });
   } else if (windows) {
-    win.set({ titleBar: { style: "hidden", height: 48 }, backdrop: windowsMicaBackdrop ?? "none" });
+    win.set({ titleBar: { style: "hidden", height: DESKTOP_TITLEBAR_HEIGHT.windows }, backdrop: windowsMicaBackdrop ?? "none" });
   } else if (linux) {
-    win.set({ titleBar: { style: "hidden", height: 46 } });
+    win.set({ titleBar: { style: "hidden", height: DESKTOP_TITLEBAR_HEIGHT.linux } });
   }
   effect(() => win.set({ title: t("app.title") }));
   void ready.then(() => { if (capabilityRequest === 0) return refreshCapabilities(); });
@@ -129,7 +143,7 @@ export function SmartLinkDesktop() {
   }
 
   function toggleSidebar() {
-    if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(150, "easeInEaseOut", "opacity"));
+    if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(MOTION_BASE_MS, "easeInEaseOut", "opacity"));
     workspace.toggleSidebar();
   }
 
@@ -189,10 +203,20 @@ export function SmartLinkDesktop() {
     help.set(topic);
     helpRequest.update(value => value + 1);
   }
+  function openGallery() {
+    const existing = Window.get("ui-gallery");
+    existing?.show();
+    existing?.focus();
+    galleryOpen.set(true);
+  }
   const shortcutsBlocked = () => adding() || forget() !== null || aboutOpen() || confirmQuitOpen() || updates.dialog();
   const runWithoutDialog = (action: () => void) => () => {
     if (!shortcutsBlocked()) action();
   };
+  cleanup(keymap.bind("mod+shift+g", runWithoutDialog(() => {
+    if (galleryOpen()) galleryOpen.set(false);
+    else openGallery();
+  })));
 
   if (mac) {
     // macOS 遵循 HIG 保留系统顶部菜单栏：⌘B 沿用原有习惯，⌃⌘S 为系统侧栏快捷键。
@@ -331,7 +355,8 @@ export function SmartLinkDesktop() {
       </If>
       <If when={workspace.activePage() === "settings"}>
         <Scroll class="flex-1" contentClass="p-5">
-          <Settings preferences={preferences} updates={updates} initialized={initialized} onHelp={openHelp} />
+          <Settings preferences={preferences} updates={updates} initialized={initialized} onHelp={openHelp}
+            onOpenGallery={openGallery} />
         </Scroll>
       </If>
       <Each of={workspace.sessions()} key={session => session.profile.sessionId}>{session => (
@@ -341,16 +366,25 @@ export function SmartLinkDesktop() {
     </DesktopShell>
 
     <If when={workspace.activePage() !== "overview" && alarms.active().length > 0}>
-      {/* 设备页的提示放在设备头部下方，不遮挡页签和断开按钮。77 是工作区顶边加滚动内容的内边距。 */}
-      <Overlay class="right-5 w-[352px]" style={{ pointerEvents: "box-none",
-        top: workspace.activePage() === "device" && deviceHeaderBottom() > 0 ? 77 + deviceHeaderBottom() + 8 : 61 }}>
+      {/* 设备页的提示放在设备头部下方，不遮挡页签和断开按钮；偏移由当前平台标题栏与工作区内边距推导。 */}
+      <Overlay class="right-5" style={{
+        width: ALARM_NOTICE_WIDTH,
+        pointerEvents: "box-none",
+        top: workspace.activePage() === "device" && deviceHeaderBottom() > 0
+          ? toolbarHeight + WORKSPACE_TOP_MARGIN + WORKSPACE_CONTENT_INSET + deviceHeaderBottom() + OVERLAY_HEADER_GAP
+          : toolbarHeight + WORKSPACE_TOP_MARGIN + 1,
+      }}>
         <AlarmNotices state={alarms} preferences={preferences} showDeviceName={false} />
       </Overlay>
     </If>
 
     <If when={hasExports()}>
-      {/* 保留底部倒序堆叠。报警历史可用时给右下胶囊与 400px 历史面板留出位置。 */}
-      <Overlay class="bottom-5" style={{ right: historyLabel() ? 430 : 20 }}>
+      {/* 保留底部倒序堆叠。报警历史可用时避让右下胶囊与历史面板。 */}
+      <Overlay class="bottom-5" style={{
+        right: historyLabel()
+          ? OVERLAY_EDGE_INSET + ALARM_HISTORY_PANEL_WIDTH + ALARM_HISTORY_GAP
+          : OVERLAY_EDGE_INSET,
+      }}>
         <Scroll style={{ maxHeight: Math.max(0, (win.state()?.contentBounds.size.height ?? 900) - 40) }}
           contentClass="flex-col-reverse items-end gap-2">
           <Each of={exports()} key={item => item.id}>{item =>
@@ -395,5 +429,6 @@ export function SmartLinkDesktop() {
     <UpdateDialog updates={updates} preferences={preferences} />
     <About open={aboutOpen()} onClose={() => aboutOpen.set(false)} preferences={preferences} version={updates.version} />
     <HelpWindow topic={help()} setTopic={help.set} openRequest={helpRequest()} preferences={preferences} />
+    <UiGalleryWindow open={galleryOpen()} onClose={() => galleryOpen.set(false)} preferences={preferences} />
   </View>;
 }

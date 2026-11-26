@@ -6,21 +6,17 @@ import { rssiSignal, type SignalLevel } from "../lib/signal";
 import { trustedBluetoothBlockReason } from "../lib/trusted-device-status";
 import type { ConnectionKind } from "../lib/types";
 import type { PairingTarget } from "../connection";
-import { createTrustedDevices, deviceIcons, runTones, signalBars, signalLabels } from "../overview";
+import { createTrustedDevices, deviceIcons, runTones, signalLabels } from "../overview";
 import type { Preferences } from "../preferences";
-import { Action, Badge, Notice, touchTargetHeight, Tap } from "../ui/controls";
+import { Action, Badge, EmptyState, Notice, SignalBars, touchTargetHeight, Tap } from "../ui/controls";
 import { AppIcon, type AppIconName, type Tone } from "../ui/AppIcon";
 import { continuousCornerStyle, isIos } from "../ui/appearance";
 import type { Workspace } from "../workspace";
 
 const ios = isIos;
 const cardBorder = ios ? "" : "border border-border";
-const presenceStrip: Record<"connected" | "online" | "offline", string> = {
-  connected: "bg-success", online: "bg-info", offline: "bg-border",
-};
-const signalColors: Record<SignalLevel, string> = {
-  unknown: "bg-muted-foreground", weak: "bg-warning", medium: "bg-primary", strong: "bg-success",
-};
+/** iOS 方法列表分隔线左缩进：左侧内边距 16 + 图标框 40 + 间距 12。 */
+const METHOD_DIVIDER_INSET = 16 + 40 + 12;
 
 /** 手机总览：标题行、已信任设备、当前连接自上而下排列；iOS 为无外描边分组卡片，Android 为 Material 3 卡片。 */
 export function MobileOverview(props: {
@@ -45,7 +41,7 @@ export function MobileOverview(props: {
 
   return <View class="gap-6">
     <If when={!props.headerInBar}><View class="min-h-14 flex-row items-center justify-between gap-3">
-      <Text class={`min-w-0 flex-1 text-foreground ${ios ? "text-[30px] font-bold" : "text-2xl font-medium"}`} role="header">
+      <Text class={`min-w-0 flex-1 text-(length:--text-heading) text-foreground ${ios ? "font-semibold" : "font-medium"}`} role="header">
         {t("nav.connectShort")}
       </Text>
       <View class="shrink-0 flex-row items-center gap-1">
@@ -64,13 +60,13 @@ export function MobileOverview(props: {
           <MethodRow icon="bluetooth" title={t("status.bluetooth")}
             description={bluetoothBlocked() ? t("connection.wifiCapabilityBluetoothUnavailable") : t("overview.method.bluetooth")}
             warning={bluetoothBlocked()} disabled={props.busy || bluetoothBlocked()} onPress={() => addWith("bluetooth")} />
-          <View class={`${ios ? "ml-16" : ""} h-px bg-border`} />
+          <View class="h-px bg-border" style={{ marginLeft: ios ? METHOD_DIVIDER_INSET : 0 }} />
           <MethodRow icon="wifi" title="Wi-Fi" description={t("overview.method.wifi")}
             disabled={props.busy} onPress={() => addWith("wifi")} />
         </View>
         <Tap class={`${touchTargetHeight} flex-row items-center gap-1 self-start rounded-(--radius) px-1 `}
           accessibilityLabel={t("overview.guide")} onPress={props.onGuide}>
-          <Text class="text-[15px] font-semibold text-primary">{t("overview.guide")}</Text>
+          <Text class="text-(length:--text-control) font-semibold text-primary">{t("overview.guide")}</Text>
           <AppIcon name="arrow" size={16} tone="primary" />
         </Tap>
       </View>
@@ -92,7 +88,7 @@ export function MobileOverview(props: {
           const presence = () => t(`overview.presence.${block() === "adapterUnavailable" ? "adapterUnavailable" : row().presence}`);
           return <TrustedCard preferences={props.preferences} title={device().alias || type().displayName}
             description={device().advertisedName} icon={deviceIcons[type().type]} transport="bluetooth"
-            strip={offline() ? "offline" : row().presence} metadata={t("overview.lastConnected", { time: trusted.time(device().lastConnectedAt) })}
+            metadata={t("overview.lastConnected", { time: trusted.time(device().lastConnectedAt) })}
             signal={rssiSignal(row().scannedDevice?.rssi)} status={connecting() ? t("overview.connecting") : presence()}
             tone={connecting() ? "primary" : row().presence === "connected" ? "success" : offline() ? "muted" : "info"}
             open={Boolean(row().sessionId)} busy={connecting()} offline={offline()}
@@ -112,7 +108,6 @@ export function MobileOverview(props: {
           const type = () => identifyDevice(device().advertisedName, locale(), device().profileId ?? undefined);
           return <TrustedCard preferences={props.preferences} title={device().alias || type().displayName}
             description={device().productNumber ?? type().displayName} icon={deviceIcons[type().type]} transport="wifi"
-            strip={session() ? "connected" : reachable() ? "online" : "offline"}
             metadata={t("overview.lastConnected", { time: trusted.time(device().lastConnectedAt) })}
             status={t(connecting() ? "overview.connecting" : session() ? "overview.presence.connected" : reachable() ? "overview.presence.online" : "overview.presence.offline")}
             tone={connecting() ? "primary" : session() ? "success" : reachable() ? "info" : "muted"}
@@ -129,16 +124,10 @@ export function MobileOverview(props: {
       <View class="gap-3">
         <SectionTitle title={t("overview.activeConnections")} />
         <If when={sessions().length > 0} else={
-          <Tap class={`min-h-32 items-center justify-center gap-3 rounded-(--radius-card) ${cardBorder} bg-card p-6 `}
-            style={continuousCornerStyle}
-            accessibilityLabel={`${t("overview.emptyTitle")} · ${t("overview.addDevice")}`} disabled={props.busy}
-            onPress={() => props.openAdd()}>
-            <View class="size-12 items-center justify-center rounded-full bg-muted">
-              <AppIcon name="devices" size={24} tone="muted" />
-            </View>
-            <Text class="text-sm font-semibold text-foreground">{t("overview.emptyTitle")}</Text>
-            <Text class="text-[13px] font-medium text-primary">{t("overview.addDevice")}</Text>
-          </Tap>
+          <View class={`rounded-(--radius-card) ${cardBorder} bg-card`} style={continuousCornerStyle}>
+            <EmptyState class="py-8" icon="devices" title={t("overview.emptyTitle")}
+              action={<Action label={t("overview.addDevice")} icon="plus" variant="primary" disabled={props.busy} onPress={() => props.openAdd()} />} />
+          </View>
         }>
           <Each of={sessions()} key={session => session.profile.sessionId}>{session =>
             <SessionCard session={session()} workspace={workspace} preferences={props.preferences} forget={props.forget} />}
@@ -151,7 +140,7 @@ export function MobileOverview(props: {
 
 function SectionTitle(props: { title: string; action?: JSX.Element }) {
   return <View class="min-h-8 flex-row items-center justify-between gap-3 px-1">
-    <Text class={ios ? "text-[13px] font-medium text-muted-foreground" : "text-sm font-medium text-primary"} role="header">{props.title}</Text>
+    <Text class={ios ? "text-(length:--text-footnote) font-medium text-muted-foreground" : "text-sm font-medium text-primary"} role="header">{props.title}</Text>
     {props.action}
   </View>;
 }
@@ -159,55 +148,48 @@ function SectionTitle(props: { title: string; action?: JSX.Element }) {
 function MethodRow(props: {
   icon: AppIconName; title: string; description: string; warning?: boolean; disabled?: boolean; onPress: () => void;
 }) {
-  return <Tap feedback="wash" class="min-h-[72px] flex-row items-center gap-3 px-4 py-3 "
+  return <Tap feedback="wash" class="min-h-18 flex-row items-center gap-3 px-4 py-3 "
     accessibilityLabel={`${props.title} · ${props.description}`} disabled={props.disabled} onPress={props.onPress}>
     <View class="size-10 shrink-0 items-center justify-center rounded-(--radius) bg-primary/10" style={continuousCornerStyle}>
       <AppIcon name={props.icon} tone="primary" />
     </View>
     <View class="min-w-0 flex-1 gap-0.5">
-      <Text class="text-[15px] font-semibold text-foreground">{props.title}</Text>
-      <Text class={`text-[13px] leading-5 ${props.warning ? "text-warning" : "text-muted-foreground"}`}>{props.description}</Text>
+      <Text class="text-(length:--text-control) font-semibold text-foreground">{props.title}</Text>
+      <Text class={`text-(length:--text-footnote) leading-5 ${props.warning ? "text-warning" : "text-muted-foreground"}`}>{props.description}</Text>
     </View>
     {/* 进入下一层的箭头是 iOS 惯例，Material 列表不画。 */}
     <If when={ios}><View class="shrink-0 rotate-180"><AppIcon name="chevron-left" size={14} tone="muted" /></View></If>
   </Tap>;
 }
 
-function SignalBars(props: { level: SignalLevel; label: string }) {
-  const strength = () => signalBars[props.level];
-  return <View class="flex-row items-end gap-0.5" accessible accessibilityLabel={props.label}>
-    <Each of={[6, 9, 12]}>{(height, index) => <View
-      class={`w-1 rounded-sm ${signalColors[props.level]} ${index() < strength() ? "" : "opacity-20"}`} style={{ height: height() }} />}</Each>
-  </View>;
-}
-
 function TrustedCard(props: {
   preferences: Preferences; title: string; description: string; icon: AppIconName; transport: "bluetooth" | "wifi";
-  strip: "connected" | "online" | "offline"; metadata: string; signal?: SignalLevel; status: string; tone: Tone;
+  metadata: string; signal?: SignalLevel; status: string; tone: Tone;
   open: boolean; busy: boolean; offline: boolean; primaryLabel: string; primaryDisabled: boolean; onPrimary: () => void;
   forgetDisabled: boolean; onForget: () => void;
 }) {
   const { t } = props.preferences;
-  return <View class={`flex-row overflow-hidden rounded-(--radius-card) ${cardBorder} ${props.offline ? "bg-surface-muted" : "bg-card"}`}
+  return <View class={`overflow-hidden rounded-(--radius-card) ${cardBorder} ${props.offline ? "bg-surface-muted" : "bg-card"}`}
     style={continuousCornerStyle}
     role="group" accessibilityLabel={`${props.title} · ${props.status}`}>
-    <View class={`w-1 ${presenceStrip[props.strip]}`} accessible={false} />
-    <View class="min-w-0 flex-1 gap-3 py-3 pl-3 pr-4">
+    <View class="gap-3 p-4">
       <View class="flex-row items-center gap-3">
         <View class={`size-11 shrink-0 items-center justify-center rounded-(--radius-card) ${props.offline ? "bg-muted" : "bg-primary/10"}`} style={continuousCornerStyle}>
           <AppIcon name={props.icon} size={24} tone={props.offline ? "muted" : "primary"} />
         </View>
         <View class="min-w-0 flex-1 gap-0.5">
-          <Text class="text-[15px] font-semibold text-foreground" style={{ numberOfLines: 1 }}>{props.title}</Text>
-          <Text class="text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>{props.description}</Text>
+          <Text class="text-(length:--text-control) font-semibold text-foreground" style={{ numberOfLines: 1 }}>{props.title}</Text>
+          <Text class="text-(length:--text-footnote) text-muted-foreground" style={{ numberOfLines: 1 }}>{props.description}</Text>
         </View>
-        <Badge label={props.status} tone={props.tone} />
+        <Badge label={props.status} tone={props.tone} variant="tinted" size="sm" />
       </View>
-      <View class="flex-row items-center gap-2 border-t border-border pt-3">
-        <AppIcon name={props.transport} size={16} tone="muted" />
+      <View class="flex-row items-center gap-2">
+        <AppIcon name={props.transport} size={14} tone="muted" />
         <Text class="min-w-0 flex-1 text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>{props.metadata}</Text>
         <If when={props.signal}>{level => <SignalBars level={level()} label={t(signalLabels[level()])} />}</If>
-        <Action label={t("device.forget")} icon="trash" iconOnly variant="danger" disabled={props.forgetDisabled} onPress={props.onForget} />
+      </View>
+      <View class="flex-row flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+        <Action label={t("device.forget")} icon="trash" variant="danger-outline" disabled={props.forgetDisabled} onPress={props.onForget} />
         <Action label={props.primaryLabel} icon={props.open ? "arrow" : undefined} busy={props.busy}
           variant={props.open || props.primaryDisabled ? "outline" : "primary"} disabled={props.primaryDisabled} onPress={props.onPrimary} />
       </View>
@@ -232,14 +214,14 @@ function SessionCard(props: {
       </View>
       <View class="min-w-0 flex-1 gap-1">
         <View class="min-w-0 flex-row items-center gap-2">
-          <Text class="min-w-0 shrink text-[15px] font-semibold text-foreground" style={{ numberOfLines: 1 }}>{profile().alias || type().displayName}</Text>
-          <Badge label={t(`device.state.${summary().runState}`)} tone={runTones[summary().runState]} />
+          <Text class="min-w-0 shrink text-(length:--text-control) font-semibold text-foreground" style={{ numberOfLines: 1 }}>{profile().alias || type().displayName}</Text>
+          <Badge label={t(`device.state.${summary().runState}`)} tone={runTones[summary().runState]} variant="tinted" size="sm" />
         </View>
-        <Text class="text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>{profile().productNumber ?? type().displayName}</Text>
+        <Text class="text-(length:--text-footnote) text-muted-foreground" style={{ numberOfLines: 1 }}>{profile().productNumber ?? type().displayName}</Text>
       </View>
       <If when={ios}><View class="shrink-0 rotate-180"><AppIcon name="chevron-left" size={14} tone="muted" /></View></If>
     </Tap>
-    <View class="min-h-12 flex-row items-center gap-2 border-t border-border px-4">
+    <View class="min-h-12 flex-row items-center gap-2 border-t border-border px-4 py-2">
       <AppIcon name={profile().transport === "bluetooth" ? "bluetooth" : "wifi"} size={16} tone="muted" />
       <Text class="min-w-0 flex-1 text-xs text-muted-foreground">
         {profile().transport === "bluetooth" ? t("status.bluetooth") : "Wi-Fi"}

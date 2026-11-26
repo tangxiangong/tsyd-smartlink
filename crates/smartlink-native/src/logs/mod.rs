@@ -7,39 +7,28 @@ mod table;
 use nsh_base::{ButtonElement, progress, theme};
 use nsh_core::{element::ImageSrc, prelude::*};
 
-use crate::shell::{ButtonStyle, action as shell_action, action_text, hinted_action};
+use crate::ui::{
+    BadgeSize, BadgeVariant, ButtonStyle, Tone, badge as ui_badge, button, button_text,
+    hinted_action, icon as ui_icon, icon_button, muted as ui_muted, notice as ui_notice,
+    panel as ui_panel, row_button,
+};
 
 pub use export::NativeLogExportStatus;
 pub use storage::NativeLogStorage;
 pub use table::NativeLogTable;
 
 fn panel() -> View {
-    view().app_class("shrink-0 rounded-(--radius-card) border border-border bg-card")
+    ui_panel()
 }
 
 fn muted(label: impl IntoReactive<SharedString>) -> Text {
-    text(label)
-        .text_sm()
-        .text_color(move || theme().muted_foreground)
+    ui_muted(label)
 }
 
 fn error_notice(message: impl IntoReactive<SharedString>) -> View {
-    view()
-        .app_class("shrink-0 rounded-(--radius) border px-3 py-2")
+    ui_notice(message, || Tone::Destructive)
         .border_l(px(3.0))
-        .border_color(move || theme().destructive.opacity(0.35))
         .border_l_color(move || theme().destructive)
-        .bg(move || {
-            theme()
-                .color("error-surface")
-                .unwrap_or_else(|| theme().destructive.opacity(0.08))
-        })
-        .role(AccessibilityRole::Alert)
-        .child(
-            text(message)
-                .text_sm()
-                .text_color(move || theme().destructive),
-        )
 }
 
 fn progress_bar(
@@ -52,7 +41,7 @@ fn progress_bar(
             text(label)
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || theme().color("info").unwrap_or_else(|| theme().primary)),
+                .text_color(move || Tone::Info.color()),
         )
         .child(progress_track(label, percent, "h-2", "bg-info"))
 }
@@ -82,20 +71,15 @@ fn progress_track(
 }
 
 fn action() -> ButtonElement {
-    shell_action(ButtonStyle::Outline)
+    row_button(ButtonStyle::Outline)
 }
 
 fn icon(src: Prop<ImageSrc>) -> impl IntoElement {
-    image(src)
-        .w_4()
-        .h_4()
-        .flex_shrink(0.0)
-        .tint_color(move || theme().foreground)
-        .accessible(false)
+    ui_icon(src, 16.0, move || theme().foreground)
 }
 
 fn ghost_action() -> ButtonElement {
-    shell_action(ButtonStyle::Quiet)
+    button(ButtonStyle::Quiet)
 }
 
 fn icon_action(
@@ -105,9 +89,7 @@ fn icon_action(
 ) -> View {
     hinted_action(
         label,
-        ghost_action()
-            .w_8()
-            .px_0()
+        icon_button(ButtonStyle::Quiet)
             .accessibility_label(move || Some(label()))
             .on_press(move |_: &()| on_press())
             .child(icon(src)),
@@ -118,22 +100,12 @@ fn action_label(
     label: impl IntoReactive<SharedString>,
     color: impl Fn() -> AdaptiveColor + 'static,
 ) -> Text {
-    action_text(label, ButtonStyle::Outline)
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(color)
+    button_text(label, ButtonStyle::Outline).text_color(color)
 }
 
 fn badge(
     label: impl IntoReactive<SharedString>,
-    color: impl Fn() -> AdaptiveColor + Copy + 'static,
+    tone: impl Fn() -> Tone + Copy + 'static,
 ) -> View {
-    view()
-        .app_class("min-w-[3.4rem] self-start shrink-0 items-center justify-center rounded-(--radius) px-1.5 py-0.5")
-        .bg(move || color().opacity(0.12))
-        .child(
-            text(label)
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(color),
-        )
+    ui_badge(label, tone, BadgeVariant::Tinted, BadgeSize::Sm).min_w(px(54.0))
 }

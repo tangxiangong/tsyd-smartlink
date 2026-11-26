@@ -4,10 +4,12 @@ import { Switch } from "nsh/mobile";
 import { touchTargetHeight } from "./controls";
 import { androidRipple, continuousCornerStyle, isAndroid, isIos } from "./appearance";
 import { AppIcon, type AppIconName, type Tone } from "./AppIcon";
+import { transitionColorsFast } from "./motion";
 
 const ios = isIos;
-const primaryText = ios ? "text-[17px]" : "text-base";
-const rowPress = "active:bg-muted disabled:opacity-45 transition-colors duration-150 motion-reduce:transition-none";
+const primaryText = "text-(length:--text-body)";
+const footnoteText = "text-(length:--text-footnote)";
+const rowPress = `active:bg-muted disabled:opacity-45 ${transitionColorsFast}`;
 
 /** iOS 的分组列表没有描边（灰底上的白色圆角组）；Android 用描边卡片。 */
 export const groupClass = `overflow-hidden rounded-(--radius-settings) bg-card ${ios ? "" : "border border-border"}`;
@@ -20,7 +22,7 @@ function Separator(props: { inset: number }) {
 /** 分组标题：iOS 为小号灰字，Android 为 Material 列表小标题（主色）。 */
 export function FormHeader(props: { title: string; action?: JSX.Element }) {
   return <View class="min-h-8 flex-row items-end justify-between gap-3 px-4">
-    <Text class={ios ? "min-w-0 flex-1 pb-1 text-[13px] font-medium text-muted-foreground" : "min-w-0 flex-1 pb-1 text-sm font-medium text-primary"}
+    <Text class={ios ? `min-w-0 flex-1 pb-1 ${footnoteText} font-medium text-muted-foreground` : "min-w-0 flex-1 pb-1 text-sm font-medium text-primary"}
       role="header">{props.title}</Text>
     {props.action}
   </View>;
@@ -42,7 +44,7 @@ export function FormSection(props: {
       {props.children}
     </View>
     <If when={props.footer}>{footer =>
-      <Text class="px-4 text-[13px] leading-[18px] text-muted-foreground">{footer()}</Text>}
+      <Text class={`px-4 ${footnoteText} leading-5 text-muted-foreground`}>{footer()}</Text>}
     </If>
   </View>;
 }
@@ -65,13 +67,13 @@ export function FormInput(props: {
   if (ios) {
     return <View class="min-h-11 flex-row items-center gap-3 px-4">
       <If when={props.separated}><Separator inset={16} /></If>
-      <Text class={`w-24 shrink-0 text-[17px] ${props.error ? "font-medium text-destructive" : "text-foreground"}`}>{props.label}</Text>
-      {input("h-11 min-w-0 flex-1 bg-transparent text-[17px] text-foreground disabled:opacity-45")}
+      <Text class={`w-24 shrink-0 ${primaryText} ${props.error ? "font-medium text-destructive" : "text-foreground"}`}>{props.label}</Text>
+      {input(`h-11 min-w-0 flex-1 bg-transparent ${primaryText} text-foreground disabled:opacity-45`)}
     </View>;
   }
   return <View class="min-w-0 gap-1.5">
-    <Text class={`text-[13px] font-medium ${props.error ? "text-destructive" : "text-muted-foreground"}`}>{props.label}</Text>
-    {input(`h-14 w-full rounded-(--radius-field) border ${props.error ? "border-destructive focus:border-2 focus:border-destructive" : "border-input focus:border-2 focus:border-primary"} bg-card px-3.5 text-base text-foreground disabled:opacity-45 transition-colors duration-150 motion-reduce:transition-none`)}
+    <Text class={`${footnoteText} font-medium ${props.error ? "text-destructive" : "text-muted-foreground"}`}>{props.label}</Text>
+    {input(`h-14 w-full rounded-(--radius-field) border ${props.error ? "border-destructive focus:border-2 focus:border-destructive" : "border-input focus:border-2 focus:border-primary"} bg-card px-3.5 ${primaryText} text-foreground disabled:opacity-45 ${transitionColorsFast}`)}
   </View>;
 }
 
@@ -82,10 +84,10 @@ export function FormRow(props: { label: string; hint?: string; error?: string; s
     <View class="min-w-0 flex-1 gap-0.5">
       <Text class={`${primaryText} text-foreground`}>{props.label}</Text>
       <If when={props.hint}>{hint =>
-        <Text class="text-[13px] leading-[18px] text-muted-foreground">{hint()}</Text>
+        <Text class={`${footnoteText} leading-5 text-muted-foreground`}>{hint()}</Text>
       }</If>
       <If when={props.error}>{error =>
-        <Text class="text-[13px] leading-[18px] text-destructive" role="alert">{error()}</Text>
+        <Text class={`${footnoteText} leading-5 text-destructive`} role="alert">{error()}</Text>
       }</If>
     </View>
     {props.children}
@@ -107,7 +109,7 @@ export function FormSwitch(props: {
     <View class="min-w-0 flex-1 gap-0.5">
       <Text class={`${primaryText} text-foreground`}>{props.label}</Text>
       <If when={props.hint}>{hint =>
-        <Text class="text-[13px] leading-[18px] text-muted-foreground">{hint()}</Text>
+        <Text class={`${footnoteText} leading-5 text-muted-foreground`}>{hint()}</Text>
       }</If>
     </View>
     <Switch class={touchTargetHeight} accessibilityLabel={props.accessibilityLabel ?? props.label} checked={props.checked} disabled={props.disabled}
@@ -137,12 +139,12 @@ export function FormActionRow(props: {
         accessibilityLabel={props.label}
         android={androidRipple}
         onPress={props.disabled ? undefined : props.onPress}>
-        <Text class={`text-base font-medium ${toneClass()}`}>{props.label}</Text>
+        <Text class={`${primaryText} font-medium ${toneClass()}`}>{props.label}</Text>
       </View>
     ) : (
       <Button class={`min-h-11 flex-row items-center justify-between gap-3 border border-transparent px-4 py-2 ${rowPress}`}
         accessibilityLabel={props.label} disabled={props.disabled} onPress={props.onPress}>
-        <Text class={`text-[17px] font-medium ${toneClass()}`}>{props.label}</Text>
+        <Text class={`${primaryText} font-medium ${toneClass()}`}>{props.label}</Text>
       </Button>
     )}
   </View>;
@@ -161,7 +163,7 @@ export function ListRow(props: {
       <View class="min-w-0 flex-1 gap-0.5">
         <Text class={`${primaryText} text-foreground`} style={{ numberOfLines: 1 }}>{props.title}</Text>
         <If when={props.detail}>{detail =>
-          <Text class="text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>{detail()}</Text>}
+          <Text class={`${footnoteText} text-muted-foreground`} style={{ numberOfLines: 1 }}>{detail()}</Text>}
         </If>
       </View>
       {props.accessory}
@@ -204,7 +206,7 @@ export function ChoiceRow(props: {
       android={androidRipple}
       onPress={props.disabled ? undefined : props.onPress}>
       <If when={!ios}>
-        <View class={`size-5 shrink-0 items-center justify-center rounded-full border-2 ${props.selected ? "border-primary" : "border-muted-foreground"} transition-colors duration-150 motion-reduce:transition-none`}
+        <View class={`size-5 shrink-0 items-center justify-center rounded-full border-2 ${props.selected ? "border-primary" : "border-muted-foreground"} ${transitionColorsFast}`}
           accessible={false}>
           <If when={props.selected}><View class="size-2.5 rounded-full bg-primary" /></If>
         </View>
@@ -212,10 +214,10 @@ export function ChoiceRow(props: {
       <View class="min-w-0 flex-1 gap-0.5">
         <Text class={`${primaryText} text-foreground`}>{props.title}</Text>
         <If when={props.detail}>{detail =>
-          <Text class={`text-[13px] ${props.warning ? "text-warning" : "text-muted-foreground"}`}>{detail()}</Text>}
+          <Text class={`${footnoteText} ${props.warning ? "text-warning" : "text-muted-foreground"}`}>{detail()}</Text>}
         </If>
       </View>
-      <If when={ios && props.selected}><Text class="text-[17px] font-semibold text-primary" accessible={false}>✓</Text></If>
+      <If when={ios && props.selected}><AppIcon name="check" size={18} tone="primary" /></If>
     </View>
   </View>;
 }
@@ -239,12 +241,12 @@ export function ValueRow(props: { label: string; value: string; icon?: AppIconNa
     }</If>
     <If when={ios} else={
       <View class="min-w-0 flex-1 gap-0.5">
-        <Text class="text-base text-foreground">{props.label}</Text>
-        <Text class={`text-[13px] ${valueTone()}`} style={{ numberOfLines: 2 }}>{props.value}</Text>
+        <Text class={`${primaryText} text-foreground`}>{props.label}</Text>
+        <Text class={`${footnoteText} ${valueTone()}`} style={{ numberOfLines: 2 }}>{props.value}</Text>
       </View>
     }>
-      <Text class="shrink-0 text-[17px] text-foreground">{props.label}</Text>
-      <Text class={`min-w-0 shrink text-right text-[15px] ${valueTone()}`} style={{ numberOfLines: 2 }}>{props.value}</Text>
+      <Text class={`shrink-0 ${primaryText} text-foreground`}>{props.label}</Text>
+      <Text class={`min-w-0 shrink text-right text-(length:--text-control) ${valueTone()}`} style={{ numberOfLines: 2 }}>{props.value}</Text>
     </If>
   </View>;
 }

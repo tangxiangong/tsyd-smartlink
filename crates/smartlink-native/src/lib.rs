@@ -10,6 +10,7 @@ mod platform;
 mod release;
 mod shell;
 mod spinner;
+mod ui;
 
 use nsh_core::prelude::*;
 
