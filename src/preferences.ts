@@ -1,4 +1,4 @@
-import { Storage, batch, computed, effect, locale as appLocale, localeSettings, setColorScheme, signal } from "nsh";
+import { Storage, batch, effect, locale as appLocale, localeSettings, setColorScheme, signal } from "nsh";
 import { setLocale, t as translate } from "nsh/i18n";
 import { adaptHostWording, normalizeLocale, type I18nKey, type TranslationValues } from "./lib/i18n";
 import {
@@ -59,9 +59,12 @@ function createStoredPreference<T extends string>(
 
 export function createPreferences() {
   // 界面默认使用系统首选语言，地区格式只作为回退来源。
-  const locale = computed(() => normalizeLocale(localeSettings().languages[0] ?? appLocale()));
+  const locale = signal(normalizeLocale(localeSettings().languages[0] ?? appLocale()));
   const theme = signal<ThemeMode>("system");
-  const language = createStoredPreference(localeKey, locale(), normalizeLocale, setLocale, "preferences.language-save-failed");
+  const language = createStoredPreference(localeKey, locale(), normalizeLocale, value => {
+    setLocale(value);
+    locale.set(value);
+  }, "preferences.language-save-failed");
   const appearance = createStoredPreference<ThemeMode>(themeKey, "system",
     stored => stored === "light" || stored === "dark" ? stored : "system", theme.set, "preferences.theme-save-failed");
   const notifications = signal(defaultNotificationSettings());
