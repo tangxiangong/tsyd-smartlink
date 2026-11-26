@@ -1,0 +1,41 @@
+[package]
+name = "smartlink-native"
+description = "SmartLink Native Shell UI and exports"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+nsh-base.workspace = true
+nsh-core.workspace = true
+nsh-updater.workspace = true
+serde_json.workspace = true
+smartlink-core.workspace = true
+url = "2"
+
+[target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dependencies]
+rusqlite = { version = "0.43", features = ["bundled"] }
+sha2 = "0.11"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nsh-platform-linux.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+dispatch2.workspace = true
+nsh-platform-macos.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+nsh-platform-windows.workspace = true
+
+[target.'cfg(target_os = "ios")'.dependencies]
+nsh-platform-ios.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+ndk-context.workspace = true
+nsh-platform-android.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

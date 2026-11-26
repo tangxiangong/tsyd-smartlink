@@ -1,0 +1,55 @@
+{
+  "name": "TSYD SmartLink",
+  "id": "com.tsydmed.smartlink",
+  "version": "0.6.1",
+  "build": 1,
+  "rust": "crates/smartlink-native",
+  "features": ["plot"],
+  "icon": {
+    "macos": "./assets/icons/icon-macos.png",
+    "windows": "./assets/icons/icon.png",
+    "linux": "./assets/icons/icon.png",
+    "ios": "./assets/icons/ios/AppIcon-512@2x.png",
+    "android": "./assets/icons/android/mipmap-xxxhdpi/ic_launcher.png"
+  },
+  "theme": "./theme.json",
+  "window": {
+    "backdrop": "window",
+    "defaultSize": {
+      "width": 1200,
+      "height": 840
+    },
+    "minSize": {
+      "width": 1024,
+      "height": 620
+    },
+    "closeOnPress": false
+  },
+  "macos": {
+    "infoPlist": {
+      "NSHumanReadableCopyright": "通盛易达\nhttps://tsydmed.com/\n4006-373-006 · tsydmed@126.com",
+      "NSLocalNetworkUsageDescription": "用于发现并连接局域网内的通盛易达设备。",
+      "NSBluetoothAlwaysUsageDescription": "用于扫描并连接通盛易达设备，接收设备状态、运行数据和日志。",
+      "NSLocationWhenInUseUsageDescription": "仅用于识别电脑当前连接的 WiFi，以便将该网络安全地配置给设备。"
+    }
+  },
+  "ios": {
+    "infoPlist": {
+      "NSLocalNetworkUsageDescription": "用于发现并连接局域网内的通盛易达设备。",
+      "NSBluetoothAlwaysUsageDescription": "用于扫描并连接通盛易达设备，接收设备状态、运行数据和日志。",
+      "NSLocationWhenInUseUsageDescription": "仅用于识别手机当前连接的 Wi-Fi，以便将该网络配置给设备。",
+      "NSAccessorySetupKitSupports": ["WiFi"],
+      "UIFileSharingEnabled": true,
+      "LSSupportsOpeningDocumentsInPlace": true
+    },
+    "entitlements": {
+      "com.apple.developer.networking.wifi-info": true,
+      "com.apple.developer.networking.HotspotConfiguration": true,
+      "com.apple.developer.networking.multicast": true
+    }
+  },
+  "locales": [
+    "zh-CN",
+    "en"
+  ]
+}

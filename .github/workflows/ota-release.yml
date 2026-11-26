@@ -1,0 +1,70 @@
+name: NSH OTA
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: 当前宿主版本的递增 OTA 修订号（1–999）
+        required: true
+        type: number
+  workflow_call:
+    inputs:
+      revision:
+        required: true
+        type: number
+    secrets:
+      SMARTLINK_OTA_RELEASE_CERT:
+        required: true
+      SMARTLINK_OTA_RELEASE_KEY:
+        required: true
+      SMARTLINK_UPDATE_PRIVATE_KEY:
+        required: true
+      COS_SECRET_ID:
+        required: true
+      COS_SECRET_KEY:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: smartlink-ota-cos
+      queue: max
+    env:
+      COS_BUCKET: ${{ vars.COS_BUCKET }}
+      COS_REGION: ${{ vars.COS_REGION }}
+      SMARTLINK_UPDATE_URL: ${{ vars.SMARTLINK_UPDATE_URL }}
+      SMARTLINK_UPDATE_PUBLIC_KEY: ${{ vars.SMARTLINK_UPDATE_PUBLIC_KEY }}
+      SMARTLINK_OTA_ROOT_PUBLIC_KEY: ${{ vars.SMARTLINK_OTA_ROOT_PUBLIC_KEY }}
+      OTA_REVISION: ${{ inputs.revision }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: 核对宿主标签与原生接口
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=$(bun -e 'import {readProject} from "./scripts/release"; console.log("v" + (await readProject()).version)')
+          git merge-base --is-ancestor "refs/tags/$tag" HEAD
+          git diff --exit-code "refs/tags/$tag" HEAD -- crates Cargo.toml Cargo.lock nsh.json scripts/android .github/actions/setup-nsh
+          if [[ "$OTA_REVISION" == 0 ]]; then test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$GITHUB_SHA"; fi
+      - run: bun install --frozen-lockfile
+      - run: sudo apt-get update && sudo apt-get install -y clang libclang-dev pkg-config libgtk-4-dev libdbus-1-dev libudev-dev
+      - uses: ./.github/actions/setup-nsh
+      - run: bun scripts/configure-release.ts
+      - name: 签发和分发宿主专用 OTA
+        env:
+          SMARTLINK_OTA_RELEASE_CERT: ${{ secrets.SMARTLINK_OTA_RELEASE_CERT }}
+          SMARTLINK_OTA_RELEASE_KEY: ${{ secrets.SMARTLINK_OTA_RELEASE_KEY }}
+          SMARTLINK_UPDATE_PRIVATE_KEY: ${{ secrets.SMARTLINK_UPDATE_PRIVATE_KEY }}
+          COS_SECRET_ID: ${{ secrets.COS_SECRET_ID }}
+          COS_SECRET_KEY: ${{ secrets.COS_SECRET_KEY }}
+        run: bun scripts/publish-ota.ts

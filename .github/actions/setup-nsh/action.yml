@@ -1,0 +1,89 @@
+name: 安装 NSH
+description: 按 runner 的系统和架构安装最新稳定版 NSH CLI
+runs:
+  using: composite
+  steps:
+    - name: 配置 Windows 原生编译环境
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        if (!$env:LIBCLANG_PATH) {
+          $llvmBin = Join-Path $env:ProgramFiles 'LLVM\bin'
+          if (!(Test-Path -LiteralPath (Join-Path $llvmBin 'libclang.dll'))) {
+            throw "找不到 QuickJS bindgen 需要的 libclang.dll：$llvmBin"
+          }
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "LIBCLANG_PATH=$llvmBin"
+        }
+        if (!$env:RUST_MIN_STACK) {
+          # 与 NSH 上游构建一致，避免 rustc 编译 Windows 绑定时栈溢出。
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value 'RUST_MIN_STACK=268435456'
+        }
+    - name: 校验并解包 NSH
+      shell: bash
+      run: |
+        set -euo pipefail
+        release_url="$(curl --fail --silent --show-error --location --retry 3 \
+          --output /dev/null --write-out '%{url_effective}' \
+          https://github.com/longbridge/nsh/releases/latest)"
+        release_tag="${release_url##*/}"
+        if [[ ! "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          printf '无法解析 NSH 最新发布版本：%s\n' "$release_url" >&2
+          exit 1
+        fi
+        nsh_version="${release_tag#v}"
+        case "$RUNNER_OS" in
+          macOS) platform=macos; extension=tar.gz ;;
+          Linux) platform=linux; extension=tar.gz ;;
+          Windows) platform=windows; extension=zip ;;
+          *) printf '不支持的 NSH 平台：%s\n' "$RUNNER_OS" >&2; exit 1 ;;
+        esac
+        case "$RUNNER_ARCH" in
+          X64) arch=x86_64 ;;
+          ARM64) arch=arm64 ;;
+          *) printf '不支持的 NSH 架构：%s\n' "$RUNNER_ARCH" >&2; exit 1 ;;
+        esac
+
+        tool_dir="$(mktemp -d)"
+        archive="nsh-${platform}-${arch}.${extension}"
+        source_url="https://github.com/longbridge/nsh/releases/download/${release_tag}"
+        bin=nsh
+        if [[ "$platform" == windows ]]; then bin=nsh.exe; fi
+        status="$(curl --silent --show-error --location --retry 3 --write-out '%{http_code}' \
+          "$source_url/$archive.sha256" -o "$tool_dir/$archive.sha256")"
+        case "$status" in
+          200)
+            curl --fail --silent --show-error --location --retry 3 "$source_url/$archive" -o "$tool_dir/$archive"
+            cd "$tool_dir"
+            expected="$(awk '{ print $1; exit }' "$archive.sha256")"
+            actual="$(openssl dgst -sha256 "$archive" | awk '{ print $NF }')"
+            test "$expected" = "$actual"
+            if [[ "$platform" = windows ]]; then
+              unzip -q "$archive"
+            else
+              tar -xzf "$archive"
+            fi
+            cli="$tool_dir/nsh/bin/$bin"
+            ;;
+          404)
+            # crates.io 与 GitHub 的预编译包可能分步发布，使用同版本的官方 CLI crate。
+            install_root="$tool_dir"
+            if [[ "$platform" == windows ]]; then install_root="$(cygpath -w "$tool_dir")"; fi
+            cargo install nsh-cli --version "=${nsh_version}" --locked --root "$install_root"
+            cli="$tool_dir/bin/$bin"
+            ;;
+          *)
+            printf '无法获取 NSH 发布校验和，HTTP %s\n' "$status" >&2
+            exit 1
+            ;;
+        esac
+
+        cli_version="$("$cli" --version)"
+        case "$cli_version" in
+          "nsh ${nsh_version}"|"nsh ${nsh_version} "*) printf '%s\n' "$cli_version" ;;
+          *) printf 'NSH CLI 版本不匹配，期望 %s，实际 %s\n' "$nsh_version" "$cli_version" >&2; exit 1 ;;
+        esac
+        if [[ "$platform" = windows ]]; then
+          cygpath -w "$(dirname "$cli")" >> "$GITHUB_PATH"
+        else
+          dirname "$cli" >> "$GITHUB_PATH"
+        fi

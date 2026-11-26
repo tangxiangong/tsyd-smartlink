@@ -198,7 +198,7 @@ for (const sessionId of [BLE_SESSION_ID, WIFI_SESSION_ID]) {
         depthMm, rateBpm: 100, flags: depthMm === null ? 2 : 3,
       }), 1100 + index * 100);
       assert.equal(current.sample?.depthMm, depthMm);
-      assert.equal(current.points.at(-1)?.depth, depthMm);
+      assert.equal(current.points[current.points.length - 1]?.depth, depthMm);
     }
   });
 }

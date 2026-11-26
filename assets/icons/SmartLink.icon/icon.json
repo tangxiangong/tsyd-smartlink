@@ -1,0 +1,54 @@
+{
+  "fill-specializations" : [
+    {
+      "value" : {
+        "solid" : "extended-srgb:1.00000,1.00000,1.00000,1.00000"
+      }
+    },
+    {
+      "appearance" : "dark",
+      "value" : {
+        "solid" : "extended-srgb:0.08235,0.09412,0.13725,1.00000"
+      }
+    }
+  ],
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "image-name" : "TSYD.svg",
+          "name" : "TSYD",
+          "position" : {
+            "scale" : 0.86,
+            "translation-in-points" : [
+              0,
+              -130
+            ]
+          }
+        },
+        {
+          "image-name" : "SmartLink Loop.svg",
+          "name" : "SmartLink Loop",
+          "position" : {
+            "scale" : 0.96,
+            "translation-in-points" : [
+              0,
+              94
+            ]
+          }
+        }
+      ],
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.3
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : "shared"
+  }
+}

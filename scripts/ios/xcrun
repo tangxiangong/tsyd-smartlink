@@ -1,0 +1,31 @@
+#!/bin/bash
+set -euo pipefail
+
+if [[ $# -ne 4 || $1 != simctl || $2 != install || $4 != "$(pwd -P)/.nsh/ios/NshDev.app" ]]; then
+    exec /usr/bin/xcrun "$@"
+fi
+
+# NSH 0.7 会把真机 Wi-Fi 权限带进模拟器宿主的临时签名，AMFI 会拒绝启动。
+staging=$(mktemp -d "${4%/*}/install.XXXXXX")
+trap 'rm -rf "$staging"' EXIT
+
+entitlements="$staging/NshDev.entitlements"
+/usr/bin/codesign --display --entitlements - --xml "$4" > "$entitlements"
+
+needs_resign=false
+for capability in HotspotConfiguration multicast wifi-info; do
+    key=":com.apple.developer.networking.$capability"
+    if [[ -s "$entitlements" ]] && /usr/libexec/PlistBuddy -c "Print $key" "$entitlements" >/dev/null 2>&1; then
+        /usr/libexec/PlistBuddy -c "Delete $key" "$entitlements"
+        needs_resign=true
+    fi
+done
+
+if [[ "$needs_resign" == true ]]; then
+    app="$staging/NshDev.app"
+    /bin/cp -cRp "$4" "$app"
+    /usr/bin/codesign --force --sign - --timestamp=none --entitlements "$entitlements" "$app"
+    set -- "$1" "$2" "$3" "$app"
+fi
+
+/usr/bin/xcrun "$@"

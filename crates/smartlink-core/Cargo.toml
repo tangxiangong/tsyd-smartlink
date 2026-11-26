@@ -1,0 +1,58 @@
+[package]
+name = "smartlink-core"
+description = "SmartLink device sessions, transports and provisioning"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+btleplug.workspace = true
+chrono.workspace = true
+dirs.workspace = true
+futures.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+smartlink-protocol.workspace = true
+smartlink-storage.workspace = true
+tokio.workspace = true
+tokio-serial.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios", target_os = "linux", target_os = "windows")))'.dependencies]
+ssid.workspace = true
+
+[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+libc.workspace = true
+
+[target.'cfg(target_os = "ios")'.dependencies]
+block2.workspace = true
+dispatch2.workspace = true
+objc2.workspace = true
+objc2-core-location.workspace = true
+objc2-foundation.workspace = true
+objc2-network-extension.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+dispatch2.workspace = true
+objc2-core-location.workspace = true
+objc2-core-wlan.workspace = true
+objc2-foundation.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
+ndk-context.workspace = true
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1"

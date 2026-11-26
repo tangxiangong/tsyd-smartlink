@@ -1,4 +1,3 @@
-# 所有分支每次 push 都在 Windows、macOS 和 Linux 上验证桌面 Rust 与两套 TypeScript 客户端。
 name: cross-platform-ci
 
 on:
@@ -12,74 +11,91 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  changes:
+    if: github.event.deleted != true
+    runs-on: ubuntu-24.04
+    outputs:
+      native: ${{ steps.select.outputs.native }}
+      wechat: ${{ steps.select.outputs.wechat }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: select
+        run: python3 .github/scripts/ci-platforms.py
+
   test:
-    name: ${{ matrix.name }}
+    needs: changes
+    if: needs.changes.outputs.native != '[]'
+    name: ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: ${{ matrix.platform == 'windows' && 90 || (matrix.platform == 'android' || matrix.platform == 'ios') && 75 || 45 }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Windows
-            runner: windows-latest
-          - name: macOS
-            runner: macos-latest
-          - name: Linux
-            runner: ubuntu-22.04
+        include: ${{ fromJSON(needs.changes.outputs.native) }}
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@v6
+      - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.3.14"
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+          bun-version: 1.4.4
+      - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
 
-      - name: Cache Rust build
-        uses: swatinem/rust-cache@v2
+      - name: 配置 Linux 编译环境
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libdbus-1-dev libudev-dev clang libclang-dev pkg-config
+          # 减少 NSH 编译和 Rust 测试产物占用的磁盘空间。
+          printf '%s\n' CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 >> "$GITHUB_ENV"
+
+      - name: 配置 Android 编译环境
+        if: matrix.platform == 'android'
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi
+          sudo apt-get install -y apktool
+      - name: 配置 iOS 编译环境
+        if: matrix.platform == 'ios'
+        run: rustup target add aarch64-apple-ios
+      - uses: swatinem/rust-cache@v2
         with:
-          workspaces: desktop/src-tauri -> target
-          key: ${{ matrix.runner }}
+          key: ${{ (matrix.platform == 'ios' || matrix.platform == 'android') && matrix.platform || '' }}
+      - uses: ./.github/actions/setup-nsh
 
-      - name: Install desktop TypeScript dependencies
-        working-directory: desktop
-        run: bun install --frozen-lockfile
-
-      - name: Test desktop TypeScript
-        working-directory: desktop
+      - name: 验证桌面端
+        if: matrix.platform != 'ios' && matrix.platform != 'android'
+        shell: bash
         run: |
+          bun install --frozen-lockfile
+          bun test ./tests
+          bun run check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked
+          nsh build --release
+
+      - name: 验证移动端
+        if: matrix.platform == 'ios' || matrix.platform == 'android'
+        run: |
+          bun install --frozen-lockfile
+          bun test ./tests
+          bun run check
+          bun run package:${{ matrix.platform }}
+
+  wechat:
+    needs: changes
+    if: needs.changes.outputs.wechat == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: 验证微信小程序
+        working-directory: wechat-miniprogram
+        run: |
+          bun install --frozen-lockfile
           bun test
           bun run check
-
-      - name: Install mini-program TypeScript dependencies
-        working-directory: wechat-miniprogram
-        run: bun install --frozen-lockfile
-
-      - name: Test mini-program TypeScript
-        working-directory: wechat-miniprogram
-        run: |
-          bun test
-          bun run check
-
-      - name: Clippy
-        working-directory: desktop/src-tauri
-        run: cargo clippy --all-targets --locked -- -D warnings
-
-      - name: Test Rust
-        working-directory: desktop/src-tauri
-        run: cargo test --locked
