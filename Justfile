@@ -33,7 +33,7 @@ ios:
     console.log(deviceUdid);
     JS
     )
-    exec nsh run --target ios --device "$UDID"
+    exec env PATH="$(pwd -P)/scripts/ios:$PATH" nsh run --target ios --device "$UDID"
 
 # 在 Android Studio 的虚拟设备上运行 SmartLink。
 android:
