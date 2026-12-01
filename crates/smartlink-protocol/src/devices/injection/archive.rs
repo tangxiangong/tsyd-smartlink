@@ -72,7 +72,11 @@ pub(crate) fn summary(log: &StoredLogPayload) -> String {
         .get(usize::from(log.arg1))
         .copied()
         .unwrap_or("未知模式");
-    let mut summary = format!("{}；{}；{}", event_label(log.code), trigger, mode);
+    let mut summary = if log.code & 0xff == 4 && log.arg0 == 2 {
+        format!("报警触发暂停（记录未保存报警类型）；{mode}")
+    } else {
+        format!("触发方式：{trigger}；{mode}")
+    };
     if let Some(detail) = &log.injection {
         summary.push('；');
         summary.push_str(&detail.summary(log.arg1));

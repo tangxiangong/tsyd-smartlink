@@ -1,6 +1,6 @@
 import type { DeviceModule, DeviceModuleUpdate } from "../device-kernel/types";
 import { AlarmLifecycle, type MachineLog } from "../types";
-import { injectionBatteryPercent, emptyInjectionState, reduceInjection, injectionAlarmName, type InjectionState } from "../injection-protocol";
+import { injectionBatteryPercent, emptyInjectionState, reduceInjection, injectionAlarmName, injectionCurrentAlarmSummary, type InjectionState } from "../injection-protocol";
 
 function activeChannelAlarm(state: InjectionState, index: number): number {
   const live = state.channels[index]?.live;
@@ -19,7 +19,7 @@ function alarms(state: InjectionState, english: boolean): MachineLog[] {
     const id = activeChannelAlarm(state, index);
     if (!id) return [];
     const event = `${String.fromCharCode(65 + index)} · ${injectionAlarmName(id, english)}`;
-    return [{ id: `injection-${index}-${id}`, date: new Date().toLocaleDateString(), time: state.lastSync, level: id >= 9 ? "ERROR" as const : "WARN" as const, module: english ? "Syringe pump" : "注射泵", event, summary: event, integrity: "需复核" as const, source: "realtime" as const, alarmLifecycle: AlarmLifecycle.Active, deviceEvent: { code: 0x0300 + index * 32 + id, arg0: 0, arg1: 0 } }];
+    return [{ id: `injection-${index}-${id}`, date: new Date().toLocaleDateString(), time: state.lastSync, level: id >= 9 ? "ERROR" as const : "WARN" as const, module: english ? "Syringe pump" : "注射泵", event, summary: injectionCurrentAlarmSummary(event, state.channels[index]?.live, english), integrity: "需复核" as const, source: "realtime" as const, alarmLifecycle: AlarmLifecycle.Active, deviceEvent: { code: 0x0300 + index * 32 + id, arg0: 0, arg1: 0 } }];
   });
 }
 export const injectionPumpModule: DeviceModule = {

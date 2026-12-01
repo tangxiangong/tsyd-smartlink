@@ -245,8 +245,38 @@ test("history payloads decode current desktop layout", () => {
     date,
     1,
   );
-  assert.equal(fanState.eventName, "通气风扇已开启");
+  assert.equal(fanState.eventName, "外设状态");
   assert.equal(fanState.summary, "通气风扇已开启");
+});
+
+test("stored ventilation preserves the outcome and measured interval", () => {
+  const record = wirelessHistory(0x0203, [244, 1, 200, 0, 0, 0, 0, 0, 232, 3]);
+  for (const [flags, outcome] of [[0, "通气完成"], [4, "通气中止"]] as const) {
+    record[8] = flags;
+    assert.equal(decodeStoredLogPayload(record, 20261201, 0).summary,
+      `${outcome}，设定潮气量 500 mL，估算输出 200 mL，耗时 1000 ms`);
+  }
+});
+
+test("homing diagnostics reject contradictory success and fault fields", () => {
+  const record = wirelessHistory(0x0109, [1, 0, 0, 0, 0, 0, 42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  record[8] = 8;
+  assert.match(decodeStoredLogPayload(record, 20261201, 0).summary, /开机归位：完成，耗时 42 ms/);
+  record[15] = 9;
+  assert.throws(() => decodeStoredLogPayload(record, 20261201, 0));
+});
+
+test("stored motor warnings retain the reported timeout or invalid frame length", () => {
+  for (const [data, summary] of [
+    [[3, 0, 0, 0, 0, 0, 100, 0], "发出指令后 100 ms 内未收到电机应答"],
+    [[3, 0, 0, 0, 7, 0, 0, 0], "电机回包无法解析，收到 7 字节"],
+  ] as const) {
+    const record = wirelessHistory(0x010a, [...data]);
+    record[4] = 1;
+    const log = decodeStoredLogPayload(record, 20261201, 0);
+    assert.equal(log.eventName, "电机通信");
+    assert.equal(log.summary, summary);
+  }
 });
 
 test("log storage fault keeps a readable reason", () => {

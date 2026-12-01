@@ -773,7 +773,7 @@ function LogCard({ log }: { log: MachineLog }) {
         <Text className="log-event">{log.event || "--"}</Text>
         <Text className="log-module">{log.module || "--"}</Text>
       </View>
-      <Text className="log-summary">{log.summary || "--"}</Text>
+      {log.summary && log.summary !== log.event && <Text className="log-summary">{log.summary}</Text>}
     </View>
   );
 }

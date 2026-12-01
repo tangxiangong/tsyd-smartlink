@@ -239,12 +239,12 @@ mod tests {
         let mut log = StoredLogPayload::decode_for_profile(INJECTION_PROFILE_ID, &stored).unwrap();
         assert_eq!(
             log.summary_for_profile(INJECTION_PROFILE_ID),
-            "开始输液；手动；体重模式"
+            "触发方式：手动；体重模式"
         );
         log.injection = Some(InjectionLogDetail::decode(&stored, &detail).unwrap());
         assert_eq!(
             log.summary_for_profile(INJECTION_PROFILE_ID),
-            "开始输液；手动；体重模式；速度 12.34 mL/h；待入量 50.00 mL；已入量 1.20 mL；\
+            "触发方式：手动；体重模式；速度 12.34 mL/h；待入量 50.00 mL；已入量 1.20 mL；\
              剂量 0.99 mg/kg/min；压力等级 80 kPa；注射器 平安X 50 mL"
         );
         // Stages only apply to program mode; dose only to drug and weight modes.

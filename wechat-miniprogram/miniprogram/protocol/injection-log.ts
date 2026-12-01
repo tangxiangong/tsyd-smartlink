@@ -19,4 +19,18 @@ export function injectionLogDetailSummary(mode:number, d:InjectionLogDetail): st
   if (mode === 5 && d.stageCount >= 1 && d.stageCount <= 12 && d.stage < d.stageCount) parts.push(`阶段 ${d.stage + 1}/${d.stageCount}`);
   return parts.join("；");
 }
-export const injectionLogSummary = (code:number, trigger:number, mode:number, detail?:InjectionLogDetail | null) => [`${injectionLogEvent(code)}；${["自动", "手动", "报警"][trigger] ?? "未知原因"}；${INJECTION_MODE_NAMES[mode] ?? "未知模式"}`, detail ? injectionLogDetailSummary(mode, detail) : ""].filter(Boolean).join("；");
+/** 组合历史记录保存的触发方式、模式和给药参数。
+ * @param code 含通道与事件类型的历史记录编号。
+ * @param trigger 触发类别：自动、手动或报警。
+ * @param mode 设备保存的给药模式编号。
+ * @param detail 该条记录的给药参数快照，可缺省。
+ * @returns 与事件标题配套的记录摘要。
+ */
+export function injectionLogSummary(code: number, trigger: number, mode: number, detail?: InjectionLogDetail | null): string {
+  const cause = (code & 0xff) === 4 && trigger === 2
+    ? "报警触发暂停（记录未保存报警类型）"
+    : `触发方式：${["自动", "手动", "报警"][trigger] ?? "未知原因"}`;
+  const parts = [cause, INJECTION_MODE_NAMES[mode] ?? "未知模式"];
+  if (detail) parts.push(injectionLogDetailSummary(mode, detail));
+  return parts.join("；");
+}

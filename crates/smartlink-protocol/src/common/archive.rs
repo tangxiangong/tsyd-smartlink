@@ -131,6 +131,7 @@ impl StoredLogPayload {
         match profile_id {
             INJECTION_PROFILE_ID => injection::archive::event_label(self.code),
             INFUSION_PROFILE_ID => infusion::archive::event_label(self.code),
+            CPR_PROFILE_ID if self.code == 0x0105 && self.flags & 0x8000 != 0 => "按压启动",
             CPR_PROFILE_ID => cpr::alarms::log_event_label(self.code, self.arg0, self.arg1),
             _ => "--",
         }
@@ -261,6 +262,22 @@ mod tests {
         );
     }
 
+    /// 验证同一事件的超时和无效回包各自保留固件记录的原因与数值。
+    #[test]
+    fn stored_motor_warnings_distinguish_timeout_and_invalid_frame() {
+        for (length, timeout, expected) in [
+            (0, 100, "发出指令后 100 ms 内未收到电机应答"),
+            (7, 0, "电机回包无法解析，收到 7 字节"),
+        ] {
+            let mut payload = [0; 31];
+            payload[4..19]
+                .copy_from_slice(&[1, 1, 10, 1, 0, 0, 8, 3, 0, 0, 0, length, 0, timeout, 0]);
+            let log = StoredLogPayload::decode_for_profile(CPR_PROFILE_ID, &payload).unwrap();
+            assert_eq!(log.event_label_for_profile(CPR_PROFILE_ID), "电机通信");
+            assert_eq!(log.summary_for_profile(CPR_PROFILE_ID), expected);
+        }
+    }
+
     #[test]
     fn mcc_history_rejects_missing_typed_details() {
         for (code, length) in [
@@ -335,10 +352,7 @@ mod tests {
             action.event_label_for_profile(INFUSION_PROFILE_ID),
             "开始输注"
         );
-        assert_eq!(
-            action.summary_for_profile(INFUSION_PROFILE_ID),
-            "开始输注：滴数模式"
-        );
+        assert_eq!(action.summary_for_profile(INFUSION_PROFILE_ID), "滴数模式");
 
         let mut finish = [0u8; STORED_LOG_PAYLOAD_LEN];
         finish[STORED_LOG_MODULE_OFFSET] = 1;
@@ -349,7 +363,7 @@ mod tests {
         let finish = StoredLogPayload::decode_for_profile(INFUSION_PROFILE_ID, &finish).unwrap();
         assert_eq!(
             finish.summary_for_profile(INFUSION_PROFILE_ID),
-            "停止输注：累计输注 12.3 mL"
+            "累计输注 12.3 mL"
         );
 
         let mut alarm = [0u8; STORED_LOG_PAYLOAD_LEN];
@@ -364,7 +378,7 @@ mod tests {
         );
         assert_eq!(
             alarm.summary_for_profile(INFUSION_PROFILE_ID),
-            "设备报警：下压力传感器故障"
+            "下游压力采样或标定状态异常"
         );
     }
 

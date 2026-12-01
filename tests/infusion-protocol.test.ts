@@ -148,7 +148,7 @@ describe("infusion profile 0x0002", () => {
     expect(decodeInfusionLogFrame(frame(0x30, [1, 1, 19, 2, 0, 0, 0, 0]))).toMatchObject({
       level: "WARN",
       eventName: "交流电源断开",
-      summary: "设备报警：交流电源断开",
+      summary: "交流供电已断开，设备检测到电源切换",
       alarmLifecycle: AlarmLifecycle.Transient,
     });
     expect(decodeInfusionLogFrame(frame(0x30, [2, 1, 1, 2, 0, 0, 0, 0]))).toMatchObject({

@@ -36,8 +36,21 @@ pub(crate) fn mcc_history_details_valid(code: u16, flags: u16, p: &[u8]) -> bool
         0x0708 => p.len() == 2 && p[0] <= 1,
         0x0709 | 0x070a => p.is_empty(),
         0x0403 => p.len() == 4 && p[0] <= 1 && p[1] <= 1,
+        0x0109 if flags & 8 != 0 => {
+            p.len() == 18
+                && p[0] == 1
+                && p[1] <= 3
+                && p[2] <= 4
+                && p[3] <= 6
+                && p[4] <= 10
+                && p[5] <= 3
+                && p[8] <= 3
+                && p[9] <= 3
+                && ((p[3] <= 1) == (p[4] == 0))
+        }
         0x0104 | 0x0105 => false,
         0x0103 | 0x0301 => p.len() == 8,
+        0x0204 => p.len() == 8 && (1..=2).contains(&p[6]) && (3..=5).contains(&p[7]),
         0x0203 | 0x0501 => p.len() == 10,
         0x0303 => p.len() == 8 && p[6] <= 2,
         0x0606 => p.len() == 8 && p[0] == 2 && (1..=8).contains(&p[1]),
@@ -75,6 +88,8 @@ pub(crate) fn mcc_history_summary(code: u16, flags: u16, p: &[u8]) -> String {
         "启动位置不满足",
         "电机反向异常",
         "运动安全越界",
+        "按压频率持续超差",
+        "重复超深",
     ];
     let mode = |v: u8| *modes.get(usize::from(v)).unwrap_or(&"未知模式");
     let fault = |v: u16| *faults.get(usize::from(v)).unwrap_or(&"按压故障停机");
@@ -140,6 +155,41 @@ pub(crate) fn mcc_history_summary(code: u16, flags: u16, p: &[u8]) -> String {
                 _ => "记录损坏".into(),
             }
         }
+        0x060a if p.len() >= 4 && p[0] == 6 && p[1] == 10 => {
+            let reason = match read_u16_le(p, 2) {
+                1 => "缺少有效标定",
+                2 => "驱动器故障",
+                3 => "位置未到位",
+                4 => "运动无进展",
+                5 => "运动超时",
+                _ => "未记录具体原因",
+            };
+            if p.len() == 20 {
+                format!("气道阀故障：{reason}，位置反馈 ADC {}", read_u16_le(p, 18))
+            } else {
+                format!("气道阀故障：{reason}")
+            }
+        }
+        0x0204 if p.len() == 8 && (3..=5).contains(&p[7]) => {
+            let reason = ["位置未到位", "运动无进展", "运动超时"][usize::from(p[7] - 3)];
+            format!(
+                "{reason}，本次已走 {} 步，耗时 {} ms，第 {} 次重试",
+                read_u16_le(p, 4),
+                read_u32_le(p, 0),
+                p[6]
+            )
+        }
+        0x0502 if p.len() == 4 => wireless_module_fault_summary(read_u16_le(p, 0)),
+        0x0605 if p.len() == 8 && p[0] == 5 => match read_u16_le(p, 4) {
+            0x0101 => "等待 SPI 总线锁超时",
+            0x0102 => "SPI 收发失败",
+            0x0103 => "指令已发出，等待从控板应答超时",
+            0x0104 => "开机时主从通信自检失败",
+            0x0105 => "持续未收到有效 SPI 帧，从控板离线",
+            0x0106 => "主从链路同步失败",
+            _ => "主从通信异常，记录未提供可识别的原因",
+        }
+        .into(),
         0x060a if p.len() >= 4 => {
             let names = [
                 "外设",
@@ -199,7 +249,12 @@ pub(crate) fn mcc_history_summary(code: u16, flags: u16, p: &[u8]) -> String {
             )
         }
         0x0203 if p.len() == 10 => format!(
-            "通气完成 {} {} {}",
+            "{}，设定潮气量 {} mL，估算输出 {} mL，耗时 {} ms",
+            if flags & 4 != 0 {
+                "通气中止"
+            } else {
+                "通气完成"
+            },
             read_u16_le(p, 0),
             read_u16_le(p, 2),
             read_u16_le(p, 8)
@@ -210,12 +265,47 @@ pub(crate) fn mcc_history_summary(code: u16, flags: u16, p: &[u8]) -> String {
             p[1] / 10,
             p[1] % 10
         ),
+        0x0109 if flags & 8 != 0 => {
+            if !mcc_history_details_valid(code, flags, p) {
+                return "归位诊断数据无效".into();
+            }
+            let mode = ["开机归位", "启动归位", "停止归位", "停稳确认"][usize::from(p[1])];
+            let reason = [
+                "完成",
+                "等待采样超时",
+                "采样过期或缺失",
+                "采样状态无效",
+                "双通道偏差超限",
+                "串口接收恢复中",
+                "位置校验失败",
+                "归位超时或越界",
+                "速度指令超时",
+                "电机通信故障",
+                "已取消",
+            ][usize::from(p[4])];
+            format!("{mode}：{reason}，耗时 {} ms", read_u16_le(p, 6))
+        }
+        0x010a if p.len() == 8 && p[0] == 3 => {
+            let value = read_u16_le(p, 2);
+            let length = read_u16_le(p, 4);
+            let timeout = read_u16_le(p, 6);
+            match p[1] {
+                0 if timeout > 0 => format!("发出指令后 {timeout} ms 内未收到电机应答"),
+                0 if length > 0 => format!("电机回包无法解析，收到 {length} 字节"),
+                1 => format!("已发送转速指令 {value} rpm"),
+                2 => format!("收到电机状态回包，状态字 0x{value:02X}"),
+                _ => "记录未提供可识别的通信明细".into(),
+            }
+        }
+        0x0102 if p.len() == 8 => format!("目标深度 {} mm，反馈深度 {} mm", p[1], p[2]),
         0x0101 if p.len() == 8 => format!(
-            "{}{}",
+            "{}{}，目标深度 {} mm，记录深度 {} mm",
             if p[0] == 255 { "启动被拒绝 " } else { "" },
-            fault(read_u16_le(p, 6))
+            fault(read_u16_le(p, 6)),
+            p[1],
+            p[2]
         ),
-        0x0301 if p.len() == 8 => format!("电量不足 {}", p[1]),
+        0x0301 if p.len() == 8 => format!("剩余电量 {}%，电压 {} mV", p[1], read_u16_le(p, 2)),
         0x0303 if p.len() == 8 => {
             let name = match p[6] {
                 0 => "停止充电",
@@ -280,14 +370,12 @@ pub(crate) fn mcc_history_summary(code: u16, flags: u16, p: &[u8]) -> String {
         0x0707 if p.len() == 1 && p[0] == 1 => "手柄连接建立失败".into(),
         0x0707 if p.len() == 1 && p[0] == 2 => "手柄接收溢出".into(),
         0x0602 => "设备开机".into(),
-        0x0601 => "开机初始化完成".into(),
         0x0109 => "按压头归位完成".into(),
-        0x0603 => log_event_label(
-            code,
-            if p.len() >= 2 { read_u16_le(p, 0) } else { 0 },
-            if p.len() >= 3 { u16::from(p[2]) } else { 0 },
-        )
-        .into(),
+        0x0603 if p.len() == 8 => {
+            system_hardware_fault_summary(read_u16_le(p, 0), read_u16_le(p, 2))
+        }
+        0x0607 if p.len() == 4 => log_storage_fault_summary(read_u16_le(p, 0), read_u16_le(p, 2)),
+        0x0601 if p.len() == 8 => format!("启动自检用时 {} ms", read_u16_le(p, 0)),
         _ => log_event_label(code, 0, 0).into(),
     }
 }
@@ -333,11 +421,12 @@ pub(crate) fn log_event_summary(code: u16, arg0: u16, arg1: u16) -> String {
         0x0107 => "按压已停止".into(),
         0x0108 => "光耦传感器通信已恢复".into(),
         0x0109 => "按压归位状态发生变化".into(),
-        0x010A if arg1 > 0 => "按压电机通信异常，请检查电机连接和响应".into(),
-        0x010A => "按压电机通信正常".into(),
+        0x010A if arg1 > 0 => format!("电机回包无法解析，收到 {arg1} 字节"),
+        0x010A => "实时记录未包含通信明细，请查看设备历史日志".into(),
         0x010B => "光耦传感器数据异常，请检查各通道状态".into(),
         0x0201 => "通气机构报告故障，请检查风扇、阀门和连接".into(),
         0x0202 => format!("通气设置已更新，设定潮气量 {} mL", arg0),
+        0x0204 => "气道定位未完成，设备正在重试".into(),
         0x0203 => format!("通气输出：设定 {} mL，估算输出 {} mL", arg0, arg1),
         0x0301 => format!("{}号电池剩余电量 {}%", first, second),
         0x0302 => format!("{}号电池连接状态发生变化，剩余电量 {}%", first, second),
@@ -580,6 +669,7 @@ pub(crate) fn log_event_label(code: u16, arg0: u16, arg1: u16) -> &'static str {
         0x010B => "按压传感器异常",
         0x0201 => "通气硬件故障",
         0x0202 => "通气参数变更",
+        0x0204 => "气道切换重试",
         0x0203 => "通气输出记录",
         0x0301 => "低电量",
         0x0302 => "电池热插拔",
@@ -696,7 +786,7 @@ mod tests {
 
     #[test]
     fn every_supported_event_has_a_human_readable_facade_adapter() {
-        assert_eq!(SUPPORTED_LOG_EVENT_CODES.len(), 54);
+        assert_eq!(SUPPORTED_LOG_EVENT_CODES.len(), 55);
 
         for &code in SUPPORTED_LOG_EVENT_CODES {
             let label = log_event_label(code, 0, 0);

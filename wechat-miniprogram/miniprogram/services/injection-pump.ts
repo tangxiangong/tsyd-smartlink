@@ -1,4 +1,4 @@
-import { injectionAlarmName, type InjectionState } from "../protocol/injection-protocol";
+import { injectionAlarmName, injectionCurrentAlarmSummary, type InjectionState } from "../protocol/injection-protocol";
 import { AlarmLifecycle, type MachineLog } from "./types";
 export function createInjectionCurrentAlarms(state: InjectionState | null | undefined, lastSync: string): MachineLog[] {
   return state?.channels.flatMap((channel, index): MachineLog[] => {
@@ -6,7 +6,7 @@ export function createInjectionCurrentAlarms(state: InjectionState | null | unde
     if (!channel.live?.connected || !id) return [];
     const event = `通道 ${String.fromCharCode(65 + index)}：${injectionAlarmName(id)}`;
     return [{ id: `injection-current-${index}-${id}`, date: new Date().toLocaleDateString("zh-CN"), time: lastSync,
-      level: id >= 9 ? "ERROR" : "WARN", module: "注射泵", event, summary: event, integrity: "需复核", source: "realtime",
+      level: id >= 9 ? "ERROR" : "WARN", module: "注射泵", event, summary: injectionCurrentAlarmSummary(event, channel.live), integrity: "需复核", source: "realtime",
       alarmLifecycle: AlarmLifecycle.Active, deviceEvent: { code: 0x0300 + index * 32 + id, arg0: 0, arg1: 0 } }];
   }) ?? [];
 }

@@ -264,7 +264,7 @@ describe("infusion profile state ownership", () => {
       id: "infusion-current-alarm-15",
       level: "ERROR",
       event: "下气泡传感器故障",
-      summary: "下气泡传感器故障",
+      summary: "下游气泡检测通道报告故障",
       alarmLifecycle: AlarmLifecycle.Active,
       deviceEvent: { code: 0x020F },
     });
@@ -285,7 +285,7 @@ describe("infusion profile state ownership", () => {
         code: 0x020F,
         arg0: 0,
         arg1: 0,
-        summary: "设备报警：下气泡传感器故障",
+        summary: "下游气泡检测通道报告故障",
         alarmLifecycle: AlarmLifecycle.Transient,
       },
       receivedAt,
@@ -302,7 +302,7 @@ describe("infusion profile state ownership", () => {
         code: 0x020F,
         arg0: 0,
         arg1: 0,
-        summary: "设备报警：下气泡传感器故障",
+        summary: "下游气泡检测通道报告故障",
         alarmLifecycle: AlarmLifecycle.Transient,
       },
       receivedAt: new Date(receivedAt.getTime() + 10_000),
@@ -340,7 +340,7 @@ describe("infusion profile state ownership", () => {
     )).toMatchObject({
       id: "infusion-current-alarm-20",
       event: "长时间未操作",
-      summary: "长时间未操作",
+      summary: "设备处于停止状态，未操作时间已达到提醒条件",
     });
 
     const cleared = reduceInfusionPumpState(active.state, {

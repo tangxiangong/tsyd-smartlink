@@ -16,7 +16,7 @@ export const INFUSION_LOG_EVENT_OPCODE = 0x30;
 export const INFUSION_STORED_ACTION_MODULE = 0x01;
 export const INFUSION_STORED_ALARM_MODULE = 0x02;
 export const SUPPORTED_INFUSION_STORED_LOG_CODES = [
-  0x0101, 0x0102, 0x0105, 0x0106, 0x0107, 0x0109, 0x010a,
+  0x0101, 0x0102, 0x0105, 0x0106, 0x0107, 0x0109, 0x010a, 0x0110, 0x0111, 0x0112,
   ...Array.from({ length: 20 }, (_, index) => 0x0201 + index),
 ] as readonly number[];
 const modes: InfusionMode[] = ["dropRate", "volume", "weight", "drugLibrary", "program", "timeVolume", "neonatal", "micro"];
@@ -36,7 +36,7 @@ const infusionActionNames = [
   "静音",
   "修改速度",
   "开始反抽",
-  "停止反抽",
+  "停止反抽", "未知操作", "报警暂停", "自动恢复", "取消恢复",
 ] as const;
 
 export interface InfusionTextChunk {
@@ -101,11 +101,40 @@ export function decodeInfusionLogFrame(frame: DeviceFrame, sessionId: string): L
   const isAlarm = code >= 0x0201 && code <= 0x0214;
   if (!isAlarm) return null;
   const label = infusionAlarmName(code - 0x0200);
-  return { sessionId, level, module: "输液泵", eventName: label, code, arg0, arg1, summary: `设备报警：${label}`, alarmLifecycle: AlarmLifecycle.Transient };
+  return { sessionId, level, module: "输液泵", eventName: label, code, arg0, arg1, summary: infusionAlarmSummary(code - 0x0200), alarmLifecycle: AlarmLifecycle.Transient };
 }
 
 export function infusionAlarmName(alarm: number): string {
   return ["", "下气泡报警", "泵门开启", "下游阻塞", "上游阻塞", "输液完成", "输液速度异常", "电池电量耗尽", "主从通信异常", "上气泡传感器故障", "上压力传感器故障", "温度过高", "系统故障", "泵故障", "上气泡报警", "下气泡传感器故障", "下压力传感器故障", "电池电量低", "加热器故障", "交流电源断开", "长时间未操作"][alarm] ?? "设备报警";
+}
+
+/** 根据设备报警编号返回触发条件说明，未知编号保留通用报警名称。
+ * @param alarm 输液泵上报的报警编号。
+ * @returns 可单独用于通知和日志摘要的文字。
+ */
+export function infusionAlarmSummary(alarm: number): string {
+  return [
+    "下游气泡检测器报告管路中有空气",
+    "泵门状态检测为开启",
+    "下游压力持续达到设定的阻塞阈值",
+    "上游压力相对标定基线下降，触发阻塞检测",
+    "累计输注量已达到设定总量",
+    "设备检测到输液速度异常，报警记录未保存触发时的速度",
+    "电池剩余电量已触发耗尽报警",
+    "主控与从控之间的通信发生异常",
+    "上游气泡检测通道报告故障",
+    "上游压力采样或标定状态异常",
+    "温度监测触发高温报警，记录未保存温度读数",
+    "设备报告系统故障，记录未提供故障子类型",
+    "驱动监测未检测到预期的电机转动",
+    "上游气泡检测器报告管路中有空气",
+    "下游气泡检测通道报告故障",
+    "下游压力采样或标定状态异常",
+    "电池剩余电量已触发低电量提醒",
+    "加热控制报告故障，记录未提供故障子类型",
+    "交流供电已断开，设备检测到电源切换",
+    "设备处于停止状态，未操作时间已达到提醒条件",
+  ][alarm - 1] ?? "设备报警";
 }
 
 export function infusionAlarmLevel(alarm: number): "WARN" | "ERROR" {
@@ -119,31 +148,37 @@ export function infusionStoredLogModuleLabel(module: number): string {
 }
 
 export function infusionStoredLogEventName(code: number): string {
-  if (code >= 0x0101 && code <= 0x010e) return infusionActionNames[code - 0x0100];
+  if (code >= 0x0101 && code <= 0x0112 && code !== 0x010f) return infusionActionNames[code - 0x0100];
   if (code >= 0x0201 && code <= 0x0214) return infusionAlarmName(code - 0x0200);
   throw new Error("输液泵日志事件无效");
 }
 
 export function infusionStoredLogSummary(code: number, arg0: number, arg1: number): string {
-  const eventName = infusionStoredLogEventName(code);
-  if (code >= 0x0200) return `设备报警：${eventName}`;
+  if (code >= 0x0200) return infusionAlarmSummary(code - 0x0200);
   const decimal = (value: number) => `${(value / 10).toFixed(1)} mL`;
   switch (code) {
-    case 0x0103: return `开始冲洗：速度 ${decimal(arg0)}/h`;
-    case 0x0104: return `冲洗完成：冲洗量 ${decimal(arg0)}`;
+    case 0x0110:
+    case 0x0111: {
+      const alarm = arg0 >= 1 && arg0 <= 20 ? infusionAlarmName(arg0) : "未知报警";
+      return code === 0x0110 ? `触发报警：${alarm}` : `触发报警：${alarm}，本次开机累计恢复 ${arg1} 次`;
+    }
+    case 0x0112: return ["原因未记录", "人工操作", "出现其他报警", "等待恢复超时", "重试次数已达上限"][arg0] ?? "取消原因未知";
+    case 0x0102: return arg0 === 2 ? "日志保存失败，关机已取消" : "";
+    case 0x0103: return `速度 ${decimal(arg0)}/h`;
+    case 0x0104: return `冲洗量 ${decimal(arg0)}`;
     case 0x0105: {
       const mode = ["滴数模式", "容量模式", "体重模式", "药物模式", "程序模式", "时间容量模式", "新生儿模式", "微量模式"][arg0];
-      return mode ? `开始输注：${mode}` : "开始输注";
+      return mode ?? "模式未知";
     }
-    case 0x0106: return `停止输注：累计输注 ${decimal(arg0)}`;
-    case 0x0107: return `开始预充：速度 ${decimal(arg0)}/h`;
+    case 0x0106: return `累计输注 ${decimal(arg0)}`;
+    case 0x0107: return `速度 ${decimal(arg0)}/h`;
     case 0x0109: return arg1 > 0
-      ? `开始 Bolus：速度 ${decimal(arg0)}/h，单次剂量 ${arg1} mL`
-      : `开始 Bolus：速度 ${decimal(arg0)}/h`;
-    case 0x010c: return `修改速度：${decimal(arg0)}/h`;
-    case 0x010d: return `开始反抽：速度 ${decimal(arg0)}/h`;
-    case 0x010e: return `停止反抽：反抽量 ${decimal(arg0)}`;
-    default: return `设备操作：${eventName}`;
+      ? `速度 ${decimal(arg0)}/h，单次剂量 ${arg1} mL`
+      : `速度 ${decimal(arg0)}/h`;
+    case 0x010c: return `${decimal(arg0)}/h`;
+    case 0x010d: return `速度 ${decimal(arg0)}/h`;
+    case 0x010e: return `反抽量 ${decimal(arg0)}`;
+    default: return "";
   }
 }
 

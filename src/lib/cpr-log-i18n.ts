@@ -3,7 +3,7 @@ import type { MachineLog } from "./types";
 
 export const SUPPORTED_CPR_LOG_CODES = [
     0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109, 0x010a, 0x010b, 0x010c, 0x010d, 0x010e, 0x010f, 0x0110,
-    0x0201, 0x0202, 0x0203,
+    0x0201, 0x0202, 0x0203, 0x0204,
     0x0301, 0x0302, 0x0303, 0x0304, 0x0305, 0x0306,
     0x0401, 0x0402, 0x0403, 0x0404, 0x0405,
     0x0501, 0x0502, 0x0503,
@@ -75,6 +75,7 @@ function eventLabel(code: number, arg0: number, arg1: number, locale: Locale): s
     case 0x010b: return english ? "Compression Sensor Fault" : "按压传感器异常";
     case 0x0201: return english ? "Ventilation Hardware Fault" : "通气硬件故障";
     case 0x0202: return english ? "Ventilation Setting Changed" : "通气参数变更";
+    case 0x0204: return english ? "Airway Positioning Retry" : "气道切换重试";
     case 0x0203: return english ? "Ventilation Output Record" : "通气输出记录";
     case 0x0301: return english ? "Low Battery" : "低电量";
     case 0x0302: return english ? "Battery Hot-Swap" : "电池热插拔";
@@ -347,11 +348,12 @@ function eventSummary(code: number, arg0: number, arg1: number, locale: Locale):
     case 0x0108: return english ? "Optical sensor communication restored" : "光耦传感器通信已恢复";
     case 0x0109: return english ? "Compression homing state changed" : "按压归位状态发生变化";
     case 0x010a:
-      if (arg1 > 0) return english ? "Motor communication fault. Check the motor connection and response" : "按压电机通信异常，请检查电机连接和响应";
-      return english ? "Motor communication is normal" : "按压电机通信正常";
+      if (arg1 > 0) return english ? `Invalid motor response (${arg1} bytes)` : `电机回包无法解析，收到 ${arg1} 字节`;
+      return english ? "See the stored device log for communication details" : "实时记录未包含通信明细，请查看设备历史日志";
     case 0x010b: return english ? "Optical sensor data is abnormal. Check each channel" : "光耦传感器数据异常，请检查各通道状态";
     case 0x0201: return english ? "Ventilation mechanism reported a fault. Check the fan, valve, and connections" : "通气机构报告故障，请检查风扇、阀门和连接";
     case 0x0202: return english ? `Ventilation settings updated: tidal volume ${arg0} mL` : `通气设置已更新，设定潮气量 ${arg0} mL`;
+    case 0x0204: return english ? "Airway positioning incomplete. Retrying" : "气道定位未完成，设备正在重试";
     case 0x0203: return english ? `Ventilation output: set ${arg0} mL, estimated output ${arg1} mL` : `通气输出：设定 ${arg0} mL，估算输出 ${arg1} mL`;
     case 0x0301: return english ? `Battery ${first} remaining charge: ${second}%` : `${first}号电池剩余电量 ${second}%`;
     case 0x0302: return english ? `Battery ${first} connection state changed; remaining charge ${second}%` : `${first}号电池连接状态发生变化，剩余电量 ${second}%`;

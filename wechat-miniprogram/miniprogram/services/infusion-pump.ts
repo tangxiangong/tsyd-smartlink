@@ -6,7 +6,7 @@ import type {
   MachineLog,
 } from "./types";
 import { AlarmLifecycle } from "./types";
-import { infusionAlarmLevel, infusionAlarmName } from "../protocol/infusion-protocol";
+import { infusionAlarmLevel, infusionAlarmSummary, infusionAlarmName } from "../protocol/infusion-protocol";
 
 export const INFUSION_MODES: InfusionMode[] = [
   "dropRate",
@@ -50,7 +50,7 @@ export function createInfusionCurrentAlarm(
     level: infusionAlarmLevel(faultCode),
     module: "输液泵",
     event,
-    summary: event,
+    summary: infusionAlarmSummary(faultCode),
     integrity: "需复核",
     source: "realtime",
     alarmLifecycle: AlarmLifecycle.Active,

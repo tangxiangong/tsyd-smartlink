@@ -22,6 +22,17 @@ export function injectionModel(name: string): { model: string; channels: 1 | 2 |
 }
 export type InjectionStatus = { state: number; channelCount: number; runtimeSeconds: number; batteryMv: number | null; faultCode: number; chargeState: number };
 export type InjectionLive = { connected: boolean; installed: boolean; activated: boolean; mode: number; state: number; special: number; alarm: number; rate: number | null; vtbi: number | null; infused: number | null; remaining: number | null; pressure: number | null; pressureLimit: number | null; syringeSize: number | null; doseUnit: number | null; concentrationUnit: number | null };
+/**
+ * 补充当前通道同一状态帧中有效的压力读数，保留通知所需的通道和报警名。
+ * @param event 包含通道名的报警标题。
+ * @param live 当前通道上报的实时状态。
+ * @param english 是否显示英文说明。
+ * @returns 可用于当前报警通知的摘要。
+ */
+export function injectionCurrentAlarmSummary(event: string, live?: InjectionLive | null, english = false): string {
+  if (!live?.connected || ![3, 7, 13, 14].includes(live.alarm) || live.pressure == null) return event;
+  return english ? `${event} · Current pressure ${live.pressure} kPa` : `${event}，当前压力 ${live.pressure} kPa`;
+}
 export type InjectionMode = { alarmMask: number; dose: number | null; concentration: number | null; weight: number | null; interval: number | null; intervalVolume: number | null; stage: number | null; stageCount: number; doseUnit: number | null; concentrationUnit: number | null };
 export type InjectionStage = { index: number; enabled: boolean; seconds: number | null; volume: number | null; rate: number | null };
 export type InjectionPatch =
@@ -129,5 +140,5 @@ export function decodeInjectionLogFrame(frame: { profileId: number; opcode: numb
   const eventName = `通道 ${String.fromCharCode(65 + channel)}：${injectionAlarmName(alarm)}`;
   return { sessionId, level: alarm >= 9 ? "ERROR" as const : "WARN" as const,
     module: "注射泵", eventName, code, arg0: 0, arg1: 0,
-    summary: `设备报警：${eventName}`, alarmLifecycle: AlarmLifecycle.Transient as const };
+    summary: eventName, alarmLifecycle: AlarmLifecycle.Transient as const };
 }

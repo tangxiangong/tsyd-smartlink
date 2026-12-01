@@ -193,7 +193,7 @@ test("real profile 2 session bootstraps STATUS and never falls back to mock tele
       code: 0x0214,
       arg0: 0,
       arg1: 0,
-      summary: "设备报警：长时间未操作",
+      summary: "设备处于停止状态，未操作时间已达到提醒条件",
       alarmLifecycle: AlarmLifecycle.Transient,
     },
   });
@@ -212,7 +212,7 @@ test("real profile 2 session bootstraps STATUS and never falls back to mock tele
       code: 0x0214,
       arg0: 0,
       arg1: 0,
-      summary: "设备报警：长时间未操作",
+      summary: "设备处于停止状态，未操作时间已达到提醒条件",
       alarmLifecycle: AlarmLifecycle.Transient,
     },
   });

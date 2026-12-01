@@ -178,7 +178,7 @@ const frameTypes = new Set<number>(Object.values(FrameType));
 const supportedFaultCodes = new Set([0x0000, 0x0110, 0x0306, 0x0405, 0x0605, 0x0101, 0x0601, 0x010c, 0x010d, 0x010e, 0x010f, 0x0304, 0x0305, 0x0404, 0x0503]);
 export const SUPPORTED_CPR_LOG_CODES = [
     0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109, 0x010a, 0x010b, 0x010c, 0x010d, 0x010e, 0x010f, 0x0110,
-    0x0201, 0x0202, 0x0203,
+    0x0201, 0x0202, 0x0203, 0x0204,
     0x0301, 0x0302, 0x0303, 0x0304, 0x0305, 0x0306,
     0x0401, 0x0402, 0x0403, 0x0404, 0x0405,
     0x0501, 0x0502, 0x0503,
@@ -538,7 +538,7 @@ export function decodeStoredLogPayload(
     timestampSec: readU32Le(bytes, 0),
     level: decodeLogLevel(bytes[4]),
     module: injectionProfile ? injectionLogModule(module) : infusionProfile ? infusionStoredLogModuleLabel(module) : logModuleLabel(module),
-    eventName: injectionProfile ? injectionLogEvent(code) : infusionProfile ? infusionStoredLogEventName(code) : code === 0x060b ? activeAlarmName(bytes[11]) : mccHistorySummary(code, readU16Le(bytes, 8), bytes.slice(11, 11 + bytes[10])).split(" ")[0],
+    eventName: injectionProfile ? injectionLogEvent(code) : infusionProfile ? infusionStoredLogEventName(code) : (code === 0x0105 && (readU16Le(bytes, 8) & 0x8000)) ? "按压启动" : logEventLabel(code, arg0, arg1),
     code,
     arg0,
     arg1,
@@ -632,8 +632,11 @@ function mccHistoryDetailsValid(code: number, flags: number, p: Uint8Array): boo
     case 0x0708: return p.length === 2 && p[0] <= 1;
     case 0x0709: case 0x070a: return p.length === 0;
     case 0x0403: return p.length === 4 && p[0] <= 1 && p[1] <= 1;
+    case 0x0109: return !(flags & 8) || (p.length === 18 && p[0] === 1 && p[1] <= 3 && p[2] <= 4
+      && p[3] <= 6 && p[4] <= 10 && p[5] <= 3 && p[8] <= 3 && p[9] <= 3 && ((p[3] <= 1) === (p[4] === 0)));
     case 0x0104: case 0x0105: return false;
     case 0x0103: case 0x0301: return p.length === 8;
+    case 0x0204: return p.length === 8 && p[6] >= 1 && p[6] <= 2 && p[7] >= 3 && p[7] <= 5;
     case 0x0203: case 0x0501: return p.length === 10;
     case 0x0303: return p.length === 8 && p[6] <= 2;
     case 0x0606: return p.length === 8 && p[0] === 2 && p[1] >= 1 && p[1] <= 8;
@@ -646,7 +649,7 @@ function mccHistoryDetailsValid(code: number, flags: number, p: Uint8Array): boo
 
 export function mccHistorySummary(code: number, flags: number, p: Uint8Array): string {
   const mode = (v: number) => ["15:2","30:2","50:2","CCV","连续按压","未知模式","儿童"][v] ?? "未知模式";
-  const fault = (v: number) => ["按压故障停机","传感器故障","传感器失联","下压深度异常","下压无进展","回弹超时","归位命令超时","归位传感器故障","归位运动超时","停止超时","启动命令超时","连续无效按压","电机失联","启动位置不满足","电机反向异常","运动安全越界"][v] ?? "按压故障停机";
+  const fault = (v: number) => ["按压故障停机","传感器故障","传感器失联","下压深度异常","下压无进展","回弹超时","归位命令超时","归位传感器故障","归位运动超时","停止超时","启动命令超时","连续无效按压","电机失联","启动位置不满足","电机反向异常","运动安全越界","按压频率持续超差","重复超深"][v] ?? "按压故障停机";
   if ((flags & 0x8000) && p.length === 12) {
     const seconds = readU32Le(p, 6);
     const duration = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(v => String(v).padStart(2,"0")).join(":");
@@ -666,12 +669,42 @@ export function mccHistorySummary(code: number, flags: number, p: Uint8Array): s
     const name: Record<number,string> = {2:"频率修改",4:"潮气量修改",5:"音量修改",6:"亮度修改"};
     return name[p[1]] ? name[p[1]] + " " + before + "->" + after : "记录损坏";
   }
+  if (code === 0x060a && p.length >= 4 && p[0] === 6 && p[1] === 10) {
+    const reason = ["未记录具体原因", "缺少有效标定", "驱动器故障", "位置未到位", "运动无进展", "运动超时"][readU16Le(p, 2)] ?? "未记录具体原因";
+    return `气道阀故障：${reason}` + (p.length === 20 ? `，位置反馈 ADC ${readU16Le(p, 18)}` : "");
+  }
+  if (code === 0x0204 && p.length === 8 && p[7] >= 3 && p[7] <= 5) {
+    const reason = ["位置未到位", "运动无进展", "运动超时"][p[7] - 3];
+    return `${reason}，本次已走 ${readU16Le(p, 4)} 步，耗时 ${readU32Le(p, 0)} ms，第 ${p[6]} 次重试`;
+  }
+  if (code === 0x0502 && p.length === 4) return logEventSummary(code, readU16Le(p, 0), readU16Le(p, 2));
+  if (code === 0x0605 && p.length === 8 && p[0] === 5) {
+    const reasons = ["等待 SPI 总线锁超时", "SPI 收发失败", "指令已发出，等待从控板应答超时", "开机时主从通信自检失败",
+      "持续未收到有效 SPI 帧，从控板离线", "主从链路同步失败"];
+    return reasons[readU16Le(p, 4) - 0x0101] ?? "主从通信异常，记录未提供可识别的原因";
+  }
   if (code === 0x060a && p.length >= 4) return (["外设","RTC","日志Flash","操作屏","按压电机","通气风扇","气道阀","光耦A","光耦B","LED板A","LED板B","电量计","从控板","CO2","Wi-Fi","蓝牙","PO50B","蜂鸣器","手柄","开关键","ADC监测"][p[0]] ?? "外设") + (["状态未知","初始化完成","已连接","连接中断","已开启","已关闭","已连接","已断开","已启动","已停止","故障","恢复连接"][p[1]] ?? "状态未知");
   if (code === 0x0501 && p.length === 10) return (["无线","Wi-Fi","蓝牙","PO50B"][p[0]] ?? "无线") + (p[3] ? "已连接" : p[2] ? "已断开" : "已关闭");
-  if (code === 0x0203 && p.length === 10) return "通气完成 " + readU16Le(p,0) + " " + readU16Le(p,2) + " " + readU16Le(p,8);
+  if (code === 0x0203 && p.length === 10) return `${flags & 4 ? "通气中止" : "通气完成"}，设定潮气量 ${readU16Le(p, 0)} mL，估算输出 ${readU16Le(p, 2)} mL，耗时 ${readU16Le(p, 8)} ms`;
   if (code === 0x0103 && p.length === 8) return "按压参数 " + (p[3] | (p[5] << 8)) + " " + (p[1]/10).toFixed(1);
-  if (code === 0x0101 && p.length === 8) return (p[0] === 255 ? "启动被拒绝 " : "") + fault(readU16Le(p,6));
-  if (code === 0x0301 && p.length === 8) return "电量不足 " + p[1];
+  if (code === 0x0109 && (flags & 8)) {
+    if (!mccHistoryDetailsValid(code, flags, p)) return "归位诊断数据无效";
+    const mode = ["开机归位", "启动归位", "停止归位", "停稳确认"][p[1]];
+    const reason = ["完成", "等待采样超时", "采样过期或缺失", "采样状态无效", "双通道偏差超限", "串口接收恢复中",
+      "位置校验失败", "归位超时或越界", "速度指令超时", "电机通信故障", "已取消"][p[4]];
+    return `${mode}：${reason}，耗时 ${readU16Le(p, 6)} ms`;
+  }
+  if (code === 0x010a && p.length === 8 && p[0] === 3) {
+    const value = readU16Le(p, 2), length = readU16Le(p, 4), timeout = readU16Le(p, 6);
+    if (p[1] === 0 && timeout) return `发出指令后 ${timeout} ms 内未收到电机应答`;
+    if (p[1] === 0 && length) return `电机回包无法解析，收到 ${length} 字节`;
+    if (p[1] === 1) return `已发送转速指令 ${value} rpm`;
+    if (p[1] === 2) return `收到电机状态回包，状态字 0x${value.toString(16).toUpperCase().padStart(2, "0")}`;
+    return "记录未提供可识别的通信明细";
+  }
+  if (code === 0x0102 && p.length === 8) return `目标深度 ${p[1]} mm，反馈深度 ${p[2]} mm`;
+  if (code === 0x0101 && p.length === 8) return (p[0] === 255 ? "启动被拒绝 " : "") + fault(readU16Le(p,6)) + `，目标深度 ${p[1]} mm，记录深度 ${p[2]} mm`;
+  if (code === 0x0301 && p.length === 8) return `剩余电量 ${p[1]}%，电压 ${readU16Le(p, 2)} mV`;
   if (code === 0x0303 && p.length === 8) return (["停止充电","开始充电","充电完成"][p[6]] ?? "记录损坏") + (p[7] & 1 ? " " + p[1] : "");
   if (code === 0x0701 && p.length) return p[0] ? "手柄已插入" : "手柄已拔出";
   if (code === 0x0702 && p.length) return p[0] ? "手柄供电开启" : "手柄供电关闭";
@@ -685,11 +718,10 @@ export function mccHistorySummary(code: number, flags: number, p: Uint8Array): s
   if (code === 0x0707 && p.length === 1 && p[0] === 1) return "手柄连接建立失败";
   if (code === 0x0707 && p.length === 1 && p[0] === 2) return "手柄接收溢出";
   if (code === 0x0602) return "设备开机";
-  if (code === 0x0601) return "开机初始化完成";
+  if (code === 0x0601 && p.length === 8) return `启动自检用时 ${readU16Le(p, 0)} ms`;
   if (code === 0x0109) return "按压头归位完成";
-  if (code === 0x0603) {
-    return systemHardwareFaultEventLabel(p.length >= 2 ? readU16Le(p, 0) : 0, p.length >= 3 ? p[2] : 0);
-  }
+  if (code === 0x0603 && p.length === 8) return systemHardwareFaultSummary(readU16Le(p, 0), readU16Le(p, 2));
+  if (code === 0x0607 && p.length === 4) return logStorageFaultSummary(readU16Le(p, 0), readU16Le(p, 2));
   return logEventLabel(code);
 }
 
@@ -798,6 +830,7 @@ export function logEventLabel(code: number, arg0?: number, arg1 = 0): string {
       0x010b: "按压传感器异常",
       0x0201: "通气硬件故障",
       0x0202: "通气参数变更",
+      0x0204: "气道切换重试",
       0x0203: "通气输出记录",
       0x0301: "低电量",
       0x0302: "电池热插拔",
@@ -855,10 +888,11 @@ function logEventSummary(code: number, arg0: number, arg1: number): string {
     case 0x0107: return "按压已停止";
     case 0x0108: return "光耦传感器通信已恢复";
     case 0x0109: return "按压归位状态发生变化";
-    case 0x010a: return arg1 > 0 ? "按压电机通信异常，请检查电机连接和响应" : "按压电机通信正常";
+    case 0x010a: return arg1 > 0 ? `电机回包无法解析，收到 ${arg1} 字节` : "实时记录未包含通信明细，请查看设备历史日志";
     case 0x010b: return "光耦传感器数据异常，请检查各通道状态";
     case 0x0201: return "通气机构报告故障，请检查风扇、阀门和连接";
     case 0x0202: return `通气设置已更新，设定潮气量 ${arg0} mL`;
+    case 0x0204: return "气道定位未完成，设备正在重试";
     case 0x0203: return `通气输出：设定 ${arg0} mL，估算输出 ${arg1} mL`;
     case 0x0301: return `${first}号电池剩余电量 ${second}%`;
     case 0x0302: return `${first}号电池连接状态发生变化，剩余电量 ${second}%`;

@@ -112,13 +112,42 @@ export function decodeInfusionLogFrame(frame: DeviceFrameEvent): InfusionLogEven
     code,
     arg0,
     arg1,
-    summary: `设备报警：${label}`,
+    summary: infusionAlarmSummary(code - 0x0200),
     alarmLifecycle: AlarmLifecycle.Transient,
   };
 }
 
 export function infusionAlarmName(alarm: number): string {
   return ["", "下气泡报警", "泵门开启", "下游阻塞", "上游阻塞", "输液完成", "输液速度异常", "电池电量耗尽", "主从通信异常", "上气泡传感器故障", "上压力传感器故障", "温度过高", "系统故障", "泵故障", "上气泡报警", "下气泡传感器故障", "下压力传感器故障", "电池电量低", "加热器故障", "交流电源断开", "长时间未操作"][alarm] ?? "设备报警";
+}
+
+/** 根据设备报警编号返回触发条件说明，未知编号保留通用报警名称。
+ * @param alarm 输液泵上报的报警编号。
+ * @returns 可单独用于通知和日志摘要的文字。
+ */
+export function infusionAlarmSummary(alarm: number): string {
+  return [
+    "下游气泡检测器报告管路中有空气",
+    "泵门状态检测为开启",
+    "下游压力持续达到设定的阻塞阈值",
+    "上游压力相对标定基线下降，触发阻塞检测",
+    "累计输注量已达到设定总量",
+    "设备检测到输液速度异常，报警记录未保存触发时的速度",
+    "电池剩余电量已触发耗尽报警",
+    "主控与从控之间的通信发生异常",
+    "上游气泡检测通道报告故障",
+    "上游压力采样或标定状态异常",
+    "温度监测触发高温报警，记录未保存温度读数",
+    "设备报告系统故障，记录未提供故障子类型",
+    "驱动监测未检测到预期的电机转动",
+    "上游气泡检测器报告管路中有空气",
+    "下游气泡检测通道报告故障",
+    "下游压力采样或标定状态异常",
+    "电池剩余电量已触发低电量提醒",
+    "加热控制报告故障，记录未提供故障子类型",
+    "交流供电已断开，设备检测到电源切换",
+    "设备处于停止状态，未操作时间已达到提醒条件",
+  ][alarm - 1] ?? "设备报警";
 }
 
 export function infusionAlarmLevel(alarm: number): "WARN" | "ERROR" {
@@ -128,11 +157,11 @@ export function infusionAlarmLevel(alarm: number): "WARN" | "ERROR" {
 export const INFUSION_STORED_ACTION_NAMES = [
   "", "开机", "关机", "开始冲洗", "冲洗完成", "开始输注", "停止输注",
   "开始预充", "停止预充", "开始 Bolus", "停止 Bolus", "静音",
-  "修改速度", "开始反抽", "停止反抽",
+  "修改速度", "开始反抽", "停止反抽", "未知操作", "报警暂停", "自动恢复", "取消恢复",
 ] as const;
 
 export const SUPPORTED_INFUSION_STORED_LOG_CODES = [
-  0x0101, 0x0102, 0x0105, 0x0106, 0x0107, 0x0109, 0x010A,
+  0x0101, 0x0102, 0x0105, 0x0106, 0x0107, 0x0109, 0x010A, 0x0110, 0x0111, 0x0112,
   ...Array.from({ length: 20 }, (_, index) => 0x0201 + index),
 ] as readonly number[];
 

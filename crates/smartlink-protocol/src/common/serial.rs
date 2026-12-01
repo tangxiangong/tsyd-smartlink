@@ -148,7 +148,7 @@ mod tests {
         assert_eq!(detail.brand(), "平安X");
         assert_eq!(
             log.summary_for_profile(3),
-            "开始输液；手动；编程模式；速度 12.34 mL/h；待入量 50.00 mL；已入量 1.20 mL；\
+            "触发方式：手动；编程模式；速度 12.34 mL/h；待入量 50.00 mL；已入量 1.20 mL；\
              压力等级 80 kPa；注射器 平安X 50 mL；阶段 2/12"
         );
         raw[11..13].copy_from_slice(&[0x81, 0x20]);

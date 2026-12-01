@@ -1,7 +1,7 @@
 import type { DeviceEvent, DeviceModule, DeviceModuleUpdate, DeviceSummary, LogStorageStatus } from "../device-kernel/types";
 import { INFUSION_PUMP_MODELS, infusionPumpModelName } from "../device-identification";
 import type { I18nKey, Locale } from "../i18n";
-import { appendInfusionTextChunk, infusionAlarmLevel, infusionAlarmName, type InfusionTextAssembly, type InfusionTextChunk } from "../infusion-protocol";
+import { appendInfusionTextChunk, infusionAlarmLevel, infusionAlarmSummary, infusionAlarmName, type InfusionTextAssembly, type InfusionTextChunk } from "../infusion-protocol";
 import { AlarmLifecycle, type LogStorageInfo, type MachineLog } from "../types";
 
 export const INFUSION_PUMP_LOCAL_SESSION_ID = "local:infusion-pump";
@@ -486,7 +486,7 @@ export function createInfusionCurrentAlarm(
     level: infusionAlarmLevel(faultCode),
     module: "输液泵",
     event,
-    summary: event,
+    summary: infusionAlarmSummary(faultCode),
     integrity: "需复核",
     source: "realtime",
     alarmLifecycle: AlarmLifecycle.Active,

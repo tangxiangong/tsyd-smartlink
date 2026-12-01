@@ -21,7 +21,7 @@ test("Profile 2 stored action and alarm records use the infusion catalog", () =>
   assert.equal(action.profileId, 2);
   assert.equal(action.module, "输液操作");
   assert.equal(action.eventName, "开始输注");
-  assert.equal(action.summary, "开始输注：滴数模式");
+  assert.equal(action.summary, "滴数模式");
   assert.equal(historicalLogToMachineLog(action).time, "01:00:00");
 
   const alarm = decodeStoredLogPayload(
@@ -32,7 +32,7 @@ test("Profile 2 stored action and alarm records use the infusion catalog", () =>
   );
   assert.equal(alarm.module, "输液报警");
   assert.equal(alarm.eventName, "下压力传感器故障");
-  assert.equal(alarm.summary, "设备报警：下压力传感器故障");
+  assert.equal(alarm.summary, "下游压力采样或标定状态异常");
   assert.equal(historicalLogToMachineLog(alarm).time, "02:47:42");
   assert.throws(() => decodeStoredLogPayload(
     [0, 0, 0, 0, 0, 1, 0x03, 0x01, 0, 0, 0, 0],
@@ -40,6 +40,19 @@ test("Profile 2 stored action and alarm records use the infusion catalog", () =>
     9,
     2,
   ));
+});
+
+test("recovery and cancelled shutdown records retain their outcome and reason", () => {
+  for (const [id, arg0, arg1, name, summary] of [
+    [0x10, 3, 0, "报警暂停", "触发报警：下游阻塞"],
+    [0x11, 3, 2, "自动恢复", "触发报警：下游阻塞，本次开机累计恢复 2 次"],
+    [0x12, 3, 0, "取消恢复", "等待恢复超时"],
+    [0x02, 2, 0, "关机", "日志保存失败，关机已取消"],
+  ] as const) {
+    const log = decodeStoredLogPayload([0, 0, 0, 0, 1, 1, id, 1, arg0, 0, arg1, 0], 20261201, 0, 2);
+    assert.equal(log.eventName, name);
+    assert.equal(log.summary, summary);
+  }
 });
 
 test("Profile 2 missing dates do not hide the stored time of day", () => {
@@ -55,7 +68,7 @@ test("Profile 2 missing dates do not hide the stored time of day", () => {
 });
 
 test("Profile 2 history filters accept its independent catalog without CPR collisions", async () => {
-  assert.equal(SUPPORTED_INFUSION_STORED_LOG_CODES.length, 27);
+  assert.equal(SUPPORTED_INFUSION_STORED_LOG_CODES.length, 30);
   assert.equal(infusionStoredLogModuleLabel(1), "输液操作");
   assert.equal(infusionStoredLogEventName(0x0102), "关机");
   assert.equal(infusionStoredLogEventName(0x0201), "下气泡报警");

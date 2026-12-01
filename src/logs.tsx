@@ -65,7 +65,7 @@ export function LogView(props: {
     levelLabel: t(levelLabel(entry.level)),
     event: entry.event,
     module: entry.module,
-    summary: entry.summary,
+    summary: entry.summary === entry.event ? "" : entry.summary,
   })));
   const countLabel = () => {
     const count = logs.count();
@@ -249,7 +249,9 @@ export function LogView(props: {
           <InfoLine label={t("logs.time")} value={formatLogTimestamp(record())} />
           <InfoLine label={t("logs.module")} value={record().module} />
           <InfoLine label={t("logs.level")} value={t(levelLabel(record().level))} />
-          <InfoLine label={t("logs.summary")} value={record().summary} />
+          <If when={record().summary && record().summary !== record().event}>
+            <InfoLine label={t("logs.summary")} value={record().summary} />
+          </If>
         </View>
         <View class="items-end"><Action label={t("connection.close")} variant="quiet" onPress={() => detail.set(null)} /></View>
       </Modal>

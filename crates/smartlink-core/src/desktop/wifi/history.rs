@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use smartlink_protocol::{
     common::{
-        CPR_PROFILE_ID, FrameType, INJECTION_PROFILE_ID, LogDayPayload, LogModuleUsagePayload,
-        LogStoragePayload, StoredLogPayload, supports_history_event, supports_history_module,
+        FrameType, INJECTION_PROFILE_ID, LogDayPayload, LogModuleUsagePayload, LogStoragePayload,
+        StoredLogPayload, supports_history_event, supports_history_module,
     },
     devices::injection::{InjectionLogDetail, InjectionLogDetailDto},
 };
@@ -492,15 +492,7 @@ pub(crate) fn historical_log(
         timestamp_sec: log.timestamp_sec,
         level: log.level.as_str(),
         module: log.module_label_for_profile(profile_id).to_string(),
-        event_name: if profile_id == CPR_PROFILE_ID {
-            summary
-                .split_whitespace()
-                .next()
-                .unwrap_or("记录损坏")
-                .to_string()
-        } else {
-            log.event_label_for_profile(profile_id).to_string()
-        },
+        event_name: log.event_label_for_profile(profile_id).to_string(),
         code: log.code,
         arg0: log.arg0,
         arg1: log.arg1,
@@ -526,6 +518,7 @@ mod tests {
     //! 验证较新的日志请求可替代旧请求，以及不同协议类型的筛选边界。
 
     use super::*;
+    use smartlink_protocol::common::CPR_PROFILE_ID;
     use smartlink_protocol::common::INFUSION_PROFILE_ID;
 
     #[test]
