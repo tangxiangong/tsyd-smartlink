@@ -727,7 +727,8 @@ pub fn OverviewDeviceRow(
                                 icon(props.transport_icon, 14.0, move || theme().muted_foreground)
                             },
                         ))
-                        .child(caption(props.metadata).min_w(px(0.0)).number_of_lines(2))
+                        // 图标和按钮保留原宽，连接时间在剩余宽度内换行。
+                        .child(caption(props.metadata).flex_1().min_w(px(0.0)))
                         .child(when(
                             move || props.signal_bars.get() > 0,
                             move || signal_meter(props.signal_bars, props.signal_label),

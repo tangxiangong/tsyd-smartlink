@@ -416,47 +416,50 @@ fn alarm_history_button(
 ) -> impl IntoElement {
     let liquid_glass = macos_liquid_glass();
     let legacy_mac = macos_legacy_backdrop();
-    let trigger = view()
-        .rounded_full()
-        .overflow_hidden()
-        .when(legacy_mac, |wrapper| {
-            wrapper.macos_backdrop(macos_backdrop(
-                MacOsBackdropMaterial::Popover,
-                MacOsBackdropBlending::WithinWindow,
-            ))
-        })
-        .child(
-            floating_surface(
-                action(ButtonStyle::Quiet)
-                    .h_10()
-                    .px(px(10.0))
-                    .gap(px(6.0))
-                    .rounded_full()
-                    .style_when(!liquid_glass, |style| {
-                        style.border_color(move || Tone::Warning.color().opacity(0.5))
-                    }),
-                || theme().card,
-            )
-            .accessibility_label(props.history_label)
-            .child(
-                badge(
-                    props.warning_label,
-                    || Tone::Warning,
-                    BadgeVariant::Neutral,
-                    BadgeSize::Sm,
-                )
-                .self_center(),
-            )
-            .child(
-                badge(
-                    props.fault_label,
-                    || Tone::Destructive,
-                    BadgeVariant::Neutral,
-                    BadgeSize::Sm,
-                )
-                .self_center(),
-            ),
-        );
+    // 胶囊按钮直接作为触发器，浮层的点击处理与键盘焦点落在同一控件上。
+    let trigger = floating_surface(
+        action(ButtonStyle::Quiet)
+            .h_10()
+            .px(px(10.0))
+            .gap(px(6.0))
+            .rounded_full()
+            .overflow_hidden()
+            .style_when(!liquid_glass, |style| {
+                style.border_color(move || Tone::Warning.color().opacity(0.5))
+            }),
+        || theme().card,
+    )
+    .when(legacy_mac, |button| {
+        button.child(
+            view()
+                .absolute()
+                .inset_0()
+                .accessible(false)
+                .macos_backdrop(macos_backdrop(
+                    MacOsBackdropMaterial::Popover,
+                    MacOsBackdropBlending::WithinWindow,
+                )),
+        )
+    })
+    .accessibility_label(props.history_label)
+    .child(
+        badge(
+            props.warning_label,
+            || Tone::Warning,
+            BadgeVariant::Neutral,
+            BadgeSize::Sm,
+        )
+        .self_center(),
+    )
+    .child(
+        badge(
+            props.fault_label,
+            || Tone::Destructive,
+            BadgeVariant::Neutral,
+            BadgeSize::Sm,
+        )
+        .self_center(),
+    );
     let panel = element_ref();
 
     popover()
