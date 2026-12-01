@@ -14,7 +14,7 @@ repository = "https://github.com/tangxiangong/tsyd-smartlink"
 android-native-keyring-store = "1"
 apple-native-keyring-store = "1"
 btleplug = "0.13"
-calamine = "0.38"
+calamine = "0.39"
 chrono = "0.4"
 csv = "1.4"
 dirs = "7"
@@ -40,7 +40,7 @@ objc2-core-wlan = "0.3"
 objc2-foundation = "0.3"
 objc2-network-extension = { version = "0.3", features = ["block2"] }
 regex = "1"
-rust_xlsxwriter = { version = "0.104", features = ["constant_memory"] }
+rust_xlsxwriter = { version = "0.105", features = ["constant_memory"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 smartlink-core = { path = "crates/smartlink-core" }
