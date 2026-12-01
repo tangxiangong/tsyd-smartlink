@@ -8,7 +8,14 @@ export type DevicePresentation = {
   displayName: string;
 };
 
-export const CPR_MODEL_NAME = "TS-3003E";
+/**
+ * Extracts the configured CPR variant from a transport identity.
+ * @param name Advertised model, optionally followed by a serial or transport suffix.
+ * @returns The uppercase A–E model, or null when the identity has no supported variant.
+ */
+function cprModelName(name: string): string | null {
+  return /^TS-3003[A-E](?=$|[0-9]{8}(?:$|-)|-)/.exec(name.trim().toUpperCase())?.[0] ?? null;
+}
 export const CPR_PROFILE_ID = 1;
 export const INFUSION_PUMP_PROFILE_ID = 2;
 export const INJECTION_PUMP_PROFILE_ID = 3;
@@ -24,12 +31,8 @@ export function recognizedDeviceModelName(
   advertisedName: string,
   profileId?: number | null,
 ): string | null {
-  if (
-    profileId === CPR_PROFILE_ID ||
-    advertisedName.trim().toUpperCase().startsWith(CPR_MODEL_NAME)
-  ) {
-    return CPR_MODEL_NAME;
-  }
+  const cprModel = cprModelName(advertisedName);
+  if (profileId === CPR_PROFILE_ID || cprModel) return cprModel;
   return injectionPumpModelName(advertisedName) ?? infusionPumpModelName(advertisedName);
 }
 
@@ -44,7 +47,7 @@ export function identifyDevice(
   }
   if (
     profileId === CPR_PROFILE_ID ||
-    advertisedName.trim().toUpperCase().startsWith(CPR_MODEL_NAME)
+    cprModelName(advertisedName)
   ) {
     return {
       type: "cpr",
@@ -97,5 +100,6 @@ export function canonicalDeviceName(
   advertisedName: string,
   profileId?: number | null,
 ): string {
-  return recognizedDeviceModelName(advertisedName, profileId) ?? advertisedName.trim();
+  return recognizedDeviceModelName(advertisedName, profileId) ??
+    (profileId === CPR_PROFILE_ID ? "TS-3003" : advertisedName.trim());
 }

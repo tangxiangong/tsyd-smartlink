@@ -17,6 +17,20 @@ describe("identifyDevice", () => {
     expect(identifyDevice("ts-3003e-demo", "en").displayName).toBe("CPR Device");
   });
 
+  test("identifies every CPR variant before pairing and preserves its model after connection", () => {
+    for (const variant of ["A", "B", "C", "D", "E"]) {
+      const model = `TS-3003${variant}`;
+      for (const suffix of ["", "20260001", "-SETUP", "20260001-SETUP"]) {
+        const name = model.toLowerCase() + suffix;
+        expect(identifyDevice(name, "zh-CN")).toEqual({ type: "cpr", displayName: "心肺复苏机" });
+        expect(defaultDeviceAlias(name, "zh-CN")).toBe("心肺复苏机");
+        expect(recognizedDeviceModelName(name, 1)).toBe(model);
+      }
+    }
+    expect(identifyDevice("TS-3003F", "zh-CN").type).toBe("unknown");
+    expect(recognizedDeviceModelName("172.20.10.3:18080", 1)).toBeNull();
+  });
+
   test("keeps unsupported Bluetooth names visually generic", () => {
     expect(identifyDevice("TSYD-UNKNOWN", "zh-CN")).toEqual({
       type: "unknown",
@@ -86,7 +100,7 @@ describe("defaultDeviceAlias", () => {
 
 describe("canonicalDeviceName", () => {
   test("separates an unnumbered LAN endpoint from its persisted model name", () => {
-    expect(canonicalDeviceName("172.20.10.3:18080", 1)).toBe("TS-3003E");
+    expect(canonicalDeviceName("172.20.10.3:18080", 1)).toBe("TS-3003");
   });
 
   test("keeps the exact infusion-pump model while dropping trailing identity suffixes", () => {

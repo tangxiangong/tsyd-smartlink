@@ -17,7 +17,7 @@ test("numbered and unnumbered BLE and SoftAP devices share their product alias",
 });
 
 test("a CPR device is named by type, however it is advertised", () => {
-  for (const name of ["TS-3003E", "TS-3003E12345678", "TS-3003E-SETUP", "ts-3003e"]) {
+  for (const name of ["TS-3003D", "TS-3003D12345678", "TS-3003E", "TS-3003E12345678", "TS-3003E-SETUP", "ts-3003e"]) {
     const presentation = identifyDevice(name);
     assert.equal(presentation.type, "cpr");
     assert.equal(presentation.displayName, "心肺复苏机");
@@ -26,6 +26,7 @@ test("a CPR device is named by type, however it is advertised", () => {
 });
 
 test("an unrecognised model falls back instead of claiming a type", () => {
+  assert.equal(canonicalDeviceName("ts-3003d12345678", 1), "TS-3003D");
   const presentation = identifyDevice("TS-9999Z");
   assert.equal(presentation.type, "unknown");
   assert.equal(presentation.displayName, "未知型号");
@@ -54,5 +55,5 @@ test("a LAN endpoint is identified by its protocol profile", () => {
   assert.equal(presentation.type, "cpr");
   assert.equal(presentation.displayName, "心肺复苏机");
   assert.equal(defaultDeviceAlias("172.20.10.3:18080", null, 1), "心肺复苏机");
-  assert.equal(canonicalDeviceName("172.20.10.3:18080", 1), "TS-3003E");
+  assert.equal(canonicalDeviceName("172.20.10.3:18080", 1), "TS-3003");
 });

@@ -1,4 +1,4 @@
-import { CPR_MODEL_NAME, CPR_PROFILE_ID, injectionPumpModelName, infusionPumpModelName } from "./device-identification";
+import { cprModelName, CPR_PROFILE_ID, injectionPumpModelName, infusionPumpModelName } from "./device-identification";
 import Papa from "papaparse";
 import { decodeUtf8, encodeUtf8 } from "../protocol/utf8";
 import type { MachineLog } from "./types";
@@ -199,10 +199,10 @@ export class LogTextExporter implements StreamingLogExporter {
 export function logExportFilePath(context: Pick<LogExportContext, "productNumber" | "advertisedName" | "profileId">, format: LogExportFormat): string {
   const number = context.productNumber?.trim() || "未编号";
   const model = context.profileId === CPR_PROFILE_ID
-    ? CPR_MODEL_NAME
+    ? cprModelName(number) ?? cprModelName(context.advertisedName) ?? "未知型号"
     : injectionPumpModelName(number) ?? infusionPumpModelName(number)
-      ?? injectionPumpModelName(context.advertisedName) ?? infusionPumpModelName(context.advertisedName)
-      ?? (context.advertisedName.trim().toUpperCase().startsWith(CPR_MODEL_NAME) ? CPR_MODEL_NAME : "未知型号");
+    ?? injectionPumpModelName(context.advertisedName) ?? infusionPumpModelName(context.advertisedName)
+    ?? cprModelName(context.advertisedName) ?? "未知型号";
   const serial = number.toUpperCase().startsWith(model.toUpperCase())
     ? number.slice(model.length).replace(/^[-_\s]+/, "") || "未编号"
     : number;

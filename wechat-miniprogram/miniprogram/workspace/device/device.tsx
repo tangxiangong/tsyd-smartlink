@@ -18,7 +18,7 @@ import {
 } from "../../components/device-workspace-header/device-workspace-header";
 import { MetricChart } from "../../components/metric-chart/metric-chart";
 import { RealtimeAlarmCenter } from "../../components/realtime-alarm-center/realtime-alarm-center";
-import { CPR_MODEL_NAME, identifyDevice } from "../../services/device-identification";
+import { cprModelName, identifyDevice } from "../../services/device-identification";
 import { cprAlarmLevel, cprAlarmName, createCprCurrentAlarm } from "../../services/cpr-alarm";
 import { InfusionPumpWorkspace } from "./infusion-pump-workspace";
 import type { BatteryDetails, DeviceSession, RunState } from "../../services/types";
@@ -175,13 +175,14 @@ function DeviceWorkspace({ session }: { session: DeviceSession }) {
     setActiveTab(tab);
   }
 
+  const modelName = cprModelName(session.profile.productNumber ?? session.profile.advertisedName);
   return (
     <FixedDeviceWorkspace className="workspace" scrollIntoView={scrollTarget} header={
       <DeviceWorkspaceHeader
         session={session}
         activeTab={activeTab}
         disconnecting={disconnecting}
-        modelName={CPR_MODEL_NAME}
+        modelName={modelName ?? undefined}
         onSelectTab={selectWorkspaceTab}
         onDisconnect={() => void handleDisconnect()}
       />
@@ -202,7 +203,7 @@ function DeviceWorkspace({ session }: { session: DeviceSession }) {
         />
       ) : (
         <View className="device-panel surface">
-          <DeviceVersionInfo session={session} modelName="TS-3003E" />
+          <DeviceVersionInfo session={session} modelName={modelName ?? "--"} />
           <BatteryDetailsPanel details={batteryDetails} loading={batteryLoading} error={batteryError} onRefresh={() => void loadBattery()} />
           <UsageTimePanel profile={session.profile} active={visible} />
         </View>

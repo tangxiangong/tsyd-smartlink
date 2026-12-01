@@ -624,7 +624,7 @@ export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoin
         address: connected.peripheralId,
         trustedDeviceId: rememberTrust ? connected.peripheralId : null,
         alias: connected.alias,
-        advertisedName: connected.advertisedName,
+        advertisedName: connected.productNumber ?? connected.model,
         protocolVersion: connected.protocolVersion,
         profileId: connected.profileId,
         firmware: connected.firmware,

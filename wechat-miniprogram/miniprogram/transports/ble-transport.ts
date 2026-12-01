@@ -308,7 +308,7 @@ async function establishBleLink(
       transport: "bluetooth",
       address: device.peripheralId,
       alias,
-      advertisedName: device.advertisedName,
+      advertisedName: info.productNumber ?? info.model,
       protocolVersion: info.protocolVersion,
       profileId: info.profileId,
       firmware: info.firmware,

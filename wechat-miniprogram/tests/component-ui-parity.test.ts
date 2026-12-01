@@ -304,7 +304,7 @@ test("device workspace exposes desktop tabs, alarms, auxiliary readings and trut
   assert.match(headerCss, /\.battery-reading\s*\{[^}]*color:\s*rgba\(18, 36, 38, 0\.6\)/s);
   assert.doesNotMatch(headerCss, /\.battery-charging \.battery-fill\s*\{[^}]*background-color:\s*var\(--primary\)/s);
   assert.match(header, /aria-selected=\{activeTab === tab\}/);
-  assert.match(source, /modelName=\{CPR_MODEL_NAME\}/);
+  assert.match(source, /modelName=\{modelName \?\? undefined\}/);
   assert.match(header, /disconnecting[\s\S]*workspace-inline-spinner/);
   assert.match(header, /percent === null \? "--" : `\$\{normalizedPercent\}%`/);
   assert.doesNotMatch(header, /设备电量 --|设备电量 \$\{normalizedPercent\}%/);
