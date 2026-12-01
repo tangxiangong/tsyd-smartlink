@@ -43,6 +43,21 @@ nsh run
 
 在 macOS 上，`just ios` 使用 Xcode 的 iOS 模拟器运行时，`just android` 使用 Android 虚拟设备。Android 开发环境需要 Android SDK、JDK 和 `android` 命令。
 
+真机连接后，可在仓库根目录运行以下调试命令。
+
+```bash
+just ios-devices
+just ios-device '<设备标识>' 'Apple Development: <证书名称>' '/路径/SmartLink.mobileprovision'
+just android-devices
+just android-device              # 自动选择唯一的 USB 调试真机
+just android-device '<序列号>'   # 指定一台 USB 或无线调试真机
+```
+
+- iOS 使用 macOS 上的 Xcode 与 iOS 17 或更新版本。配对后按手机提示开启开发者模式。为 `com.tsydmed.smartlink` 准备包含该设备 UDID、授权 `nsh.json` 中 Wi-Fi 权限的开发描述文件，证书名称取自 `security find-identity -v -p codesigning`。
+  命令按次签名打包、安装并启动。可在 macOS「控制台」查看该 iPhone 上 `com.tsydmed.smartlink` 的日志，也可用 Xcode 附加 Rust 断点。
+- Android 开启 USB 或无线调试并授权 ADB。热更新会话需要 Android SDK、JDK 和 `apktool`，安装时会注入 SmartLink 的蓝牙、Wi-Fi 权限与 Java 桥接。
+  TSX 日志显示在运行终端，系统日志可用 `adb -s '<序列号>' logcat` 查看。
+
 运行原生客户端的检查和测试。
 
 ```bash

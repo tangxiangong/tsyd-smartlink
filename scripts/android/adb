@@ -3,7 +3,8 @@
 set -euo pipefail
 REAL_SDK="${SMARTLINK_REAL_ANDROID_SDK:-/opt/homebrew/share/android-commandlinetools}"
 REAL_ADB="$REAL_SDK/platform-tools/adb"
-REPO="$(cd "$(dirname "$0")/../.." && pwd)"
+# 通过 SDK shim 的符号链接调用时，从真实脚本位置定位仓库。
+REPO="$(cd "$(dirname "$(realpath "$0")")/../.." && pwd)"
 
 args=("$@")
 install_at=-1

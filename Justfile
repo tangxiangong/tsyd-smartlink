@@ -56,3 +56,82 @@ android:
     android emulator start "$device"
     # 原生调试信息保留源码行号，减少 APK 更新时的空间占用。
     exec env CARGO_PROFILE_DEV_DEBUG=line-tables-only nsh run --target android
+
+# 列出 Xcode 识别的 iOS 真机及其标识。
+ios-devices:
+    xcrun devicectl list devices
+
+# 使用开发签名构建 SmartLink，并在指定的 iOS 真机上安装和启动。
+[positional-arguments]
+ios-device device identity profile:
+    #!/bin/bash
+    set -euo pipefail
+    device="$1"
+    identity="$2"
+    profile="$3"
+    if [[ -z "$device" || -z "$identity" || ! -f "$profile" || ! -r "$profile" ]]; then
+        echo '请传入设备标识、签名证书名称和可读的开发描述文件。' >&2
+        exit 1
+    fi
+    xcrun devicectl device info details --device "$device" >/dev/null
+
+    # 每次打包使用独立目录，避免不同设备的签名产物相互覆盖。
+    out=$(mktemp -d)
+    trap 'rm -rf "$out"' EXIT
+    app_name=$(bun -p 'require("./nsh.json").name')
+    app="$out/$app_name.app"
+    # 保留 Rust 调试符号，供 Xcode 或 LLDB 附加时使用。
+    CARGO_PROFILE_RELEASE_DEBUG="${CARGO_PROFILE_RELEASE_DEBUG:-2}" \
+        CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO="${CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO:-packed}" \
+        bun run package:ios --out "$out" --sign "$identity" --profile "$profile"
+    bundle_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+    xcrun devicectl device install app --device "$device" "$app"
+    xcrun devicectl device process launch --device "$device" --terminate-existing "$bundle_id"
+
+# 列出 ADB 已发现的设备及其序列号。
+android-devices:
+    adb devices -l
+
+# 在 Android 真机上启动 SmartLink 的 NSH 热更新会话。
+[positional-arguments]
+android-device serial="":
+    #!/bin/bash
+    set -euo pipefail
+    sdk="${SMARTLINK_REAL_ANDROID_SDK:-${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}}"
+    if [[ -z "$sdk" ]]; then
+        for candidate in "$HOME/Library/Android/sdk" "$HOME/Android/Sdk" /opt/homebrew/share/android-commandlinetools; do
+            if [[ -x "$candidate/platform-tools/adb" ]]; then
+                sdk="$candidate"
+                break
+            fi
+        done
+    fi
+    if [[ -z "$sdk" || ! -x "$sdk/platform-tools/adb" ]]; then
+        echo '请将 ANDROID_HOME 指向已安装 Platform Tools 的 Android SDK。' >&2
+        exit 1
+    fi
+    if ! command -v apktool >/dev/null; then
+        echo '请安装 apktool，以便向调试 APK 注入 SmartLink 的权限和 Java 桥接。' >&2
+        exit 1
+    fi
+    sdk=$(cd "$sdk" && pwd -P)
+    export SMARTLINK_REAL_ANDROID_SDK="$sdk"
+    adb="$sdk/platform-tools/adb"
+    serial="$1"
+    if [[ -z "$serial" ]] && ! serial=$("$adb" -d get-serialno); then
+        echo '请连接一台 USB 调试真机，或传入 just android-devices 列出的真机序列号。' >&2
+        exit 1
+    fi
+    emulator=$("$adb" -s "$serial" shell getprop ro.kernel.qemu)
+    if [[ "$serial" == emulator-* || "${emulator%$'\r'}" == 1 ]]; then
+        echo '请选择 Android 真机。模拟器使用 just android。' >&2
+        exit 1
+    fi
+
+    shim=$(scripts/android/setup-shim.sh)
+    # 跳过 NSH 的安装缓存，确保已有宿主也会重新注入项目的 Java 桥接。
+    rm -f .nsh/android/installed
+    # NSH 调试宿主使用 Android 调试密钥，补丁也需用同一密钥签名。
+    unset SMARTLINK_ANDROID_KEYSTORE SMARTLINK_ANDROID_KEY_ALIAS
+    exec env ANDROID_HOME="$shim" ANDROID_SDK_ROOT="$shim" CARGO_PROFILE_DEV_DEBUG=line-tables-only \
+        nsh run --target android --device "$serial"
