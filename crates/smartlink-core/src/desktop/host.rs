@@ -26,16 +26,29 @@ pub struct Event {
 }
 
 #[derive(Clone)]
-pub(crate) struct EventSink(pub UnboundedSender<Event>);
+pub(crate) struct EventSink {
+    /// 应用事件队列，所有连接共用同一发送顺序。
+    pub sender: UnboundedSender<Event>,
+    /// 当前物理连接的标识，应用级发送端为空。
+    pub connection_id: Option<String>,
+}
 
 impl EventSink {
+    /// 将事件发送端绑定到一次物理连接，使异步断线通知与同地址重连可区分。
+    pub(crate) fn for_connection(&self, connection_id: &str) -> Self {
+        Self {
+            sender: self.sender.clone(),
+            connection_id: Some(connection_id.to_owned()),
+        }
+    }
+
     pub(crate) fn emit(
         &self,
         name: &str,
         payload: impl Serialize,
     ) -> Result<(), serde_json::Error> {
         let payload = serde_json::to_value(payload)?;
-        let _ = self.0.send(Event {
+        let _ = self.sender.send(Event {
             name: name.into(),
             payload,
         });

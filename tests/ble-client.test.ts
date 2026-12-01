@@ -18,6 +18,7 @@ const request: BleConnectInput = {
 };
 
 const connectedDevice: BleConnectedDevice = {
+  connectionId: "current",
   peripheralId: "ble-1",
   alias: "MCC-CPR",
   advertisedName: "MCC-CPR",

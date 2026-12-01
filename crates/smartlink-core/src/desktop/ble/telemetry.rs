@@ -155,7 +155,8 @@ pub(super) async fn emit_decoded_frame(
     write_type: WriteType,
     frame: &ProductFrame,
 ) {
-    let session_id = format!("ble:{}", peripheral.id());
+    let peripheral_id = peripheral.id().to_string();
+    let session_id = format!("ble:{peripheral_id}");
     if matches!(
         frame.profile_id(),
         smartlink_protocol::common::INFUSION_PROFILE_ID
@@ -189,7 +190,6 @@ pub(super) async fn emit_decoded_frame(
                         )
                         .await;
                     }
-                    let peripheral_id = peripheral.id().to_string();
                     let _ = emit_remote_closing(
                         app,
                         Some(&peripheral_id),
@@ -200,8 +200,8 @@ pub(super) async fn emit_decoded_frame(
                 Err(error) => {
                     let _ = emit_connection_state(
                         app,
-                        "error",
-                        None,
+                        "warning",
+                        Some(&peripheral_id),
                         Some(&format!("无法解码设备关闭通知：{error:?}")),
                     );
                 }
@@ -218,8 +218,8 @@ pub(super) async fn emit_decoded_frame(
             Err(error) => {
                 let _ = emit_connection_state(
                     app,
-                    "error",
-                    None,
+                    "warning",
+                    Some(&peripheral_id),
                     Some(&format!("无法解码状态帧：{error:?}")),
                 );
             }
@@ -234,8 +234,8 @@ pub(super) async fn emit_decoded_frame(
             Err(error) => {
                 let _ = emit_connection_state(
                     app,
-                    "error",
-                    None,
+                    "warning",
+                    Some(&peripheral_id),
                     Some(&format!("无法解码实时数据帧：{error:?}")),
                 );
             }
@@ -247,8 +247,8 @@ pub(super) async fn emit_decoded_frame(
             Err(error) => {
                 let _ = emit_connection_state(
                     app,
-                    "error",
-                    None,
+                    "warning",
+                    Some(&peripheral_id),
                     Some(&format!("无法解码目标帧：{error:?}")),
                 );
             }
@@ -270,8 +270,8 @@ pub(super) async fn emit_decoded_frame(
             Err(error) => {
                 let _ = emit_connection_state(
                     app,
-                    "error",
-                    None,
+                    "warning",
+                    Some(&peripheral_id),
                     Some(&format!("无法解码日志帧：{error:?}")),
                 );
             }
@@ -291,7 +291,6 @@ pub(super) async fn emit_decoded_frame(
                     )
                     .await;
                 }
-                let peripheral_id = peripheral.id().to_string();
                 let _ = emit_remote_closing(
                     app,
                     Some(&peripheral_id),
@@ -302,8 +301,8 @@ pub(super) async fn emit_decoded_frame(
             Err(error) => {
                 let _ = emit_connection_state(
                     app,
-                    "error",
-                    None,
+                    "warning",
+                    Some(&peripheral_id),
                     Some(&format!("无法解码设备关闭通知：{error:?}")),
                 );
             }

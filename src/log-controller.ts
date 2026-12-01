@@ -18,7 +18,7 @@ import {
   abortMachineLogExport, appendMachineLogExport, finishMachineLogExport, recordUiErrorDiagnosticEvent,
   startMachineLogExport, truncateMachineLogExport, type ExportPhase, type LogExportFileOwnership, type LogExportFormat,
 } from "./lib/commands";
-import type { HistoryCursor, HistoryFilters, LogStorageInfo, MachineLog } from "./lib/types";
+import type { HistoricalLogRecord, HistoryCursor, HistoryFilters, LogStorageInfo, MachineLog } from "./lib/types";
 import { preservedLogExportPath, rawErrorText, userFacingErrorText } from "./lib/user-facing-error";
 import { loadWifiHistoryPage, loadWifiLogStorage } from "./lib/wifi-client";
 import { exportContext, type Checkpoints } from "./checkpoints";
@@ -69,16 +69,23 @@ export function createLogController(options: HistoryOptions) {
     locale: Locale,
     countOnly = false,
     skipRecords = 0,
+    onRecord?: (log: MachineLog) => void,
   ) {
     const profile = options.profile();
     const request = nextRequestId++;
-    const load = profile.transport === "bluetooth" ? loadBleHistoryPage
-      : profile.transport === "serial" ? loadSerialHistoryPage : loadWifiHistoryPage;
-    const result = await load(profile.address, request, cursor, selected, size, batchSize, countOnly, skipRecords);
-    const logs = result.records.map(record => {
+    /** 将设备记录转换成当前查询语言下的展示行。
+     * @param record 已校验的设备记录。
+     * @returns 带日期、模块及事件说明的日志行。
+     */
+    function displayRecord(record: HistoricalLogRecord) {
       const log = historicalLogToMachineLog(record, profile.profileId);
       return profile.profileId === 1 ? localizeCprLog(log, locale) : log;
-    });
+    }
+    const args = [profile.address, request, cursor, selected, size, batchSize, countOnly, skipRecords] as const;
+    const result = profile.transport === "bluetooth"
+      ? await loadBleHistoryPage(...args, onRecord && (record => onRecord(displayRecord(record))))
+      : await (profile.transport === "serial" ? loadSerialHistoryPage : loadWifiHistoryPage)(...args);
+    const logs = result.records.map(displayRecord);
     return { logs, nextCursor: result.nextCursor, scannedRecords: result.scannedRecords, countedRecords: result.countedRecords };
   }
 
@@ -136,9 +143,9 @@ export function createLogController(options: HistoryOptions) {
       }
     });
     const source = historyCountSource(selected, options.profile().profileId);
-    const load = (cursor: HistoryCursor | null, size: number, onlyCount = false, skip = 0) => {
+    const load = (cursor: HistoryCursor | null, size: number, onlyCount = false, skip = 0, onRecord?: (log: MachineLog) => void) => {
       if (queryGeneration !== generation) throw new Error("History query superseded");
-      return readLogChunk(selected, cursor, size, locale, onlyCount, skip);
+      return readLogChunk(selected, cursor, size, locale, onlyCount, skip, onRecord);
     };
 
     try {
@@ -163,6 +170,12 @@ export function createLogController(options: HistoryOptions) {
       const result = await loadMatchingHistoryPage(cursor, historyPageSize, (next, size) => {
         const firstSkip = skip;
         skip = 0;
+        if (refresh && !historyFiltersActive(selected) && options.profile().transport === "bluetooth") {
+          // 日期目录只读一次；整页完成后再发布下一页的游标。
+          return load(next, size, false, firstSkip, log => {
+            if (generation === queryGeneration) logs.update(current => [...current, log]);
+          });
+        }
         return load(next, size, false, firstSkip);
       });
       if (generation !== queryGeneration) return;
@@ -204,21 +217,32 @@ export function createLogController(options: HistoryOptions) {
     if (generation === queryGeneration) await query("reset");
   }
 
+  /** 遥测归并保留 profile 引用；重新建连会创建新 profile，即使沿用同一地址也要重新查询。 */
+  const activeProfile = computed(() => options.active() && options.connected() ? options.profile() : null);
   effect(() => {
-    if (!options.active() || !options.connected()) {
+    const profile = activeProfile();
+    if (!profile) {
       queryGeneration += 1;
       loading.set(false);
       counting.set(false);
       return;
     }
-    if (options.profile().profileId !== 1) void untracked(refreshStorage);
+    if (profile.profileId !== 1) void untracked(refreshStorage);
   });
+  /** 仅连续编辑筛选时防抖，进入设备日志页时立即查询。 */
+  let previousProfile: DeviceProfile | null = null;
   effect(() => {
-    const active = options.active() && options.connected();
+    const active = activeProfile();
+    const entering = active !== previousProfile;
+    previousProfile = active;
     filters();
     options.locale();
     if (!active || exportState.locked()) return;
     queryGeneration += 1;
+    if (entering) {
+      void untracked(() => query("reset"));
+      return;
+    }
     const timer = setTimeout(() => void query("reset"), 250);
     return () => clearTimeout(timer);
   });

@@ -33,7 +33,10 @@ impl Client {
     pub fn new() -> Self {
         let (sender, events) = mpsc::unbounded_channel();
         Self {
-            app: EventSink(sender),
+            app: EventSink {
+                sender,
+                connection_id: None,
+            },
             events: Mutex::new(events),
             ble: DesktopBleState::default(),
             wifi: DesktopWifiState::default(),

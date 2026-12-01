@@ -73,7 +73,8 @@ export function createWorkspaceSessions(locale: Accessor<Locale>, checkpoints: C
     });
   });
   const sessionNotice = signal("");
-  const knownSessionIds = new Set<string>();
+  /** 地址到当前已登记物理连接的映射，旧连接的迟到事件不得终止新连接。 */
+  const registeredConnections = new Map<string, string>();
   const connectionAttemptEvents = new ConnectionAttemptEvents<DeviceEvent>();
   const wifiStreamHealth = new WifiStreamHealth();
   const infusionStatusPoller = new InfusionStatusPoller(
@@ -93,7 +94,7 @@ export function createWorkspaceSessions(locale: Accessor<Locale>, checkpoints: C
 
   function dispatch(sessionId: string, event: DeviceEvent) {
     if (connectionAttemptEvents.capture(sessionId, event)) return true;
-    if (!knownSessionIds.has(sessionId)) {
+    if (!registeredConnections.has(sessionId)) {
       return false;
     }
     sessions.update((current) => current.map((session) => session.profile.sessionId === sessionId ? reduceDeviceSession(session, event, deviceRegistry) : session));
@@ -126,12 +127,20 @@ export function createWorkspaceSessions(locale: Accessor<Locale>, checkpoints: C
       });
   }
 
-  // 握手期间收到的帧先缓存。会话建立后按原始顺序补入，首批状态随设备页一起出现。
-  function registerSession(session: DeviceSession, generation: number) {
+  /**
+   * 将握手期间缓存的事件合入有效连接。
+   * @param session 已完成初始化的设备会话。
+   * @param generation 本次连接尝试的代数。
+   * @param connectionId 原生传输连接标识。
+   * @returns 无返回值。
+   * @throws 连接已断开或尝试已过期时拒绝登记。
+   */
+  function registerSession(session: DeviceSession, generation: number, connectionId: string) {
     const sessionId = session.profile.sessionId;
-    knownSessionIds.add(sessionId);
+    const pending = connectionAttemptEvents.commit(sessionId, generation, connectionId);
+    if (pending === null) throw new Error(sessionCloseText("linkLost", false));
+    registeredConnections.set(sessionId, connectionId);
     infusionStatusPoller.register(session.profile, Date.now());
-    const pending = connectionAttemptEvents.commit(sessionId, generation);
     const hydrated = pending.reduce(
       (current, event) => reduceDeviceSession(current, event, deviceRegistry),
       session,
@@ -149,8 +158,7 @@ export function createWorkspaceSessions(locale: Accessor<Locale>, checkpoints: C
 
   function unregisterSession(sessionId: string) {
     infusionStatusPoller.remove(sessionId);
-    knownSessionIds.delete(sessionId);
-    connectionAttemptEvents.remove(sessionId);
+    registeredConnections.delete(sessionId);
     wifiStreamHealth.remove(sessionId);
     wifiPulseOxTrace.delete(sessionId);
     displayedPulseOx.delete(sessionId);
@@ -294,21 +302,26 @@ export function createWorkspaceSessions(locale: Accessor<Locale>, checkpoints: C
             listenBleConnectionState((event) => {
               if (!event.peripheralId) return;
               const sessionId = `ble:${event.peripheralId}`;
+              if (event.state === "disconnected" && event.connectionId) {
+                connectionAttemptEvents.noteDisconnected(sessionId, event.connectionId);
+              }
+              if (registeredConnections.get(sessionId) !== event.connectionId) return;
+              if (event.state === "warning") {
+                logRuntime("telemetry.frame.ignored", { message: event.message }, { sessionId, transport: "bluetooth" }, "WARN");
+                return;
+              }
               if (event.state === "closing") {
-                if (knownSessionIds.has(sessionId)) {
-                  noteRemoteClosing(sessionId, event.reason);
-                }
+                noteRemoteClosing(sessionId, event.reason);
                 return;
               }
               if (isBleConnectionTerminalState(event.state)) {
-                if (!knownSessionIds.has(sessionId)) return;
                 terminateRemoteSession(sessionId, event.reason);
                 return;
               }
+              const state = event.state === "error" ? "failed" : event.state;
               sessions.update((current) => current.map((session) => session.profile.sessionId === sessionId ? {
                 ...session,
-                connectionState:
-                  event.state === "error" ? "failed" : event.state === "closing" ? session.connectionState : event.state,
+                connectionState: state,
               } : session));
               if (event.state === "error") {
                 reportSessionError(event.message ?? "Bluetooth session error", "bluetoothConnect");
@@ -317,14 +330,15 @@ export function createWorkspaceSessions(locale: Accessor<Locale>, checkpoints: C
             listenWifiConnectionState((event) => {
               if (!event.endpoint) return;
               const sessionId = `wifi:${event.endpoint}`;
+              if (event.state === "disconnected" && event.connectionId) {
+                connectionAttemptEvents.noteDisconnected(sessionId, event.connectionId);
+              }
+              if (registeredConnections.get(sessionId) !== event.connectionId) return;
               if (event.state === "closing") {
-                if (knownSessionIds.has(sessionId)) {
-                  noteRemoteClosing(sessionId, event.reason);
-                }
+                noteRemoteClosing(sessionId, event.reason);
                 return;
               }
               if (event.state === "disconnected") {
-                if (!knownSessionIds.has(sessionId)) return;
                 terminateRemoteSession(sessionId, event.reason);
                 return;
               }
@@ -376,7 +390,7 @@ export function createWorkspaceSessions(locale: Accessor<Locale>, checkpoints: C
       const timer = setInterval(() => {
         const receivedAt = new Date();
         infusionStatusPoller.poll(receivedAt.getTime());
-        for (const sessionId of knownSessionIds) {
+        for (const sessionId of registeredConnections.keys()) {
           restartWifiStreamIfDue(
             sessionId,
             wifiStreamHealth.poll(sessionId, receivedAt.getTime()),
@@ -396,7 +410,7 @@ export function createWorkspaceSessions(locale: Accessor<Locale>, checkpoints: C
       let disposed = false;
       let unlisten: (() => void) | undefined;
       void listenSerialConnection(sessionId => {
-        if (!knownSessionIds.has(sessionId)) return;
+        if (!registeredConnections.has(sessionId)) return;
         terminateRemoteSession(sessionId, "linkLost");
       }).then(fn => {
         if (disposed) fn();
@@ -420,7 +434,7 @@ export function createWorkspaceSessions(locale: Accessor<Locale>, checkpoints: C
 
   return {
     sessions, visibleSessions, allAlarmSources, sessionNotice,
-    knownSessionIds, connectionAttemptEvents, wifiStreamHealth, infusionStatusPoller,
+    connectionAttemptEvents, wifiStreamHealth, infusionStatusPoller,
     registerSession, removeSession, unregisterSession, loadLogStorageInto, observe,
   };
 }

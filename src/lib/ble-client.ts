@@ -162,7 +162,21 @@ export function loadBleHistory(
   });
 }
 
-export function loadBleHistoryPage(
+/**
+ * Read a snapshot page and optionally deliver matched records as they arrive.
+ * @param peripheralId Peripheral owning the session.
+ * @param requestId Unique history request identifier.
+ * @param cursor Snapshot position or null for the latest records.
+ * @param filters Device log filters.
+ * @param pageSize Maximum matches to return.
+ * @param scanSize Maximum records to scan.
+ * @param countOnly Whether to count matching date buckets.
+ * @param skipRecords Number of records to skip before reading.
+ * @param onRecord Receives each matched record while the request is active.
+ * @returns The completed page and its continuation cursor.
+ * @throws If event subscription or the native read fails.
+ */
+export async function loadBleHistoryPage(
   peripheralId: string,
   requestId: number,
   cursor: HistoryCursor | null,
@@ -171,10 +185,20 @@ export function loadBleHistoryPage(
   scanSize = pageSize,
   countOnly = false,
   skipRecords = 0,
+  onRecord?: (record: HistoricalLogRecord) => void,
 ): Promise<HistoryPage> {
-  return diagnosticInvoke<HistoryPage>("ble_load_history_page", {
-    request: { peripheralId, requestId, cursor, filters, pageSize, scanSize, countOnly, skipRecords },
+  const unsubscribe = onRecord && await listen<{
+    peripheralId: string; requestId: number; record: HistoricalLogRecord;
+  }>("ble-history-record", ({ payload }) => {
+    if (payload.requestId === requestId && payload.peripheralId === peripheralId) onRecord(payload.record);
   });
+  try {
+    return await diagnosticInvoke<HistoryPage>("ble_load_history_page", {
+      request: { peripheralId, requestId, cursor, filters, pageSize, scanSize, countOnly, skipRecords, reportRecords: Boolean(onRecord) },
+    });
+  } finally {
+    unsubscribe?.();
+  }
 }
 
 export function loadBleLogStorage(peripheralId: string): Promise<LogStorageInfo> {

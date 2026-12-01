@@ -686,6 +686,7 @@ mod tests {
                         .is_err()
                 );
                 let wrong_device = WifiConnectedDto {
+                    connection_id: "test-connection".into(),
                     model: "TS-1003AH".into(),
                     endpoint: addr.to_string(),
                     protocol_version: "1.0".into(),

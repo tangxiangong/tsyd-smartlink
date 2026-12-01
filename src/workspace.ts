@@ -15,7 +15,6 @@ import {
   scanBleDevices,
 } from "./lib/ble-client";
 import { initialConnectionFeedback, reduceConnectionFeedback } from "./lib/connection-feedback";
-import { restoreKnownSessionAfterFailedAttempt } from "./lib/connection-attempt-events";
 import {
   WifiPairingPinRequiredError,
   WifiStreamStartError,
@@ -70,7 +69,7 @@ export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoin
   const toggleSidebar = () => sidebarCollapsed.update((value) => !value);
   const activeSessionId = signal<string | null>(null);
   const {
-    sessions, visibleSessions, allAlarmSources, sessionNotice, knownSessionIds, connectionAttemptEvents,
+    sessions, visibleSessions, allAlarmSources, sessionNotice, connectionAttemptEvents,
     wifiStreamHealth, infusionStatusPoller, registerSession, removeSession, unregisterSession,
     loadLogStorageInto, observe,
   } = createWorkspaceSessions(locale, checkpoints);
@@ -208,7 +207,7 @@ export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoin
         productNumber: connected.productNumber,
       };
       const generation = connectionAttemptEvents.begin(profile.sessionId);
-      registerSession(createDeviceSession(profile, deviceRegistry), generation);
+      registerSession(createDeviceSession(profile, deviceRegistry), generation, connected.id);
       activeSessionId.set(profile.sessionId);
       activePage.set("device");
       return true;
@@ -259,7 +258,6 @@ export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoin
     let connectionAttempt: {
       sessionId: string;
       generation: number;
-      wasKnown: boolean;
     } | null = null;
     let connectedEndpoint: string | null = null;
     try {
@@ -270,7 +268,6 @@ export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoin
         if (isCancelled()) throw new Error("已取消 Wi-Fi 配网");
         const sessionId = `wifi:${host.trim()}:${port}`;
         wifiStreamHealth.remove(sessionId);
-        const wasKnown = knownSessionIds.has(sessionId);
         const generation = connectionAttemptEvents.begin(sessionId);
         void recordTelemetryDiagnosticEvent({
           endpoint: `${host.trim()}:${port}`,
@@ -292,7 +289,7 @@ export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoin
             outcome: "succeeded",
           });
           connectedEndpoint = bootstrap.connected.endpoint;
-          connectionAttempt = { sessionId, generation, wasKnown };
+          connectionAttempt = { sessionId, generation };
           break;
         } catch (error) {
           void recordTelemetryDiagnosticEvent({
@@ -303,11 +300,6 @@ export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoin
             rawError: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
           });
           connectionAttemptEvents.cancel(sessionId, generation);
-          restoreKnownSessionAfterFailedAttempt(
-            knownSessionIds,
-            sessionId,
-            wasKnown,
-          );
           wifiStreamHealth.remove(sessionId);
           lastError = error;
           const message = error instanceof Error ? error.message : String(error);
@@ -370,7 +362,7 @@ export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoin
         throw new Error("Wi-Fi 会话地址与连接结果不一致");
       }
       if (isCancelled()) throw new Error("已取消 Wi-Fi 配网");
-      registerSession(session, connectionAttempt.generation);
+      registerSession(session, connectionAttempt.generation, connected.connectionId);
       connectionAttempt = null;
       activeSessionId.set(profile.sessionId);
       activePage.set("device");
@@ -383,11 +375,6 @@ export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoin
         connectionAttemptEvents.cancel(
           connectionAttempt.sessionId,
           connectionAttempt.generation,
-        );
-        restoreKnownSessionAfterFailedAttempt(
-          knownSessionIds,
-          connectionAttempt.sessionId,
-          connectionAttempt.wasKnown,
         );
         wifiStreamHealth.remove(connectionAttempt.sessionId);
       }
@@ -573,7 +560,7 @@ export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoin
         productNumber: connected.productNumber,
       };
       const session = createBootstrappedSession(profile, status);
-      registerSession(session, attempt.generation);
+      registerSession(session, attempt.generation, connected.connectionId);
       trustedWifiDevices.update((current) =>
         upsertTrustedWifiDevice(current, refreshedTrust),
       );
@@ -619,7 +606,6 @@ export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoin
     if (isConnecting()) return "failed" as const;
     const feedbackGeneration = resetConnectionFeedback();
     const pendingSessionId = `ble:${target.peripheralId}`;
-    const wasKnown = knownSessionIds.has(pendingSessionId);
     const connectionGeneration = connectionAttemptEvents.begin(pendingSessionId);
     isConnecting.set(true);
     try {
@@ -648,7 +634,7 @@ export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoin
       if (profile.sessionId !== pendingSessionId) {
         throw new Error("蓝牙会话地址与连接结果不一致");
       }
-      registerSession(session, connectionGeneration);
+      registerSession(session, connectionGeneration, connected.connectionId);
       bluetoothDevices.update((current) => current.map((device) =>
         device.peripheralId === connected.peripheralId
           ? { ...device, alias: connected.alias, lastConnected: true, trusted: rememberTrust }
@@ -677,11 +663,6 @@ export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoin
       return "connected" as const;
     } catch (error) {
       connectionAttemptEvents.cancel(pendingSessionId, connectionGeneration);
-      restoreKnownSessionAfterFailedAttempt(
-        knownSessionIds,
-        pendingSessionId,
-        wasKnown,
-      );
       if (error instanceof BlePairingPinRequiredError) {
         resetConnectionFeedback();
         return "pairing-required" as const;
@@ -714,7 +695,7 @@ export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoin
       clearActiveSession(sessionId);
       void refresh({ background: true });
     } catch (error) {
-      if (knownSessionIds.has(sessionId)) {
+      if (visibleSessions().some(current => current.profile === session.profile)) {
         infusionStatusPoller.register(session.profile, Date.now());
       }
       reportConnectionError(

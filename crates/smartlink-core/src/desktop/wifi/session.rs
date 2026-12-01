@@ -227,6 +227,7 @@ impl DesktopWifiSession {
                 );
                 raw_error
             })?;
+        let app = app.for_connection(&connected.connection_id);
         let profile_id = connected.profile_id;
         diagnostics::event(
             "INFO",
@@ -758,6 +759,7 @@ pub(super) fn connected_dto_from_hello_ack(
         .map_err(|_| "WiFi 握手设备信息无效".to_string())?;
 
     Ok(WifiConnectedDto {
+        connection_id: uuid::Uuid::new_v4().to_string(),
         endpoint: endpoint.to_string(),
         protocol_version: smartlink_protocol::common::device::protocol_version_string(),
         profile_id: info.profile_id,

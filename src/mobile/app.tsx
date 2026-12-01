@@ -73,7 +73,7 @@ export function SmartLinkMobile() {
   const historyOpen = alarms.open;
   const aboutOpen = signal(false);
   const updates = createUpdates(preferences,
-    () => workspace.sessions().filter(session => session.connectionState === "connected").length,
+    () => workspace.visibleSessions().length,
     () => false,
     () => adding() || workspace.isConnecting() || workspace.disconnectingSessionId() !== null);
   const shareError = signal("");

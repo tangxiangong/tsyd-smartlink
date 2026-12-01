@@ -39,6 +39,8 @@ export interface BleDevice {
 }
 
 export interface BleConnectedDevice {
+  /** 本次物理连接的标识，供同地址重连时核对事件。 */
+  connectionId: string;
   peripheralId: string;
   alias: string;
   advertisedName: string;
@@ -50,6 +52,8 @@ export interface BleConnectedDevice {
 }
 
 export interface WifiConnectedDevice {
+  /** 本次物理连接的标识，供同地址重连时核对事件。 */
+  connectionId: string;
   endpoint: string;
   protocolVersion: string;
   profileId: number;
@@ -100,13 +104,17 @@ export interface CurrentWifiNetwork {
 }
 
 export interface BleConnectionStateEvent {
-  state: 'connecting' | 'connected' | 'closing' | 'disconnected' | 'error';
+  /** 本次物理连接的标识，供同地址重连时核对事件。 */
+  connectionId: string | null;
+  state: 'connecting' | 'connected' | 'closing' | 'disconnected' | 'warning' | 'error';
   peripheralId: string | null;
   message: string | null;
   reason?: SessionCloseReason | null;
 }
 
 export interface WifiConnectionStateEvent {
+  /** 本次物理连接的标识，供同地址重连时核对事件。 */
+  connectionId: string | null;
   state: 'connecting' | 'connected' | 'closing' | 'disconnected' | 'warning' | 'error';
   endpoint: string | null;
   message: string | null;

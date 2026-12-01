@@ -55,10 +55,12 @@ export function SmartLinkDesktop() {
   const alarmSource = () => workspace.activePage() === "device" ? workspace.activeSessionId() : null;
   const alarms = createAlarms(workspace.allAlarmSources, preferences, workspace.activePage, alarmSource);
   const online = computed(() => workspace.visibleSessions().filter(session => session.connectionState === "connected").length);
+  /** 已登记且尚未确认断开的传输会话，包含仍待释放的异常连接。 */
+  const heldConnections = computed(() => workspace.visibleSessions().length);
   const adding = signal(false);
   const quitRequested = signal(false);
   const confirmQuitOpen = signal(false);
-  const updates = createUpdates(preferences, online, () => workspace.activePage() === "settings",
+  const updates = createUpdates(preferences, heldConnections, () => workspace.activePage() === "settings",
     () => quitRequested() || confirmQuitOpen() || adding() || workspace.isConnecting() || workspace.disconnectingSessionId() !== null);
   const initialPairing = signal<PairingTarget | null>(null);
   const aboutOpen = signal(false);
@@ -176,7 +178,7 @@ export function SmartLinkDesktop() {
     }
     if (quitRequested()) return;
     // 有设备在线监护时先弹窗确认，防止误关闭中断实时监护。
-    if (online() > 0) {
+    if (heldConnections() > 0) {
       confirmQuitOpen.set(true);
       return;
     }
@@ -419,7 +421,7 @@ export function SmartLinkDesktop() {
     )}</If>
     <CompactDialog open={confirmQuitOpen()} role="alertdialog" width={400}
       title={t("quit.confirmTitle")}
-      description={t("quit.confirmDescription", { count: online() })}
+      description={t("quit.confirmDescription", { count: heldConnections() })}
       onClose={cancelQuit}>
       <View class="flex-row justify-end gap-2">
         <Action label={t("connection.cancel")} variant="quiet" onPress={cancelQuit} />

@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   ConnectionAttemptEvents,
-  restoreKnownSessionAfterFailedAttempt,
 } from "../src/lib/connection-attempt-events";
 
 describe("ConnectionAttemptEvents", () => {
@@ -15,19 +14,19 @@ describe("ConnectionAttemptEvents", () => {
     const retryGeneration = attempts.begin(sessionId);
     attempts.capture(sessionId, "new-sample");
 
-    expect(attempts.commit(sessionId, retryGeneration)).toEqual(["new-sample"]);
+    expect(attempts.commit(sessionId, retryGeneration, "current")).toEqual(["new-sample"]);
   });
 
   test("a late event after disconnect is not buffered", () => {
     const attempts = new ConnectionAttemptEvents<string>();
     const sessionId = "wifi:192.168.4.1:18080";
     const generation = attempts.begin(sessionId);
-    attempts.remove(sessionId);
+    attempts.cancel(sessionId, generation);
 
     expect({
       captured: attempts.capture(sessionId, "late-sample"),
-      committed: attempts.commit(sessionId, generation),
-    }).toEqual({ captured: false, committed: [] });
+      committed: attempts.commit(sessionId, generation, "current"),
+    }).toEqual({ captured: false, committed: null });
   });
 
   test("a reconnect generation replaces buffered events for an existing session", () => {
@@ -40,10 +39,10 @@ describe("ConnectionAttemptEvents", () => {
     attempts.capture(sessionId, "early-reconnect-sample");
 
     expect({
-      stale: attempts.commit(sessionId, staleGeneration),
-      reconnect: attempts.commit(sessionId, reconnectGeneration),
+      stale: attempts.commit(sessionId, staleGeneration, "current"),
+      reconnect: attempts.commit(sessionId, reconnectGeneration, "current"),
     }).toEqual({
-      stale: [],
+      stale: null,
       reconnect: ["early-reconnect-sample"],
     });
   });
@@ -56,25 +55,21 @@ describe("ConnectionAttemptEvents", () => {
     attempts.capture(sessionId, 2);
     attempts.capture(sessionId, 3);
 
-    expect(attempts.commit(sessionId, generation)).toEqual([2, 3]);
+    expect(attempts.commit(sessionId, generation, "current")).toEqual([2, 3]);
   });
 
-  test("a failed reconnect preserves an existing session event route", () => {
-    const sessionId = "ble:device-1";
-    const knownSessionIds = new Set([sessionId]);
-    knownSessionIds.delete(sessionId);
-
-    restoreKnownSessionAfterFailedAttempt(knownSessionIds, sessionId, true);
-
-    expect(knownSessionIds.has(sessionId)).toBeTrue();
+  test("a disconnect during bootstrap rejects registration of that connection", () => {
+    const attempts = new ConnectionAttemptEvents<string>();
+    const generation = attempts.begin("wifi:device");
+    attempts.noteDisconnected("wifi:device", "current");
+    expect(attempts.commit("wifi:device", generation, "current")).toBeNull();
   });
 
-  test("a failed first connection does not create a known event route", () => {
-    const sessionId = "wifi:192.168.4.1:18080";
-    const knownSessionIds = new Set([sessionId]);
-
-    restoreKnownSessionAfterFailedAttempt(knownSessionIds, sessionId, false);
-
-    expect(knownSessionIds.has(sessionId)).toBeFalse();
+  test("a delayed disconnect from the previous connection preserves the replacement", () => {
+    const attempts = new ConnectionAttemptEvents<string>();
+    const generation = attempts.begin("ble:device");
+    attempts.noteDisconnected("ble:device", "old");
+    attempts.capture("ble:device", "first-status");
+    expect(attempts.commit("ble:device", generation, "current")).toEqual(["first-status"]);
   });
 });

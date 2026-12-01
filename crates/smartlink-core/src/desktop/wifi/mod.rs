@@ -53,6 +53,8 @@ impl Drop for WifiConnectRequest {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WifiConnectedDto {
+    /// 握手识别的连接实例，复用同一 TCP 流时保留。
+    connection_id: String,
     endpoint: String,
     protocol_version: String,
     profile_id: u16,
@@ -151,9 +153,9 @@ impl DesktopWifiState {
             .lock()
             .await
             .get(&endpoint)
-            .map(|(_, session)| session.clone());
-        if let Some(previous) = previous {
-            previous.disconnect(app.clone()).await?;
+            .map(|(device, session)| (app.for_connection(&device.connection_id), session.clone()));
+        if let Some((app, previous)) = previous {
+            previous.disconnect(app).await?;
             let mut sessions = self.sessions.lock().await;
             if sessions
                 .get(&endpoint)
@@ -248,7 +250,7 @@ impl DesktopWifiState {
         let session = Arc::new(DesktopWifiSession::default());
         if let Err(error) = session
             .adopt_connected_stream(
-                app.clone(),
+                app.for_connection(&connected.connection_id),
                 endpoint.clone(),
                 stream,
                 REQUEST_SEQ_MIN + 2,
@@ -278,8 +280,8 @@ impl DesktopWifiState {
             .lock()
             .await
             .get(endpoint)
-            .map(|(_, session)| session.clone());
-        if let Some(session) = session {
+            .map(|(device, session)| (app.for_connection(&device.connection_id), session.clone()));
+        if let Some((app, session)) = session {
             let result = session.disconnect(app).await;
             let mut sessions = self.sessions.lock().await;
             if sessions

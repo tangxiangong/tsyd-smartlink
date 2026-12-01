@@ -60,6 +60,8 @@ fn true_default() -> bool {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BleConnectedDto {
+    /// 当前连接实例的标识，仅用于宿主内的事件归属。
+    pub connection_id: String,
     pub peripheral_id: String,
     pub alias: String,
     pub advertised_name: String,
@@ -73,6 +75,8 @@ pub struct BleConnectedDto {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BleConnectionStateEvent {
+    /// 产生状态变化的物理连接，发现阶段尚无标识。
+    connection_id: Option<String>,
     state: &'static str,
     peripheral_id: Option<String>,
     message: Option<String>,
@@ -110,6 +114,8 @@ impl DesktopBleSession {
         app: EventSink,
         request: BleConnectRequest,
     ) -> Result<BleConnectedDto, String> {
+        let connection_id = uuid::Uuid::new_v4().to_string();
+        let app = app.for_connection(&connection_id);
         let _operation = self.lifecycle.lock().await;
         let trusted_store = trust::bluetooth::Store::in_app_data()?;
         let trusted_devices = trusted_store.load()?.devices;
@@ -450,7 +456,7 @@ impl DesktopBleSession {
                                     Err(error) => {
                                         let _ = emit_connection_state(
                                             &notify_app,
-                                            "error",
+                                            "warning",
                                             Some(&notify_peripheral_id),
                                             Some(&format!("无法解析 CPR 蓝牙数据：{error:?}")),
                                         );
@@ -460,7 +466,7 @@ impl DesktopBleSession {
                             Err(error) => {
                                 let _ = emit_connection_state(
                                     &notify_app,
-                                    "error",
+                                    "warning",
                                     Some(&notify_peripheral_id),
                                     Some(&format!("无法解码蓝牙帧：{error:?}")),
                                 );
@@ -504,7 +510,7 @@ impl DesktopBleSession {
         }
 
         let connection_result = match self.authenticate(pairing_pin.as_str()).await {
-            Ok(()) => self.hello(&request).await,
+            Ok(()) => self.hello(&request, connection_id).await,
             Err(error)
                 if pairing_pin_source == PairingPinSource::EncryptedStore
                     && error.invalidates_stored_pin() =>
@@ -675,17 +681,22 @@ impl DesktopBleSession {
         self.inner.lock().await.app = Some(app);
     }
 
-    async fn hello(&self, request: &BleConnectRequest) -> Result<BleConnectedDto, String> {
+    async fn hello(
+        &self,
+        request: &BleConnectRequest,
+        connection_id: String,
+    ) -> Result<BleConnectedDto, String> {
         let response = self
             .send_frame_and_wait(FrameType::Hello, &[FrameType::HelloAck])
             .await?;
-        connected_dto_from_hello_ack(request, &response)
+        connected_dto_from_hello_ack(request, &response, connection_id)
     }
 }
 
 fn connected_dto_from_hello_ack(
     request: &BleConnectRequest,
     frame: &ProductFrame,
+    connection_id: String,
 ) -> Result<BleConnectedDto, String> {
     if frame.frame_type() != FrameType::HelloAck {
         return Err(format!("蓝牙握手收到意外响应：{:?}", frame.frame_type()));
@@ -695,6 +706,7 @@ fn connected_dto_from_hello_ack(
         .map_err(|_| "蓝牙握手设备信息无效".to_string())?;
 
     Ok(BleConnectedDto {
+        connection_id,
         peripheral_id: request.peripheral_id.clone(),
         alias: request.alias.clone(),
         advertised_name: request.advertised_name.clone(),
@@ -715,6 +727,7 @@ pub(super) fn emit_connection_state(
     app.emit(
         "ble-connection-state",
         BleConnectionStateEvent {
+            connection_id: app.connection_id.clone(),
             state,
             peripheral_id: peripheral_id.map(str::to_string),
             message: message.map(str::to_string),
@@ -741,6 +754,7 @@ pub(super) fn emit_remote_closing(
     app.emit(
         "ble-connection-state",
         BleConnectionStateEvent {
+            connection_id: app.connection_id.clone(),
             state: "closing",
             peripheral_id: peripheral_id.map(str::to_string),
             message: Some(message.to_string()),

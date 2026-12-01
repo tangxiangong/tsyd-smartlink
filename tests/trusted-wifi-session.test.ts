@@ -7,6 +7,7 @@ import { createInfusionPumpModuleState, reduceInfusionPumpState } from "../src/l
 import type { DeviceEvent } from "../src/lib/device-kernel/types";
 
 const connected: WifiConnectedDevice = {
+  connectionId: "current",
   endpoint: "192.168.4.44:18080",
   protocolVersion: "1.0",
   profileId: 1,

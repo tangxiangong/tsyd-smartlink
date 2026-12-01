@@ -101,6 +101,9 @@ pub struct BleHistoryPageRequest {
     count_only: bool,
     #[serde(default)]
     skip_records: u32,
+    /// 浏览首页时逐条通知界面；统计和导出只消费最终结果。
+    #[serde(default)]
+    report_records: bool,
     #[serde(default)]
     filters: HistoryFiltersDto,
 }
@@ -217,7 +220,13 @@ impl DesktopBleSession {
         request: BleHistoryPageRequest,
     ) -> Result<HistoryPageDto, String> {
         let _lifecycle = self.lifecycle.lock().await;
-        let profile_id = self.inner.lock().await.profile_id;
+        let (profile_id, progress) = {
+            let inner = self.inner.lock().await;
+            (
+                inner.profile_id,
+                inner.app.clone().filter(|_| request.report_records),
+            )
+        };
         validate_history_filters(profile_id, &request.filters)?;
         if !self.history_request_is_current(request.request_id) {
             return Err("日志查询已被新的请求取消".to_string());
@@ -356,6 +365,16 @@ impl DesktopBleSession {
                 scanned_records = scanned_records.saturating_add(1);
                 let record = historical_log(profile_id, day.date_yyyymmdd, record_index, stored);
                 if history_matches(&record, &request.filters) {
+                    if let Some(app) = &progress {
+                        let _ = app.emit(
+                            "ble-history-record",
+                            serde_json::json!({
+                                "peripheralId": &request.peripheral_id,
+                                "requestId": request.request_id,
+                                "record": &record,
+                            }),
+                        );
+                    }
                     records.push(record);
                     if records.len() == page_size {
                         if cursor.record_offset >= snapshot_record_count {

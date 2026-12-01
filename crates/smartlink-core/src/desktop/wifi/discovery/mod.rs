@@ -495,6 +495,7 @@ mod tests {
             trusted: true,
         };
         let connected = WifiConnectedDto {
+            connection_id: "test-connection".into(),
             model: "TS-3003E".to_string(),
             endpoint: "192.168.4.91:18080".to_string(),
             protocol_version: "1.0".to_string(),
@@ -519,6 +520,7 @@ mod tests {
             trusted: true,
         };
         let connected = WifiConnectedDto {
+            connection_id: "test-connection".into(),
             model: "TS-3003E".to_string(),
             endpoint: record.endpoint.clone(),
             protocol_version: "1.0".to_string(),
@@ -548,6 +550,7 @@ mod tests {
         }];
         let device = lan_device_from_probe(
             WifiConnectedDto {
+                connection_id: "test-connection".into(),
                 model: "TS-3003E".to_string(),
                 endpoint: "172.20.10.3:18080".to_string(),
                 protocol_version: "V1.0".to_string(),
@@ -568,6 +571,7 @@ mod tests {
     fn lan_scan_keeps_unnumbered_untrusted_device_by_endpoint() {
         let device = lan_device_from_probe(
             WifiConnectedDto {
+                connection_id: "test-connection".into(),
                 model: "TS-1003BH".to_string(),
                 endpoint: "192.168.1.25:18080".to_string(),
                 protocol_version: "V1.0".to_string(),

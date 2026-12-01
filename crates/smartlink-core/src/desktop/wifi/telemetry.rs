@@ -23,6 +23,8 @@ use super::session::{DesktopWifiSession, WifiWriter, write_encoded_frame};
 #[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct WifiConnectionStateEvent {
+    /// 产生状态变化的物理连接，发现阶段尚无标识。
+    connection_id: Option<String>,
     state: &'static str,
     endpoint: Option<String>,
     message: Option<String>,
@@ -486,6 +488,7 @@ pub(super) fn emit_connection_state(
     app.emit(
         "wifi-connection-state",
         WifiConnectionStateEvent {
+            connection_id: app.connection_id.clone(),
             state,
             endpoint: endpoint.map(str::to_string),
             message: message.map(str::to_string),
@@ -504,6 +507,7 @@ pub(super) fn emit_remote_disconnect(
     app.emit(
         "wifi-connection-state",
         WifiConnectionStateEvent {
+            connection_id: app.connection_id.clone(),
             state: "disconnected",
             endpoint: endpoint.map(str::to_string),
             message: Some(message.to_string()),
@@ -522,6 +526,7 @@ fn emit_remote_closing(
     app.emit(
         "wifi-connection-state",
         WifiConnectionStateEvent {
+            connection_id: app.connection_id.clone(),
             state: "closing",
             endpoint: endpoint.map(str::to_string),
             message: Some(message.to_string()),
