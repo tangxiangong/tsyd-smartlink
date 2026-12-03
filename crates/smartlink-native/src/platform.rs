@@ -142,7 +142,7 @@ pub(crate) fn prepare() -> Result<(), String> {
 
 #[cfg(target_os = "android")]
 mod android {
-    use nsh_platform_android::jni::{
+    use nsh::jni::{
         JNIEnv,
         objects::{JClass, JString},
     };
