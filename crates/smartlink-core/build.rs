@@ -29,10 +29,13 @@ fn main() {
             "cargo:rustc-link-search=native={}",
             runtime.parent().unwrap().display()
         );
-        println!(
-            "cargo:rustc-link-lib=static:-bundle,+verbatim={}",
-            runtime.file_name().unwrap().to_str().unwrap()
-        );
+        // Apple's linker expects -lclang_rt.ios for libclang_rt.ios.a.
+        let library = runtime
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .and_then(|stem| stem.strip_prefix("lib"))
+            .expect("expected a lib-prefixed Clang runtime archive");
+        println!("cargo:rustc-link-lib=static:-bundle={library}");
         println!("cargo:rustc-link-lib=framework=UIKit");
     }
 }
