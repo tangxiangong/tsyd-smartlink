@@ -107,12 +107,12 @@ fn stdout_text(command: &mut Command, action: &str) -> Result<String, String> {
 fn powershell_command(script: &str) -> Command {
     use std::os::windows::process::CommandExt;
 
-    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
     let mut command = Command::new("powershell.exe");
     command
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .creation_flags(CREATE_NO_WINDOW);
+        .creation_flags(CREATE_NO_WINDOW.0);
     command
 }
 

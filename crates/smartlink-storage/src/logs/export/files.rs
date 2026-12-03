@@ -187,19 +187,16 @@ fn file_identity(file: &File) -> Result<String, String> {
 #[cfg(windows)]
 fn file_identity(file: &File) -> Result<String, String> {
     use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
     };
 
     let metadata = file_metadata(file)?;
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: the handle belongs to the open File and the output struct is writable.
-    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
-        return Err(format!(
-            "无法读取导出文件标识：{}",
-            io::Error::last_os_error()
-        ));
-    }
+    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }
+        .map_err(|error| format!("无法读取导出文件标识：{error}"))?;
     Ok(format!(
         "windows:{}:{}:{}:{:?}",
         info.dwVolumeSerialNumber,

@@ -428,7 +428,7 @@ fn platform_wifi_password(ssid: &str) -> Result<Zeroizing<String>, String> {
 mod windows_wlan_access {
     use std::{ffi::c_void, mem, ptr, slice};
 
-    use windows_sys::Win32::{
+    use windows::Win32::{
         Foundation::{ERROR_ACCESS_DENIED, HANDLE},
         NetworkManagement::WiFi::{
             WLAN_API_VERSION_2_0, WLAN_CONNECTION_ATTRIBUTES, WLAN_INTERFACE_INFO_LIST,
@@ -445,7 +445,7 @@ mod windows_wlan_access {
 
     impl Drop for Handle {
         fn drop(&mut self) {
-            unsafe { WlanCloseHandle(self.0, ptr::null()) };
+            unsafe { WlanCloseHandle(self.0, None) };
         }
     }
 
@@ -459,15 +459,9 @@ mod windows_wlan_access {
 
     fn open() -> Result<Handle, String> {
         let mut negotiated = 0;
-        let mut handle = ptr::null_mut();
-        let code = unsafe {
-            WlanOpenHandle(
-                WLAN_API_VERSION_2_0,
-                ptr::null(),
-                &mut negotiated,
-                &mut handle,
-            )
-        };
+        let mut handle = HANDLE::default();
+        let code =
+            unsafe { WlanOpenHandle(WLAN_API_VERSION_2_0, None, &mut negotiated, &mut handle) };
         if code != ERROR_SUCCESS {
             return Err(format!("打开 Windows WiFi 服务失败（Windows 错误 {code}）"));
         }
@@ -481,8 +475,8 @@ mod windows_wlan_access {
     pub(super) fn current_ssid() -> Result<Option<String>, String> {
         let handle = open()?;
         let mut raw_interfaces = ptr::null_mut::<WLAN_INTERFACE_INFO_LIST>();
-        let code = unsafe { WlanEnumInterfaces(handle.0, ptr::null(), &mut raw_interfaces) };
-        if code == ERROR_ACCESS_DENIED {
+        let code = unsafe { WlanEnumInterfaces(handle.0, None, &mut raw_interfaces) };
+        if code == ERROR_ACCESS_DENIED.0 {
             return Err(wlan_access_denied_error());
         }
         if code != ERROR_SUCCESS {
@@ -507,13 +501,13 @@ mod windows_wlan_access {
                     handle.0,
                     &interface.InterfaceGuid,
                     wlan_intf_opcode_current_connection,
-                    ptr::null(),
+                    None,
                     &mut size,
                     &mut data,
-                    ptr::null_mut(),
+                    None,
                 )
             };
-            if code == ERROR_ACCESS_DENIED {
+            if code == ERROR_ACCESS_DENIED.0 {
                 return Err(wlan_access_denied_error());
             }
             // 未连接的接口会以其他错误码失败，继续尝试下一个接口。
@@ -550,7 +544,7 @@ fn platform_wifi_password(ssid: &str) -> Result<Zeroizing<String>, String> {
 #[cfg(target_os = "windows")]
 fn windows_wifi_password(expected_ssid: &str) -> Result<Zeroizing<String>, String> {
     use std::{ffi::c_void, mem, ptr, slice};
-    use windows_sys::Win32::{
+    use windows::Win32::{
         Foundation::HANDLE,
         NetworkManagement::WiFi::{
             WLAN_API_VERSION_2_0, WLAN_CONNECTION_ATTRIBUTES, WLAN_INTERFACE_INFO_LIST,
@@ -559,12 +553,13 @@ fn windows_wifi_password(expected_ssid: &str) -> Result<Zeroizing<String>, Strin
             wlan_intf_opcode_current_connection,
         },
     };
+    use windows::core::{PCWSTR, PWSTR};
     use zeroize::Zeroize;
 
     struct Handle(HANDLE);
     impl Drop for Handle {
         fn drop(&mut self) {
-            unsafe { WlanCloseHandle(self.0, ptr::null()) };
+            unsafe { WlanCloseHandle(self.0, None) };
         }
     }
     struct WlanMemory(*mut c_void);
@@ -575,21 +570,15 @@ fn windows_wifi_password(expected_ssid: &str) -> Result<Zeroizing<String>, Strin
     }
 
     let mut negotiated = 0;
-    let mut raw_handle = ptr::null_mut();
-    let code = unsafe {
-        WlanOpenHandle(
-            WLAN_API_VERSION_2_0,
-            ptr::null(),
-            &mut negotiated,
-            &mut raw_handle,
-        )
-    };
+    let mut raw_handle = HANDLE::default();
+    let code =
+        unsafe { WlanOpenHandle(WLAN_API_VERSION_2_0, None, &mut negotiated, &mut raw_handle) };
     if code != 0 {
         return Err(format!("打开 Windows WiFi 服务失败（Windows 错误 {code}）"));
     }
     let handle = Handle(raw_handle);
     let mut raw_interfaces = ptr::null_mut::<WLAN_INTERFACE_INFO_LIST>();
-    let code = unsafe { WlanEnumInterfaces(handle.0, ptr::null(), &mut raw_interfaces) };
+    let code = unsafe { WlanEnumInterfaces(handle.0, None, &mut raw_interfaces) };
     if code != 0 {
         return Err(format!("枚举 Windows WiFi 接口失败（Windows 错误 {code}）"));
     }
@@ -613,59 +602,52 @@ fn windows_wifi_password(expected_ssid: &str) -> Result<Zeroizing<String>, Strin
                 handle.0,
                 &interface.InterfaceGuid,
                 wlan_intf_opcode_current_connection,
-                ptr::null(),
+                None,
                 &mut attributes_size,
                 &mut raw_attributes,
-                ptr::null_mut(),
+                None,
             )
         };
-        if code != 0 || (attributes_size as usize) < mem::size_of::<WLAN_CONNECTION_ATTRIBUTES>() {
+        if code != 0 {
             continue;
         }
         let attributes_memory = WlanMemory(raw_attributes);
+        if (attributes_size as usize) < mem::size_of::<WLAN_CONNECTION_ATTRIBUTES>() {
+            continue;
+        }
         let attributes = unsafe { &*raw_attributes.cast::<WLAN_CONNECTION_ATTRIBUTES>() };
-        let ssid_length = attributes.wlanAssociationAttributes.dot11Ssid.uSSIDLength as usize;
-        let current_ssid = std::str::from_utf8(
-            &attributes.wlanAssociationAttributes.dot11Ssid.ucSSID[..ssid_length],
-        )
-        .ok();
-        if current_ssid != Some(expected_ssid) {
+        let ssid = &attributes.wlanAssociationAttributes.dot11Ssid;
+        if ssid.ucSSID.get(..ssid.uSSIDLength as usize) != Some(expected_ssid.as_bytes()) {
             continue;
         }
         let profile_name = attributes.strProfileName;
         drop(attributes_memory);
 
-        let mut raw_profile = ptr::null_mut::<u16>();
+        let mut raw_profile = PWSTR::null();
         let mut flags = WLAN_PROFILE_GET_PLAINTEXT_KEY;
         let mut access = 0;
         let code = unsafe {
             WlanGetProfile(
                 handle.0,
                 &interface.InterfaceGuid,
-                profile_name.as_ptr(),
-                ptr::null(),
+                PCWSTR(profile_name.as_ptr()),
+                None,
                 &mut raw_profile,
-                &mut flags,
-                &mut access,
+                Some(&mut flags),
+                Some(&mut access),
             )
         };
         if code != 0 {
             return Err("Windows 未允许读取当前 WiFi 凭据，请改为手工输入".to_string());
         }
-        let profile_memory = WlanMemory(raw_profile.cast());
-        let mut length = 0usize;
-        while unsafe { *raw_profile.add(length) } != 0 {
-            length += 1;
-        }
-        let mut profile = Zeroizing::new(String::from_utf16_lossy(unsafe {
-            slice::from_raw_parts(raw_profile, length)
-        }));
+        let profile_memory = WlanMemory(raw_profile.as_ptr().cast());
+        let units = unsafe { slice::from_raw_parts_mut(raw_profile.as_ptr(), raw_profile.len()) };
+        let profile = Zeroizing::new(String::from_utf16_lossy(units));
+        units.zeroize();
         let password = xml_unescape(
             xml_value(&profile, "keyMaterial")
                 .ok_or_else(|| "当前 WiFi 配置中没有可共享的凭据，请改为手工输入".to_string())?,
         );
-        profile.zeroize();
-        unsafe { slice::from_raw_parts_mut(raw_profile, length) }.fill(0);
         drop(profile_memory);
         drop(interfaces_memory);
         return Ok(password);
@@ -681,7 +663,7 @@ fn platform_current_wifi_is_24ghz(expected_ssid: &str) -> Result<bool, String> {
 #[cfg(target_os = "windows")]
 fn windows_current_frequency_khz(expected_ssid: &str) -> Result<u32, String> {
     use std::{ffi::c_void, mem, ptr, slice};
-    use windows_sys::Win32::{
+    use windows::Win32::{
         Foundation::{ERROR_ACCESS_DENIED, HANDLE},
         NetworkManagement::WiFi::{
             WLAN_API_VERSION_2_0, WLAN_BSS_LIST, WLAN_CONNECTION_ATTRIBUTES,
@@ -694,7 +676,7 @@ fn windows_current_frequency_khz(expected_ssid: &str) -> Result<u32, String> {
     struct Handle(HANDLE);
     impl Drop for Handle {
         fn drop(&mut self) {
-            unsafe { WlanCloseHandle(self.0, ptr::null()) };
+            unsafe { WlanCloseHandle(self.0, None) };
         }
     }
     struct WlanMemory(*mut c_void);
@@ -705,21 +687,15 @@ fn windows_current_frequency_khz(expected_ssid: &str) -> Result<u32, String> {
     }
 
     let mut negotiated = 0;
-    let mut raw_handle = ptr::null_mut();
-    let code = unsafe {
-        WlanOpenHandle(
-            WLAN_API_VERSION_2_0,
-            ptr::null(),
-            &mut negotiated,
-            &mut raw_handle,
-        )
-    };
+    let mut raw_handle = HANDLE::default();
+    let code =
+        unsafe { WlanOpenHandle(WLAN_API_VERSION_2_0, None, &mut negotiated, &mut raw_handle) };
     if code != 0 {
         return Err(format!("打开 Windows WiFi 服务失败（Windows 错误 {code}）"));
     }
     let handle = Handle(raw_handle);
     let mut raw_interfaces = ptr::null_mut::<WLAN_INTERFACE_INFO_LIST>();
-    let code = unsafe { WlanEnumInterfaces(handle.0, ptr::null(), &mut raw_interfaces) };
+    let code = unsafe { WlanEnumInterfaces(handle.0, None, &mut raw_interfaces) };
     if code != 0 {
         return Err(format!("枚举 Windows WiFi 接口失败（Windows 错误 {code}）"));
     }
@@ -743,25 +719,26 @@ fn windows_current_frequency_khz(expected_ssid: &str) -> Result<u32, String> {
                 handle.0,
                 &interface.InterfaceGuid,
                 wlan_intf_opcode_current_connection,
-                ptr::null(),
+                None,
                 &mut attributes_size,
                 &mut raw_attributes,
-                ptr::null_mut(),
+                None,
             )
         };
-        if code == ERROR_ACCESS_DENIED {
+        if code == ERROR_ACCESS_DENIED.0 {
             return Err(wlan_access_denied_error());
         }
-        if code != 0 || (attributes_size as usize) < mem::size_of::<WLAN_CONNECTION_ATTRIBUTES>() {
+        if code != 0 {
             continue;
         }
         let attributes_memory = WlanMemory(raw_attributes);
+        if (attributes_size as usize) < mem::size_of::<WLAN_CONNECTION_ATTRIBUTES>() {
+            continue;
+        }
         let attributes = unsafe { &*raw_attributes.cast::<WLAN_CONNECTION_ATTRIBUTES>() };
         let association = &attributes.wlanAssociationAttributes;
-        let ssid_length = association.dot11Ssid.uSSIDLength as usize;
-        if std::str::from_utf8(&association.dot11Ssid.ucSSID[..ssid_length]).ok()
-            != Some(expected_ssid)
-        {
+        let ssid = &association.dot11Ssid;
+        if ssid.ucSSID.get(..ssid.uSSIDLength as usize) != Some(expected_ssid.as_bytes()) {
             continue;
         }
         let current_bssid = association.dot11Bssid;
@@ -777,14 +754,14 @@ fn windows_current_frequency_khz(expected_ssid: &str) -> Result<u32, String> {
             WlanGetNetworkBssList(
                 handle.0,
                 &interface.InterfaceGuid,
-                &current_ssid,
+                Some(&current_ssid),
                 current_bss_type,
-                security_enabled,
-                ptr::null(),
+                security_enabled.as_bool(),
+                None,
                 &mut raw_bss_list,
             )
         };
-        if code == ERROR_ACCESS_DENIED {
+        if code == ERROR_ACCESS_DENIED.0 {
             return Err(wlan_access_denied_error());
         }
         if code != 0 {

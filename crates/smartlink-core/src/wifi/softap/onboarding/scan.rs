@@ -256,7 +256,7 @@ fn platform_scan_softaps() -> Result<Vec<ScannedNetwork>, String> {
 mod windows_wlan {
     use std::{ffi::c_void, ptr, slice, time::Duration};
 
-    use windows_sys::Win32::{
+    use windows::Win32::{
         Foundation::{ERROR_ACCESS_DENIED, HANDLE},
         NetworkManagement::WiFi::{
             WLAN_API_VERSION_2_0, WLAN_AVAILABLE_NETWORK_LIST, WLAN_INTERFACE_INFO,
@@ -274,7 +274,7 @@ mod windows_wlan {
     impl Drop for Handle {
         fn drop(&mut self) {
             unsafe {
-                WlanCloseHandle(self.0, ptr::null());
+                WlanCloseHandle(self.0, None);
             }
         }
     }
@@ -291,15 +291,9 @@ mod windows_wlan {
 
     fn open() -> Result<Handle, String> {
         let mut negotiated = 0;
-        let mut handle = ptr::null_mut();
-        let code = unsafe {
-            WlanOpenHandle(
-                WLAN_API_VERSION_2_0,
-                ptr::null(),
-                &mut negotiated,
-                &mut handle,
-            )
-        };
+        let mut handle = HANDLE::default();
+        let code =
+            unsafe { WlanOpenHandle(WLAN_API_VERSION_2_0, None, &mut negotiated, &mut handle) };
         if code != ERROR_SUCCESS {
             return Err("无法打开 Windows WiFi 服务".to_string());
         }
@@ -308,7 +302,7 @@ mod windows_wlan {
 
     fn interfaces(handle: &Handle) -> Result<Vec<WLAN_INTERFACE_INFO>, String> {
         let mut list = ptr::null_mut::<WLAN_INTERFACE_INFO_LIST>();
-        let code = unsafe { WlanEnumInterfaces(handle.0, ptr::null(), &mut list) };
+        let code = unsafe { WlanEnumInterfaces(handle.0, None, &mut list) };
         if code != ERROR_SUCCESS || list.is_null() {
             return Err("无法枚举 Windows WiFi 接口".to_string());
         }
@@ -322,7 +316,7 @@ mod windows_wlan {
         Ok(result)
     }
 
-    fn ssid(value: &windows_sys::Win32::NetworkManagement::WiFi::DOT11_SSID) -> Option<String> {
+    fn ssid(value: &windows::Win32::NetworkManagement::WiFi::DOT11_SSID) -> Option<String> {
         let length = usize::try_from(value.uSSIDLength).ok()?;
         let bytes = value.ucSSID.get(..length)?;
         std::str::from_utf8(bytes).ok().map(str::to_string)
@@ -338,17 +332,9 @@ mod windows_wlan {
         let mut scan_started = false;
         let mut access_denied = false;
         for interface in &interfaces {
-            let code = unsafe {
-                WlanScan(
-                    handle.0,
-                    &interface.InterfaceGuid,
-                    ptr::null(),
-                    ptr::null(),
-                    ptr::null(),
-                )
-            };
+            let code = unsafe { WlanScan(handle.0, &interface.InterfaceGuid, None, None, None) };
             scan_started |= code == ERROR_SUCCESS;
-            access_denied |= code == ERROR_ACCESS_DENIED;
+            access_denied |= code == ERROR_ACCESS_DENIED.0;
         }
         if access_denied {
             return Err(crate::host::wifi::wlan_access_denied_error());
@@ -363,15 +349,9 @@ mod windows_wlan {
         for interface in interfaces {
             let mut list = ptr::null_mut::<WLAN_AVAILABLE_NETWORK_LIST>();
             let code = unsafe {
-                WlanGetAvailableNetworkList(
-                    handle.0,
-                    &interface.InterfaceGuid,
-                    0,
-                    ptr::null(),
-                    &mut list,
-                )
+                WlanGetAvailableNetworkList(handle.0, &interface.InterfaceGuid, 0, None, &mut list)
             };
-            if code == ERROR_ACCESS_DENIED {
+            if code == ERROR_ACCESS_DENIED.0 {
                 return Err(crate::host::wifi::wlan_access_denied_error());
             }
             if code != ERROR_SUCCESS || list.is_null() {

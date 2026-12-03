@@ -2,15 +2,16 @@
 
 use std::{ffi::c_void, mem, ptr, slice};
 
-use windows_sys::Win32::{
+use windows::Win32::{
     Foundation::{ERROR_ACCESS_DENIED, HANDLE},
     NetworkManagement::WiFi::{
         WLAN_API_VERSION_2_0, WLAN_AVAILABLE_NETWORK_LIST, WLAN_CONNECTION_ATTRIBUTES,
-        WLAN_CONNECTION_PARAMETERS, WLAN_INTERFACE_INFO, WlanCloseHandle, WlanConnect,
-        WlanDisconnect, WlanEnumInterfaces, WlanFreeMemory, WlanGetAvailableNetworkList,
-        WlanOpenHandle, WlanQueryInterface, dot11_BSS_type_infrastructure,
-        wlan_connection_mode_profile, wlan_connection_mode_temporary_profile,
-        wlan_interface_state_connected, wlan_intf_opcode_current_connection,
+        WLAN_CONNECTION_MODE, WLAN_CONNECTION_PARAMETERS, WLAN_INTERFACE_INFO, WlanCloseHandle,
+        WlanConnect, WlanDisconnect, WlanEnumInterfaces, WlanFreeMemory,
+        WlanGetAvailableNetworkList, WlanOpenHandle, WlanQueryInterface,
+        dot11_BSS_type_infrastructure, wlan_connection_mode_profile,
+        wlan_connection_mode_temporary_profile, wlan_interface_state_connected,
+        wlan_intf_opcode_current_connection,
     },
 };
 use zeroize::{Zeroize, Zeroizing};
@@ -25,7 +26,7 @@ struct Handle(HANDLE);
 impl Drop for Handle {
     fn drop(&mut self) {
         unsafe {
-            WlanCloseHandle(self.0, ptr::null());
+            WlanCloseHandle(self.0, None);
         }
     }
 }
@@ -48,16 +49,9 @@ fn result_code(code: u32, action: &str) -> Result<(), String> {
 
 fn open() -> Result<Handle, String> {
     let mut negotiated = 0;
-    let mut handle = ptr::null_mut();
+    let mut handle = HANDLE::default();
     result_code(
-        unsafe {
-            WlanOpenHandle(
-                WLAN_API_VERSION_2_0,
-                ptr::null(),
-                &mut negotiated,
-                &mut handle,
-            )
-        },
+        unsafe { WlanOpenHandle(WLAN_API_VERSION_2_0, None, &mut negotiated, &mut handle) },
         "打开 Windows WiFi 服务",
     )?;
     Ok(Handle(handle))
@@ -66,7 +60,7 @@ fn open() -> Result<Handle, String> {
 fn interfaces(handle: &Handle) -> Result<Vec<WLAN_INTERFACE_INFO>, String> {
     let mut list = ptr::null_mut();
     result_code(
-        unsafe { WlanEnumInterfaces(handle.0, ptr::null(), &mut list) },
+        unsafe { WlanEnumInterfaces(handle.0, None, &mut list) },
         "枚举 Windows WiFi 接口",
     )?;
     let memory = WlanMemory(list.cast());
@@ -119,13 +113,7 @@ fn interface_id(interface: &WLAN_INTERFACE_INFO) -> String {
 fn visible_ssids(handle: &Handle, interface: &WLAN_INTERFACE_INFO) -> Vec<String> {
     let mut list = ptr::null_mut::<WLAN_AVAILABLE_NETWORK_LIST>();
     let code = unsafe {
-        WlanGetAvailableNetworkList(
-            handle.0,
-            &interface.InterfaceGuid,
-            0,
-            ptr::null(),
-            &mut list,
-        )
+        WlanGetAvailableNetworkList(handle.0, &interface.InterfaceGuid, 0, None, &mut list)
     };
     if code != ERROR_SUCCESS || list.is_null() {
         return Vec::new();
@@ -173,7 +161,7 @@ fn decode_profile_id(value: &str) -> Result<(&str, &str), String> {
         .ok_or_else(|| "Windows WiFi 恢复配置缺少接口标识".to_string())
 }
 
-fn ssid(value: &windows_sys::Win32::NetworkManagement::WiFi::DOT11_SSID) -> Option<String> {
+fn ssid(value: &windows::Win32::NetworkManagement::WiFi::DOT11_SSID) -> Option<String> {
     let length = usize::try_from(value.uSSIDLength).ok()?;
     let bytes = value.ucSSID.get(..length)?;
     std::str::from_utf8(bytes).ok().map(str::to_string)
@@ -193,13 +181,13 @@ pub(in super::super) fn platform_current_network_snapshot()
                 handle.0,
                 &interface.InterfaceGuid,
                 wlan_intf_opcode_current_connection,
-                ptr::null(),
+                None,
                 &mut size,
                 &mut data,
-                ptr::null_mut(),
+                None,
             )
         };
-        if code == ERROR_ACCESS_DENIED {
+        if code == ERROR_ACCESS_DENIED.0 {
             return Err(crate::host::wifi::wlan_access_denied_error());
         }
         if code != ERROR_SUCCESS {
@@ -230,13 +218,13 @@ pub(in super::super) fn platform_current_network_snapshot()
 fn connect(
     handle: &Handle,
     interface: &WLAN_INTERFACE_INFO,
-    mode: i32,
+    mode: WLAN_CONNECTION_MODE,
     profile: &[u16],
     action: &str,
 ) -> Result<(), String> {
     let parameters = WLAN_CONNECTION_PARAMETERS {
         wlanConnectionMode: mode,
-        strProfile: profile.as_ptr(),
+        strProfile: windows::core::PCWSTR(profile.as_ptr()),
         pDot11Ssid: ptr::null_mut(),
         pDesiredBssidList: ptr::null_mut(),
         // profile 的 connectionType 是 ESS（infrastructure）。该字段必须与
@@ -245,7 +233,7 @@ fn connect(
         dwFlags: 0,
     };
     result_code(
-        unsafe { WlanConnect(handle.0, &interface.InterfaceGuid, &parameters, ptr::null()) },
+        unsafe { WlanConnect(handle.0, &interface.InterfaceGuid, &parameters, None) },
         action,
     )
 }
@@ -302,7 +290,7 @@ pub(in super::super) fn platform_restore_network(restore: &RestoreNetwork) -> Re
         .find(|interface| interface_key(interface) == expected_interface)
         .ok_or_else(|| "Windows 设备热点接口已经不可用".to_string())?;
     result_code(
-        unsafe { WlanDisconnect(handle.0, &interface.InterfaceGuid, ptr::null()) },
+        unsafe { WlanDisconnect(handle.0, &interface.InterfaceGuid, None) },
         "断开 Windows 设备热点",
     )
 }

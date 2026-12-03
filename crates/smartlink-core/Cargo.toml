@@ -48,7 +48,7 @@ objc2-core-wlan.workspace = true
 objc2-foundation.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys.workspace = true
+windows.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.22"
