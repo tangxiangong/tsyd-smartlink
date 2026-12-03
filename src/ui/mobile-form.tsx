@@ -1,6 +1,6 @@
 import { Text, View, type JSX } from "nsh";
 import { Button, Input } from "nsh/base";
-import { Switch } from "nsh/mobile";
+import { Switch } from "nsh-system-controls";
 import { touchTargetHeight } from "./controls";
 import { androidRipple, continuousCornerStyle, isAndroid, isIos } from "./appearance";
 import { AppIcon, type AppIconName, type Tone } from "./AppIcon";

@@ -6,14 +6,14 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.content.Context;
 
-/** Installs the application context before NSH starts native device commands. */
+/** Sets the private data directory before NSH starts native device commands. */
 public final class SmartLinkProvider extends ContentProvider {
-    private static native void initialize(Context context, String filesDir);
+    private static native void initialize(String filesDir);
 
     @Override public boolean onCreate() {
         Context app = getContext().getApplicationContext();
         System.loadLibrary("nsh");
-        initialize(app, app.getFilesDir().getAbsolutePath());
+        initialize(app.getFilesDir().getAbsolutePath());
         return true;
     }
 

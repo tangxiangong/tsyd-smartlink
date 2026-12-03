@@ -21,7 +21,7 @@ import {
   type SelectEntry,
   type SelectItem,
 } from "nsh/base";
-import { DateTimePicker, SegmentedControl } from "nsh/mobile";
+import { DateTimePicker, SegmentedControl } from "nsh-system-controls";
 import { NativeSpinner } from "tsyd-smartlink/native";
 import { AppIcon, type AppIconName, type Tone } from "./AppIcon";
 import {

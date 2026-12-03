@@ -54,7 +54,7 @@ jobs:
           set -euo pipefail
           tag=$(bun -e 'import {readProject} from "./scripts/release"; console.log("v" + (await readProject()).version)')
           git merge-base --is-ancestor "refs/tags/$tag" HEAD
-          git diff --exit-code "refs/tags/$tag" HEAD -- crates Cargo.toml Cargo.lock nsh.json scripts/android .github/actions/setup-nsh
+          git diff --exit-code "refs/tags/$tag" HEAD -- crates Cargo.toml Cargo.lock nsh.json nsh.lock scripts/android .github/actions/setup-nsh
           if [[ "$OTA_REVISION" == 0 ]]; then test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$GITHUB_SHA"; fi
       - run: bun install --frozen-lockfile
       - run: sudo apt-get update && sudo apt-get install -y clang libclang-dev pkg-config libgtk-4-dev libdbus-1-dev libudev-dev

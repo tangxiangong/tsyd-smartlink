@@ -1,6 +1,7 @@
 import {
-  Scroll, Share, Text, View, cleanup, computed, effect, safeArea, signal, untracked,
+  Scroll, Text, View, cleanup, computed, effect, safeArea, signal, untracked,
 } from "nsh";
+import { Share } from "nsh-extra";
 import { AlertDialog, NavPage, NavStack, createNavStack } from "nsh/base";
 import { createAlarms, AlarmHistory, AlarmNotices } from "../alarms";
 import { createCheckpoints } from "../checkpoints";

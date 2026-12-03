@@ -32,7 +32,7 @@ TSX 入口组合 NSH 控件和 Rust 组件。Rust 负责协议、连接、文件
 
 ## 原生客户端开发
 
-使用 Rust stable、Bun 和 NSH CLI 0.7 系列。Linux 需要 GTK 4.14 或更新版本，设备连接还需要 BlueZ 和可用的系统凭据服务，SoftAP 配网使用 NetworkManager。各平台的编译工具见 [NSH 安装文档](https://nsh.dev/docs/installation.md#platform-tools)。
+使用 Rust stable、Bun 和 NSH CLI 0.8 系列。Linux 需要 GTK 4.14 或更新版本，设备连接还需要 BlueZ 和可用的系统凭据服务，SoftAP 配网使用 NetworkManager。各平台的编译工具见 [NSH 安装文档](https://nsh.dev/docs/installation.md#platform-tools)。
 
 在仓库根目录安装依赖并启动当前系统的桌面客户端。
 

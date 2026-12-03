@@ -34,7 +34,6 @@ nsh-platform-windows.workspace = true
 nsh-platform-ios.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
-ndk-context.workspace = true
 nsh-platform-android.workspace = true
 
 [dev-dependencies]

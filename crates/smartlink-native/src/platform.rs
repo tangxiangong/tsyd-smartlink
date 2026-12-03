@@ -142,44 +142,35 @@ pub(crate) fn prepare() -> Result<(), String> {
 
 #[cfg(target_os = "android")]
 mod android {
-    use nsh::jni::{
+    use nsh_platform_android::jni::{
         JNIEnv,
-        objects::{GlobalRef, JClass, JObject, JString},
+        objects::{JClass, JString},
     };
     use std::sync::OnceLock;
 
-    static CONTEXT: OnceLock<Result<GlobalRef, String>> = OnceLock::new();
+    static HOME_READY: OnceLock<Result<(), String>> = OnceLock::new();
 
+    /// Sets HOME from the provider’s files directory. JNI conversion errors are retained for prepare().
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_com_tsydmed_smartlink_SmartLinkProvider_initialize(
         mut env: JNIEnv<'_>,
         _class: JClass<'_>,
-        app: JObject<'_>,
         files: JString<'_>,
     ) {
-        CONTEXT.get_or_init(|| {
-            let vm = env.get_java_vm().map_err(|e| e.to_string())?;
-            let context = env.new_global_ref(app).map_err(|e| e.to_string())?;
+        HOME_READY.get_or_init(|| {
             let directory: String = env.get_string(&files).map_err(|e| e.to_string())?.into();
-            // SAFETY: Android creates this provider before the NSH activity. The
-            // VM and global reference live for the process, and OnceLock runs this once.
+            // SAFETY: The provider sets HOME once before the NSH activity starts.
             unsafe {
                 std::env::set_var("HOME", directory);
-                ndk_context::initialize_android_context(
-                    vm.get_java_vm_pointer().cast(),
-                    context.as_obj().as_raw().cast(),
-                );
             }
-            Ok(context)
+            Ok(())
         });
     }
 
     pub(super) fn prepare() -> Result<(), String> {
-        CONTEXT
+        HOME_READY
             .get()
             .ok_or("Android 安装包缺少 SmartLink 初始化组件")?
-            .as_ref()
-            .map(|_| ())
-            .map_err(Clone::clone)
+            .clone()
     }
 }

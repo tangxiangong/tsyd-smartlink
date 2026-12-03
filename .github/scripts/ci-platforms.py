@@ -30,7 +30,7 @@ RULES = [
     (("src/desktop.tsx",), DESKTOP),
     (("tests/*", "scripts/release.ts"), DESKTOP),
     (("App.tsx", "src/*", "crates/*", "assets/*", "Cargo.toml", "Cargo.lock",
-      "bun.lock", "theme*.json", "tsconfig.json", "locales/*",
+      "bun.lock", "nsh.lock", "theme*.json", "tsconfig.json", "locales/*",
       "release-notes/*", ".github/actions/setup-nsh/*"), NATIVE),
 ]
 

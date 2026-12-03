@@ -8,16 +8,25 @@ use nsh_core::{
 use nsh_updater::{Config, Manifest, notes_for, open_notes, verify};
 use url::Url;
 
+/// 开发和声明生成阶段返回资源的构建路径，发布包仅通过资源 URI 访问文件。
+const fn notes_source(path: &'static str) -> Option<&'static str> {
+    if cfg!(debug_assertions) || nsh_core::element::DECLARATIONS {
+        Some(path)
+    } else {
+        None
+    }
+}
+
 // 直接打包当前版本已有的双语说明，避免维护第二份正文。
 pub const NOTES_ASSETS: &[AssetFile] = &[
     AssetFile {
         uri: "asset:/@smartlink-native/release-notes/zh-CN.md",
-        source: concat!(env!("OUT_DIR"), "/zh-CN.md"),
+        source: notes_source(concat!(env!("OUT_DIR"), "/zh-CN.md")),
         kind: AssetKind::File,
     },
     AssetFile {
         uri: "asset:/@smartlink-native/release-notes/en.md",
-        source: concat!(env!("OUT_DIR"), "/en.md"),
+        source: notes_source(concat!(env!("OUT_DIR"), "/en.md")),
         kind: AssetKind::File,
     },
 ];
