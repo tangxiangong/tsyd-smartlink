@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   historyRecordMatchesFilters,
   loadDeviceHistoryPage,
+  type HistoryPageSource,
 } from "../miniprogram/services/history-page";
 import type { HistoricalLogRecord, HistoryFilters } from "../miniprogram/services/types";
 
@@ -51,6 +52,42 @@ test("history pages scan bounded device records and continue with a stable curso
     dateYyyymmdd: 20260824,
     snapshotRecordCount: 3,
   });
+});
+
+test("wireless list reads a page in bulk and splits at date boundaries", async () => {
+  const dates = [20260824, 20260823];
+  const ranges: Array<[date: number, high: number, count: number]> = [];
+  const source: HistoryPageSource = {
+    isCurrent: () => true,
+    requestDay: async (index) => ({
+      totalDays: dates.length,
+      valid: index < dates.length,
+      dateYyyymmdd: dates[index] ?? 0,
+      recordCount: index === 0 ? 12 : 5,
+    }),
+    maxBatchRecords: 10,
+    stopAfterBatch: false,
+    requestRecords: async (date, high, count) => {
+      ranges.push([date, high, count]);
+      return Array.from({ length: count }, (_, offset) => record(date, high - offset));
+    },
+  };
+  const request = { requestId: 1, cursor: null, filters: noFilters, pageSize: 10, scanSize: 50 };
+  const first = await loadDeviceHistoryPage(request, source);
+  assert.equal(first.records.length, 10);
+  assert.deepEqual(ranges, [[dates[0], 11, 10]]);
+
+  const next = await loadDeviceHistoryPage({ ...request, cursor: first.nextCursor }, source);
+  assert.deepEqual(next.records.map((item) => item.recordIndex), [1, 0, 4, 3, 2, 1, 0]);
+  assert.deepEqual(ranges.slice(1), [[dates[0], 1, 2], [dates[1], 4, 5]]);
+  assert.equal(next.nextCursor, null);
+
+  const exported = await loadDeviceHistoryPage({ ...request, cursor: first.nextCursor }, {
+    ...source,
+    stopAfterBatch: true,
+  });
+  assert.equal(exported.scannedRecords, 2);
+  assert.equal(exported.nextCursor?.dayIndex, 1);
 });
 
 test("history filters use the stable event catalog fields", () => {
@@ -161,7 +198,6 @@ test("date-only counting sums metadata and never requests log contents", async (
         requestedDays.push(index);
         return { ...days[index]!, valid: true, totalDays: days.length };
       },
-      requestRecord: async () => { throw new Error("metadata count must not read a record"); },
     });
     assert.equal(result.countedRecords, expected);
     assert.deepEqual(requestedDays, startDate === "2026-08-26" ? [0] : [0, 1, 2]);

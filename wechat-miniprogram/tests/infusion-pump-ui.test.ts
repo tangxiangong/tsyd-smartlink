@@ -378,7 +378,6 @@ test("infusion workspace keeps desktop boundaries while using Skyline-safe mobil
   assert.match(logs, /export \{ default \} from "\.\.\/logs\/logs"/);
   assert.doesNotMatch(logs, /getSessionLogs|paginateLogs|appendLogs/);
   const controller = readFileSync("miniprogram/services/device-controller.ts", "utf8");
-  assert.match(controller, /void loadBleLogStorage\(profile\.address\)/);
-  assert.match(controller, /void loadWifiLogStorage\(profile\.address\)/);
-  assert.doesNotMatch(controller, /profile\.profileId === 1[\s\S]{0,80}load(?:Ble|Wifi)LogStorage/);
+  assert.doesNotMatch(controller, /void load(?:Ble|Wifi)LogStorage/);
+  assert.match(controller, /getDeviceLogStorage[\s\S]*?profile\.transport === "bluetooth" \? loadBleLogStorage : loadWifiLogStorage/);
 });

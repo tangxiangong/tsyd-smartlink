@@ -119,8 +119,8 @@ test("infusion log page reuses remote cursor pagination and resumable export", (
   assert.match(shared, /<LogRefreshButton/);
   assert.match(storageBar, /<LogRefreshButton/);
   assert.match(refreshButton, /label=\{loading \? "刷新中" : "刷新"\}/);
-  assert.match(shared, /async function refreshDeviceLogs[\s\S]*?await queryHistory\("reset", info\?\.totalRecords\)/);
-  assert.match(shared, /const info = await refreshLogStorage\(profile\)/);
+  assert.match(shared, /async function refreshDeviceLogs[\s\S]*?await queryHistory\("reset", true\)/);
+  assert.match(shared, /let result = targetPage === 1 \? selection\.firstPage : null/);
   assert.match(shared, /historyCursors\.current = \[null\]/);
   assert.match(shared, /historyTotalRecordCount/);
   assert.match(transport, /profileId: session\.profileId/);
@@ -135,7 +135,7 @@ test("infusion log page reuses remote cursor pagination and resumable export", (
   assert.doesNotMatch(overlay, /autoResume|profile\.profileId !== 2|重连后自动继续|等待重连/);
   assert.match(overlay, /连接已中断，请重新连接后手动继续/);
   assert.match(overlay, /等待手动继续/);
-  assert.equal(overlay.match(/logExportTask\.resume\(profile\)/g)?.length, 1);
+  assert.equal(overlay.match(/logExportTask\.resume\(profile \?\? undefined\)/g)?.length, 1);
   assert.doesNotMatch(diagnostics, /payload=\$\{hexBytes\(frame\.payload\)\}/);
   assert.doesNotMatch(diagnostics, /function hexBytes/);
   assert.match(diagnostics, /STORED_LOG_TRACE_SAMPLE_INTERVAL = 50/);

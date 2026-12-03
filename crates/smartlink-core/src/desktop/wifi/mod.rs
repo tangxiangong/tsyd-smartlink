@@ -4,6 +4,8 @@
 use smartlink_storage::{diagnostics, trust};
 mod discovery;
 mod history;
+#[cfg(test)]
+mod history_export_tests;
 mod session;
 mod telemetry;
 
@@ -12,7 +14,8 @@ pub use history::{
     HistoricalLogDto, HistoryPageDto, LogStorageDto, WifiHistoryPageRequest, WifiHistoryRequest,
 };
 pub(crate) use history::{
-    historical_log, history_matches, log_storage_dto, validate_history_filters,
+    HistoryCursorDto, HistoryFiltersDto, historical_log, history_matches, log_storage_dto,
+    validate_history_filters,
 };
 pub use telemetry::{TelemetryBatteryDetails, TelemetryStatusEvent};
 
@@ -26,7 +29,8 @@ use crate::desktop::host::EventSink;
 use smartlink_protocol::{common::FrameType, devices::cpr::UsageTimeDetails};
 
 use discovery::{discover_trusted_device, trusted_identity_matches};
-use session::{DesktopWifiSession, REQUEST_SEQ_MIN};
+pub(super) use session::DesktopWifiSession;
+use session::REQUEST_SEQ_MIN;
 use telemetry::emit_connection_state;
 
 const PAIRING_PIN_LEN: usize = 6;
@@ -104,6 +108,19 @@ impl Default for DesktopWifiState {
 }
 
 impl DesktopWifiState {
+    /// 查找 `endpoint` 对应的导出会话，连接不可用时返回错误。
+    pub(super) async fn export_session(
+        &self,
+        endpoint: &str,
+    ) -> Result<Arc<DesktopWifiSession>, String> {
+        self.sessions
+            .lock()
+            .await
+            .get(endpoint)
+            .map(|(_, session)| session.clone())
+            .ok_or_else(|| "WiFi 设备未连接".to_string())
+    }
+
     async fn active_devices(&self) -> HashMap<String, WifiConnectedDto> {
         let sessions: Vec<_> = self
             .sessions

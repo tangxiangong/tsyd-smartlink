@@ -1,10 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getAlarmCount, reduceSessionStatus, reduceTransportErrorState, sessionDisconnectNotice } from "../miniprogram/state/app-store";
+import {
+  addSession,
+  getAlarmCount,
+  getAppSnapshot,
+  reduceSessionStatus,
+  reduceTransportErrorState,
+  removeSession,
+  sessionDisconnectNotice,
+  setSessionLogStorage,
+} from "../miniprogram/state/app-store";
 import { AlarmLifecycle, type AppSnapshot, type DeviceSession } from "../miniprogram/services/types";
 
 function connectedSession(sessionId: string): DeviceSession {
   return {
+    connectionId: 1,
     profile: {
       sessionId,
       transport: "bluetooth",
@@ -30,6 +40,23 @@ function connectedSession(sessionId: string): DeviceSession {
     lastPulseOxSampleAtMs: null,
   };
 }
+
+test("a storage reply from an old connection cannot change a reconnected session", () => {
+  const { profile } = connectedSession("ble:log-storage-reconnect");
+  addSession(profile);
+  try {
+    const first = getAppSnapshot().sessions.find((session) => session.profile.sessionId === profile.sessionId);
+    assert.ok(first);
+    addSession({ ...profile });
+    const second = getAppSnapshot().sessions.find((session) => session.profile.sessionId === profile.sessionId);
+    assert.ok(second);
+    assert.notEqual(first.connectionId, second.connectionId);
+    assert.equal(setSessionLogStorage(first.connectionId, "failed"), false);
+    assert.equal(getAppSnapshot().sessions.find((session) => session.connectionId === second.connectionId)?.logStorageStatus, "loading");
+  } finally {
+    removeSession(profile.sessionId);
+  }
+});
 
 function snapshot(sessions: DeviceSession[]): AppSnapshot {
   return {

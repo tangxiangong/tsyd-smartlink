@@ -239,6 +239,8 @@ export interface LogStorageInfo {
 export type LogStorageStatus = "loading" | "ready" | "failed";
 
 export interface DeviceSession {
+  /** Identity of this connection instance, even when it reconnects at the same address. */
+  connectionId: number;
   injectionTelemetry?: InjectionState | null;
   profile: DeviceProfile;
   connectionState: ConnectionState;

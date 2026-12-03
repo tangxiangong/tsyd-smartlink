@@ -7,6 +7,7 @@ use btleplug::{
     platform::Peripheral,
 };
 use serde::Serialize;
+use tokio::sync::Mutex;
 use tokio::time::timeout;
 
 use smartlink_protocol::{
@@ -153,6 +154,7 @@ pub(super) async fn emit_decoded_frame(
     peripheral: &Peripheral,
     rx_characteristic: &Characteristic,
     write_type: WriteType,
+    write_gate: &Mutex<()>,
     frame: &ProductFrame,
 ) {
     let peripheral_id = peripheral.id().to_string();
@@ -170,6 +172,7 @@ pub(super) async fn emit_decoded_frame(
                     frame.seq(),
                     &[],
                 ) {
+                    let _write = write_gate.lock().await;
                     let _ = peripheral
                         .write(rx_characteristic, &ack.encode(), write_type)
                         .await;
@@ -183,6 +186,7 @@ pub(super) async fn emit_decoded_frame(
                         frame.seq(),
                         &[],
                     ) {
+                        let _write = write_gate.lock().await;
                         let encoded = ack.encode();
                         let _ = timeout(
                             Duration::from_millis(250),
@@ -262,6 +266,7 @@ pub(super) async fn emit_decoded_frame(
                     frame.seq(),
                     &[],
                 ) {
+                    let _write = write_gate.lock().await;
                     let _ = peripheral
                         .write(rx_characteristic, &ack.encode(), write_type)
                         .await;
@@ -284,6 +289,7 @@ pub(super) async fn emit_decoded_frame(
                     frame.seq(),
                     &[],
                 ) {
+                    let _write = write_gate.lock().await;
                     let encoded = ack.encode();
                     let _ = timeout(
                         Duration::from_millis(250),

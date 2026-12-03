@@ -24,11 +24,32 @@ export interface HistoryPageRequest {
   skipRecords?: number;
 }
 
-export interface HistoryPageSource {
+/** Shared history directory operations and, for record queries, a way to read records. */
+export type HistoryPageSource = {
+  /** Indicates that this request still belongs to the active session or page. */
   isCurrent: () => boolean;
+  /** Reads the directory entry at the given position. */
   requestDay: (dayIndex: number) => Promise<LogDayPayload>;
+} & ({
+  /** Reads one record at a physical index. */
   requestRecord: (dateYyyymmdd: number, recordIndex: number) => Promise<HistoricalLogRecord>;
-}
+  /** The single-record reader cannot request multiple records. */
+  requestRecords?: never;
+} | {
+  /** A batch reader requests ranges instead of individual records. */
+  requestRecord?: never;
+  /** Device limit for a single record range. */
+  maxBatchRecords: number;
+  /** Returns each validated batch so export can commit it before reading more. */
+  stopAfterBatch: boolean;
+  /** Reads exactly count descending records starting at the specified physical index. */
+  requestRecords: (dateYyyymmdd: number, highIndex: number, count: number) => Promise<HistoricalLogRecord[]>;
+} | {
+  /** Metadata-only queries access the directory without reading records. */
+  requestRecord?: never;
+  /** Metadata-only queries do not open a record batch. */
+  requestRecords?: never;
+});
 
 let nextHistoryRequestId = 1;
 
@@ -38,18 +59,34 @@ export function allocateHistoryRequestId(): number {
   return requestId;
 }
 
-export async function loadDeviceHistoryPage(
-  request: HistoryPageRequest,
-  source: HistoryPageSource,
-): Promise<HistoryPage> {
+/**
+ * Checks the requested filters and metadata-only options before opening a device snapshot.
+ * @param request Requested page and filters for the device profile.
+ * @throws If a filter or metadata-only option is invalid.
+ */
+export function validateHistoryPageRequest(request: HistoryPageRequest): void {
   validateHistoryFilters(request.filters, request.profileId ?? 1);
-  ensureCurrent(source);
   if ((request.countOnly || request.skipRecords) && (request.profileId === INJECTION_PROFILE_ID || request.filters.level !== "all" ||
       request.filters.moduleId !== undefined || request.filters.eventCode !== undefined || (request.countOnly && request.cursor !== null))) {
     throw new Error("目录定位仅支持日期筛选，目录计数必须从头开始");
   }
+  if (!Number.isInteger(request.skipRecords ?? 0) || (request.skipRecords ?? 0) < 0) throw new Error("日志分页位置无效");
+}
+
+/**
+ * Reads history in descending physical order within each device directory entry.
+ * @param request Page size, scan limit, filter, and starting position.
+ * @param source Current session's directory and record requests.
+ * @returns The results, scanned count, and cursor for the next read.
+ * @throws If the query becomes obsolete or the device cannot supply the requested history.
+ */
+export async function loadDeviceHistoryPage(
+  request: HistoryPageRequest,
+  source: HistoryPageSource,
+): Promise<HistoryPage> {
+  validateHistoryPageRequest(request);
+  ensureCurrent(source);
   let skipRecords = request.skipRecords ?? 0;
-  if (!Number.isInteger(skipRecords) || skipRecords < 0) throw new Error("日志分页位置无效");
   let countedRecords = request.countOnly ? 0 : undefined;
   const pageSize = clamp(request.pageSize ?? 10, 1, 50);
   const scanSize = clamp(request.scanSize ?? pageSize, 1, 50);
@@ -125,13 +162,26 @@ export async function loadDeviceHistoryPage(
       ensureCurrent(source);
       // Match the pump screen by physical index, including records after RTC rollback.
       const recordIndex = snapshotRecordCount - 1 - cursor.recordOffset;
-      const record = await source.requestRecord(day.dateYyyymmdd, recordIndex);
+      const count = source.requestRecords
+        ? Math.min(source.maxBatchRecords, snapshotRecordCount - cursor.recordOffset, pageSize - records.length, scanSize - scannedRecords)
+        : 1;
+      let loaded: HistoricalLogRecord[];
+      if (source.requestRecords) {
+        loaded = await source.requestRecords(day.dateYyyymmdd, recordIndex, count);
+      } else if (source.requestRecord) {
+        loaded = [await source.requestRecord(day.dateYyyymmdd, recordIndex)];
+      } else {
+        throw new Error("缺少日志记录读取方式");
+      }
       ensureCurrent(source);
-      cursor.recordOffset += 1;
-      scannedRecords += 1;
-      if (historyRecordMatchesFilters(record, request.filters)) records.push(record);
+      if (loaded.length !== count) throw new Error("设备返回的日志条数与请求不一致");
+      cursor.recordOffset += count;
+      scannedRecords += count;
+      for (const record of loaded) {
+        if (historyRecordMatchesFilters(record, request.filters)) records.push(record);
+      }
 
-      if (records.length >= pageSize || scannedRecords >= scanSize) {
+      if ((source.requestRecords && source.stopAfterBatch) || records.length >= pageSize || scannedRecords >= scanSize) {
         advanceFinishedDay(cursor, snapshotRecordCount, day.dateYyyymmdd);
         return {
           records,

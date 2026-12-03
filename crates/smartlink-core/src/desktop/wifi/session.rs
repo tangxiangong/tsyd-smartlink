@@ -20,6 +20,7 @@ use tokio::{
 };
 use zeroize::Zeroizing;
 
+use crate::desktop::history_export::ExportInbox;
 use crate::desktop::host::{EventSink, async_runtime::JoinHandle};
 use smartlink_protocol::{
     common::device::{DeviceFrame, DeviceFrameEvent},
@@ -57,11 +58,15 @@ fn take_request_seq(next_seq: &mut u8) -> u8 {
     seq
 }
 
-pub(super) struct DesktopWifiSession {
+/// 单台设备当前的 TCP 会话及请求派发。
+pub(in crate::desktop) struct DesktopWifiSession {
     inner: Arc<Mutex<DesktopWifiInner>>,
     responses: broadcast::Sender<DeviceFrame>,
-    pub(super) operation: Mutex<()>,
+    /// 串行需要独占设备侧读取状态的命令。
+    pub(in crate::desktop) operation: Mutex<()>,
     history_request_id: AtomicU64,
+    /// 独立于常规响应和遥测的批次接收队列。
+    pub(in crate::desktop) export_inbox: ExportInbox,
 }
 
 // 对端未关闭读端时，写失败仍会结束会话。Notify 保存等待处理的唤醒，避免漏掉正在处理帧时发生的失败。
@@ -120,17 +125,19 @@ impl Default for DesktopWifiSession {
             responses,
             operation: Mutex::new(()),
             history_request_id: AtomicU64::new(0),
+            export_inbox: Default::default(),
         }
     }
 }
 
 impl DesktopWifiSession {
-    pub(super) fn begin_history_request(&self, request_id: u64) {
+    pub(in crate::desktop) fn begin_history_request(&self, request_id: u64) {
         self.history_request_id
             .fetch_max(request_id, Ordering::AcqRel);
     }
 
-    pub(super) fn history_request_is_current(&self, request_id: u64) -> bool {
+    /// 返回 `request_id` 是否仍是当前 Wi-Fi 会话中的最新日志请求。
+    pub(in crate::desktop) fn history_request_is_current(&self, request_id: u64) -> bool {
         self.history_request_id.load(Ordering::Acquire) == request_id
     }
 
@@ -242,6 +249,7 @@ impl DesktopWifiSession {
         let writer = Arc::new(WifiWriter::new(writer));
         // 登记会话和读取任务的清理共用同一把锁，防止立即到达的 EOF 抢在登记前。
         let mut inner = self.inner.lock().await;
+        self.export_inbox.connected();
         let reader_task = spawn_reader(
             app.clone(),
             endpoint.clone(),
@@ -249,6 +257,7 @@ impl DesktopWifiSession {
             reader,
             writer.clone(),
             self.responses.clone(),
+            self.export_inbox.clone(),
             self.inner.clone(),
         );
 
@@ -308,6 +317,7 @@ impl DesktopWifiSession {
             reader,
             writer.clone(),
             self.responses.clone(),
+            self.export_inbox.clone(),
             self.inner.clone(),
         );
         inner.writer = Some(writer);
@@ -326,6 +336,7 @@ impl DesktopWifiSession {
     }
 
     pub(super) async fn disconnect_inner(&self) -> Option<String> {
+        self.export_inbox.disconnected();
         let (writer, task, endpoint) = {
             let mut inner = self.inner.lock().await;
             (
@@ -405,6 +416,21 @@ impl DesktopWifiSession {
         frame_type: FrameType,
         payload: &[u8],
     ) -> Result<ProductFrame, String> {
+        let (writer, mut frame) = self.prepare_frame(frame_type, payload).await?;
+        if let Err(error) = write_encoded_frame(&writer, frame.to_device_frame()).await {
+            frame.zeroize_payload();
+            return Err(error);
+        }
+        Ok(frame)
+    }
+
+    /// 为 `frame_type` 和 `payload` 在当前连接预留一个请求序号，返回该连接的写端和完整帧。
+    /// 未连接或无法编码时返回错误。重发该帧会沿用同一个 TCP 流和序号。
+    async fn prepare_frame(
+        &self,
+        frame_type: FrameType,
+        payload: &[u8],
+    ) -> Result<(Arc<WifiWriter>, ProductFrame), String> {
         let (writer, seq, profile_id) = {
             let mut inner = self.inner.lock().await;
             let writer = inner
@@ -416,13 +442,9 @@ impl DesktopWifiSession {
             (writer, seq, inner.profile_id)
         };
 
-        let mut frame = ProductFrame::new_for_profile(profile_id, frame_type, seq, payload)
+        let frame = ProductFrame::new_for_profile(profile_id, frame_type, seq, payload)
             .map_err(|_| "无法创建 WiFi 请求".to_string())?;
-        if let Err(error) = write_encoded_frame(&writer, frame.to_device_frame()).await {
-            frame.zeroize_payload();
-            return Err(error);
-        }
-        Ok(frame)
+        Ok((writer, frame))
     }
 
     pub(super) async fn request(
@@ -461,6 +483,50 @@ impl DesktopWifiSession {
         }
         result
     }
+
+    /// 发送导出的 `opcode` 与 `payload`，等待 `expected` 或设备错误。
+    /// `retry_open_token` 指定可以原帧重发的导出 OPEN。写入失败、取消或超时返回错误。
+    pub(in crate::desktop) async fn request_export_control(
+        &self,
+        opcode: FrameType,
+        payload: &[u8],
+        expected: FrameType,
+        retry_open_token: Option<u32>,
+    ) -> Result<ProductFrame, String> {
+        let expected = [expected, FrameType::Error];
+        if let Some(token) = retry_open_token {
+            let (writer, frame) = self.prepare_frame(opcode, payload).await?;
+            let mut responses = self.responses.subscribe();
+            return self
+                .export_inbox
+                .request_open(
+                    token,
+                    frame.seq(),
+                    Duration::from_millis(super::history::LOG_QUERY_TIMEOUT_MS),
+                    || write_encoded_frame(&writer, frame.to_device_frame()),
+                    match_response(&mut responses, frame.profile_id(), frame.seq(), &expected),
+                )
+                .await;
+        }
+        self.request_with_timeout(
+            opcode,
+            payload,
+            &expected,
+            super::history::LOG_QUERY_TIMEOUT_MS,
+        )
+        .await
+    }
+
+    /// 发送导出 `opcode` 与 `payload`，返回设备类型和请求序号。
+    /// 写入失败或帧格式不合法时返回错误。
+    pub(in crate::desktop) async fn write_export_frame(
+        &self,
+        opcode: FrameType,
+        payload: &[u8],
+    ) -> Result<(u16, u8), String> {
+        let frame = self.write_frame(opcode, payload).await?;
+        Ok((frame.profile_id(), frame.seq()))
+    }
 }
 
 async fn shutdown_write_half<W>(writer: &mut W) -> io::Result<()>
@@ -490,6 +556,7 @@ fn wifi_connect_error(error: &io::Error) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_reader(
     app: EventSink,
     endpoint: String,
@@ -497,6 +564,7 @@ fn spawn_reader(
     mut reader: tokio::net::tcp::OwnedReadHalf,
     writer: Arc<WifiWriter>,
     responses: broadcast::Sender<DeviceFrame>,
+    export_inbox: ExportInbox,
     inner: Arc<Mutex<DesktopWifiInner>>,
 ) -> JoinHandle<()> {
     let context = diagnostics::current_context();
@@ -520,6 +588,7 @@ fn spawn_reader(
                         &format!("endpoint={endpoint} reason=peer_closed"),
                     );
                     clear_wifi_connection(&inner, &endpoint).await;
+                    export_inbox.disconnected();
                     let _ = emit_connection_state(&app, "disconnected", Some(&endpoint), None);
                     return;
                 }
@@ -528,6 +597,7 @@ fn spawn_reader(
                     for decoded in parser.push_bytes(&buf[..read_len]) {
                         match decoded {
                             Ok(frame) if frame.profile_id() != profile_id => continue,
+                            Ok(frame) if export_inbox.dispatch(&frame) => continue,
                             Ok(frame) => {
                                 let _ = app.emit(
                                     "device-frame",
@@ -574,6 +644,7 @@ fn spawn_reader(
                         &format!("endpoint={endpoint} raw_error={raw_error:?}"),
                     );
                     clear_wifi_connection(&inner, &endpoint).await;
+                    export_inbox.disconnected();
                     let _ = emit_remote_disconnect(
                         &app,
                         Some(&endpoint),
@@ -640,37 +711,52 @@ async fn wait_for_response_with_timeout(
     expected: &[FrameType],
     timeout_ms: u64,
 ) -> Result<ProductFrame, String> {
-    timeout(Duration::from_millis(timeout_ms), async {
-        loop {
-            match responses.recv().await {
-                Ok(device_frame) => {
-                    let profile_matches = device_frame.profile_id() == profile_id;
-                    let sequence_matches = device_frame.seq() == seq;
-                    if expected_contains_log_response(expected)
-                        && (!profile_matches || !sequence_matches)
-                        && (sequence_matches || is_log_response_opcode(device_frame.opcode()))
-                    {
-                        let matcher = if !profile_matches {
-                            "profile-mismatch"
-                        } else {
-                            "sequence-mismatch"
-                        };
-                        diagnostics::event(
-                            "DEBUG",
-                            "telemetry.wifi.protocol.rx",
-                            &format!(
-                                "profile_id=0x{:04X} opcode=0x{:02X} seq={} payload_len={} matcher={matcher}",
-                                device_frame.profile_id(),
-                                device_frame.opcode(),
-                                device_frame.seq(),
-                                device_frame.payload().len(),
-                            ),
-                        );
-                    }
-                    if !profile_matches || !sequence_matches {
-                        continue;
-                    }
-                    let frame = ProductFrame::try_from(&device_frame).map_err(|error| {
+    timeout(
+        Duration::from_millis(timeout_ms),
+        match_response(responses, profile_id, seq, expected),
+    )
+    .await
+    .map_err(|_| "等待 WiFi 响应超时".to_string())?
+}
+
+/// 从 `responses` 匹配设备 `profile_id`、请求 `seq` 及 `expected` 中的响应类型。
+/// 返回匹配的帧，解码或设备拒绝、通道关闭时返回错误。等待时限由调用方控制。
+async fn match_response(
+    responses: &mut broadcast::Receiver<DeviceFrame>,
+    profile_id: u16,
+    seq: u8,
+    expected: &[FrameType],
+) -> Result<ProductFrame, String> {
+    loop {
+        match responses.recv().await {
+            Ok(device_frame) => {
+                let profile_matches = device_frame.profile_id() == profile_id;
+                let sequence_matches = device_frame.seq() == seq;
+                if expected_contains_log_response(expected)
+                    && (!profile_matches || !sequence_matches)
+                    && (sequence_matches || is_log_response_opcode(device_frame.opcode()))
+                {
+                    let matcher = if !profile_matches {
+                        "profile-mismatch"
+                    } else {
+                        "sequence-mismatch"
+                    };
+                    diagnostics::event(
+                        "DEBUG",
+                        "telemetry.wifi.protocol.rx",
+                        &format!(
+                            "profile_id=0x{:04X} opcode=0x{:02X} seq={} payload_len={} matcher={matcher}",
+                            device_frame.profile_id(),
+                            device_frame.opcode(),
+                            device_frame.seq(),
+                            device_frame.payload().len(),
+                        ),
+                    );
+                }
+                if !profile_matches || !sequence_matches {
+                    continue;
+                }
+                let frame = ProductFrame::try_from(&device_frame).map_err(|error| {
                         diagnostics::event(
                             "ERROR",
                             "telemetry.wifi.protocol.decode_error",
@@ -682,36 +768,37 @@ async fn wait_for_response_with_timeout(
                         );
                         "设备返回了无法识别的 WiFi 响应".to_string()
                     })?;
-                    if expected.contains(&frame.frame_type()) {
-                        return Ok(frame);
-                    }
-                    if frame.frame_type() == FrameType::Error {
-                        return Err(device_error_message("WiFi", &frame));
-                    }
-                    if expected_contains_log_response(expected) {
-                        diagnostics::event(
-                            "DEBUG",
-                            "telemetry.wifi.protocol.matcher_reject",
-                            &format!(
-                                "profile_id=0x{profile_id:04X} opcode=0x{:02X} seq={seq} payload_len={} matcher=opcode-mismatch expected={expected:?}",
-                                frame.frame_type() as u8,
-                                frame.payload().len(),
-                            ),
-                        );
-                    }
+                if expected.contains(&frame.frame_type()) {
+                    return Ok(frame);
                 }
-                Err(broadcast::error::RecvError::Lagged(count)) => {
-                    diagnostics::record("WARN", "telemetry.wifi.responses.lagged", serde_json::json!({"dropped": count, "seq": seq, "profile_id": profile_id}));
-                    continue;
-                },
-                Err(broadcast::error::RecvError::Closed) => {
-                    return Err("WiFi 响应通道已关闭".to_string());
+                if frame.frame_type() == FrameType::Error {
+                    return Err(device_error_message("WiFi", &frame));
+                }
+                if expected_contains_log_response(expected) {
+                    diagnostics::event(
+                        "DEBUG",
+                        "telemetry.wifi.protocol.matcher_reject",
+                        &format!(
+                            "profile_id=0x{profile_id:04X} opcode=0x{:02X} seq={seq} payload_len={} matcher=opcode-mismatch expected={expected:?}",
+                            frame.frame_type() as u8,
+                            frame.payload().len(),
+                        ),
+                    );
                 }
             }
+            Err(broadcast::error::RecvError::Lagged(count)) => {
+                diagnostics::record(
+                    "WARN",
+                    "telemetry.wifi.responses.lagged",
+                    serde_json::json!({"dropped": count, "seq": seq, "profile_id": profile_id}),
+                );
+                continue;
+            }
+            Err(broadcast::error::RecvError::Closed) => {
+                return Err("WiFi 响应通道已关闭".to_string());
+            }
         }
-    })
-    .await
-    .map_err(|_| "等待 WiFi 响应超时".to_string())?
+    }
 }
 
 fn expected_contains_log_response(expected: &[FrameType]) -> bool {

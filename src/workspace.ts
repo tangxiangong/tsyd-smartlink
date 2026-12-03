@@ -11,7 +11,6 @@ import {
   forgetBleDevice,
   getCurrentWifiNetwork,
   loadTrustedBleDevices,
-  loadBleLogStorage,
   scanBleDevices,
 } from "./lib/ble-client";
 import { initialConnectionFeedback, reduceConnectionFeedback } from "./lib/connection-feedback";
@@ -22,7 +21,6 @@ import {
   establishTrustedWifiTelemetrySession,
   establishWifiTelemetrySession,
   forgetTrustedWifiDevice,
-  loadWifiLogStorage,
   loadTrustedWifiDevices,
   scanTrustedWifiPresence,
   trustWifiDevice,
@@ -71,7 +69,7 @@ export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoin
   const {
     sessions, visibleSessions, allAlarmSources, sessionNotice, connectionAttemptEvents,
     wifiStreamHealth, infusionStatusPoller, registerSession, removeSession, unregisterSession,
-    loadLogStorageInto, observe,
+    observe,
   } = createWorkspaceSessions(locale, checkpoints);
   const selectedKind = signal<ConnectionKind>("bluetooth");
   const bluetoothDevices = signal<BleDevice[]>([]);
@@ -366,9 +364,6 @@ export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoin
       connectionAttempt = null;
       activeSessionId.set(profile.sessionId);
       activePage.set("device");
-      if (profile.profileId === 1) {
-        loadLogStorageInto(profile.sessionId, () => loadWifiLogStorage(connected.endpoint));
-      }
       return true;
     } catch (error) {
       if (connectionAttempt !== null) {
@@ -566,9 +561,6 @@ export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoin
       );
       activeSessionId.set(profile.sessionId);
       activePage.set("device");
-      if (profile.profileId === 1) {
-        loadLogStorageInto(profile.sessionId, () => loadWifiLogStorage(connected.endpoint));
-      }
       return "connected" as const;
     } catch (error) {
       connectionAttemptEvents.cancel(attempt.sessionId, attempt.generation);
@@ -654,12 +646,6 @@ export function createWorkspace(locale: Accessor<Locale>, checkpoints: Checkpoin
       }
       activeSessionId.set(profile.sessionId);
       activePage.set("device");
-      if (profile.profileId === 1) {
-        loadLogStorageInto(
-          profile.sessionId,
-          () => loadBleLogStorage(connected.peripheralId),
-        );
-      }
       return "connected" as const;
     } catch (error) {
       connectionAttemptEvents.cancel(pendingSessionId, connectionGeneration);

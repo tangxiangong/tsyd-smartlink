@@ -19,7 +19,10 @@ import {
   machineLogMatchesFilters,
   paginateLogs,
   paginationItems,
+  type MatchingHistoryChunk,
 } from "../../services/log-view";
+import { getDeviceLogStorage } from "../../services/device-controller";
+import { HistoryExportRejectedError } from "../../protocol/history-export";
 import {
   SUPPORTED_CPR_LOG_CODES,
   logEventLabel,
@@ -44,30 +47,33 @@ import {
   logExportTask,
 } from "../../services/log-export-task";
 import { rawErrorText, userFacingErrorText } from "../../services/user-facing-error";
-import {
-  loadBleHistoryPage,
-  loadBleLogStorage,
-} from "../../transports/ble-transport";
-import {
-  loadWifiHistoryPage,
-  loadWifiLogStorage,
-} from "../../transports/wifi-transport";
+import { loadBleHistoryPage } from "../../transports/ble-transport";
+import { loadWifiHistoryPage } from "../../transports/wifi-transport";
 import type {
-  DeviceProfile,
   DeviceSession,
   HistoryCursor,
   HistoryFilters,
   LogLevel,
+  LogStorageInfo,
   MachineLog,
 } from "../../services/types";
 import {
   getSessionLogs,
   historicalLogToMachineLog,
-  setSessionLogStorage,
 } from "../../state/app-store";
 import "./logs.css";
 
 type LevelFilter = LogLevel | "all";
+
+/** Identity and first page of the current history query. */
+type HistorySelection = {
+  /** Connection session that supplied the page. */
+  connectionId: number;
+  /** Filter selection used to build the current cursor boundaries. */
+  filters: HistoryFilters;
+  /** First page from those same boundaries, if it loaded successfully. */
+  firstPage: MatchingHistoryChunk | null;
+};
 
 const levelOptions: Array<{ value: LevelFilter; label: string }> = [
   { value: "all", label: "全部级别" },
@@ -112,6 +118,10 @@ export function LogsContent({ session: storageSession, onScrollTarget }: {
   const historyPageRef = useRef(1);
   const historyNextCursorRef = useRef<HistoryCursor | null>(null);
   const historyCursors = useRef<Array<HistoryCursor | null>>([null]);
+  /** Owns the current cursor timeline and its first-page cache. */
+  const historySelection = useRef<HistorySelection | null>(null);
+  /** Tracks the visible connection separately from filter edits. */
+  const previousConnectionId = useRef<number | null>(null);
   const historyGeneration = useRef(0);
 
   const localLogs = useMemo(
@@ -125,28 +135,22 @@ export function LogsContent({ session: storageSession, onScrollTarget }: {
   );
   const [storageError, setStorageError] = useState<string | null>(null);
   const historyProfile = storageSession?.profile ?? null;
-  const historyProfileKey = historyProfile
-    ? `${historyProfile.sessionId}:${historyProfile.transport}:${historyProfile.address}`
-    : "";
-  const historyProfileRef = useRef<DeviceProfile | null>(historyProfile);
-  historyProfileRef.current = historyProfile;
+  const historyConnectionId = storageSession?.connectionId ?? null;
+  const historySessionRef = useRef<DeviceSession | null>(storageSession);
+  historySessionRef.current = storageSession;
   const storageTotalRecordsRef = useRef<number | null>(storageSession?.logStorage?.totalRecords ?? null);
   storageTotalRecordsRef.current = storageSession?.logStorage?.totalRecords ?? null;
   const exportLocked = !["idle", "finished", "failed"].includes(exportTask.status);
   useEffect(() => logExportTask.subscribe(setExportTask), []);
 
-  const refreshLogStorage = useCallback(async (profile: DeviceProfile) => {
-    setSessionLogStorage(profile.sessionId, "loading");
+  const refreshLogStorage = useCallback(async (session: DeviceSession) => {
     setStorageError(null);
     try {
-      const info = profile.transport === "bluetooth"
-        ? await loadBleLogStorage(profile.address)
-        : await loadWifiLogStorage(profile.address);
-      setSessionLogStorage(profile.sessionId, "ready", info);
-      return info;
+      return await getDeviceLogStorage(session);
     } catch (error) {
-      setStorageError(userFacingErrorText(error, "logStorage"));
-      setSessionLogStorage(profile.sessionId, "failed");
+      if (mounted.current && historySessionRef.current?.connectionId === session.connectionId) {
+        setStorageError(userFacingErrorText(error, "logStorage"));
+      }
       return null;
     }
   }, []);
@@ -204,12 +208,26 @@ export function LogsContent({ session: storageSession, onScrollTarget }: {
   const activeFilterCount = [startDate, endDate, level !== "all", module !== "all", event !== "all"]
     .filter(Boolean).length;
 
-  const queryHistory = useCallback(async (
+  /**
+   * Loads a selected page and optionally refreshes its storage summary afterward.
+   * @param action Page selection or explicit reset.
+   * @param updateStorage Whether to refresh the storage summary after the page finishes.
+   * @param retryExpired Whether an expired snapshot can reopen the first page once.
+   * @returns A promise fulfilled after this query or its replacement finishes.
+   */
+  const queryHistory = useCallback(async function runQuery(
     action: "reset" | "next" | "previous" | number,
-    refreshedTotalRecords?: number,
-  ) => {
-    const profile = historyProfileRef.current;
-    if (!profile) return;
+    updateStorage = false,
+    retryExpired = true,
+  ): Promise<void> {
+    const session = historySessionRef.current;
+    if (!session) return;
+    const { connectionId, profile } = session;
+    const reset = action === "reset";
+    const selection = reset
+      ? { connectionId, filters: historyFilters, firstPage: null }
+      : historySelection.current;
+    if (!selection || selection.connectionId !== connectionId || selection.filters !== historyFilters) return;
     const currentPageValue = historyPageRef.current;
     const targetPage = typeof action === "number"
       ? Math.max(1, Math.min(Math.trunc(action), historyTotalPagesRef.current ?? action))
@@ -218,16 +236,22 @@ export function LogsContent({ session: storageSession, onScrollTarget }: {
       : action === "previous"
         ? Math.max(1, currentPageValue - 1)
         : 1;
-    if (action === "reset") historyCursors.current = [null];
+    if (!reset && targetPage === currentPageValue) return;
+    if (reset) {
+      historySelection.current = selection;
+      historyCursors.current = [null];
+    }
     if (action === "next" && historyNextCursorRef.current) {
       historyCursors.current[targetPage - 1] = historyNextCursorRef.current;
     }
     const generation = ++historyGeneration.current;
+    /** @returns Whether this query still belongs to the active connection and search. */
+    const isCurrent = () => historyGeneration.current === generation && historySessionRef.current?.connectionId === connectionId;
     setHistoryQueryPage(targetPage);
     setHistoryLoading(true);
     setHistoryError("");
-    if (action === "reset") {
-      const totalRecords = refreshedTotalRecords ?? storageTotalRecordsRef.current;
+    if (reset) {
+      const totalRecords = storageTotalRecordsRef.current;
       setHistoryLogs([]);
       setHistoryPage(1);
       setHistoryNextCursor(null);
@@ -243,13 +267,18 @@ export function LogsContent({ session: storageSession, onScrollTarget }: {
     }
     const countSource = historyCountSource(historyFilters, profile.profileId);
     const metadataOnly = countSource === "days";
+    /** Reads a page over this device's active wireless transport. */
+    const loadHistoryPage = profile.transport === "bluetooth" ? loadBleHistoryPage : loadWifiHistoryPage;
+    /** @returns Whether a page read can open a snapshot without replacing a pending export. */
+    const canOpenSnapshot = () => logExportTask.canOpenHistorySnapshot(profile);
+    let storageRefresh: Promise<LogStorageInfo | null> | undefined;
     let skipRecords = 0;
     try {
       const loadPage = (cursor: HistoryCursor | null) => loadMatchingHistoryPage(
         cursor,
         10,
         async (chunkCursor, remaining) => {
-          if (historyGeneration.current !== generation) throw new Error("日志查询已被新的请求取消");
+          if (!isCurrent()) throw new Error("日志查询已被新的请求取消");
           const request = {
             requestId: allocateHistoryRequestId(),
             cursor: chunkCursor,
@@ -259,35 +288,37 @@ export function LogsContent({ session: storageSession, onScrollTarget }: {
             skipRecords,
           };
           skipRecords = 0;
-          const chunk = profile.transport === "bluetooth"
-            ? await loadBleHistoryPage(profile.address, request)
-            : await loadWifiHistoryPage(profile.address, request);
+          const chunk = await loadHistoryPage(profile.address, request, canOpenSnapshot);
           return { records: chunk.records, nextCursor: chunk.nextCursor };
         },
       );
-      let cursor = historyCursors.current[targetPage - 1];
-      if (cursor === undefined && metadataOnly) {
-        const start = historyPageStart(historyCursors.current, targetPage - 1, 10);
-        cursor = start.cursor;
-        skipRecords = start.skipRecords;
-      } else if (cursor === undefined) {
-        let cachedPageIndex = historyCursors.current.length - 1;
-        let walkingCursor = historyCursors.current[cachedPageIndex] ?? null;
-        while (cachedPageIndex < targetPage - 1) {
-          if (cachedPageIndex > 0 && walkingCursor === null) break;
-          const skipped = await loadPage(walkingCursor);
-          if (historyGeneration.current !== generation) return;
-          cachedPageIndex += 1;
-          walkingCursor = skipped.nextCursor;
-          historyCursors.current[cachedPageIndex] = walkingCursor;
+      let result = targetPage === 1 ? selection.firstPage : null;
+      if (!result) {
+        let cursor = historyCursors.current[targetPage - 1];
+        if (cursor === undefined && metadataOnly) {
+          const start = historyPageStart(historyCursors.current, targetPage - 1, 10);
+          cursor = start.cursor;
+          skipRecords = start.skipRecords;
+        } else if (cursor === undefined) {
+          let cachedPageIndex = historyCursors.current.length - 1;
+          let walkingCursor = historyCursors.current[cachedPageIndex] ?? null;
+          while (cachedPageIndex < targetPage - 1) {
+            if (cachedPageIndex > 0 && walkingCursor === null) break;
+            const skipped = await loadPage(walkingCursor);
+            if (!isCurrent()) return;
+            cachedPageIndex += 1;
+            walkingCursor = skipped.nextCursor;
+            historyCursors.current[cachedPageIndex] = walkingCursor;
+          }
+          cursor = historyCursors.current[targetPage - 1];
         }
-        cursor = historyCursors.current[targetPage - 1];
+        if (cursor === undefined || (targetPage > 1 && cursor === null && skipRecords === 0)) {
+          throw new Error("History page cursor unavailable");
+        }
+        result = await loadPage(cursor);
       }
-      if (cursor === undefined || (targetPage > 1 && cursor === null && skipRecords === 0)) {
-        throw new Error("History page cursor unavailable");
-      }
-      const result = await loadPage(cursor);
-      if (historyGeneration.current !== generation) return;
+      if (!isCurrent()) return;
+      if (targetPage === 1) selection.firstPage = result;
       historyCursors.current[targetPage] = result.nextCursor;
       setHistoryLogs(result.records.map(historicalLogToMachineLog));
       setHistoryPage(targetPage);
@@ -295,18 +326,23 @@ export function LogsContent({ session: storageSession, onScrollTarget }: {
       historyPageRef.current = targetPage;
       historyNextCursorRef.current = result.nextCursor;
       setHistoryLoading(false);
+      if (updateStorage) storageRefresh = refreshLogStorage(session);
 
-      if (action === "reset" && historyFiltersActive(historyFilters)) {
-        setHistoryCountLoading(true);
+      if (reset && historyFiltersActive(historyFilters)) {
+        setHistoryCountLoading(result.nextCursor !== null);
         let matchingRecords: number;
-        if (countSource === "modules") {
-          const info = profile.transport === "bluetooth"
-            ? await loadBleLogStorage(profile.address) : await loadWifiLogStorage(profile.address);
-          matchingRecords = info.moduleRecords[historyFilters.moduleId! - 1];
-          if (!Number.isInteger(matchingRecords) || matchingRecords < 0) throw new Error("日志模块统计无效");
+        if (result.nextCursor === null) {
+          matchingRecords = result.records.length;
+        } else if (countSource === "modules") {
+          const info = await (storageRefresh ??= refreshLogStorage(session));
+          const moduleRecords = info?.moduleRecords[historyFilters.moduleId! - 1];
+          if (moduleRecords === undefined || !Number.isInteger(moduleRecords) || moduleRecords < 0) {
+            throw new Error("日志模块统计无效");
+          }
+          matchingRecords = moduleRecords;
         } else {
           matchingRecords = await countMatchingHistoryRecords(async (chunkCursor) => {
-            if (historyGeneration.current !== generation) throw new Error("日志查询已被新的请求取消");
+            if (!isCurrent()) throw new Error("日志查询已被新的请求取消");
             const request = {
               requestId: allocateHistoryRequestId(),
               cursor: chunkCursor,
@@ -315,47 +351,41 @@ export function LogsContent({ session: storageSession, onScrollTarget }: {
               scanSize: 50,
               countOnly: metadataOnly,
             };
-            const chunk = profile.transport === "bluetooth"
-              ? await loadBleHistoryPage(profile.address, request)
-              : await loadWifiHistoryPage(profile.address, request);
+            const chunk = await loadHistoryPage(profile.address, request, canOpenSnapshot);
             return { records: chunk.records, nextCursor: chunk.nextCursor, countedRecords: chunk.countedRecords };
           }, metadataOnly ? undefined : result);
         }
-        if (historyGeneration.current !== generation) return;
+        if (!isCurrent()) return;
         setHistoryTotalRecordCount(matchingRecords);
         setHistoryTotalPageCount(historyTotalPages(matchingRecords));
         setHistoryCountLoading(false);
       }
     } catch (error) {
-      if (historyGeneration.current === generation) {
-        setHistoryError(userFacingErrorText(error, "logHistory"));
+      if (!isCurrent()) return;
+      if (retryExpired && error instanceof HistoryExportRejectedError && error.status === 1) {
+        // An expired snapshot invalidates every cached cursor, including page one.
+        await runQuery("reset", updateStorage || !reset, false);
+        return;
       }
+      setHistoryError(userFacingErrorText(error, "logHistory"));
     } finally {
-      if (historyGeneration.current === generation) {
+      if (isCurrent()) {
         setHistoryLoading(false);
         setHistoryCountLoading(false);
+        if (updateStorage) await (storageRefresh ?? refreshLogStorage(session));
       }
     }
-  }, [historyFilters]);
+  }, [historyFilters, refreshLogStorage]);
 
   async function refreshDeviceLogs(): Promise<void> {
-    const profile = historyProfileRef.current;
-    if (!profile || refreshingLogs || exportLocked) return;
+    if (!historySessionRef.current || refreshingLogs || exportLocked) return;
     setRefreshingLogs(true);
-    const generation = historyGeneration.current;
     try {
-      const info = await refreshLogStorage(profile);
-      if (historyGeneration.current !== generation) return;
-      await queryHistory("reset", info?.totalRecords);
+      await queryHistory("reset", true);
     } finally {
       setRefreshingLogs(false);
     }
   }
-
-  useEffect(() => {
-    const profile = historyProfileRef.current;
-    if (pageVisible && profile?.profileId === 3) void refreshLogStorage(profile);
-  }, [pageVisible, historyProfileKey, refreshLogStorage]);
 
   useEffect(() => {
     if (!historyProfile || historyFiltersActive(historyFilters)) return;
@@ -365,19 +395,24 @@ export function LogsContent({ session: storageSession, onScrollTarget }: {
   }, [historyFilters, historyProfile, storageSession?.logStorage?.totalRecords]);
 
   useEffect(() => {
-    if (!historyProfile) {
-      historyGeneration.current += 1;
-      setHistoryLogs([]);
-      setHistoryError("");
+    const activeId = pageVisible && !exportOnly && !exportLocked ? historyConnectionId : null;
+    const entering = activeId !== previousConnectionId.current;
+    previousConnectionId.current = activeId;
+    if (activeId === null) {
+      setHistoryLoading(false);
+      setHistoryCountLoading(false);
       return;
     }
-    if (!pageVisible || exportOnly || exportLocked) return;
-    const timer = setTimeout(() => void queryHistory("reset"), 250);
+    /** Starts the first page and loads a missing storage summary afterward. */
+    const reset = () => void queryHistory("reset", storageTotalRecordsRef.current === null);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (entering) reset();
+    else timer = setTimeout(reset, 250);
     return () => {
       clearTimeout(timer);
       historyGeneration.current += 1;
     };
-  }, [pageVisible, historyProfileKey, queryHistory, exportLocked, exportOnly]);
+  }, [pageVisible, historyConnectionId, queryHistory, exportLocked, exportOnly]);
 
   // Incoming history can shrink the filtered set under the current page.
   useEffect(() => {
@@ -429,17 +464,19 @@ export function LogsContent({ session: storageSession, onScrollTarget }: {
       return;
     }
     if (!format) return;
-    const profile = historyProfileRef.current;
+    const session = historySessionRef.current;
     let localExporter: StreamingLogExporter | null = null;
     try {
-      if (profile) {
+      if (session) {
         historyGeneration.current += 1;
         setHistoryLoading(false);
+        const totalRecords = storageTotalRecordsRef.current ?? (await refreshLogStorage(session))?.totalRecords ?? 0;
+        if (historySessionRef.current?.connectionId !== session.connectionId) return;
         await logExportTask.start(
-          profile,
+          session.profile,
           exportOnly ? { startDate: "", endDate: "", level: "all" } : historyFilters,
           format,
-          storageSession?.logStorage?.totalRecords ?? 0,
+          totalRecords,
         );
         return;
       }
@@ -485,7 +522,7 @@ export function LogsContent({ session: storageSession, onScrollTarget }: {
           profileId={storageSession?.profile.profileId}
           error={storageError}
           onRefresh={storageSession
-            ? () => void refreshLogStorage(storageSession.profile)
+            ? () => void refreshLogStorage(storageSession)
             : undefined}
 
         />
@@ -575,7 +612,7 @@ export function LogsContent({ session: storageSession, onScrollTarget }: {
             onClick={() => void refreshDeviceLogs()}
           />}
           <Button className="export-button" size="mini" disabled={historyLoading || historyCountLoading || exportLocked} onClick={() => void exportLogs()}>
-            <IconLabel icon="file-down" label={exportLocked ? `导出中 ${exportTask.matched} 条` : exportOnly ? "全量导出" : "导出"} tone="content" />
+            <IconLabel icon="file-down" label={exportLocked ? `已扫描 ${exportTask.scanned} 条` : exportOnly ? "全量导出" : "导出"} tone="content" />
           </Button>
         </View>
 
@@ -674,7 +711,7 @@ export function LogsContent({ session: storageSession, onScrollTarget }: {
                   key={item}
                   className={`page-button ${item === historyPage ? "is-current" : ""}`}
                   aria-label={`第 ${item} 页`}
-                  disabled={historyLoading || historyCountLoading || exportLocked}
+                  disabled={item === historyPage || historyLoading || historyCountLoading || exportLocked}
                   onClick={() => void queryHistoryAndReturnToList(item)}
                 >
                   {item}

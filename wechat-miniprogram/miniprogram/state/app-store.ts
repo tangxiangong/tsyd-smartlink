@@ -38,6 +38,8 @@ const snapshot: AppSnapshot = {
 };
 
 let hydrated = false;
+/** Assigns a fresh identity whenever a device session is established. */
+let nextConnectionId = 1;
 
 export function hydrateAppStore(): void {
   if (hydrated) return;
@@ -94,6 +96,7 @@ export function setActiveSession(sessionId: string | null): void {
 export function addSession(profile: DeviceProfile, status: StatusEvent | null = null): void {
   connectionAlarmHistory.reset(profile.sessionId);
   const session: DeviceSession = {
+    connectionId: nextConnectionId++,
     profile,
     connectionState: "connected",
     status,
@@ -146,16 +149,26 @@ export function mergeSessionHistory(sessionId: string, records: HistoricalLogRec
   });
 }
 
+/**
+ * Publishes a storage summary only for the original connection.
+ * @param connectionId Connection instance that initiated the storage request.
+ * @param status Current state of the storage request.
+ * @param info New summary, when available.
+ * @returns Whether this connection was still current.
+ */
 export function setSessionLogStorage(
-  sessionId: string,
+  connectionId: number,
   status: LogStorageStatus,
   info: LogStorageInfo | null = null,
-): void {
-  updateSession(sessionId, (session) => ({
+): boolean {
+  const session = snapshot.sessions.find((item) => item.connectionId === connectionId && item.connectionState === "connected");
+  if (!session) return false;
+  updateSession(session.profile.sessionId, (session) => ({
     ...session,
     logStorage: info ?? session.logStorage,
     logStorageStatus: status,
   }));
+  return true;
 }
 
 export function getSessionLogs(session: DeviceSession): MachineLog[] {

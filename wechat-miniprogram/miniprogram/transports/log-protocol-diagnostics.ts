@@ -4,6 +4,7 @@ import {
   type FrameType as FrameTypeValue,
 } from "../protocol/cpr-protocol";
 import type { ResponseMatch } from "./response-matcher";
+import { HistoryExportRejectedError } from "../protocol/history-export";
 
 type Transport = "BLE" | "Wi-Fi";
 
@@ -13,6 +14,8 @@ const LOG_REQUESTS: readonly FrameTypeValue[] = [
   FrameType.StoredLogDetailRequest,
   FrameType.LogStorageRequest,
   FrameType.LogModuleUsageRequest,
+  FrameType.HistoryExportOpen,
+  FrameType.HistoryExportDay,
 ];
 
 const LOG_RESPONSES: readonly FrameTypeValue[] = [
@@ -21,6 +24,7 @@ const LOG_RESPONSES: readonly FrameTypeValue[] = [
   FrameType.StoredLogDetail,
   FrameType.LogStorage,
   FrameType.LogModuleUsage,
+  FrameType.HistoryExportOpened,
 ];
 
 const STORED_LOG_TRACE_SAMPLE_INTERVAL = 50;
@@ -96,6 +100,22 @@ export function deviceErrorMessage(transport: Transport, frame: CprFrame): strin
   const rejectedOpcode = frame.payload[0];
   const suffix = rejectedOpcode === undefined ? "" : `：request_opcode=0x${hex(rejectedOpcode, 2)}`;
   return `设备返回${transport}错误帧${suffix}`;
+}
+
+/**
+ * Preserves an explicit wireless export rejection while formatting ordinary device errors.
+ * @param transport Transport used to receive the error frame.
+ * @param frame Device ERROR frame.
+ * @returns A typed history rejection when the device supplied an export status, otherwise a transport error.
+ */
+export function deviceResponseError(transport: Transport, frame: CprFrame): Error {
+  const [opcode, status] = frame.payload;
+  if (frame.payload.length === 2 &&
+      (opcode === FrameType.HistoryExportOpen || opcode === FrameType.HistoryExportDay || opcode === FrameType.HistoryExportRead) &&
+      (status === 1 || status === 2 || status === 3)) {
+    return new HistoryExportRejectedError(status, opcode);
+  }
+  return new Error(deviceErrorMessage(transport, frame));
 }
 
 function hex(value: number, width: number): string {

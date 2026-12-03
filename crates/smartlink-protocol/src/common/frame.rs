@@ -49,6 +49,22 @@ pub enum FrameType {
     LogModuleUsage = 0x39,
     StoredLogDetailRequest = 0x3A,
     StoredLogDetail = 0x3B,
+    /// 打开新快照或恢复设备保留的历史导出快照。
+    HistoryExportOpen = 0x40,
+    /// 确认快照标识和允许的单批记录数。
+    HistoryExportOpened = 0x41,
+    /// 按倒序读取快照中的连续日志。
+    HistoryExportRead = 0x42,
+    /// 携带连续记录字节流的一段。
+    HistoryExportData = 0x43,
+    /// 确认批次完整性或返回读取错误。
+    HistoryExportEnd = 0x44,
+    /// 补充当前批次的数据帧发送额度。
+    HistoryExportCredit = 0x45,
+    /// 释放当前连接的批量传输，保留设备快照。
+    HistoryExportClose = 0x46,
+    /// 读取设备快照内固定的日期目录。
+    HistoryExportDay = 0x47,
     Error = 0x7F,
 }
 
@@ -98,6 +114,14 @@ impl TryFrom<u8> for FrameType {
             0x39 => Ok(Self::LogModuleUsage),
             0x3A => Ok(Self::StoredLogDetailRequest),
             0x3B => Ok(Self::StoredLogDetail),
+            0x40 => Ok(Self::HistoryExportOpen),
+            0x41 => Ok(Self::HistoryExportOpened),
+            0x42 => Ok(Self::HistoryExportRead),
+            0x43 => Ok(Self::HistoryExportData),
+            0x44 => Ok(Self::HistoryExportEnd),
+            0x45 => Ok(Self::HistoryExportCredit),
+            0x46 => Ok(Self::HistoryExportClose),
+            0x47 => Ok(Self::HistoryExportDay),
             0x7F => Ok(Self::Error),
             _ => Err(ProtocolError::UnknownFrameType),
         }

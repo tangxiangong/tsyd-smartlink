@@ -13,6 +13,7 @@ const BLE_SESSION_ID = "ble:AA:BB:CC";
 
 function session(sessionId: string, overrides: Partial<DeviceSession> = {}): DeviceSession {
   return {
+    connectionId: 1,
     profile: {
       sessionId,
       transport: sessionId.startsWith("wifi:") ? "wifi" : "bluetooth",

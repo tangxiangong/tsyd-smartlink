@@ -158,12 +158,13 @@ fn valid_history_date(value: &str) -> bool {
 }
 
 impl DesktopBleSession {
-    pub(super) fn begin_history_request(&self, request_id: u64) {
+    pub(in crate::desktop) fn begin_history_request(&self, request_id: u64) {
         self.history_request_id
             .fetch_max(request_id, Ordering::AcqRel);
     }
 
-    fn history_request_is_current(&self, request_id: u64) -> bool {
+    /// 返回 `request_id` 是否仍是当前蓝牙会话中的最新日志请求。
+    pub(in crate::desktop) fn history_request_is_current(&self, request_id: u64) -> bool {
         self.history_request_id.load(Ordering::Acquire) == request_id
     }
 

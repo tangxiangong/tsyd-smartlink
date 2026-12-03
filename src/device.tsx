@@ -102,7 +102,8 @@ export function DeviceScreen(props: {
   ];
   const showMonitor = () => tab() === "monitor";
   const showLogs = () => serial() || tab() === "logs";
-  const logsActive = () => isActive() && showLogs() && module() !== null;
+  /** 仅在日志页激活状态改变时通知订阅者，避免设备遥测更新反复触发弹窗入场。 */
+  const logsActive = computed(() => isActive() && showLogs() && module() !== null);
   const status = (): LogStorageStatus => cpr()?.logStorageStatus ?? infusion()?.logStorageStatus ?? "loading";
   const storage = (): LogStorageInfo | null => cpr()?.logStorage ?? infusion()?.logStorage ?? null;
   // 日志控制器和连接同寿命，切换页面后导出仍可继续。外壳传入时页面只负责置位 active。

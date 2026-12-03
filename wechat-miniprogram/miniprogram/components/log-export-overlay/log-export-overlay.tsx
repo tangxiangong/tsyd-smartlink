@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Text, View } from "@tarojs/components";
 import { Button } from "../app-button/app-button";
 import Taro from "@tarojs/taro";
-import { logExportDeviceKey } from "../../services/log-export-progress";
+import { logExportDeviceKey, logExportProgressPercent } from "../../services/log-export-progress";
 import { logExportTask, type LogExportTaskSnapshot } from "../../services/log-export-task";
 import { userFacingErrorText } from "../../services/user-facing-error";
 import { useAppStore } from "../../state/use-app-store";
@@ -38,10 +38,8 @@ export function LogExportOverlay() {
 
   if (task.status === "idle") return null;
 
-  const determinate = task.total > 0;
-  const percent = determinate
-    ? Math.min(100, Math.round((task.scanned / task.total) * 100))
-    : 0;
+  const percent = logExportProgressPercent(task.scanned, task.total, task.status === "finished");
+  const determinate = percent !== null;
   const status = statusText(task);
   const railClass = app.sessions.length > 0 ? "with-device-rail" : "";
   const eta = !["finishing", "finished", "failed"].includes(task.status)
@@ -76,7 +74,7 @@ export function LogExportOverlay() {
         onClick={() => setMinimized(false)}
       >
         <View className="log-export-float-icon">
-          {["running", "pausing", "canceling", "finishing"].includes(task.status)
+          {["preparing", "running", "pausing", "canceling", "finishing"].includes(task.status)
             ? <AppIcon name="refresh" tone="primary" className="log-export-spinner" />
             : <AppIcon name="file-down" tone="primary" />}
         </View>
@@ -123,8 +121,8 @@ export function LogExportOverlay() {
         {["paused", "interrupted"].includes(task.status) && (
           <Button
             className="log-export-action is-primary"
-            disabled={!profile}
-            onClick={() => profile && void logExportTask.resume(profile)}
+            disabled={!profile && !task.readComplete}
+            onClick={() => void logExportTask.resume(profile ?? undefined)}
           >
             继续
           </Button>
@@ -147,7 +145,7 @@ export function LogExportOverlay() {
         {!["finished", "failed"].includes(task.status) && (
           <Button
             className="log-export-action is-danger"
-            disabled={task.status === "canceling"}
+            disabled={task.status === "preparing" || task.status === "canceling"}
             onClick={() => void logExportTask.cancel()}
           >
             取消
@@ -158,16 +156,26 @@ export function LogExportOverlay() {
   );
 }
 
+/**
+ * Formats the current task status and the reason for any interruption.
+ * @param task The export state shown in the global overlay.
+ * @returns A status message including the available progress counts.
+ */
 function statusText(task: LogExportTaskSnapshot): string {
   const progress = `已扫描 ${task.scanned} 条，匹配 ${task.matched} 条`;
   switch (task.status) {
+    case "preparing": return "正在打开导出文件";
     case "running": return `正在读取并写入：${progress}`;
-    case "pausing": return `正在暂停，当前记录块完成后停止：${progress}`;
+    case "pausing": return `正在暂停，保留已写入的批次。${progress}`;
     case "paused": return `已暂停，可从当前进度继续：${progress}`;
-    case "interrupted": return `连接已中断，请重新连接后手动继续：${progress}`;
+    case "interrupted": return task.error
+      ? `${userFacingErrorText(task.error, "logExport")} · ${progress}`
+      : `连接已中断，请重新连接后手动继续：${progress}`;
     case "canceling": return "正在取消导出";
     case "finishing": return `正在生成导出文件：${progress}`;
-    case "finished": return `导出完成，共 ${task.matched} 条`;
+    case "finished": return task.error
+      ? `导出完成，共 ${task.matched} 条。无法清理导出断点，请点击关闭重试。`
+      : `导出完成，共 ${task.matched} 条`;
     case "failed": return task.failure === "no-records"
       ? "没有可导出的记录"
       : task.failure === "history-changed"
@@ -179,6 +187,7 @@ function statusText(task: LogExportTaskSnapshot): string {
 
 function shortStatus(task: LogExportTaskSnapshot): string {
   switch (task.status) {
+    case "preparing": return "打开文件中";
     case "paused": return "已暂停";
     case "interrupted": return "等待手动继续";
     case "finished": return "已完成";

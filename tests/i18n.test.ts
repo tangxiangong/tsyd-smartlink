@@ -77,11 +77,11 @@ describe("i18n", () => {
   test("keeps log progress user-facing without exposing paging or batching internals", () => {
     expect(translate("zh-CN", "logs.historyPageQuerying", { page: 2 })).toBe("正在查询第 2 页");
     expect(translate("en", "logs.historyPageQuerying", { page: 2 })).toBe("Querying page 2");
-    expect(translate("zh-CN", "logs.exportStreaming", { percent: 45, matched: 18 })).toBe(
-      "日志导出进度 45% · 已导出 18 条",
+    expect(translate("zh-CN", "logs.exportStreaming", { percent: 45, scanned: 18 })).toBe(
+      "日志导出进度 45% · 已读取 18 条",
     );
-    expect(translate("en", "logs.exportStreaming", { percent: 45, matched: 18 })).toBe(
-      "Log export 45% · 18 exported",
+    expect(translate("en", "logs.exportStreaming", { percent: 45, scanned: 18 })).toBe(
+      "Log export 45% · 18 read",
     );
     expect(translate("zh-CN", "logs.exportEta", { time: "2 分钟" })).toBe("预计剩余 2 分钟");
     expect(translate("en", "logs.exportInterrupted")).toBe(

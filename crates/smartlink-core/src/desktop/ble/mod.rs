@@ -66,6 +66,7 @@ use btleplug::{
 use serde::Deserialize;
 use tokio::sync::{Mutex, broadcast};
 
+use crate::desktop::history_export::ExportInbox;
 use crate::desktop::host::EventSink;
 use smartlink_protocol::common::device::DeviceFrame;
 use smartlink_protocol::{common::FrameType, devices::cpr::UsageTimeDetails};
@@ -90,11 +91,17 @@ pub(crate) async fn new_manager() -> Result<Manager, String> {
         .map_err(|error| format!("无法初始化蓝牙管理器：{error}"))
 }
 
-struct DesktopBleSession {
+/// 单台蓝牙设备的连接状态和串行操作。
+pub(super) struct DesktopBleSession {
     inner: Arc<Mutex<DesktopBleInner>>,
-    lifecycle: Mutex<()>,
+    /// 串行日志读取和物理链路的创建、关闭。
+    pub(super) lifecycle: Mutex<()>,
     responses: broadcast::Sender<DeviceFrame>,
     history_request_id: AtomicU64,
+    /// 串行写入帧分片及通知处理中的应答，防止字节流交叉。
+    write_gate: Arc<Mutex<()>>,
+    /// 独立于常规响应和遥测的批次接收队列。
+    pub(super) export_inbox: ExportInbox,
 }
 
 struct DesktopBleInner {
@@ -135,6 +142,19 @@ impl Default for DesktopBleState {
 }
 
 impl DesktopBleState {
+    /// 查找 `peripheral_id` 对应的导出会话，连接不可用时返回错误。
+    pub(super) async fn export_session(
+        &self,
+        peripheral_id: &str,
+    ) -> Result<Arc<DesktopBleSession>, String> {
+        self.sessions
+            .lock()
+            .await
+            .get(peripheral_id)
+            .cloned()
+            .ok_or_else(|| "蓝牙设备未连接".to_string())
+    }
+
     async fn lock_device(&self, peripheral_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
         let operation = {
             let mut operations = self.device_operations.lock().await;

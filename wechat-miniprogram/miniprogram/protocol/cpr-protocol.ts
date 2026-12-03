@@ -81,6 +81,22 @@ export const FrameType = {
   LogModuleUsage: 0x39,
   StoredLogDetailRequest: 0x3a,
   StoredLogDetail: 0x3b,
+  /** Opens or resumes a wireless export snapshot. */
+  HistoryExportOpen: 0x40,
+  /** Returns the accepted snapshot token and batch limit. */
+  HistoryExportOpened: 0x41,
+  /** Reads a descending range from a snapshot. */
+  HistoryExportRead: 0x42,
+  /** Carries one sequenced fragment of the current batch. */
+  HistoryExportData: 0x43,
+  /** Terminates the current batch with a status and checksum. */
+  HistoryExportEnd: 0x44,
+  /** Grants more data fragments to the current batch. */
+  HistoryExportCredit: 0x45,
+  /** Closes the current stream while preserving the snapshot. */
+  HistoryExportClose: 0x46,
+  /** Reads a directory entry from the frozen snapshot. */
+  HistoryExportDay: 0x47,
   Error: 0x7f,
 } as const;
 
@@ -493,7 +509,22 @@ export function decodeLogModuleUsagePayload(
 /** Profile 3 STORED_LOG: 16-byte event header, then rate, VTBD, total and dose. */
 const INJECTION_STORED_LOG_PAYLOAD_LEN = 32;
 /** Profile 3 STORED_LOG_DETAIL: size, pressure, dose unit, stages, brand text. */
-const INJECTION_STORED_LOG_DETAIL_PAYLOAD_LEN = 32;
+export const INJECTION_STORED_LOG_DETAIL_PAYLOAD_LEN = 32;
+
+/**
+ * Returns the fixed width of the stored-log response for a device profile.
+ * @param profileId Negotiated SmartLink profile identifier.
+ * @returns The stored-log payload size in bytes.
+ * @throws CprProtocolError if the profile does not define a stored-log format.
+ */
+export function storedLogPayloadLength(profileId: number): number {
+  switch (profileId) {
+    case CPR_PROFILE_ID: return 31;
+    case INFUSION_PROFILE_ID: return 12;
+    case INJECTION_PROFILE_ID: return INJECTION_STORED_LOG_PAYLOAD_LEN;
+    default: throw new CprProtocolError("bad-profile");
+  }
+}
 
 /** Combines the value tail of a Profile 3 STORED_LOG with its STORED_LOG_DETAIL. */
 export function decodeInjectionLogDetail(storedLog: ArrayLike<number>, detail: ArrayLike<number>): InjectionLogDetail {
@@ -516,7 +547,7 @@ export function decodeStoredLogPayload(
   profileId = CPR_PROFILE_ID,
   detail?: ArrayLike<number>,
 ): HistoricalLogRecord {
-  const bytes = exactBytes(payload, profileId === CPR_PROFILE_ID ? 31 : profileId === INJECTION_PROFILE_ID ? INJECTION_STORED_LOG_PAYLOAD_LEN : 12);
+  const bytes = exactBytes(payload, storedLogPayloadLength(profileId));
   const module = bytes[5];
   const code = readU16Le(bytes, 6);
   validateLogCatalogEntry(module, code, profileId);

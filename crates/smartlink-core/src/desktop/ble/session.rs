@@ -104,6 +104,8 @@ impl Default for DesktopBleSession {
             lifecycle: Mutex::new(()),
             responses,
             history_request_id: AtomicU64::new(0),
+            write_gate: Arc::new(Mutex::new(())),
+            export_inbox: Default::default(),
         }
     }
 }
@@ -274,6 +276,8 @@ impl DesktopBleSession {
             }
         }
         let response_sender = self.responses.clone();
+        let export_inbox = self.export_inbox.clone();
+        let write_gate = self.write_gate.clone();
         let notify_inner = self.inner.clone();
         let notify_app = app.clone();
         let notify_peripheral_id = request.peripheral_id.clone();
@@ -434,6 +438,7 @@ impl DesktopBleSession {
                     for decoded in frame_decoder.push(&notification.value) {
                         match decoded {
                             Ok(frame) if frame.profile_id() != profile_id => continue,
+                            Ok(frame) if export_inbox.dispatch(&frame) => continue,
                             Ok(frame) => {
                                 let session_id = format!("ble:{}", notify_peripheral.id());
                                 let _ = notify_app.emit(
@@ -448,6 +453,7 @@ impl DesktopBleSession {
                                             &notify_peripheral,
                                             &notify_rx_characteristic,
                                             rx_write_type,
+                                            &write_gate,
                                             &product_frame,
                                         )
                                         .await;
@@ -478,6 +484,7 @@ impl DesktopBleSession {
                 if clear_connection_if_current(&notify_inner, &notify_peripheral_id, generation)
                     .await
                 {
+                    export_inbox.disconnected();
                     diagnostics::event(
                         "WARN",
                         "telemetry.ble.disconnected",
@@ -579,6 +586,7 @@ impl DesktopBleSession {
     }
 
     pub(super) async fn disconnect(&self) -> Result<(), String> {
+        self.export_inbox.disconnected();
         let _operation = self.lifecycle.lock().await;
         self.disconnect_inner().await
     }

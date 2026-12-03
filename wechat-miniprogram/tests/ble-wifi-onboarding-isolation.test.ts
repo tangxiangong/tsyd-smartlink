@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { installFakeBle } from "./helpers/ble-fixtures";
 import {
   PairingPinRequiredError,
   connectBleDevice,
   connectBleForWifiOnboarding,
+  createBleHistoryExport,
   disconnectBleDevice,
   getBleBattery,
   getBleStatus,
@@ -132,6 +134,64 @@ test("BLE battery, status and stream commands wait for complete usage snapshots"
     ]);
   } finally {
     await disconnectBleDevice(profile.address);
+  }
+});
+
+test("BLE 导出 OPEN 两次无应答后在原连接用原序号和载荷重发", async (t) => {
+  const peripheralId = "ble-history-open-retry";
+  const opens: CprFrame[] = [];
+  ble.addDevice(peripheralId, "123456", (frame) => {
+    if (frame.frameType !== FrameType.HistoryExportOpen) return undefined;
+    opens.push(frame);
+    if (opens.length !== 3) return undefined;
+    const original = opens[0];
+    return createCprFrame(FrameType.HistoryExportOpened, original.seq, [...original.payload.subarray(0, 4), 50]);
+  });
+  await connectBleDevice({ ...device, peripheralId }, "日志导出测试", "123456");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const opening = createBleHistoryExport(peripheralId).open(0x12345678, false);
+    await setImmediate();
+    t.mock.timers.tick(3_999);
+    assert.equal(opens.length, 1);
+    t.mock.timers.tick(1);
+    await setImmediate();
+    assert.equal(opens.length, 2);
+    t.mock.timers.tick(4_000);
+    await setImmediate();
+    t.mock.timers.tick(0);
+    await opening;
+    assert.equal(opens.length, 3);
+    assert.deepEqual(opens.map(({ seq }) => seq), [opens[0].seq, opens[0].seq, opens[0].seq]);
+    for (const { payload } of opens) assert.deepEqual(Array.from(payload), [0x78, 0x56, 0x34, 0x12, 0]);
+  } finally {
+    t.mock.timers.reset();
+    await disconnectBleDevice(peripheralId);
+  }
+});
+
+test("BLE 导出在 OPEN 等待期间暂停时不重发", async (t) => {
+  const peripheralId = "ble-history-open-pause";
+  let opens = 0;
+  ble.addDevice(peripheralId, "123456", (frame) => {
+    if (frame.frameType === FrameType.HistoryExportOpen) opens += 1;
+    return undefined;
+  });
+  await connectBleDevice({ ...device, peripheralId }, "日志导出测试", "123456");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const reader = createBleHistoryExport(peripheralId);
+    const pause = new Error("已暂停日志导出");
+    const failure = assert.rejects(reader.open(0x12345678, false), (error: unknown) => error === pause);
+    await setImmediate();
+    assert.equal(opens, 1);
+    reader.interrupt(pause);
+    await failure;
+    t.mock.timers.tick(4_000);
+    assert.equal(opens, 1);
+  } finally {
+    t.mock.timers.reset();
+    await disconnectBleDevice(peripheralId);
   }
 });
 

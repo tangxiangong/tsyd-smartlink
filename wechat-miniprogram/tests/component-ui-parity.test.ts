@@ -354,7 +354,7 @@ test("logs render only desktop list fields and keep filters and storage meaning 
 
   assert.match(source, /日志筛选/);
   assert.match(source, /refreshDeviceLogs/);
-  assert.match(source, /profile\?\.profileId === 3\) void refreshLogStorage\(profile\)/);
+  assert.match(source, /setHistoryLoading\(false\);\s*if \(updateStorage\) storageRefresh = refreshLogStorage\(session\)/);
   assert.match(source, /historyFilters = useMemo<HistoryFilters>\(\(\) => profileId === 3\s*\? \{ startDate: "", endDate: "", level: "all" \}/);
   assert.match(source, /remotePageItems\.map/);
   assert.match(source, /queryHistoryAndReturnToList\(item\)/);

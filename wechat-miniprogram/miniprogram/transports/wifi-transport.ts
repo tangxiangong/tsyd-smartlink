@@ -32,24 +32,30 @@ import {
 import { encodeWifiEnvelope, WifiEnvelopeParser } from "../protocol/wifi-envelope";
 import { encodeUtf8 } from "../protocol/utf8";
 import type { DeviceProfile, HistoricalLogRecord, HistoryPage, LogStorageInfo } from "../services/types";
-import {
-  loadDeviceHistoryPage,
-  type HistoryPageRequest,
-} from "../services/history-page";
+import { loadDeviceHistoryPage, type HistoryPageRequest } from "../services/history-page";
 import { WIFI_DEVICE_FRAME_IDLE_TIMEOUT_MS } from "../services/connection-recovery";
 import { bindSocketToWifi, type LanTcpSocket as TcpSocket } from "../services/wifi-interface";
 import { emitTransportEvent } from "./transport-events";
 import { decodeInfusionFrame, decodeInfusionLogFrame, INFUSION_PROFILE_ID } from "../protocol/infusion-protocol";
 import { takeWifiRequestSequence } from "./wifi-request-sequence";
 import {
-  deviceErrorMessage,
+  deviceResponseError,
   expectsLogResponse,
   traceLogRequest,
   traceLogResponse,
 } from "./log-protocol-diagnostics";
 import { matchPendingResponse } from "./response-matcher";
 import { LogOperationQueue } from "./log-operation-queue";
-import { requestAfterWriteStarts } from "./request-write-lifecycle";
+import { ResponseTimeoutError, requestAfterWriteStarts, type BeforeRequestWrite } from "./request-write-lifecycle";
+import {
+  createWirelessHistoryExport,
+  createWirelessHistoryPageReader,
+  type HistoryExportFrameListener,
+  type HistoryExportLink,
+  type HistorySnapshotState,
+  type WirelessHistoryExport,
+  type WirelessHistoryPageReader,
+} from "./history-export-transport";
 import {
   activeTransportClose,
   beginTransportClose,
@@ -75,8 +81,14 @@ interface WifiSession {
   watchdogTimer: ReturnType<typeof setTimeout> | null;
   pendingClose: PendingTransportClose | null;
   historyRequestId: number;
+  /** Session-bound reader for batched list queries. */
+  historyPageReader?: WirelessHistoryPageReader;
+  /** Snapshot binding for the current TCP connection. */
+  historySnapshot: HistorySnapshotState;
   profileId: number;
   logOperationQueue: LogOperationQueue;
+  /** Sink for the single active history batch on this session. */
+  historyExportListener: HistoryExportFrameListener | null;
 }
 
 const sessions = new Map<string, WifiSession>();
@@ -84,7 +96,6 @@ let lifecycleQueue: Promise<void> = Promise.resolve();
 const RESPONSE_TIMEOUT_MS = 1_500;
 const HELLO_RESPONSE_TIMEOUT_MS = 700;
 const HELLO_ATTEMPTS = 3;
-class WifiResponseTimeoutError extends Error {}
 /**
  * 日志查询要走固件的 Task_Log 委托并扫 LittleFS 目录，固件自己按
  * `WDG_LOG_QUERY_GRACE_MS`（3 s）放宽看门狗，因此这类请求不能用通用超时，
@@ -130,8 +141,10 @@ async function connectWifiDeviceNow(
     watchdogTimer: null,
     pendingClose: null,
     historyRequestId: 0,
+    historySnapshot: { binding: null },
     profileId,
     logOperationQueue: new LogOperationQueue(),
+    historyExportListener: null,
   };
   sessions.set(endpoint, session);
   bindSocket(session);
@@ -256,8 +269,7 @@ export async function loadWifiHistory(endpoint: string, limit = 50): Promise<His
     let dayIndex = 0;
     let totalDays = 0xffff;
     while (logs.length < targetLimit && dayIndex < totalDays) {
-      const dayFrame = await request(session, FrameType.LogDayRequest, u16Le(dayIndex), [FrameType.LogDay], LOG_QUERY_TIMEOUT_MS);
-      const day = decodeLogDayPayload(dayFrame.payload);
+      const day = await requestLogDay(session, dayIndex);
       totalDays = day.totalDays;
       if (!day.valid) break;
       for (let offset = 0; offset < day.recordCount && logs.length < targetLimit; offset += 1) {
@@ -273,37 +285,85 @@ export async function loadWifiHistory(endpoint: string, limit = 50): Promise<His
   });
 }
 
+/**
+ * Reads a filtered history page on the connected Wi-Fi device.
+ * @param endpoint Connected device network address and port.
+ * @param pageRequest Page position, filters and request identity.
+ * @param canOpenSnapshot Checks whether a temporary snapshot can be opened without affecting a local export.
+ * @returns A device history page and continuation cursor.
+ * @throws If the device disconnects, the request is superseded or its history cannot be read.
+ */
 export async function loadWifiHistoryPage(
   endpoint: string,
   pageRequest: HistoryPageRequest,
+  canOpenSnapshot: () => boolean,
 ): Promise<HistoryPage> {
   const session = requireSession(endpoint);
   session.historyRequestId = Math.max(session.historyRequestId, pageRequest.requestId);
-  return runLogOperation(session, () => loadDeviceHistoryPage({ ...pageRequest, profileId: session.profileId }, {
-    isCurrent: () =>
-      session.connected &&
-      sessions.get(endpoint) === session &&
-      session.historyRequestId === pageRequest.requestId,
-    requestDay: async (dayIndex) => {
-      const frame = await request(
-        session,
-        FrameType.LogDayRequest,
-        u16Le(dayIndex),
-        [FrameType.LogDay],
-        LOG_QUERY_TIMEOUT_MS,
-      );
-      return decodeLogDayPayload(frame.payload);
-    },
-    requestRecord: async (dateYyyymmdd, recordIndex) => {
-      const payload = new Uint8Array(8);
-      payload.set(u32Le(dateYyyymmdd), 0);
-      payload.set(u32Le(recordIndex), 4);
-      return requestStoredLog(session, payload, dateYyyymmdd, recordIndex);
-    },
-  }));
+  /** @returns Whether this exact session and page request are still active. */
+  const isCurrent = () => session.connected && sessions.get(endpoint) === session &&
+    session.historyRequestId === pageRequest.requestId;
+  if (pageRequest.countOnly) {
+    return runLogOperation(session, () => loadDeviceHistoryPage({ ...pageRequest, profileId: session.profileId }, {
+      isCurrent,
+      requestDay: (dayIndex) => requestLogDay(session, dayIndex),
+    }));
+  }
+  const reader = session.historyPageReader ??= createWirelessHistoryPageReader(wifiHistoryLink(session));
+  return reader.readPage(pageRequest, isCurrent, canOpenSnapshot);
 }
 
-/** Profile 3 records span STORED_LOG and STORED_LOG_DETAIL; both are read before listing or export. */
+/**
+ * Reads one directory descriptor over Wi-Fi.
+ * @param session Wi-Fi session whose log directory is queried.
+ * @param dayIndex Zero-based directory position.
+ * @returns The decoded directory descriptor.
+ * @throws If the request fails or the device returns an invalid descriptor.
+ */
+async function requestLogDay(session: WifiSession, dayIndex: number) {
+  const frame = await request(session, FrameType.LogDayRequest, u16Le(dayIndex), [FrameType.LogDay], LOG_QUERY_TIMEOUT_MS);
+  return decodeLogDayPayload(frame.payload);
+}
+
+/**
+ * Binds a wireless export reader to the current TCP session.
+ * @param endpoint Connected device network address and port.
+ * @returns A reader using the session's frame decoder and request queue.
+ * @throws Error if the device is disconnected.
+ */
+export function createWifiHistoryExport(endpoint: string): WirelessHistoryExport {
+  return createWirelessHistoryExport(wifiHistoryLink(requireSession(endpoint)));
+}
+
+/**
+ * Provides the ordered requests and frame observer for a Wi-Fi history reader.
+ * @param session The active TCP session to bind.
+ * @returns Link operations bound to that exact session.
+ */
+function wifiHistoryLink(session: WifiSession): HistoryExportLink {
+  return {
+    profileId: session.profileId,
+    snapshot: session.historySnapshot,
+    isCurrent: () => session.connected && sessions.get(session.endpoint) === session,
+    nextSeq: () => nextSeq(session),
+    run: (operation) => runLogOperation(session, operation),
+    request: (type, payload, expected, seq, beforeWrite) =>
+      request(session, type, payload, [expected], LOG_QUERY_TIMEOUT_MS, seq, beforeWrite),
+    write: async (frame, onStart) => {
+      if (!session.connected) throw new Error("Wi-Fi 未连接");
+      onStart();
+      writeFrame(session, frame);
+    },
+    listen: (listener) => {
+      session.historyExportListener = listener;
+      return () => {
+        if (session.historyExportListener === listener) session.historyExportListener = null;
+      };
+    },
+  };
+}
+
+/** Profile 3 list records require both STORED_LOG and STORED_LOG_DETAIL. */
 async function requestStoredLog(session: WifiSession, payload: Uint8Array, dateYyyymmdd: number, recordIndex: number) {
   const record = await request(session, FrameType.StoredLogRequest, payload, [FrameType.StoredLog], LOG_QUERY_TIMEOUT_MS);
   const detail = session.profileId === INJECTION_PROFILE_ID
@@ -372,6 +432,8 @@ function dispatchFrame(session: WifiSession, generic: DeviceFrame): void {
     return;
   }
   armWifiWatchdog(session);
+  session.historyExportListener?.(frame);
+  if (frame.frameType === FrameType.HistoryExportData || frame.frameType === FrameType.HistoryExportEnd) return;
   for (const pending of [...session.pending]) {
     const responseMatch = matchPendingResponse(
       session.profileId,
@@ -383,7 +445,7 @@ function dispatchFrame(session: WifiSession, generic: DeviceFrame): void {
       traceLogResponse("Wi-Fi", frame, responseMatch);
     }
     if (responseMatch === "error") {
-      settlePending(session, pending, new Error(deviceErrorMessage("Wi-Fi", frame)));
+      settlePending(session, pending, deviceResponseError("Wi-Fi", frame));
     } else if (responseMatch === "expected") {
       settlePending(session, pending, frame);
     }
@@ -477,11 +539,22 @@ async function requestHello(session: WifiSession): Promise<CprFrame> {
     try {
       return await request(session, FrameType.Hello, [], [FrameType.HelloAck], HELLO_RESPONSE_TIMEOUT_MS, seq);
     } catch (error) {
-      if (!(error instanceof WifiResponseTimeoutError) || attempt + 1 >= HELLO_ATTEMPTS) throw error;
+      if (!(error instanceof ResponseTimeoutError) || attempt + 1 >= HELLO_ATTEMPTS) throw error;
     }
   }
 }
 
+/**
+ * Sends a TCP command and waits for a matching response on the same session.
+ * @param session The connection that owns the request and pending response.
+ * @param type Command opcode.
+ * @param payload Encoded command payload.
+ * @param expected Allowed response opcodes.
+ * @param timeoutMs Response deadline for this send.
+ * @param seq Client sequence reserved for this request.
+ * @param beforeWrite Optional cancellation binding before the socket write.
+ * @returns The matching response or a rejected promise on failure.
+ */
 async function request(
   session: WifiSession,
   type: FrameTypeValue,
@@ -489,6 +562,7 @@ async function request(
   expected: readonly FrameTypeValue[],
   timeoutMs = RESPONSE_TIMEOUT_MS,
   seq = nextSeq(session),
+  beforeWrite?: BeforeRequestWrite,
 ): Promise<CprFrame> {
   traceLogRequest("Wi-Fi", session.profileId, type, seq, payload, expected);
   return requestAfterWriteStarts(
@@ -502,6 +576,7 @@ async function request(
       const pending = session.pending.find((item) => item.seq === seq);
       if (pending) settlePending(session, pending, toError(error));
     },
+    beforeWrite,
   );
 }
 
@@ -532,7 +607,7 @@ function waitForResponse(
       reject,
       timer: setTimeout(() => {
         session.pending = session.pending.filter((item) => item !== pending);
-        reject(new WifiResponseTimeoutError("等待 Wi-Fi 响应超时"));
+        reject(new ResponseTimeoutError("等待 Wi-Fi 响应超时"));
       }, timeoutMs),
     };
     session.pending.push(pending);
@@ -559,6 +634,8 @@ function rejectPending(session: WifiSession, error: Error): void {
     pending.reject(error);
   }
   session.pending = [];
+  session.historyExportListener?.(error);
+  session.historyExportListener = null;
 }
 
 function requireSession(endpoint: string): WifiSession {

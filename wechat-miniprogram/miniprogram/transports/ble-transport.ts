@@ -33,10 +33,7 @@ import type {
   WifiNetwork,
   WifiProvisionResult,
 } from "../services/types";
-import {
-  loadDeviceHistoryPage,
-  type HistoryPageRequest,
-} from "../services/history-page";
+import { loadDeviceHistoryPage, type HistoryPageRequest } from "../services/history-page";
 import {
   BLE_DEVICE_FRAME_IDLE_TIMEOUT_MS,
   isExplicitBleInvalidPin,
@@ -55,14 +52,22 @@ import {
   type PendingTransportClose,
 } from "./session-close";
 import {
-  deviceErrorMessage,
+  deviceResponseError,
   expectsLogResponse,
   traceLogRequest,
   traceLogResponse,
 } from "./log-protocol-diagnostics";
 import { matchPendingResponse } from "./response-matcher";
 import { LogOperationQueue } from "./log-operation-queue";
-import { requestAfterWriteStarts } from "./request-write-lifecycle";
+import { ResponseTimeoutError, requestAfterWriteStarts, type BeforeRequestWrite } from "./request-write-lifecycle";
+import {
+  createWirelessHistoryExport,
+  createWirelessHistoryPageReader,
+  type HistoryExportLink,
+  type HistorySnapshotState,
+  type WirelessHistoryExport,
+  type WirelessHistoryPageReader,
+} from "./history-export-transport";
 
 const SERVICE_UUID = "55535343-FE7D-4AE5-8FA9-9FAFD205E455";
 const TX_UUID = "49535343-8841-43F4-A8D4-ECBE34729BB3";
@@ -105,6 +110,8 @@ interface BleSession {
   txId: string;
   rxId: string;
   writeType: "write" | "writeNoResponse";
+  /** Maximum characteristic value length for a single write on this connection. */
+  writeCapacity: number;
   seq: number;
   decoder: CprFrameStreamDecoder;
   pending: PendingResponse[];
@@ -116,6 +123,10 @@ interface BleSession {
   watchdogTimer: ReturnType<typeof setTimeout> | null;
   pendingClose: PendingTransportClose | null;
   historyRequestId: number;
+  /** Session-bound reader for batched list queries. */
+  historyPageReader?: WirelessHistoryPageReader;
+  /** Snapshot binding for the current Bluetooth connection. */
+  historySnapshot: HistorySnapshotState;
   profileId: number;
 }
 
@@ -240,12 +251,15 @@ async function establishBleLink(
   try {
     await trySetMtu(device.peripheralId);
     const characteristics = await discoverCharacteristics(device.peripheralId);
+    const mtu = await wx.getBLEMTU?.({ deviceId: device.peripheralId, writeType: characteristics.writeType })
+      .catch(() => undefined);
     const session: BleSession = {
       deviceId: device.peripheralId,
       sessionId: `ble:${device.peripheralId}`,
       alias,
       advertisedName: device.advertisedName,
       ...characteristics,
+      writeCapacity: mtu && Number.isInteger(mtu.mtu) && mtu.mtu >= 23 ? mtu.mtu - 3 : BLE_WRITE_CHUNK_LEN,
       seq: 1,
       profileId: infusionProfileForName(device.advertisedName),
       decoder: new CprFrameStreamDecoder(infusionProfileForName(device.advertisedName)),
@@ -258,6 +272,7 @@ async function establishBleLink(
       watchdogTimer: null,
       pendingClose: null,
       historyRequestId: 0,
+      historySnapshot: { binding: null },
     };
     sessions.set(device.peripheralId, session);
 
@@ -387,15 +402,7 @@ export async function loadBleHistory(
     let totalDays = 0xffff;
 
     while (logs.length < targetLimit && dayIndex < totalDays) {
-      const dayFrame = await request(
-        session,
-        FrameType.LogDayRequest,
-        u16Le(dayIndex),
-        [FrameType.LogDay],
-        RESPONSE_RETRIES,
-        LOG_QUERY_TIMEOUT_MS,
-      );
-      const day = decodeLogDayPayload(dayFrame.payload);
+      const day = await requestLogDay(session, dayIndex);
       totalDays = day.totalDays;
       if (!day.valid) break;
 
@@ -412,38 +419,79 @@ export async function loadBleHistory(
   });
 }
 
+/**
+ * Reads a filtered history page on the connected Bluetooth device.
+ * @param peripheralId Bluetooth device identifier.
+ * @param pageRequest Page position, filters and request identity.
+ * @param canOpenSnapshot Checks whether a temporary snapshot can be opened without affecting a local export.
+ * @returns A device history page and continuation cursor.
+ * @throws If the device disconnects, the request is superseded or its history cannot be read.
+ */
 export async function loadBleHistoryPage(
   peripheralId: string,
   pageRequest: HistoryPageRequest,
+  canOpenSnapshot: () => boolean,
 ): Promise<HistoryPage> {
   const session = requireSession(peripheralId);
   session.historyRequestId = Math.max(session.historyRequestId, pageRequest.requestId);
-  return runLogOperation(session, () => loadDeviceHistoryPage({ ...pageRequest, profileId: session.profileId }, {
-    isCurrent: () =>
-      session.active &&
-      sessions.get(peripheralId) === session &&
-      session.historyRequestId === pageRequest.requestId,
-    requestDay: async (dayIndex) => {
-      const dayFrame = await request(
-        session,
-        FrameType.LogDayRequest,
-        u16Le(dayIndex),
-        [FrameType.LogDay],
-        RESPONSE_RETRIES,
-        LOG_QUERY_TIMEOUT_MS,
-      );
-      return decodeLogDayPayload(dayFrame.payload);
-    },
-    requestRecord: async (dateYyyymmdd, recordIndex) => {
-      const payload = new Uint8Array(8);
-      payload.set(u32Le(dateYyyymmdd), 0);
-      payload.set(u32Le(recordIndex), 4);
-      return requestStoredLog(session, payload, dateYyyymmdd, recordIndex);
-    },
-  }));
+  /** @returns Whether this exact session and page request are still active. */
+  const isCurrent = () => session.active && sessions.get(peripheralId) === session &&
+    session.historyRequestId === pageRequest.requestId;
+  if (pageRequest.countOnly) {
+    return runLogOperation(session, () => loadDeviceHistoryPage({ ...pageRequest, profileId: session.profileId }, {
+      isCurrent,
+      requestDay: (dayIndex) => requestLogDay(session, dayIndex),
+    }));
+  }
+  const reader = session.historyPageReader ??= createWirelessHistoryPageReader(bleHistoryLink(session));
+  return reader.readPage(pageRequest, isCurrent, canOpenSnapshot);
 }
 
-/** Profile 3 records span STORED_LOG and STORED_LOG_DETAIL; both are read before listing or export. */
+/**
+ * Reads one directory descriptor over Bluetooth.
+ * @param session Bluetooth session whose log directory is queried.
+ * @param dayIndex Zero-based directory position.
+ * @returns The decoded directory descriptor.
+ * @throws If the request fails or the device returns an invalid descriptor.
+ */
+async function requestLogDay(session: BleSession, dayIndex: number) {
+  const frame = await request(session, FrameType.LogDayRequest, u16Le(dayIndex), [FrameType.LogDay], RESPONSE_RETRIES, LOG_QUERY_TIMEOUT_MS);
+  return decodeLogDayPayload(frame.payload);
+}
+
+/**
+ * Binds a wireless export reader to the current Bluetooth session.
+ * @param peripheralId The connected device's Bluetooth identifier.
+ * @returns A reader using the session's frame decoder and request queue.
+ * @throws Error if the device is disconnected.
+ */
+export function createBleHistoryExport(peripheralId: string): WirelessHistoryExport {
+  return createWirelessHistoryExport(bleHistoryLink(requireSession(peripheralId)));
+}
+
+/**
+ * Provides the ordered requests and frame observer for a Bluetooth history reader.
+ * @param session The active Bluetooth session to bind.
+ * @returns Link operations bound to that exact session.
+ */
+function bleHistoryLink(session: BleSession): HistoryExportLink {
+  return {
+    profileId: session.profileId,
+    snapshot: session.historySnapshot,
+    isCurrent: () => session.active && sessions.get(session.deviceId) === session,
+    nextSeq: () => nextSeq(session),
+    run: (operation) => runLogOperation(session, operation),
+    request: (type, payload, expected, seq, beforeWrite) =>
+      request(session, type, payload, [expected], 0, LOG_QUERY_TIMEOUT_MS, seq, beforeWrite),
+    write: (frame, onStart) => enqueueWrite(session, encodeCprFrame(frame), onStart),
+    listen: (listener) => {
+      session.frameListeners.add(listener);
+      return () => { session.frameListeners.delete(listener); };
+    },
+  };
+}
+
+/** Profile 3 list records require both STORED_LOG and STORED_LOG_DETAIL. */
 async function requestStoredLog(session: BleSession, payload: Uint8Array, dateYyyymmdd: number, recordIndex: number) {
   const record = await request(session, FrameType.StoredLogRequest, payload, [FrameType.StoredLog], RESPONSE_RETRIES, LOG_QUERY_TIMEOUT_MS);
   const detail = session.profileId === INJECTION_PROFILE_ID
@@ -624,6 +672,7 @@ function installListeners(): void {
 function dispatchFrame(session: BleSession, frame: CprFrame): void {
   armBleWatchdog(session);
   for (const listener of [...session.frameListeners]) listener(frame);
+  if (frame.frameType === FrameType.HistoryExportData || frame.frameType === FrameType.HistoryExportEnd) return;
   for (const pending of [...session.pending]) {
     const responseMatch = matchPendingResponse(
       session.profileId,
@@ -635,7 +684,7 @@ function dispatchFrame(session: BleSession, frame: CprFrame): void {
       traceLogResponse("BLE", frame, responseMatch);
     }
     if (responseMatch === "error") {
-      settlePending(session, pending, new Error(deviceErrorMessage("BLE", frame)));
+      settlePending(session, pending, deviceResponseError("BLE", frame));
     } else if (responseMatch === "expected") {
       settlePending(session, pending, frame);
     }
@@ -738,6 +787,18 @@ async function command(session: BleSession, frameType: FrameTypeValue): Promise<
   if (response.frameType === FrameType.Nack) throw new Error("设备拒绝蓝牙命令");
 }
 
+/**
+ * Sends a BLE command and waits for a matching response on the same session.
+ * @param session The connection that owns the request and pending response.
+ * @param frameType Command opcode.
+ * @param payload Encoded command payload.
+ * @param expected Allowed response opcodes.
+ * @param retries Number of repeated requests permitted by this caller.
+ * @param timeoutMs Response deadline for each send.
+ * @param seq Client sequence reserved for this request and its retries.
+ * @param beforeWrite Optional cancellation binding before the first byte leaves the queue.
+ * @returns The matching response or a rejected promise on failure.
+ */
 async function request(
   session: BleSession,
   frameType: FrameTypeValue,
@@ -745,8 +806,9 @@ async function request(
   expected: readonly FrameTypeValue[],
   retries = RESPONSE_RETRIES,
   timeoutMs = RESPONSE_TIMEOUT_MS,
+  seq = nextSeq(session),
+  beforeWrite?: BeforeRequestWrite,
 ): Promise<CprFrame> {
-  const seq = nextSeq(session);
   const encoded = encodeCprFrame(createCprFrame(frameType, seq, payload, session.profileId));
   traceLogRequest("BLE", session.profileId, frameType, seq, payload, expected);
   for (let attempt = 0; attempt <= retries; attempt += 1) {
@@ -758,6 +820,7 @@ async function request(
           const pending = session.pending.find((item) => item.seq === seq);
           if (pending) settlePending(session, pending, toError(error));
         },
+        beforeWrite,
       );
     } catch (error) {
       if (attempt === retries) throw error;
@@ -788,7 +851,7 @@ function waitForResponse(
       reject,
       timer: setTimeout(() => {
         session.pending = session.pending.filter((item) => item !== pending);
-        reject(new Error(`等待蓝牙响应超时：seq=${seq}`));
+        reject(new ResponseTimeoutError(`等待蓝牙响应超时：seq=${seq}`));
       }, timeoutMs),
     };
     session.pending.push(pending);
@@ -819,8 +882,8 @@ function enqueueWrite(session: BleSession, bytes: Uint8Array, onStart?: () => vo
   const next = session.writeQueue.catch(() => undefined).then(async () => {
     if (!session.active) throw new Error("蓝牙设备未连接");
     onStart?.();
-    for (let offset = 0; offset < bytes.length; offset += BLE_WRITE_CHUNK_LEN) {
-      const value = Uint8Array.from(bytes.slice(offset, offset + BLE_WRITE_CHUNK_LEN)).buffer;
+    for (let offset = 0; offset < bytes.length; offset += session.writeCapacity) {
+      const value = Uint8Array.from(bytes.slice(offset, offset + session.writeCapacity)).buffer;
       await wx.writeBLECharacteristicValue({
         deviceId: session.deviceId,
         serviceId: session.serviceId,

@@ -138,7 +138,61 @@ impl DesktopBleSession {
         self.write_device_frame(&frame.to_device_frame()).await
     }
 
+    /// 发送导出的 `opcode` 与 `payload`，等待其应答或设备错误。
+    /// `expected` 为成功操作码，`retry_open_token` 指定可重复发送的导出 OPEN。
+    /// 写入失败、取消或应答超时返回错误。
+    pub(in crate::desktop) async fn request_export_control(
+        &self,
+        opcode: FrameType,
+        payload: &[u8],
+        expected: FrameType,
+        retry_open_token: Option<u32>,
+    ) -> Result<ProductFrame, String> {
+        let expected = [expected, FrameType::Error];
+        if let Some(token) = retry_open_token {
+            let seq = self.next_seq().await;
+            let profile = self.inner.lock().await.profile_id;
+            let frame = ProductFrame::new_for_profile(profile, opcode, seq, payload)
+                .map_err(|error| format!("无法创建蓝牙导出帧：{error:?}"))?;
+            let mut responses = self.responses.subscribe();
+            return self
+                .export_inbox
+                .request_open(
+                    token,
+                    seq,
+                    LOG_QUERY_TIMEOUT,
+                    || self.write_frame(&frame),
+                    wait_for_response(&mut responses, profile, seq, &expected),
+                )
+                .await;
+        }
+        self.send_frame_with_payload_timeout_and_wait(
+            opcode,
+            payload,
+            &expected,
+            0,
+            LOG_QUERY_TIMEOUT,
+        )
+        .await
+    }
+
+    /// 发送不使用单帧响应匹配的导出 `opcode` 与 `payload`。
+    /// 返回发出帧的类型和序号，创建或发送失败时返回错误。
+    pub(in crate::desktop) async fn write_export_frame(
+        &self,
+        opcode: FrameType,
+        payload: &[u8],
+    ) -> Result<(u16, u8), String> {
+        let seq = self.next_seq().await;
+        let profile_id = self.inner.lock().await.profile_id;
+        let frame = ProductFrame::new_for_profile(profile_id, opcode, seq, payload)
+            .map_err(|error| format!("无法创建蓝牙导出帧：{error:?}"))?;
+        self.write_frame(&frame).await?;
+        Ok((profile_id, seq))
+    }
+
     async fn write_device_frame(&self, frame: &DeviceFrame) -> Result<(), String> {
+        let _write = self.write_gate.lock().await;
         let (peripheral, characteristic, write_type) = {
             let inner = self.inner.lock().await;
             let peripheral = inner
@@ -155,11 +209,23 @@ impl DesktopBleSession {
             (peripheral, characteristic, write_type)
         };
 
-        let encoded = encode_ble_write(frame)?;
-        peripheral
-            .write(&characteristic, &encoded, write_type)
-            .await
-            .map_err(|error| format!("无法写入蓝牙命令：{error}"))?;
+        let encoded = if matches!(
+            FrameType::try_from(frame.opcode()),
+            Ok(FrameType::HistoryExportRead | FrameType::HistoryExportCredit)
+        ) {
+            frame.encode()
+        } else {
+            encode_ble_write(frame)?
+        };
+        // ATT 写入头占 3 字节；已协商足够空间时将 READ/CREDIT 整帧送入模组。
+        let write_capacity =
+            usize::from(peripheral.mtu().saturating_sub(3)).max(BLE_TRANSPARENT_WRITE_MAX_LEN);
+        for chunk in encoded.chunks(write_capacity) {
+            peripheral
+                .write(&characteristic, chunk, write_type)
+                .await
+                .map_err(|error| format!("无法写入蓝牙命令：{error}"))?;
+        }
         Ok(())
     }
 

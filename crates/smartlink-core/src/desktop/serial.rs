@@ -73,6 +73,19 @@ struct ConnectionEvent {
     session_id: String,
     state: &'static str,
 }
+
+/// Reads a history page and optionally reports the number of validated records scanned.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SerialHistoryPageRequest {
+    /// Common page and cursor arguments, sent at the top level of the request.
+    #[serde(flatten)]
+    page: WifiHistoryPageRequest,
+    /// Emits incremental scans for exports, including records excluded by filters.
+    #[serde(default)]
+    report_progress: bool,
+}
+
 pub async fn serial_ports(
     diagnostic_context: Option<diagnostics::Context>,
 ) -> Result<Vec<String>, String> {
@@ -170,10 +183,13 @@ impl Session {
         };
         Ok(log_storage_dto(storage, usage))
     }
-    // The same cursor, date relocation, snapshot and filter semantics as Wi-Fi.
+    /// Reads `request` using the shared page semantics. If `report_progress` is set,
+    /// emits a scan count after each validated record. Returns the page and its
+    /// continuation or an error on cancellation, invalid data, or device failure.
     async fn load_history_page(
         &self,
         request: WifiHistoryPageRequest,
+        report_progress: bool,
     ) -> Result<HistoryPageDto, String> {
         let _operation = self.operation.lock().await;
         let profile_id = self.profile;
@@ -314,6 +330,16 @@ impl Session {
                 let stored = serial::decode_record(profile_id, day.date_yyyymmdd, &raw)?;
                 cursor.record_offset += 1;
                 scanned_records = scanned_records.saturating_add(1);
+                if report_progress {
+                    let _ = self.app.emit(
+                        "serial-history-export-progress",
+                        serde_json::json!({
+                            "endpoint": self.id,
+                            "requestId": request.request_id,
+                            "received": scanned_records,
+                        }),
+                    );
+                }
                 let record = historical_log(profile_id, day.date_yyyymmdd, record_index, stored);
                 if history_matches(&record, &request.filters) {
                     records.push(record);
@@ -477,9 +503,12 @@ pub async fn serial_disconnect(
     })
     .await
 }
+/// Reads a history page from the serial session in `state` identified by `request`.
+/// Uses `diagnostic_context` to correlate the operation. Returns a page and its
+/// continuation, or an error if the requested session or page cannot be read.
 pub async fn serial_load_history_page(
     state: &DesktopSerialState,
-    request: WifiHistoryPageRequest,
+    request: SerialHistoryPageRequest,
     diagnostic_context: Option<diagnostics::Context>,
 ) -> Result<HistoryPageDto, String> {
     diagnostics::operation(
@@ -487,11 +516,15 @@ pub async fn serial_load_history_page(
         diagnostic_context,
         true,
         async {
-            let session = session(state, &request.endpoint).await?;
+            let SerialHistoryPageRequest {
+                page,
+                report_progress,
+            } = request;
+            let session = session(state, &page.endpoint).await?;
             session
                 .generation
-                .fetch_max(request.request_id, Ordering::SeqCst);
-            session.load_history_page(request).await
+                .fetch_max(page.request_id, Ordering::SeqCst);
+            session.load_history_page(page, report_progress).await
         },
     )
     .await

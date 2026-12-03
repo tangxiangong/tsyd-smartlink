@@ -1,4 +1,4 @@
-import type { Locale } from "./i18n";
+import type { I18nKey, Locale } from "./i18n";
 import type { LogExportContext, LogExportFileOwnership, LogExportFormat } from "./commands";
 import type { HistoryCursor, HistoryFilters } from "./types";
 
@@ -7,6 +7,8 @@ export type LogExportCheckpointStatus = "running" | "paused" | "interrupted";
 export type LogExportCheckpoint = {
   version: 1;
   recordOrder?: "newest-first";
+  /** 通过设备保存的快照导出无线历史时使用的非零标识。 */
+  wirelessSnapshotToken?: number;
   operationId?: string;
   deviceKey: string;
   path: string;
@@ -32,6 +34,25 @@ export interface LogExportCheckpointStorage {
 }
 
 export const LOG_EXPORT_STORAGE_PREFIX = "tsyd-smartlink.log-export.v1:";
+
+/**
+ * 判断当前连接能否继续读取断点对应的设备历史。
+ * @param checkpoint 最近提交的断点；设备读取已完成时只需本地生成文件。
+ * @param transport 当前设备连接采用的传输方式。
+ * @returns 需要切换连接时的提示键，或可继续时的 null。
+ */
+export function exportResumeTransportHint(
+  checkpoint: LogExportCheckpoint,
+  transport: LogExportContext["transport"],
+): I18nKey | null {
+  if (checkpoint.readComplete) return null;
+  const original = checkpoint.context.transport;
+  if (checkpoint.wirelessSnapshotToken !== undefined || original === "bluetooth" || original === "wifi") {
+    return transport === "wifi" || transport === "bluetooth" ? null : "logs.exportNeedsWireless";
+  }
+  if (original === "serial") return transport === "serial" ? null : "logs.exportNeedsSerial";
+  return checkpoint.cursor !== null || checkpoint.scanned > 0 ? "logs.exportUnknownTransport" : null;
+}
 
 export function logExportDeviceKey(context: LogExportContext): string {
   const productNumber = context.productNumber?.trim();
@@ -146,6 +167,10 @@ function isCheckpoint(value: unknown): value is LogExportCheckpoint {
   const checkpoint = value as Partial<LogExportCheckpoint>;
   return (
     checkpoint.version === 1 &&
+    (checkpoint.wirelessSnapshotToken === undefined || (
+      isNonNegativeInteger(checkpoint.wirelessSnapshotToken)
+      && checkpoint.wirelessSnapshotToken >= 1 && checkpoint.wirelessSnapshotToken <= 0xffffffff
+    )) &&
     (checkpoint.operationId === undefined || (typeof checkpoint.operationId === "string" && checkpoint.operationId.length <= 128)) &&
     typeof checkpoint.deviceKey === "string" &&
     typeof checkpoint.path === "string" && checkpoint.path.length > 0 &&

@@ -370,11 +370,12 @@ export function ExportStatus(props: { controller: LogController; preferences: Pr
   const state = props.controller.export;
   const { t, locale } = props.preferences;
   const statusLabel = () => {
-    const checkpoint = state.checkpoint();
+    const hint = state.resumeTransportHint();
+    if (hint && !state.busy()) return t(hint);
     switch (state.phase()) {
       case "streaming": return state.percent() === null
-        ? t("logs.exportStreamingUnknown", { matched: checkpoint?.matched ?? 0 })
-        : t("logs.exportStreaming", { percent: state.percent() ?? 0, matched: checkpoint?.matched ?? 0 });
+        ? t("logs.exportStreamingUnknown", { scanned: state.scanned() })
+        : t("logs.exportStreaming", { percent: state.percent() ?? 0, scanned: state.scanned() });
       case "pausing": return t("logs.exportPausing");
       case "paused": return t("logs.exportPaused");
       case "interrupted": return t("logs.exportInterrupted");
@@ -397,7 +398,7 @@ export function ExportStatus(props: { controller: LogController; preferences: Pr
       pause: checkpoint && showPause ? t("logs.exportPauseAction") : null,
       pauseDisabled: phase !== "streaming",
       resume: checkpoint && !busy ? t("logs.exportResumeAction") : null,
-      resumeDisabled: !props.connected && !checkpoint?.readComplete,
+      resumeDisabled: state.resumeTransportHint() !== null || (!props.connected && !checkpoint?.readComplete),
       cancel: checkpoint ? t("logs.exportCancelAction") : null,
       cancelDisabled: phase === "canceling" || phase === "preparing" || phase === "finishing",
     };

@@ -3,6 +3,7 @@ import {
   clearLogExportCheckpoint,
   createLogExportReservations,
   estimateLogExportRemainingSeconds,
+  exportResumeTransportHint,
   loadLogExportCheckpoint,
   loadStoredLogExportCheckpoint,
   logExportCheckpointStorageKey,
@@ -60,6 +61,16 @@ function checkpoint(): LogExportCheckpoint {
 }
 
 describe("log export checkpoints", () => {
+  test("only resumes device reads on a transport that supports the saved cursor", () => {
+    const wireless = { ...checkpoint(), wirelessSnapshotToken: 37 };
+    const serial = { ...checkpoint(), context: { ...context, transport: "serial" as const } };
+    expect(exportResumeTransportHint(wireless, "serial")).toBe("logs.exportNeedsWireless");
+    expect(exportResumeTransportHint(wireless, "bluetooth")).toBeNull();
+    expect(exportResumeTransportHint(serial, "wifi")).toBe("logs.exportNeedsSerial");
+    expect(exportResumeTransportHint(serial, "serial")).toBeNull();
+    expect(exportResumeTransportHint({ ...wireless, readComplete: true }, "serial")).toBeNull();
+  });
+
   test("uses the product number as the reconnect-stable device identity", () => {
     expect(logExportDeviceKey({ ...context, address: "10.0.0.8:18080" })).toBe(
       logExportDeviceKey(context),

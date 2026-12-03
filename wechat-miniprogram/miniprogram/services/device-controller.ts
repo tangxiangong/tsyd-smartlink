@@ -44,12 +44,15 @@ import {
   upsertTrustedWifiDevice,
   type TrustedWifiDevice,
 } from "./trusted-wifi-store";
-import type { BleDevice, DeviceProfile } from "./types";
+import type { BleDevice, DeviceProfile, DeviceSession, LogStorageInfo } from "./types";
 import type { WifiSessionRequest } from "./wifi-onboarding";
 import { refreshWifiInterface } from "./wifi-interface";
 import { userFacingErrorText } from "./user-facing-error";
 import { isExplicitWifiInvalidPin } from "./connection-recovery";
 import { PairingPinRequiredError } from "../transports/ble-transport";
+
+/** Outstanding storage summary requests keyed by connection instance. */
+const logStorageRequests = new Map<number, Promise<LogStorageInfo>>();
 
 export async function refreshBleDevices(): Promise<void> {
   setConnectionState("discovering");
@@ -74,12 +77,6 @@ export async function establishBluetoothSession(
     await startBleStream(profile.address);
     const status = await getBleStatus(profile.address);
     addSession(profile, status);
-    if (profile.profileId !== INJECTION_PROFILE_ID) void loadBleLogStorage(profile.address)
-      .then((info) => setSessionLogStorage(profile!.sessionId, "ready", info))
-      .catch((error) => {
-        console.warn("读取蓝牙日志占用失败", error);
-        setSessionLogStorage(profile!.sessionId, "failed");
-      });
     return profile;
   } catch (error) {
     if (profile) await disconnectBleDevice(profile.address).catch(() => undefined);
@@ -174,12 +171,6 @@ export async function establishWifiEndpointSession(
     }
     if (handoff.rememberTrust) await rememberWifiDevice(profile, handoff);
     addSession(profile, status);
-    if (profile.profileId !== INJECTION_PROFILE_ID) void loadWifiLogStorage(profile.address)
-      .then((info) => setSessionLogStorage(profile!.sessionId, "ready", info))
-      .catch((error) => {
-        console.warn("读取 Wi-Fi 日志占用失败", error);
-        setSessionLogStorage(profile!.sessionId, "failed");
-      });
     return profile;
   } catch (error) {
     if (profile) await disconnectWifiDevice(profile.address).catch(() => undefined);
@@ -201,6 +192,34 @@ export function getUsageTime(profile: Pick<DeviceProfile, "transport" | "address
   return profile.transport === "bluetooth"
     ? getBleUsageTime(profile.address)
     : getWifiUsageTime(profile.address);
+}
+
+/**
+ * Refreshes a connected device's log storage summary and shares an outstanding read with concurrent callers.
+ * @param session Connection instance whose storage summary is needed.
+ * @returns The current summary, including the available record counts.
+ * @throws If the transport or device cannot supply the summary.
+ */
+export function getDeviceLogStorage(session: Pick<DeviceSession, "connectionId" | "profile">): Promise<LogStorageInfo> {
+  const { connectionId, profile } = session;
+  const pending = logStorageRequests.get(connectionId);
+  if (pending) return pending;
+  const load = profile.transport === "bluetooth" ? loadBleLogStorage : loadWifiLogStorage;
+  const request = Promise.resolve().then(() => {
+    if (!setSessionLogStorage(connectionId, "loading")) throw new Error("设备连接已中断");
+    return load(profile.address);
+  }).then(
+    (info) => {
+      if (!setSessionLogStorage(connectionId, "ready", info)) throw new Error("设备连接已中断");
+      return info;
+    },
+    (error: unknown) => {
+      setSessionLogStorage(connectionId, "failed");
+      throw error;
+    },
+  ).finally(() => logStorageRequests.delete(connectionId));
+  logStorageRequests.set(connectionId, request);
+  return request;
 }
 
 /**

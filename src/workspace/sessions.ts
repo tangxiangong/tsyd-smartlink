@@ -36,7 +36,7 @@ import { recordUiErrorDiagnosticEvent, recordWifiSampleDiagnosticEvent } from ".
 import { reduceWifiConnectionState } from "../lib/wifi-connection-state";
 import { WifiStreamHealth } from "../lib/wifi-stream-health";
 import { InfusionStatusPoller } from "../lib/infusion-status-poller";
-import { isBleConnectionTerminalState, type LogStorageInfo, type SessionCloseReason } from "../lib/types";
+import { isBleConnectionTerminalState, type SessionCloseReason } from "../lib/types";
 
 type SessionObservers = {
   clearActiveSession(sessionId: string): void;
@@ -99,32 +99,6 @@ export function createWorkspaceSessions(locale: Accessor<Locale>, checkpoints: C
     }
     sessions.update((current) => current.map((session) => session.profile.sessionId === sessionId ? reduceDeviceSession(session, event, deviceRegistry) : session));
     return true;
-  }
-
-  function loadLogStorageInto(
-    sessionId: string,
-    load: () => Promise<LogStorageInfo>,
-  ) {
-    dispatch(sessionId, {
-      type: "log-storage",
-      payload: { status: "loading", info: null },
-      receivedAt: new Date(),
-    });
-    void load()
-      .then((info) => dispatch(sessionId, {
-        type: "log-storage",
-        payload: { status: "ready", info },
-        receivedAt: new Date(),
-      }))
-      .catch((error) => {
-        void recordUiErrorDiagnosticEvent("logStorage", error);
-
-        dispatch(sessionId, {
-          type: "log-storage",
-          payload: { status: "failed", info: null },
-          receivedAt: new Date(),
-        });
-      });
   }
 
   /**
@@ -435,6 +409,6 @@ export function createWorkspaceSessions(locale: Accessor<Locale>, checkpoints: C
   return {
     sessions, visibleSessions, allAlarmSources, sessionNotice,
     connectionAttemptEvents, wifiStreamHealth, infusionStatusPoller,
-    registerSession, removeSession, unregisterSession, loadLogStorageInto, observe,
+    registerSession, removeSession, unregisterSession, observe,
   };
 }

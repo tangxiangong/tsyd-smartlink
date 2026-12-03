@@ -57,13 +57,21 @@ opcode is only accepted by Profile 3. Invalid brand bytes yield an empty brand,
 not a rejected record. Dose and dose unit are written only in drug/weight mode
 and stages only in program mode, so clients show them only for those modes.
 `drugConc`, `drugUnit` and `presLevel1` are never written and are not sent.
-Clients read both responses for every record before listing or exporting it.
+The history list reads both responses for each displayed record.
+
+Wireless export uses the [common batch protocol](desktop/smartlink-device-protocol.md#无线历史导出).
+OPEN captures the number of physical records including buffered RAM entries. SNAP_DAY
+exposes that frozen count under stream key zero. Each exported record is exactly 65
+bytes in the reassembled batch body: one length byte (`20` hex), the 32-byte base
+payload, and the 32-byte detail payload. The pump reads each raw RECORD once and
+uses it for both payloads. Frame boundaries are independent of record boundaries.
+Appending records or flushing RAM to Flash preserves the frozen index order.
 
 Event, trigger and mode text follows the pump's record pages (`UI_Record.c`,
 `UI_Mode.c`), e.g. `开始输液；手动；体重模式；速度 12.34 mL/h；待入量 50.00 mL；
 已入量 1.20 mL；剂量 0.99 mg/kg/min；压力等级 80 kPa；注射器 平安 50 mL`.
 
-Profiles 1 and 2 retain their existing 12-byte record format and date paging.
+Profiles 1 and 2 use date paging and have 31-byte and 12-byte base records respectively.
 Invalid RTC date/time fields do not invalidate the event. Clients display these
 unknown fields as `--`, preserving valid dates or times independently. Other
 event, channel, trigger and mode validation remains unchanged.

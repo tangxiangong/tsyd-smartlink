@@ -75,6 +75,7 @@ export function userFacingErrorText(
     return "Wi-Fi 服务尚未就绪，请稍后重试。";
   }
   if (context === "logExport") {
+    if (/小程序进入后台/.test(raw)) return "小程序切到后台时中断了导出，可从断点继续。";
     if (/(?:permission denied|not authorized|权限)/i.test(raw)) return "没有文件写入权限，无法导出日志。";
     if (/(?:no space|disk full|磁盘已满|空间不足)/i.test(raw)) return "存储空间不足，无法导出日志。";
     if (/(?:超时|timed?\s*out|timeout)/i.test(raw)) return "导出日志超时，请重试。";

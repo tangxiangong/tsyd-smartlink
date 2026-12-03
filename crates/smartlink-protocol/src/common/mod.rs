@@ -6,6 +6,8 @@ pub mod device;
 mod events;
 mod frame;
 pub mod history;
+/// 无线历史导出的批次编码与校验。
+pub mod history_export;
 mod log_storage;
 pub mod serial;
 mod session;

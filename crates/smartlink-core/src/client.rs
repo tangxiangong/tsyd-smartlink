@@ -8,6 +8,7 @@ use tokio::sync::{Mutex, mpsc};
 
 use crate::{
     desktop::ble::{self, DesktopBleState},
+    desktop::history_export,
     desktop::host::{Event, EventSink},
     desktop::serial::{self, DesktopSerialState},
     desktop::wifi::{self, DesktopWifiState},
@@ -210,6 +211,23 @@ impl Client {
             }
             "wifi_load_history_page" => {
                 asynchronous!(wifi::wifi_load_history_page, wifi(), request!(), diagnostic)
+            }
+            "wireless_read_history_list_batch" => {
+                asynchronous!(history_export::read_list, ble(), wifi(), request!(), diagnostic)
+            }
+            "wireless_open_history_export" => {
+                asynchronous!(history_export::open, ble(), wifi(), request!(), diagnostic)
+            }
+            "wireless_read_history_export" => asynchronous!(
+                history_export::read,
+                app(),
+                ble(),
+                wifi(),
+                request!(),
+                diagnostic
+            ),
+            "wireless_close_history_export" => {
+                asynchronous!(history_export::close, ble(), wifi(), request!(), diagnostic)
             }
             "wifi_load_log_storage" => {
                 asynchronous!(wifi::wifi_load_log_storage, wifi(), request!(), diagnostic)
