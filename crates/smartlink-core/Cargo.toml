@@ -54,7 +54,7 @@ objc2-foundation.workspace = true
 windows.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.22"
+jni.workspace = true
 ndk-context.workspace = true
 
 [target.'cfg(target_os = "macos")'.build-dependencies]

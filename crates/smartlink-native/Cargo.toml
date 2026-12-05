@@ -14,11 +14,11 @@ nsh-core.workspace = true
 nsh-updater.workspace = true
 serde_json.workspace = true
 smartlink-core.workspace = true
-url = "2"
+url.workspace = true
 
 [target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dependencies]
-rusqlite = { version = "0.43", features = ["bundled"] }
-sha2 = "0.11"
+rusqlite.workspace = true
+sha2.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nsh-platform-linux.workspace = true
@@ -37,4 +37,4 @@ nsh-platform-ios.workspace = true
 nsh-platform-android.workspace = true
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true
